@@ -92,6 +92,10 @@ Before Runtime construction, the GTK shell parses process arguments from `/proc/
 
 When `AppOptions::single_instance` is `true`, the primary process acquires an exclusive per-user `flock` lock file and binds a `0600` `AF_UNIX` socket under `$XDG_RUNTIME_DIR` (falling back to `/tmp` when absent or too long for `sun_path`), keyed by `$APPIMAGE` when present and otherwise the resolved executable path. Secondary launches normalize relative file arguments against their working directory, forward bounded length-prefixed UTF-8 frames over the socket (retrying both lock acquisition and forwarding during primary exit), and exit `0`; the primary watches the listening descriptor on the GLib main loop and delivers each validated `LaunchActivation`, `UrlActivation`, or `FileActivation` through `Runtime::HandleApplicationActivation()`.
 
+### HarmonyOS
+
+The UIAbility normalizes the Want from `onCreate` before creating the Runtime and submits later Wants from `onNewWant` through the same normalization. Notification interactions keep their existing activation mapping. A `viewData` Want with a URL becomes `UrlActivation`. File URIs, including the optional `ability.params.stream` file list, become one `FileActivation` only when all referenced files can be opened. The adapter retains file descriptors, preserves a usable write grant when provided, and exposes no assumed local path. Applications register the link and document types they accept in their ability's `skills`.
+
 ### Other hosts
 
 Hosts where the system or browser shell owns process or tab cardinality (including Android, iOS, and Web) ignore `AppOptions::single_instance` without error. Web delivers `LaunchActivation` on startup and exposes the same Runtime submission boundary.

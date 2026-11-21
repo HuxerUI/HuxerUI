@@ -63,6 +63,10 @@ Identifiers and resource-free HUXP data are Base64-encoded into versioned toast 
 
 An optional `windows::LocalNotificationTemplateProvider` registered with `RegisterLocalNotifications` enables `can_use_templates` (process configuration only, not persisted). Template calls invoke the provider synchronously on the UI thread (`nullopt` returns `Unavailable`, exceptions or invalid XML return `Failed`) to obtain a complete UTF-8 `ToastGeneric` document. A bounded DOM parse rejects DTDs, external entities, multi-binding layouts, root `launch`/`activationType`/`protocolActivationTargetApplicationPfn` attributes, and `actions`/`input`/`header` elements; the framework injects the launch envelope and checks the 5 KiB serialized limit before replacing content. Scheduled notifications build and submit their final XML at schedule time, so delivery and activation need no provider callback or live Runtime.
 
+### HarmonyOS
+
+Notification Kit handles immediate presentation. The system reminder agent retains one-shot schedules and their activation data independently of the application process. Scheduling requires the application to configure agent-powered reminders and declare `ohos.permission.PUBLISH_AGENT_REMINDER`. Preferences map stable identifiers to system notification IDs so replacement and cancellation also work after restart.
+
 ### Linux and Web
 
 Linux and Web currently use the unavailable transport. Freedesktop D-Bus notifications provide server-assigned session-local IDs and no durable scheduling, and Web lacks a PWA Service Worker lifecycle and durable scheduled notification API. Neither host emulates scheduling with in-process or page-lifetime timers.

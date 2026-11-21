@@ -88,6 +88,8 @@ View LogoCanvas() {
 }
 ```
 
+On HarmonyOS, include `<huxerui/ohos/external_texture.h>` and publish straight-alpha sRGB rows through `ohos::PixelTexture`. The texture copies the rows during publication and can receive frames from a producer thread. On API 22 or later, check `ohos::NativeBufferTexture::IsSupported()` to publish an immutable premultiplied sRGB RGBA8 buffer with the system's CPU read and write usage flags. Finish producer writes before publishing it. The texture retains the shared buffer as a system PixelMap, and the platform drawing backend controls pixel upload.
+
 ## Load, edit, and save pixels
 
 `ImageAsset` holds encoded PNG or JPEG bytes: load synchronously from disk with `ImageAsset::FromFile(file)`, or construct from bytes (e.g., an async read, network response, or [FileReference](files.md#external-files-and-directories)) with `ImageAsset::FromEncoded()` or `CopyEncoded()`.

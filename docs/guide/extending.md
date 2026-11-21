@@ -105,6 +105,8 @@ The starter installs native UI synchronously on the main thread and returns an `
 
 Use `PlatformView` only when a native visual control must participate in HuxerUI layout and ordering, and `ExternalTexture` when a producer supplies image frames.
 
+On HarmonyOS, register a C++ factory from `<huxerui/ohos/platform_registry.h>`. The factory owns its unparented ArkUI node and its event bindings. HuxerUI attaches the node in scene order and clips it to the effective rectangular viewport.
+
 ## Platform backends
 
 Adding or modifying a backend is framework work: the platform `Runtime` owns application services, event dispatch, and timers, while `UiWindow` owns host events, text services, accessibility, frame scheduling, and rendering of the shared committed scene. See [Architecture Design](../design/architecture.md).

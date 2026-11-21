@@ -175,6 +175,8 @@ Task<bool> WriteProjectSettings(FileReference project, std::string json) {
 }
 ```
 
+HarmonyOS can remember read access to document-picker items on devices and providers that support persistent file authorization. Declare `ohos.permission.FILE_ACCESS_PERSIST` in the application module. Check the [HarmonyOS setup](../../platform/ohos/README.md) for the device and permission requirements.
+
 ## FilePicker
 
 Acquire the window picker via `UseService<FilePicker>()`, check `CanOpenFiles()`, `CanOpenDirectories()`, or `CanSaveFiles()`, and call `OpenFileAsync()`, `OpenFilesAsync()`, `OpenDirectoryAsync(writable = false)`, or `SaveFileAsync()`. `FilePickerFilter` combines dotless extensions and exact/wildcard MIME hints (`image/*`) with a display name—still validate file bytes separately. On a writable directory, `CanWrite()` indicates child creation, not guaranteed overwrite of every child. On Web, invoke pickers directly from a user action (directory picking requires `showDirectoryPicker()`, and source/destination require separate gestures); on embedded Android hosts, see [Android Activity results](platforms.md#window-owned-java-modules-and-activity-results).
@@ -195,6 +197,8 @@ if (result.saved) {
 }
 co_return result.saved;
 ```
+
+
 
 ## Dragging files out
 
