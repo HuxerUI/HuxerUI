@@ -13,7 +13,9 @@ HuxerUI application code and the shared Runtime support Windows, macOS, Linux, W
 | Android | Android Canvas and StaticLayout | Yes | AccessibilityNodeInfo | Yes | Yes | Application permissions | Configured NotificationManager | No |
 | iOS | Core Graphics and Core Text | Yes | UIKit accessibility | Yes | Yes | Application permissions | User Notifications | No |
 
-Unlisted capabilities are not supported on that target, and OHOS currently has no repository-owned backend. The local-notification API compiles on every platform, reporting unavailable capabilities on Linux and Web. See [Application Permissions](../design/permissions.md#capability-matrix) and [Local Notifications](../design/local-notifications.md) for platform mappings.
+Unlisted capabilities are not supported on that target. The local-notification API compiles on every platform, reporting unavailable capabilities on Linux and Web. See [Application Permissions](../design/permissions.md#capability-matrix) and [Local Notifications](../design/local-notifications.md) for platform mappings.
+
+The HarmonyOS API 19 backend is experimental. The [HarmonyOS example runner](../../platform/ohos/README.md) builds and runs repository examples that use the current backend capabilities.
 
 ## Shared CPU buffer references
 
