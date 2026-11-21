@@ -198,7 +198,7 @@ if (result.saved) {
 co_return result.saved;
 ```
 
-
+On HarmonyOS, check `CanOpenDirectories()` before offering directory selection. An ordinary file selected on HarmonyOS can be written in place when `CanWrite()` reports that the provider granted access.
 
 ## Dragging files out
 
