@@ -42,8 +42,11 @@ Capabilities travel outside the binary stream in bridge-private, strongly typed 
 | Web | Factory returns detached `HTMLElement` | Browser host |
 | Android | Owning `Context` | Originating `HuxerUIView` |
 | iOS | Owning `UIViewController` | Owning `UIViewController` |
+| HarmonyOS | Originating ArkUI `UIContext` | Originating ArkUI `UIContext` and `Window` |
 
 Android resolves Java factory classes via the host `ClassLoader` (requiring ProGuard/R8 keep rules; application module factories resolve lazily with application `Context`), Apple accepts Objective-C/Swift factories via the `HuxerUIPlatform` Clang modules, and Web registers JavaScript factory objects before mount.
+
+HarmonyOS resolves ArkTS factories through the original ability, passes application modules its `UIAbilityContext`, and retains each returned `ComponentContent` until its node is detached.
 
 View creation, update, placement, and disposal run on the owning UI thread; the returned platform root starts unparented and updates apply complete controlled properties idempotently. Creation-time notifications are withheld until commit, and failed candidates deliver none. For cross-language modules, the common call bridge delivers results and notifications through the owning dispatcher (inline completions still post asynchronously); disposal rejects new work, invalidates emitters and completions, cancels pending work where supported, and drops late results.
 
@@ -65,6 +68,7 @@ Hit testing uses the same front-to-back order as `RenderComposition`, with Huxer
 | Web | HuxerUI Canvas slices and DOM elements are ordered siblings in one isolated CSS stacking context coordinated with `UiWindow` hit testing. |
 | Android | Host `ViewGroup` alternates HuxerUI slice replay and child drawing in committed order (`TextureView` allowed; `SurfaceView` subtrees rejected). |
 | iOS | Transparent HuxerUI slice views/layers and `UIView`s are ordered siblings under one host `UIView`; CoreGraphics replays damaged slices only. |
+| HarmonyOS | The XComponent draws the base slice. Clipped ArkUI children and custom drawing nodes retain the order of the remaining placements and slices. ArkUI navigates inside each hosted focus scope and returns Tab navigation to UiWindow when the scope loses focus. |
 
 Any platform object that cannot preserve exact committed z-order fails with a diagnostic naming the registration or missing capability rather than flattening into a background/foreground plane or capturing stale pixels.
 
