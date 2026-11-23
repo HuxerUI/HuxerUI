@@ -15,7 +15,8 @@ HuxerUI application code and the shared Runtime support Windows, macOS, Linux, W
 
 Unlisted capabilities are not supported on that target. The local-notification API compiles on every platform, reporting unavailable capabilities on Linux and Web. See [Application Permissions](../design/permissions.md#capability-matrix) and [Local Notifications](../design/local-notifications.md) for platform mappings.
 
-The HarmonyOS API 19 backend is experimental. The [HarmonyOS example runner](../../platform/ohos/README.md) builds and runs repository examples that use the current backend capabilities.
+The experimental HarmonyOS backend requires HarmonyOS 6.0.0 (API 20) or later. The [HarmonyOS example runner](../../platform/ohos/README.md) builds and runs repository examples that use the current backend capabilities.
+The system screen reader accesses HuxerUI controls and embedded PlatformViews through ArkUI.
 
 ## Shared CPU buffer references
 
