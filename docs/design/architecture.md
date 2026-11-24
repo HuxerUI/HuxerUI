@@ -26,7 +26,7 @@ Each `UiWindow` ([window.h](../../include/huxerui/window.h)) installs a fresh ro
 
 ## Top-level window ownership and dispatch
 
-The platform runner or embedding host owns the event loop. Desktop `OpenWindow()` creates and initializes a top-level window before presenting it, with native facilities ready before shared initialization admits callbacks. Multi-scene iOS hosts use `OpenWindowAsync()`. Externally attached windows stay owned by their host.
+The platform runner or embedding host owns the event loop. Desktop `OpenWindow()` creates and initializes a top-level window before presenting it, with native facilities ready before shared initialization admits callbacks. `OpenWindowAsync()` requests an iOS scene or a HarmonyOS child window in the existing application Runtime. Externally attached windows stay owned by their host.
 
 Accepting closure of an owned desktop window stops new callbacks, and `Runtime` defers teardown until active UI calls, native callback tails, and nested loops return. Window retirement tears down mounted work, layers, and services before the host releases native facilities. An iOS scene may temporarily detach while its window session stays open. See [Multiple windows](../guide/core-concepts.md#multiple-windows) for public handle semantics.
 
