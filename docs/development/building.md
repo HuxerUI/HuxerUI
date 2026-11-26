@@ -121,6 +121,8 @@ Some examples need platform configuration or specific host capabilities:
 - [`example_application`](../../examples/application/main.cpp): lifecycle, activation, activated files, and permissions; on Windows it registers `huxerui-example://` at launch—run `--unregister-url-scheme` before moving the binary ([Windows URL scheme registration](../guide/packaging.md#windows-url-scheme-registration)).
 - [`example_local_notification`](../../examples/local_notification/main.cpp): notification authorization, templates, scheduling, and a real user-initiated download with rate-limited progress notifications. Build on Android with `./gradlew :example_runner:assembleDebug -PhuxeruiExample=local_notification`; on iOS select the dedicated `HuxerUINotifications` scheme (see [iOS runner instructions](../../platform/ios/example_runner/README.md#download-notification-example)); on Windows 10+ run the [development cleanup command](../guide/packaging.md#windows-notification-registration) before moving or deleting the binary.
 
+The [HarmonyOS example runner](../../platform/ohos/README.md#building-the-example-runner) selects examples with `-p huxeruiExample=<name>` and runs them on a connected device or emulator.
+
 ## Source and installed consumption
 
 See the [CMake SDK contract](../design/sdk-cli.md#sdk-discovery-distribution-and-cmake-sdk) for public targets and helpers shared by source checkouts and installed SDKs. On Windows, `huxerui_add_app` builds GUI-subsystem executables with no stdout/stderr console; use debugger output or application logging.

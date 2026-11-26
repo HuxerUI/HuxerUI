@@ -6,11 +6,29 @@ Build a redistributable SDK archive from a HuxerUI source checkout. To consume a
 
 `cmake/HuxerUIBuild.cmake` defines the `HuxerUILibraries` install component, and `cmake/HuxerUISdk.cmake` assembles the [installed SDK layout](../design/sdk-cli.md#sdk-discovery-distribution-and-cmake-sdk) from native installs, headers, CMake metadata, host tools, resources, and platform artifacts. Profiling must be `OFF` (see [Runtime profiling](building.md#runtime-profiling)); published archives use `HUXERUI_OPTIMIZATION=default` and `HUXERUI_ENABLE_LTO=OFF`.
 
-Desktop archive scripts package their host libraries plus Android and Web artifacts (macOS also includes the device + Simulator iOS XCFramework). Release CI additionally produces an Android arm64-v8a host SDK for Termux reusing the Android target libraries.
+Desktop archive scripts package their host libraries plus Android, HarmonyOS, and Web artifacts (macOS also includes the device + Simulator iOS XCFramework). Release CI additionally produces an Android arm64-v8a host SDK for Termux reusing the Android target libraries.
 
 ### Android artifacts
 
 Packaging runs `:HuxerUI:assembleRelease -PhuxeruiBuildNative=false` (or Debug) and verifies the resulting AAR is Java-only, then builds and installs `HuxerUILibraries` (static framework + testing library, CLI off) per ABI using the NDK, minSdk, STL, and ABI settings in `platform/android/gradle.properties`. Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` to an SDK containing that NDK.
+
+### HarmonyOS artifacts
+
+The release toolchain uses DevEco Command Line Tools `26.0.0.865`, HarmonyOS NDK `26.0.0.105`, and [OpenHarmony Clang `19.1.4` (`79830f`) with its matching NDK libc++](https://repo.huaweicloud.com/openharmony/compiler/clang/19.1.4-79830f/windows/). To assemble the Windows bundle, replace `sdk/default/openharmony/native/llvm` under `command-line-tools` with the Clang distribution. Copy `__config_site`, `libc++.a`, and `libc++experimental.a` from the matching NDK libc++ distribution into their corresponding paths under `native/llvm` for both target ABIs.
+
+Configure the [HarmonyOS build environment](../../platform/ohos/README.md#requirements) on Windows. The SDK packager builds the HAR and static libraries for `arm64-v8a` and `x86_64`. To build those artifacts separately, run the following command.
+
+```powershell
+.\scripts\package_sdk.ps1 -OhosArtifactsOnly -BuildDirectory .\build\sdk
+```
+
+Use a separate build directory for each HarmonyOS toolchain, or clear the corresponding CMake cache under `build/sdk/ohos` before selecting a different toolchain.
+
+Copy `build/sdk/platform-artifacts/ohos` from the same source revision to a directory outside the Unix packager's build staging directory, then set `HUXERUI_OHOS_ARTIFACTS` to the copied directory before running `package_sdk.sh`. Release CI builds these inputs once on Windows and includes them in all desktop archives.
+
+Set the GitHub Actions repository variable `HUXERUI_OHOS_CLT_URL` to the Windows toolchain ZIP URL. The ZIP contains `command-line-tools` at its root. Release CI downloads and extracts this bundle before building the HarmonyOS SDK artifacts.
+
+For HarmonyOS package verification, build a CMake application against the installed desktop SDK with `huxerui package ohos --abi arm64,x64`. Verify that the HAP contains one application shared library per ABI and that the signed HAP installs and launches on an arm64 device.
 
 ## Requirements
 

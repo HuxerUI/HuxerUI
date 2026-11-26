@@ -5,11 +5,11 @@ Start with an [installed HuxerUI SDK](installation.md) and review [Platform Supp
 ## Create a project
 
 ```bash
-huxerui create app hello_huxer --id dev.example.hello --platform windows,macos,linux,web,android,ios
+huxerui create app hello_huxer --id dev.example.hello --platform windows,macos,linux,web,android,ios,ohos
 cd hello_huxer
 ```
 
-This scaffolds `src/app.cpp`, resource directories, the selected shells under `platform/`, and an agent skill directory. CMake projects enable all six platforms by default; pass `--platform` for a subset or add shells later with `huxerui platform add <platform-list>`. In an interactive terminal, `huxerui create` prompts for omitted options (kind, name, build system, template, platforms, and agent skills) and confirms before writing. Pass `--yes` (or run non-interactively) to accept defaults and print the reproducible command.
+This scaffolds `src/app.cpp`, resource directories, the selected shells under `platform/`, and an agent skill directory. CMake projects enable all platforms by default; pass `--platform` for a subset or add shells later with `huxerui platform add <platform-list>`. In an interactive terminal, `huxerui create` prompts for omitted options (kind, name, build system, template, platforms, and agent skills) and confirms before writing. Pass `--yes` (or run non-interactively) to accept defaults and print the reproducible command.
 
 The `--build-system` flag controls both build files and source style:
 
@@ -69,17 +69,23 @@ huxerui run windows --sdk ../HuxerUI
 
 Without `--sdk`, the CLI uses `HUXERUI_HOME` or the SDK containing the CLI binary. Direct CMake invocations accept `-DHUXERUI_HOME=<path>` (use a separate build directory per SDK). To collect [Runtime profiling](../development/building.md#runtime-profiling), pass `--profile` with a source checkout.
 
-### Select an Android or iOS device
+HarmonyOS uses the [CMake and Hvigor build workflow](../../platform/ohos/README.md#using-an-installed-sdk). The HarmonyOS driver does not support `--watch`.
+
+### Select a mobile device
 
 ```bash
 huxerui devices android
 huxerui devices ios
+huxerui devices ohos
 huxerui signing ios
 huxerui run android --device <id>
 huxerui run ios --device <id> --team <team-id>
+huxerui run ohos --device <id>
 ```
 
 Supply `--device` when multiple Android devices or emulators are ready, and `--java-home <path>` to choose the JDK for Gradle. On Termux, `run android` opens the APK in the system installer. On macOS, `build ios` targets the generic Simulator while `run ios` targets a booted Simulator or paired device (use `huxerui signing ios` to list available 10-character Apple Developer Team IDs, certificates, and provisioning profiles, and pass `--team <team-id>` or configure `platform/ios/Config/Local.xcconfig` for physical devices).
+
+HarmonyOS uses devices and emulators reported by `hdc`. Configure signing for a physical device in DevEco Studio. [HarmonyOS setup and signing](../../platform/ohos/README.md#using-an-installed-sdk)
 
 ### Open a platform project in an IDE
 

@@ -31,6 +31,9 @@ def populate_platform_artifacts(root: Path, emscripten_version: str) -> None:
         "android/arm64-v8a/libhuxerui_testing.a",
         "android/x86_64/libhuxerui_static.a",
         "android/x86_64/libhuxerui_testing.a",
+        "ohos/huxerui.har",
+        "ohos/arm64-v8a/libhuxerui_static.a",
+        "ohos/x86_64/libhuxerui_static.a",
         f"web/emscripten-{emscripten_version}/libhuxerui.a",
         f"web/emscripten-{emscripten_version}/libhuxerui_testing.a",
         "ios/HuxerUI.xcframework/Info.plist",
@@ -196,7 +199,7 @@ class AssembleSdkArchivesTests(unittest.TestCase):
                 names,
             )
 
-        # Verify Windows zip has Android and Web artifacts and no iOS directory.
+        # Verify Windows zip has Android, HarmonyOS, and Web artifacts and no iOS directory.
         win_archive = self.output_dir / f"huxerui-sdk-{self.version}-windows-x86_64.zip"
         with zipfile.ZipFile(win_archive, "r") as zf:
             names = set(zf.namelist())

@@ -63,6 +63,12 @@ Each backend verifies the required `Info.plist` usage descriptions before callin
 - **Core Location**: Reports approximate access as `Limited` for `PreciseLocation`. Foreground requests use `NSLocationWhenInUseUsageDescription` (iOS) or `NSLocationUsageDescription` (macOS); an initial foreground prompt can satisfy a precise request and returns the actual grant, while upgrading an existing approximate grant uses Settings. iOS checks background access when declared and upgrades via app settings because declining an Always upgrade can leave Core Location status unchanged without a delegate callback. macOS has no separate background location scope.
 - **Core Bluetooth and UserNotifications**: `BluetoothScan` and `BluetoothConnect` share `CBManager.authorization`, and requesting can instantiate a central manager to trigger the dialog without starting a scan or connection. `Notifications` shares UserNotifications authorization with [Local Notifications](local-notifications.md); iOS 16+ routes notification app settings to the dedicated notification settings URL, other iOS targets use the app settings URL, and iOS provides no deep link to global location or Bluetooth switches.
 
+### HarmonyOS
+
+Declare the permissions used by the application in the entry module. The ArkTS host checks those declarations and the application's access token before requesting authorization. A permission request uses the originating `UIAbilityContext`. The `Application` settings target opens the authorization settings for the requested permissions, and the `System` target is unavailable.
+
+`Location` uses approximate location. `PreciseLocation` requests approximate and precise location together and reports `Limited` when only approximate access is granted. `BackgroundLocation` uses the separate background grant. `PhotosRead` and `VideosRead` share the image and video read grant, and `BluetoothScan` and `BluetoothConnect` share the Bluetooth access grant. Notification authorization uses Notification Kit.
+
 ### Windows and Web
 
 Windows queries `AppCapability` without prompting where available and requests `Location` via `Geolocator::RequestAccessAsync()`. Camera and microphone privacy pages serve both `Application` and `System` targets; the location privacy page serves `System`. `Notifications` queries the registered toast identity with no separate permission dialog. Windows 7 compatibility builds report all permissions and settings targets as unavailable.

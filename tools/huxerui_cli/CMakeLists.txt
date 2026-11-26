@@ -48,6 +48,7 @@ add_library(huxerui_cli_core STATIC
         platform/ios.cpp
         platform/linux.cpp
         platform/macos.cpp
+        platform/ohos.cpp
         $<$<AND:$<BOOL:${APPLE}>,$<NOT:$<BOOL:${IOS}>>>:platform/macos_dmg.mm>
         platform/web.cpp
         platform/windows.cpp

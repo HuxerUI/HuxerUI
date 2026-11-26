@@ -71,6 +71,9 @@ def validate_platform_artifacts(artifacts_dir: Path, emscripten_version: str) ->
         android_root / "x86_64" / "libhuxerui_static.a",
         android_root / "arm64-v8a" / "libhuxerui_testing.a",
         android_root / "x86_64" / "libhuxerui_testing.a",
+        artifacts_dir / "ohos/huxerui.har",
+        artifacts_dir / "ohos/arm64-v8a/libhuxerui_static.a",
+        artifacts_dir / "ohos/x86_64/libhuxerui_static.a",
         web_root / "libhuxerui.a",
         web_root / "libhuxerui_testing.a",
         ios_framework / "Info.plist",
@@ -111,7 +114,7 @@ def validate_platform_artifacts(artifacts_dir: Path, emscripten_version: str) ->
 
 
 def collect_platform_trees(
-    artifacts_dir: Path, emscripten_version: str, include_ios: bool
+    artifacts_dir: Path, emscripten_version: str, host_platform: str
 ) -> list[tuple[Path, str]]:
     trees: list[tuple[Path, str]] = [
         (artifacts_dir / "android", "share/huxerui/platform/android"),
@@ -120,7 +123,9 @@ def collect_platform_trees(
             f"share/huxerui/platform/web/emscripten-{emscripten_version}",
         ),
     ]
-    if include_ios:
+    if host_platform != "android":
+        trees.append((artifacts_dir / "ohos", "share/huxerui/platform/ohos"))
+    if host_platform == "macos":
         trees.append((artifacts_dir / "ios" / "HuxerUI.xcframework", "share/huxerui/platform/ios/HuxerUI.xcframework"))
         testing_xcframework = artifacts_dir / "ios" / "HuxerUITesting.xcframework"
         if testing_xcframework.exists():
@@ -244,6 +249,13 @@ def validate_assembled_archive(
             sdk_root / "share/huxerui/platform/android/x86_64/libhuxerui_static.a",
             sdk_root / f"share/huxerui/platform/web/emscripten-{emscripten_version}/libhuxerui.a",
         ]
+        if host_platform != "android":
+            ohos_dir = sdk_root / "share/huxerui/platform/ohos"
+            required.extend([
+                ohos_dir / "huxerui.har",
+                ohos_dir / "arm64-v8a/libhuxerui_static.a",
+                ohos_dir / "x86_64/libhuxerui_static.a",
+            ])
         has_testing_export = any(sdk_root.glob("*/cmake/HuxerUI/HuxerUITestingTargets.cmake"))
         if has_testing_export:
             required.extend([
@@ -297,6 +309,14 @@ def validate_assembled_archive(
                 .as_posix(),
             ),
         ]
+        if host_platform != "android":
+            for abi in ("arm64-v8a", "x86_64"):
+                consumers.append((
+                    f"ohos-{abi}",
+                    f"set(CMAKE_SYSTEM_NAME OHOS)\nset(OHOS_ARCH {abi})",
+                    "",
+                    (ohos_dir / abi / "libhuxerui_static.a").resolve().as_posix(),
+                ))
         if host_platform == "macos":
             consumers.extend([
                 (
@@ -372,7 +392,7 @@ def assemble_all(
         verify_checksum(input_archive)
 
         output_archive = output_dir / archive_name
-        trees = collect_platform_trees(platform_artifacts_dir, emscripten_version, include_ios=(host_platform == "macos"))
+        trees = collect_platform_trees(platform_artifacts_dir, emscripten_version, host_platform)
         if extension == "zip":
             merge_zip_archive(input_archive, output_archive, top_dir, trees)
         elif extension == "tar.gz":

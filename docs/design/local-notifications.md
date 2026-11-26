@@ -1,6 +1,6 @@
 # Local Notifications
 
-Windows, macOS, Android, and iOS provide native local-notification transports; Windows, Android, and iOS support application-provided native templates, macOS provides default presentation, and Linux and Web report all capabilities unavailable. Public types live in [system.h](../../include/huxerui/system.h) and are included by [app.h](../../include/huxerui/app.h).
+Windows, macOS, Android, iOS, and HarmonyOS provide native local-notification transports; Windows, Android, and iOS support application-provided native templates, macOS and HarmonyOS provide default presentation, and Linux and Web report all capabilities unavailable. Public types live in [system.h](../../include/huxerui/system.h) and are included by [app.h](../../include/huxerui/app.h).
 
 The contract covers authorization, immediate presentation, one-shot durable scheduling, stable identifiers, idempotent cancellation, optional template selection, resource-free application data, and primary activation. Push delivery, repeating or calendar/location triggers, exact alarms, custom action buttons, badges, custom sounds, and attachments are outside this contract. HuxerUI never generates Android manifests/channels, Apple categories/entitlements, or Web service workers, and never emulates notifications through `SystemTrayHandle`, Toast layers, windows, or in-process timers.
 

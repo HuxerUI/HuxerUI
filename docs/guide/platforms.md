@@ -1,6 +1,6 @@
 # Platform Support
 
-HuxerUI application code and the shared Runtime support Windows, macOS, Linux, Web, Android, and iOS. Each backend maps lifecycle, input, text, accessibility, files, HTTP, and rendering to native platform services where available.
+HuxerUI application code and the shared Runtime support Windows, macOS, Linux, Web, Android, iOS, and HarmonyOS. Each backend maps lifecycle, input, text, accessibility, files, HTTP, and rendering to native platform services where available.
 
 ## Capability overview
 
@@ -12,11 +12,9 @@ HuxerUI application code and the shared Runtime support Windows, macOS, Linux, W
 | Web | Canvas 2D and browser text metrics | Yes | Not supported | Yes | Yes | Browser permissions, limited requests | Unavailable | No |
 | Android | Android Canvas and StaticLayout | Yes | AccessibilityNodeInfo | Yes | Yes | Application permissions | Configured NotificationManager | No |
 | iOS | Core Graphics and Core Text | Yes | UIKit accessibility | Yes | Yes | Application permissions | User Notifications | No |
+| HarmonyOS | Native Drawing and typography | Yes | ArkUI accessibility | Yes | Yes | Application permissions | Notification Kit and agent-powered reminders | No |
 
 Unlisted capabilities are not supported on that target. The local-notification API compiles on every platform, reporting unavailable capabilities on Linux and Web. See [Application Permissions](../design/permissions.md#capability-matrix) and [Local Notifications](../design/local-notifications.md) for platform mappings.
-
-The experimental HarmonyOS backend requires HarmonyOS 6.0.0 (API 20) or later. The [HarmonyOS example runner](../../platform/ohos/README.md) builds and runs repository examples that use the current backend capabilities.
-The system screen reader accesses HuxerUI controls and embedded PlatformViews through ArkUI.
 
 ## Shared CPU buffer references
 
@@ -207,7 +205,13 @@ Generated Xcode shells declare `UIApplicationSceneManifest` in `App/Info.plist` 
 
 External files preserve security-scoped access, permissions require bundle usage descriptions, and User Notifications routes taps to `OnActivation()` even on cold launch. Embedded Notification Content Extensions declaring `UNNotificationExtensionCategory` values enable template presentation via matching `categoryIdentifier` values. The iOS XCFramework exposes UIKit `PlatformModule`, `PlatformView`, `PlatformPayload`, `FileReference` (`fileURL`), `BufferReference`, and `ExternalTexture` contracts through `HuxerUIPlatform`. Include `<huxerui/ios/external_texture.h>` for `huxerui::ios::PixelBufferTexture` and `MetalTexture` (`HUXPixelBufferTexture`/`PixelBufferTexture` and `HUXMetalTexture`/`MetalTexture` in ObjC/Swift), which follow the same contract as their macOS counterparts.
 
-## HarmonyOS platform extensions
+## HarmonyOS
+
+HarmonyOS 6.0.0 (API 20) and later use ArkUI, Native Drawing, and the system input method. The screen reader accesses HuxerUI controls and embedded PlatformViews through ArkUI.
+
+Build with CMake and DevEco Command Line Tools. The desktop HuxerUI SDK includes the ArkTS HAR and static libraries for `arm64-v8a` and `x86_64`. See the [HarmonyOS guide](../../platform/ohos/README.md) for toolchain configuration, signing, and application packaging.
+
+### HarmonyOS platform extensions
 
 Return a `HuxerUIPlatformExtensions` object from `HuxerUIAbility.getPlatformExtensions()` in your ArkTS application. Its `module`, `windowModule`, and `view` methods resolve names from C++ registrations in an application hook. Import the ArkTS interfaces from `@huxerui/huxerui` and include `<huxerui/ohos/platform_registry.h>` on the C++ side.
 

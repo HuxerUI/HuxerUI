@@ -16,6 +16,7 @@ huxerui package linux
 | macOS | DMG containing the application bundle and Applications link (default), standalone `.app` bundle, or `ditto` ZIP archive |
 | Linux | AppImage, DEB, or RPM |
 | Android | APK |
+| HarmonyOS | HAP |
 | iOS | Signed physical-device `.ipa` (or `.xcarchive` / Simulator `.app` via `--format`) |
 | Web | Deployment files |
 
@@ -96,10 +97,11 @@ huxerui package linux -f rpm
 
 ## Target ABIs
 
-Pass `--abi <abi-list>` (comma-separated) with `build`, `run`, or `package` when targeting one platform. Aliases `x64`/`amd64` normalize to `x86_64`, and `arm64`/`aarch64` normalize to the platform's 64-bit ARM ABI (`arm64-v8a` on Android).
+Pass `--abi <abi-list>` (comma-separated) with `build`, `run`, or `package` when targeting one platform. Aliases `x64`/`amd64` normalize to `x86_64`, and `arm64`/`aarch64` normalize to the platform's 64-bit ARM ABI (`arm64-v8a` on Android and HarmonyOS).
 
 | Platform | Canonical ABIs | Output |
 | --- | --- | --- |
+| HarmonyOS | `arm64-v8a`, `x86_64` | One HAP with the selected ABIs. See [HarmonyOS setup and signing](../../platform/ohos/README.md#using-an-installed-sdk). |
 | Android | `arm64-v8a`, `x86_64` | Single APK containing selected ABIs (Termux supports only `arm64-v8a`) |
 | Windows | `x86_64` | Single app or installer |
 | Linux | `aarch64`, `x86_64` | Separate build and AppImage per ABI (`dist/linux/<abi>` when packaging both); DEB/RPM use host ABI; `run` accepts one ABI |
@@ -110,6 +112,7 @@ Pass `--abi <abi-list>` (comma-separated) with `build`, `run`, or `package` when
 ```bash
 huxerui package android --abi arm64
 huxerui build android --abi arm64-v8a,x64
+huxerui package ohos --abi arm64,x64
 huxerui package macos --abi arm64,x86_64 --sdk ../HuxerUI
 ```
 
@@ -118,6 +121,10 @@ For Linux cross-builds, pass `--sdk` with a source checkout and set `CMAKE_TOOLC
 ## Android signing
 
 Generated Android projects sign Release APKs with `signingConfigs.debug` by default so optimized builds install directly during development. Replace `signingConfig = signingConfigs.debug` with your release signing config in `platform/android/app/build.gradle` before publishing to Google Play or other stores.
+
+## HarmonyOS signing
+
+Configure application signing for the intended Hvigor product in DevEco Studio. Use the distribution certificate and provisioning profile for publication. `huxerui package ohos` publishes the HAP under `dist/ohos`, and installation on a physical device requires a signed HAP. [HarmonyOS setup and signing](../../platform/ohos/README.md#using-an-installed-sdk)
 
 ## iOS signing and IPA packaging
 
