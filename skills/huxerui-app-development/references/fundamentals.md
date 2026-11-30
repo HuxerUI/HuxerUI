@@ -110,9 +110,13 @@ Choose the scope by the intended cancellation lifetime:
 
 Launch from event handlers, committed `Lifecycle` setup, or application installation/work, never while composing. Prefer `Launch(factory)` for coroutine lambdas so captures remain owned. The returned `TaskHandle` cancels one child; discarding it leaves the task owned by its scope. Neither scope grants operating-system background execution rights; see [system tasks](#system-tasks) for platform admission.
 
-Use `RunWorker()` for owned synchronous CPU-bound or blocking work that must not run on the UI thread. Do not access State, composition, Views, or UI-affine platform objects from its callable. After `co_await RunWorker(...)`, the continuation is already back on the owning UI thread and may update State directly; do not call `TaskScope::Post()` for that continuation. Cancellation discards queued work or the result of work already running.
+Use `RunWorker()` for owned synchronous CPU-bound or blocking work on the shared pool, also available as `WorkerExecutor::Default()`. Use `WorkerExecutor::ThreadPool(n)` with `executor.Run()` when a service needs its own worker count or queue. Retain and reuse the executor with the service or resource.
 
-Use `WorkerSequence::Run()` when one application-owned blocking resource must process operations strictly one at a time. Retain or copy one WorkerSequence for that resource, accept the mandatory leading `std::stop_token`, and return promptly after cancellation; a canceled active callable keeps the sequence occupied until its cleanup finishes. WorkerSequence shares the RunWorker pool and does not provide worker-thread affinity.
+The owning `TaskScope` controls task lifetime. Keep State, composition, Views, and UI-affine platform objects on the application thread. After awaiting a worker task, update State directly on the owning UI thread. Cancellation skips queued work and discards results from work already running.
+
+Use `WorkerSequence::Run()` when one application-owned blocking resource must process operations strictly one at a time. Keep one sequence per resource. The default sequence uses the shared pool, and `WorkerSequence(executor)` selects another executor. Each callable accepts a leading `std::stop_token` and should return promptly after cancellation. The sequence stays occupied until active work finishes cleanup and does not pin operations to one worker thread.
+
+Use `WorkerExecutor::FromSubmitter()` to integrate an external worker scheduler. The submitter must be thread-safe and nonblocking because it can be called from the application thread or a worker. Return true to accept one asynchronous invocation on a worker. Return false or throw to reject the job without invoking or retaining it. Keep the scheduler alive until its accepted jobs finish.
 
 Use `TaskScope::Post()` only when an external thread or callback outside a running HuxerUI Task must enqueue an owned `void` update on the application's thread. Choose the application scope when delivery must survive a window closing; a closed scope discards late posts. Web builds without a worker execution capability report worker execution as unavailable.
 
