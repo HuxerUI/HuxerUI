@@ -481,11 +481,13 @@ std::optional<double> UIKitPlatformViews::DrawBase(CGContextRef context, CGRect 
     return std::nullopt;
   }
   impl_->frame_coordinator.BeginPaint();
+  const CGRect viewport = impl_->root == nil ? dirty_rect : impl_->root.bounds;
   if (impl_->base_slice.has_value()) {
     const RenderSlice& slice = *impl_->base_slice;
-    impl_->renderer->DrawSlice(context, dirty_rect, impl_->frame, slice.first_command, slice.command_count, true);
+    impl_->renderer->DrawSlice(context, dirty_rect, impl_->frame, slice.first_command, slice.command_count,
+                               true, viewport);
   } else {
-    impl_->renderer->DrawSlice(context, dirty_rect, impl_->frame, 0, 0, true);
+    impl_->renderer->DrawSlice(context, dirty_rect, impl_->frame, 0, 0, true, viewport);
   }
   return impl_->frame_coordinator.EndPaint(platform_ready);
 }
@@ -493,7 +495,8 @@ std::optional<double> UIKitPlatformViews::DrawBase(CGContextRef context, CGRect 
 void UIKitPlatformViews::DrawSlice(CGContextRef context, CGRect dirty_rect, std::size_t first_command,
                                   std::size_t command_count) {
   if (!impl_->frame_coordinator.DeferPaintIfCommitting()) {
-    impl_->renderer->DrawSlice(context, dirty_rect, impl_->frame, first_command, command_count, false);
+    impl_->renderer->DrawSlice(context, dirty_rect, impl_->frame, first_command, command_count,
+                               false, impl_->root.bounds);
   }
 }
 

@@ -2,7 +2,54 @@
 
 #include <huxerui/paint.h>
 
+namespace huxerui {
+struct RenderNode;
+}
+
 namespace huxerui::detail {
+
+struct BackdropAccess {
+  static const BackdropFilter::Sampling& Sampling(const BackdropFilter& filter) noexcept;
+  static const BackdropShader* Shader(const BackdropFilter& filter) noexcept;
+  static std::span<const float> Parameters(const BackdropFilter& filter) noexcept;
+  static std::string_view Source(const BackdropShader& shader, BackdropShader::Language language) noexcept;
+  static Rect SampleBounds(const DrawBackdropCommand& command) noexcept;
+  static bool HasCommands(const PaintSequence& sequence) noexcept;
+};
+
+bool RenderSceneHasBackdrop(const RenderNode* root);
+
+struct BackdropDraw {
+  std::size_t command_index;
+  const DrawBackdropCommand* command;
+  Transform2D transform;
+  std::optional<Rect> clip;
+  bool complex_clip_or_isolated = false;
+};
+
+using BackdropBatch = std::vector<BackdropDraw>;
+
+struct BackdropReplayBounds {
+  struct Ordinary {
+    Rect bounds;
+    bool isolated = false;
+  };
+
+  struct SolidFill {
+    std::size_t command_index;
+    Rect bounds;
+    Color color;
+  };
+
+  // Indexed by raster command relative to the start of the slice. Stack commands and effects have empty bounds.
+  std::vector<Ordinary> ordinary;
+  std::vector<SolidFill> leading_fills;
+};
+
+// The indices count raster commands in the same order as RenderComposition. A batch never crosses the supplied slice.
+std::vector<BackdropBatch> PlanBackdropBatches(
+    const RenderNode& root, std::size_t first, std::size_t count, float pixel_padding,
+    BackdropReplayBounds* replay = nullptr);
 
 using RasterImage = decltype(DrawImageCommand::image);
 

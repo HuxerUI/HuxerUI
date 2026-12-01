@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -25,6 +26,7 @@ namespace huxerui {
 class PaintContext;
 
 namespace detail {
+struct BackdropAccess;
 struct CachedParagraphLayout;
 struct FrozenScene;
 struct InternalAccess;
@@ -181,6 +183,92 @@ public:
 
 private:
   Value value_;
+};
+
+/// Owns the backend-specific fragment functions for one backdrop effect.
+///
+/// Each source defines huxerui_backdrop(HuxerUIBackdropInput). The input provides position, size, and corner_radii
+/// in logical pixels. Fragment and sample positions are relative to the destination's top-left corner.
+///
+/// huxerui_sample_backdrop(data, position) reads the original capture. huxerui_sample_blurred_backdrop(data, position)
+/// reads the Gaussian version of that capture, or the original when blur sigma is zero. Both helpers clamp the
+/// position to the destination expanded by the filter's sampling outsets. Samples and returns use premultiplied
+/// sRGB RGBA.
+///
+/// Read per-draw float parameters with huxerui_parameter(data, index). Compatible backends can share a source.
+/// Reuse the program when only the per-draw parameters change.
+class BackdropShader final {
+public:
+  /// Identifies the shading language used by a fragment function.
+  enum class Language {
+    GlslEs100,
+    GlslEs300,
+    Glsl,
+    Hlsl,
+    Metal,
+  };
+
+  struct Source {
+    /// Language of the fragment function in code.
+    Language language;
+    /// Source copied by FromSources().
+    std::string_view code;
+  };
+
+  /// Copies each provided source. All variants receive the same number and order of float parameters.
+  ///
+  /// The rendering backend compiles its selected source on demand.
+  /// @throws std::invalid_argument If the list is empty, a source is empty or contains a null character, or a
+  /// language is invalid or repeated.
+  static BackdropShader FromSources(std::span<const Source> sources, std::size_t parameter_count);
+
+  /// Compares shared program identity.
+  bool operator==(const BackdropShader&) const noexcept = default;
+
+private:
+  struct Impl;
+  explicit BackdropShader(std::shared_ptr<const Impl> impl) : impl_(std::move(impl)) {}
+
+  std::shared_ptr<const Impl> impl_;
+
+  friend class BackdropFilter;
+  friend struct detail::BackdropAccess;
+};
+
+/// Configures a filter that reads pixels already painted behind its destination.
+class BackdropFilter final {
+public:
+  struct Sampling {
+    /// Maximum sampling distance outside the destination on each side, in logical pixels.
+    EdgeInsets outsets{};
+    /// Standard deviation of the optional blurred input, in logical pixels. Zero uses the unfiltered input.
+    float blur_sigma = 0.0F;
+
+    bool operator==(const Sampling&) const = default;
+  };
+
+  /// Creates a Gaussian blur with standard deviation sigma in logical pixels. Zero leaves the backdrop unchanged.
+  ///
+  /// @throws std::invalid_argument If sigma is negative or non-finite.
+  static BackdropFilter GaussianBlur(float sigma);
+
+  /// Copies parameters for the fragment function. The function may sample both the original and blurred inputs.
+  ///
+  /// @throws std::invalid_argument If the program is empty, parameter count differs, or the sampling values or
+  /// parameters are invalid.
+  static BackdropFilter FromShader(BackdropShader shader, std::span<const float> parameters = {},
+                                   Sampling sampling = {EdgeInsets{}, 0.0F});
+
+  bool operator==(const BackdropFilter& other) const noexcept;
+
+private:
+  BackdropFilter() = default;
+
+  std::optional<BackdropShader> shader_;
+  std::shared_ptr<const std::vector<float>> parameters_;
+  Sampling sampling_;
+
+  friend struct detail::BackdropAccess;
 };
 
 /// Fills one rectangle with a Brush and uniform corner radius.
@@ -343,6 +431,18 @@ struct DrawShadowCommand {
   bool operator==(const DrawShadowCommand&) const = default;
 };
 
+/// Replaces the backdrop inside a rounded rectangle with the result of a filter.
+struct DrawBackdropCommand {
+  /// Destination in the active logical coordinates.
+  Rect rect;
+  /// Filter and immutable per-draw arguments.
+  BackdropFilter filter;
+  /// Normalized outer radii in destination coordinates.
+  CornerRadii corner_radii{};
+
+  bool operator==(const DrawBackdropCommand&) const = default;
+};
+
 /// Fills the region selected by one path and fill rule using a Brush.
 struct FillPathCommand {
   /// Path geometry in the active logical coordinate space.
@@ -497,6 +597,7 @@ using PaintCommand = std::variant<
     DrawArcCommand,
     DrawBorderCommand,
     DrawShadowCommand,
+    DrawBackdropCommand,
     FillPathCommand,
     StrokePathCommand,
     DrawPathShadowCommand,
@@ -543,9 +644,11 @@ private:
   Rect bounds_;
   std::uint64_t revision_ = 0;
   bool has_external_texture_commands_ = false;
+  bool has_backdrop_commands_ = false;
   std::vector<PreparedText> prepared_text_;
 
   friend class PaintContext;
+  friend struct detail::BackdropAccess;
   friend struct detail::FrozenScene;
   friend struct detail::InternalAccess;
 };
@@ -646,6 +749,13 @@ public:
   /// blur_radius is the non-negative outer falloff around the spread caster; a negative spread contracts the caster.
   void DrawShadow(Rect rect, Color color, Point offset, float blur_radius, float spread = 0.0F,
                   CornerRadii corner_radii = {});
+  /// Filters pixels already composited in this drawing slice and opacity group.
+  ///
+  /// The active transform, clip and corner radii constrain the output. Sampling outsets may extend beyond rect.
+  /// If the backdrop is unreadable, the command leaves the destination pixels intact.
+  /// @throws std::invalid_argument If the rectangle or corner radii are invalid.
+  /// @throws std::logic_error If recording has finished.
+  void DrawBackdrop(Rect rect, BackdropFilter filter, CornerRadii corner_radii = {});
   /// Fills path with a Brush evaluated relative to the path bounds.
   void FillPath(Path path, Brush brush, PathFillRule fill_rule = PathFillRule::NonZero);
   /// Fills path with a Brush evaluated relative to brush_bounds without clipping to that rectangle.

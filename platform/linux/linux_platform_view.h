@@ -25,7 +25,7 @@ public:
 
   void Commit(const RenderFrame& frame);
   void Allocate(int width, int height);
-  void SnapshotView(GtkSnapshot* snapshot, const PlacePlatformViewCommand& command) const;
+  void SnapshotView(GtkSnapshot* snapshot, const PlacePlatformViewCommand& command, bool world_coordinates = false) const;
 
   bool TargetsHuxerUI(Point point) const;
   void SynchronizeFocusFromGtk();

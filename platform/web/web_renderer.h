@@ -59,7 +59,7 @@ private:
       bool draw_background,
       bool force_redraw
   );
-  void RenderSceneNode(const RenderNode& node, CommandRange* range);
+  void RenderSceneNode(const RenderNode& node, CommandRange* range, bool apply_opacity = true);
   void RenderSequence(const PaintSequence& sequence, CommandRange* range);
   void RenderCommand(const DrawRectCommand& command);
   void RenderCommand(const DrawTextCommand& command, const TextLayoutBackend* prepared);
@@ -71,6 +71,7 @@ private:
   void RenderCommand(const DrawArcCommand& command);
   void RenderCommand(const DrawBorderCommand& command);
   void RenderCommand(const DrawShadowCommand& command);
+  void RenderBackdrop(const DrawBackdropCommand& command, CommandRange& range);
   void RenderCommand(const FillPathCommand& command);
   void RenderCommand(const StrokePathCommand& command);
   void RenderCommand(const DrawPathShadowCommand& command);
@@ -83,6 +84,8 @@ private:
 
   emscripten::val canvas_;
   emscripten::val context_;
+  // Resolve on the first backdrop draw. Null records that WebGL could not be initialized.
+  emscripten::val backdrop_ = emscripten::val::undefined();
   std::vector<std::shared_ptr<WebTextLayout>> measured_paragraphs_;
   std::vector<std::shared_ptr<WebTextLayout>> drawn_paragraphs_;
   std::size_t paragraph_bytes_ = 0;

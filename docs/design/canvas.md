@@ -108,6 +108,35 @@ Canvas uses the same text vocabulary as built-in controls.
 The run path is intended for syntax highlighting, diagnostics, and other callers that already own line layout.
 See [Text and Font Design](text.md) for the measurement and replay contract.
 
+## Backdrop filters
+
+`Backdrop` and `PaintContext::DrawBackdrop()` both record `DrawBackdropCommand`. The renderer samples the pixels already composed in the current drawing slice and opacity group. A PlatformView or independently composed texture is a sampling boundary. The active clip, affine transform, and rounded shape define coverage. The result replaces the covered backdrop with premultiplied alpha. Fills and foreground commands continue in their original order.
+
+A library publishes one `BackdropShader` with the source variants it implements. `GlslEs100` covers the baseline Android and Web paths, and `GlslEs300` can provide a variant for newer contexts. Linux uses `Glsl` (GLSL 1.50), Windows uses `Hlsl`, and iOS and macOS use `Metal`. The SDK wraps the supplied fragment function and owns the samplers, render targets, and bindings. Use one parameter count and layout across variants.
+
+The wrapper supplies `HuxerUIBackdropInput`, whose `position`, `size`, and `corner_radii` use local logical pixels. The origin is the destination's top-left corner. Radii are ordered top-left, top-right, bottom-right, bottom-left. GLSL uses `vec2` and `vec4`, while HLSL and Metal use `float2` and `float4`.
+
+```glsl
+vec4 huxerui_backdrop(HuxerUIBackdropInput data) {
+    float block_size = huxerui_parameter(data, 0);
+    vec2 center = (floor(data.position / block_size) + 0.5) * block_size;
+    return huxerui_sample_backdrop(data, min(center, data.size));
+}
+```
+
+`huxerui_sample_backdrop()` reads the sharp input. `huxerui_sample_blurred_backdrop()` reads the optional Gaussian input, and reads the sharp input when the requested sigma is zero. Samples and return values are premultiplied sRGB RGBA. The SDK clamps requested coordinates to the destination expanded by `BackdropFilter::Sampling::outsets` and accounts for the interpolation and blur footprint in its capture. Use a constant index with `huxerui_parameter()` for GLSL ES 1.00.
+
+`FromSources()` owns a copy of the source and `FromShader()` copies its per-draw parameters. Keep the program and change its parameters to animate it. A rendering backend caches compiled programs. It can use the requested Gaussian input or preserve the original pixels when a shader or readable capture is unavailable.
+
+The internal batch planner works over each raster slice. It can collect compatible effects across nodes when intervening writes cannot touch later samples. Renderers apply the prepared outputs at the corresponding commands, retaining their own clip and transform. Invalidation propagates damage intersecting a capture footprint to the filter output, including when the filter's own paint sequence stays clean.
+
+On Android, an eligible base slice records the ordinary Canvas paint into a compact GPU atlas. Each batch samples the composite after all preceding paint and backdrop batches. Axis-aligned rectangular clips constrain the GPU output. Isolated effects, complex clips, and separately presented content use the existing Canvas composition paths.
+The first atlas at a new buffer size and any capture that misses the wait budget use the bitmap fallback for that draw. The renderer consumes and discards the outstanding atlas before submitting another one.
+
+On Linux, GTK composites external textures directly. Ranges that need a readable backdrop use Cairo image storage. An opacity group containing external textures stays intact in GTK, with backdrop filters in that group falling back.
+
+On Web, custom shaders reuse the WebGL drawing buffer across batches. Each batch sets its viewport to the sampled extent, and Canvas 2D composites only that region.
+
 ## Canvas
 
 `Canvas` is an ordinary leaf View with a pure painter callback:

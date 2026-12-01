@@ -493,12 +493,13 @@ std::optional<double> AppKitPlatformViews::DrawBase(
   }
   impl_->frame_coordinator.BeginPaint();
   if (!draw_background) CGContextClearRect(context, dirty_rect);
+  const CGRect viewport = impl_->root == nil ? dirty_rect : impl_->root.bounds;
   if (impl_->base_slice.has_value()) {
     const RenderSlice& slice = *impl_->base_slice;
     impl_->renderer->DrawSlice(context, dirty_rect, impl_->frame, slice.first_command, slice.command_count,
-                              draw_background);
+                               draw_background, viewport);
   } else {
-    impl_->renderer->DrawSlice(context, dirty_rect, impl_->frame, 0, 0, draw_background);
+    impl_->renderer->DrawSlice(context, dirty_rect, impl_->frame, 0, 0, draw_background, viewport);
   }
   return impl_->frame_coordinator.EndPaint(platform_ready);
 }
@@ -506,7 +507,8 @@ std::optional<double> AppKitPlatformViews::DrawBase(
 void AppKitPlatformViews::DrawSlice(CGContextRef context, CGRect dirty_rect, std::size_t first_command,
                                    std::size_t command_count) {
   if (!impl_->frame_coordinator.DeferPaintIfCommitting()) {
-    impl_->renderer->DrawSlice(context, dirty_rect, impl_->frame, first_command, command_count, false);
+    impl_->renderer->DrawSlice(context, dirty_rect, impl_->frame, first_command, command_count,
+                               false, impl_->root.bounds);
   }
 }
 

@@ -252,6 +252,119 @@ Transform2D detail::ResolveGradientTransform(Rect rect, const RadialGradient& gr
   return ComposeTransform(destination, ComposeTransform(gradient.transform, ellipse));
 }
 
+struct BackdropShader::Impl {
+  struct Source {
+    Language language;
+    std::string code;
+  };
+
+  std::vector<Source> sources;
+  std::size_t parameter_count = 0;
+};
+
+BackdropShader BackdropShader::FromSources(std::span<const Source> sources, std::size_t parameter_count) {
+  if (sources.empty()) {
+    throw std::invalid_argument("HuxerUI backdrop shader requires at least one source");
+  }
+  auto impl = std::make_shared<Impl>();
+  impl->parameter_count = parameter_count;
+  impl->sources.reserve(sources.size());
+  for (const Source& source : sources) {
+    switch (source.language) {
+    case Language::GlslEs100:
+    case Language::GlslEs300:
+    case Language::Glsl:
+    case Language::Hlsl:
+    case Language::Metal:
+      break;
+    default:
+      throw std::invalid_argument("HuxerUI backdrop shader language is invalid");
+    }
+    if (source.code.empty() || source.code.find('\0') != std::string_view::npos) {
+      throw std::invalid_argument("HuxerUI backdrop shader source must be nonempty text");
+    }
+    if (std::ranges::any_of(impl->sources, [&](const Impl::Source& entry) {
+          return entry.language == source.language;
+        })) {
+      throw std::invalid_argument("HuxerUI backdrop shader language is duplicated");
+    }
+    impl->sources.push_back({source.language, std::string(source.code)});
+  }
+  return BackdropShader(std::move(impl));
+}
+
+BackdropFilter BackdropFilter::GaussianBlur(float sigma) {
+  RequireNonNegative(sigma, "HuxerUI backdrop blur sigma must be finite and non-negative");
+  BackdropFilter result;
+  result.sampling_.blur_sigma = sigma;
+  return result;
+}
+
+BackdropFilter BackdropFilter::FromShader(BackdropShader shader, std::span<const float> parameters, Sampling sampling) {
+  if (!shader.impl_ || parameters.size() != shader.impl_->parameter_count) {
+    throw std::invalid_argument("HuxerUI backdrop shader parameters must match the program's declared count");
+  }
+  for (const float parameter : parameters) {
+    if (!std::isfinite(parameter)) {
+      throw std::invalid_argument("HuxerUI backdrop shader parameters must be finite");
+    }
+  }
+  RequireNonNegative(sampling.blur_sigma, "HuxerUI backdrop blur sigma must be finite and non-negative");
+  for (const float outset : {sampling.outsets.top, sampling.outsets.right, sampling.outsets.bottom,
+                             sampling.outsets.left}) {
+    RequireNonNegative(outset, "HuxerUI backdrop sampling outsets must be finite and non-negative");
+  }
+  BackdropFilter result;
+  result.shader_ = std::move(shader);
+  if (!parameters.empty()) {
+    result.parameters_ = std::make_shared<const std::vector<float>>(parameters.begin(), parameters.end());
+  }
+  result.sampling_ = sampling;
+  return result;
+}
+
+bool BackdropFilter::operator==(const BackdropFilter& other) const noexcept {
+  return shader_ == other.shader_ && sampling_ == other.sampling_ &&
+         (parameters_ == other.parameters_ || (parameters_ && other.parameters_ && *parameters_ == *other.parameters_));
+}
+
+const BackdropFilter::Sampling& detail::BackdropAccess::Sampling(const BackdropFilter& filter) noexcept {
+  return filter.sampling_;
+}
+
+const BackdropShader* detail::BackdropAccess::Shader(const BackdropFilter& filter) noexcept {
+  return filter.shader_ && filter.shader_->impl_ ? &*filter.shader_ : nullptr;
+}
+
+std::span<const float> detail::BackdropAccess::Parameters(const BackdropFilter& filter) noexcept {
+  return filter.parameters_ ? std::span<const float>(*filter.parameters_) : std::span<const float>{};
+}
+
+std::string_view detail::BackdropAccess::Source(
+    const BackdropShader& shader, BackdropShader::Language language) noexcept {
+  if (shader.impl_) {
+    for (const auto& source : shader.impl_->sources) {
+      if (source.language == language) {
+        return source.code;
+      }
+    }
+  }
+  return {};
+}
+
+Rect detail::BackdropAccess::SampleBounds(const DrawBackdropCommand& command) noexcept {
+  const auto& sampling = Sampling(command.filter);
+  const float halo = sampling.blur_sigma * 3.0F;
+  const auto& outsets = sampling.outsets;
+  const auto& rect = command.rect;
+  return {rect.x - (outsets.left + halo), rect.y - (outsets.top + halo),
+          rect.width + outsets.Horizontal() + 2.0F * halo, rect.height + outsets.Vertical() + 2.0F * halo};
+}
+
+bool detail::BackdropAccess::HasCommands(const PaintSequence& sequence) noexcept {
+  return sequence.has_backdrop_commands_;
+}
+
 PaintContext::PaintContext(PaintSequence& sequence, Rect bounds) : PaintContext(sequence, bounds, {}) {}
 
 PaintContext detail::InternalAccess::CreatePaintContext(
@@ -267,6 +380,7 @@ PaintContext::PaintContext(PaintSequence& sequence, Rect bounds, std::string def
   sequence_.prepared_text_.clear();
   sequence_.bounds_ = {};
   sequence_.has_external_texture_commands_ = false;
+  sequence_.has_backdrop_commands_ = false;
 }
 
 void PaintContext::DrawRect(Rect rect, Brush brush, CornerRadii corner_radii) {
@@ -694,6 +808,20 @@ void PaintContext::DrawShadow(
   if (!resolved.IsEmpty()) {
     Include(resolved.bounds);
   }
+}
+
+void PaintContext::DrawBackdrop(Rect rect, BackdropFilter filter, CornerRadii corner_radii) {
+  RequireOpen();
+  RequireRect(rect);
+  RequireCornerRadii(corner_radii);
+  if (rect.IsEmpty() ||
+      (!detail::BackdropAccess::Shader(filter) && detail::BackdropAccess::Sampling(filter).blur_sigma == 0.0F)) {
+    return;
+  }
+  corner_radii = detail::NormalizeCornerRadii(rect, corner_radii);
+  sequence_.commands_.emplace_back(DrawBackdropCommand{rect, std::move(filter), corner_radii});
+  sequence_.has_backdrop_commands_ = true;
+  Include(rect);
 }
 
 void PaintContext::FillPath(Path path, Brush brush, PathFillRule fill_rule) {

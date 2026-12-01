@@ -187,6 +187,16 @@ public final class HuxerUIView extends ViewGroup {
     private HuxerUIApplication application;
     private final LongSparseArray<PlatformViewContainer> platformViews = new LongSparseArray<>();
     private final LongSparseArray<HuxerUITextureLayer> textureLayers = new LongSparseArray<>();
+
+    // Once the TextureView is available, show it only when it has presented the current frame.
+    private HuxerUIBackdropLayer backdropLayer;
+    private boolean backdropPresented;
+
+    // Reuse the pixel buffer and paints when a slice uses the bitmap fallback.
+    private ByteBuffer backdropBuffer;
+    private final Paint backdropPaint = new Paint();
+    private final Paint backdropReplace = new Paint();
+
     private final SparseIntArray pointerButtons = new SparseIntArray();
     private float density;
     private final ViewTreeObserver.OnPreDrawListener textInputGeometryListener = this::updateTextInputGeometry;
@@ -640,6 +650,7 @@ public final class HuxerUIView extends ViewGroup {
 
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        if (backdropLayer != null) backdropLayer.layout(0, 0, right - left, bottom - top);
         for (int index = 0; index < platformViews.size(); ++index) {
             platformViews.valueAt(index).applyLayout();
         }
@@ -654,6 +665,10 @@ public final class HuxerUIView extends ViewGroup {
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        if (backdropLayer != null) {
+            backdropLayer.measure(MeasureSpec.makeMeasureSpec(getMeasuredWidth(), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(getMeasuredHeight(), MeasureSpec.EXACTLY));
+        }
         for (int index = 0; index < platformViews.size(); ++index) {
             PlatformViewContainer container = platformViews.valueAt(index);
             container.measure(MeasureSpec.makeMeasureSpec(container.containerWidth, MeasureSpec.EXACTLY),
@@ -707,6 +722,7 @@ public final class HuxerUIView extends ViewGroup {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        backdropPresented = false;
         canvas.drawColor(0xFFF7F8FA);
         if (nativeHandle == 0L || textureLayers.size() != 0) {
             return;
@@ -757,6 +773,12 @@ public final class HuxerUIView extends ViewGroup {
                 canvas.restoreToCount(saveCount);
             }
             long drawingTime = getDrawingTime();
+            if (backdropLayer != null && backdropLayer.getParent() == this) {
+                // The first draw gives TextureView its Surface. Subsequent draws show only the current backdrop frame.
+                if (backdropPresented || !backdropLayer.isAvailable()) {
+                    drawChild(canvas, backdropLayer, drawingTime);
+                }
+            }
             for (int index = 0; index < platformComposition.length; index += 3) {
                 long kind = platformComposition[index];
                 if (kind == 0L) {
@@ -2163,6 +2185,122 @@ public final class HuxerUIView extends ViewGroup {
 
     private void popClip(Canvas canvas) {
         canvas.restore();
+    }
+
+    private int prepareGpuBackdrop(Canvas canvas) {
+        if (!canvas.isHardwareAccelerated() || platformComposition.length != 0 || textureLayers.size() != 0 ||
+                getWidth() == 0 || getHeight() == 0) {
+            return 0;
+        }
+        if (backdropLayer == null) {
+            backdropLayer = new HuxerUIBackdropLayer(getContext());
+            post(() -> {
+                if (isAttachedToWindow() && backdropLayer.getParent() == null) addView(backdropLayer);
+            });
+        }
+        return backdropLayer.maximumTextureSize();
+    }
+
+    private Canvas beginGpuBackdrop(int width, int height) {
+        final Canvas canvas = backdropLayer.beginCapture(width, height);
+        if (canvas != null) canvas.drawColor(0, android.graphics.PorterDuff.Mode.SRC);
+        return canvas;
+    }
+
+    private void pushGpuBackdropTile(Canvas canvas, int x, int y, int width, int height, int atlasX, int atlasY) {
+        canvas.save();
+        canvas.clipRect(atlasX, atlasY, atlasX + width, atlasY + height);
+        canvas.translate(atlasX - x, atlasY - y);
+        canvas.scale(density, density);
+    }
+
+    private void endGpuBackdrop(Canvas canvas) {
+        backdropLayer.endCapture(canvas);
+    }
+
+    private int[] acquireGpuBackdrop(float[] transform) {
+        return backdropLayer.acquire(transform);
+    }
+
+    private boolean presentGpuBackdrop(boolean ready) {
+        backdropPresented = backdropLayer.present(ready);
+        return backdropPresented;
+    }
+
+    private static final class BackdropCanvas extends Canvas {
+        final Bitmap bitmap;
+
+        BackdropCanvas(int width, int height) {
+            this(Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888));
+        }
+
+        private BackdropCanvas(Bitmap bitmap) {
+            super(bitmap);
+            this.bitmap = bitmap;
+        }
+    }
+
+    private float backdropDensity() {
+        return density;
+    }
+
+    private Canvas beginBackdropCanvas(Canvas parent, int layer) {
+        final boolean group = layer == 0;
+        final BackdropCanvas capture = new BackdropCanvas(getWidth(), getHeight());
+        if (group) {
+            capture.setMatrix(parent.getMatrix());
+            capture.clipRect(parent.getClipBounds());
+        } else {
+            if (layer == 1) capture.drawColor(0xFFF7F8FA);
+            capture.scale(density, density);
+        }
+        return capture;
+    }
+
+    private void finishBackdropCanvas(Canvas parent, Canvas capture, float opacity) {
+        final Bitmap result = ((BackdropCanvas) capture).bitmap;
+        final int saved = parent.save();
+        if (parent instanceof BackdropCanvas) {
+            parent.setMatrix(null);
+        } else {
+            parent.scale(1.0f / density, 1.0f / density);
+        }
+        backdropPaint.setAlpha(Math.round(opacity * 255.0f));
+        parent.drawBitmap(result, 0.0f, 0.0f, backdropPaint);
+        parent.restoreToCount(saved);
+    }
+
+    private ByteBuffer backdropPixels(Canvas canvas) {
+        if (!(canvas instanceof BackdropCanvas)) return null;
+        final Bitmap bitmap = ((BackdropCanvas) canvas).bitmap;
+        final int bytes = bitmap.getByteCount();
+        if (backdropBuffer == null || backdropBuffer.capacity() < bytes) {
+            backdropBuffer = ByteBuffer.allocateDirect(bytes);
+        }
+        backdropBuffer.clear();
+        bitmap.copyPixelsToBuffer(backdropBuffer);
+        backdropBuffer.rewind();
+        return backdropBuffer;
+    }
+
+    private int backdropStride(Canvas canvas) {
+        return ((BackdropCanvas) canvas).bitmap.getRowBytes();
+    }
+
+    private Bitmap makeBackdropBitmap(int width, int height, ByteBuffer pixels) {
+        final Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        bitmap.copyPixelsFromBuffer(pixels);
+        return bitmap;
+    }
+
+    private void drawBackdropBitmap(Canvas canvas, Bitmap bitmap, float left, float top) {
+        final int saved = canvas.save();
+        canvas.setMatrix(null);
+        if (backdropReplace.getXfermode() == null) {
+            backdropReplace.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC));
+        }
+        canvas.drawBitmap(bitmap, left, top, backdropReplace);
+        canvas.restoreToCount(saved);
     }
 
     private void pushOpacity(Canvas canvas, float opacity) {

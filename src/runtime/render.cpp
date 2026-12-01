@@ -127,6 +127,7 @@ PaintSequence FrozenScene::CopyPaintSequence(const PaintSequence& source) {
   copy.bounds_ = source.bounds_;
   copy.revision_ = source.revision_;
   copy.has_external_texture_commands_ = source.has_external_texture_commands_;
+  copy.has_backdrop_commands_ = source.has_backdrop_commands_;
   std::erase_if(copy.commands_, [](const PaintCommand& command) {
     return std::holds_alternative<PlacePlatformViewCommand>(command);
   });
@@ -371,10 +372,15 @@ std::optional<Rect> ResolveClip(const std::optional<Rect>& inherited_clip, const
   return resolved;
 }
 
-void SnapshotExternalTextures(const PaintSequence& sequence, const Transform2D& world_transform,
-                              const std::optional<Rect>& world_clip,
-                              std::vector<ExternalTextureUseSnapshot>& textures) {
-  if (!sequence.HasExternalTextureCommands()) {
+struct BackdropRead {
+  Rect sample;
+  Rect output;
+};
+
+void SnapshotPaintReads(const PaintSequence& sequence, const Transform2D& world_transform,
+                        const std::optional<Rect>& world_clip, std::vector<ExternalTextureUseSnapshot>& textures,
+                        std::vector<BackdropRead>& backdrops) {
+  if (!sequence.HasExternalTextureCommands() && !BackdropAccess::HasCommands(sequence)) {
     return;
   }
   Transform2D transform = world_transform;
@@ -392,6 +398,14 @@ void SnapshotExternalTextures(const PaintSequence& sequence, const Transform2D& 
             }
             if (!bounds.IsEmpty()) {
               textures.push_back({value.texture, value.texture->Revision(), bounds});
+            }
+          } else if constexpr (std::same_as<Command, DrawBackdropCommand>) {
+            Rect output = TransformBounds(transform, value.rect);
+            if (clip.has_value()) {
+              output = output.Intersection(*clip);
+            }
+            if (!output.IsEmpty()) {
+              backdrops.push_back({TransformBounds(transform, BackdropAccess::SampleBounds(value)), output});
             }
           } else if constexpr (std::same_as<Command, PushTransformCommand>) {
             transforms.push_back(transform);
@@ -418,7 +432,8 @@ void SnapshotExternalTextures(const PaintSequence& sequence, const Transform2D& 
 }
 
 std::optional<Rect> SnapshotRenderNode(const RenderNode& node, const Transform2D& inherited_transform,
-                                       const std::optional<Rect>& inherited_clip, RenderDamageSnapshot& snapshot) {
+                                       const std::optional<Rect>& inherited_clip, RenderDamageSnapshot& snapshot,
+                                       std::vector<BackdropRead>& backdrops) {
   RenderNodeSnapshot node_snapshot;
   node_snapshot.content_revision = node.content.Revision();
   node_snapshot.foreground_revision = node.foreground.Revision();
@@ -442,10 +457,8 @@ std::optional<Rect> SnapshotRenderNode(const RenderNode& node, const Transform2D
     return std::nullopt;
   }
 
-  SnapshotExternalTextures(node.content, node_snapshot.world_transform, node_snapshot.world_clip,
-                           node_snapshot.external_textures);
-  SnapshotExternalTextures(node.foreground, node_snapshot.world_transform, node_snapshot.world_clip,
-                           node_snapshot.external_textures);
+  SnapshotPaintReads(node.content, node_snapshot.world_transform, node_snapshot.world_clip,
+                     node_snapshot.external_textures, backdrops);
 
   std::optional<Rect> own_bounds;
   own_bounds = UnionBounds(std::move(own_bounds), node.content.Bounds());
@@ -466,12 +479,14 @@ std::optional<Rect> SnapshotRenderNode(const RenderNode& node, const Transform2D
       continue;
     }
     const std::optional<Rect> child_bounds = SnapshotRenderNode(
-        *child, node_snapshot.world_children_transform, node_snapshot.world_child_clip, snapshot
+        *child, node_snapshot.world_children_transform, node_snapshot.world_child_clip, snapshot, backdrops
     );
     if (child_bounds.has_value()) {
       subtree_bounds = UnionBounds(std::move(subtree_bounds), *child_bounds);
     }
   }
+  SnapshotPaintReads(node.foreground, node_snapshot.world_transform, node_snapshot.world_clip,
+                     node_snapshot.external_textures, backdrops);
   if (subtree_bounds.has_value()) {
     node_snapshot.subtree_bounds = *subtree_bounds;
     node_snapshot.has_subtree_bounds = true;
@@ -800,6 +815,9 @@ void RecordNodePaint(MountedNode& node) {
       content.DrawShadow(bounds, shadow.color, shadow.offset, shadow.blur_radius, shadow.spread,
                          node.resolved_corner_radii);
     }
+    if (node.properties.backdrop.has_value()) {
+      content.DrawBackdrop(bounds, *node.properties.backdrop, node.resolved_corner_radii);
+    }
     if (background.has_value()) {
       PaintVisualFill(content, node.kind == NodeKind::Divider ? node.ContentBounds() : bounds, *background,
                       node.resolved_corner_radii);
@@ -1062,6 +1080,194 @@ void UpdateRenderScene(MountedNode& node, Rect clip, const RenderNode* overlay) 
   PaintNodeWithinClip(node, clip, overlay, {});
 }
 
+bool RenderSceneHasBackdrop(const RenderNode* root) {
+  if (root == nullptr || !root->visible || root->opacity <= 0.0F) {
+    return false;
+  }
+  return BackdropAccess::HasCommands(root->content) || BackdropAccess::HasCommands(root->foreground) ||
+         std::ranges::any_of(root->children, RenderSceneHasBackdrop);
+}
+
+std::vector<BackdropBatch> PlanBackdropBatches(
+    const RenderNode& root, std::size_t first, std::size_t count, float pixel_padding, BackdropReplayBounds* replay) {
+  struct Planner {
+    std::size_t first;
+    std::size_t count;
+    float padding;
+    BackdropReplayBounds* replay;
+    std::size_t cursor = 0;
+    std::vector<BackdropBatch> batches;
+    std::vector<Rect> writes;
+    Rect capture;
+    double capture_area = 0.0;
+    bool leading = true;
+
+    static bool IsAxisAligned(Transform2D transform) {
+      return transform.m12 == 0.0F && transform.m21 == 0.0F;
+    }
+
+    static bool IsRectangular(const PushClipCommand& clip, Transform2D transform) {
+      return clip.corner_radius == 0.0F && IsAxisAligned(transform);
+    }
+
+    static bool IsRectangular(const PushPathClipCommand&, Transform2D) {
+      return false;
+    }
+
+    static double Area(Rect rect) {
+      return static_cast<double>(rect.width) * rect.height;
+    }
+
+    void Barrier() {
+      capture = {};
+      capture_area = 0.0;
+      writes.clear();
+    }
+
+    void Add(const DrawBackdropCommand& command, std::size_t index, Transform2D transform,
+             const std::optional<Rect>& clip, bool complex_clip_or_isolated) {
+      Rect output = TransformBounds(transform, command.rect);
+      if (clip) output = output.Intersection(*clip);
+      if (output.IsEmpty() || !InverseTransform(transform)) {
+        return;
+      }
+      const Rect sample = TransformBounds(transform, BackdropAccess::SampleBounds(command));
+      const Rect read{sample.x - padding, sample.y - padding, sample.width + 2.0F * padding,
+                      sample.height + 2.0F * padding};
+      Rect united = read;
+      bool compatible = !capture.IsEmpty() && batches.back().size() < 64;
+      if (compatible) {
+        const BackdropDraw& anchor = batches.back().front();
+        const auto& settings = BackdropAccess::Sampling(command.filter);
+        const auto* shader = BackdropAccess::Shader(command.filter);
+        const auto* anchor_shader = BackdropAccess::Shader(anchor.command->filter);
+        united = *UnionBounds(capture, read);
+        const auto& initial = anchor.transform;
+        const bool same_scale = settings.blur_sigma == 0.0F ||
+            (initial.m11 == transform.m11 && initial.m12 == transform.m12 &&
+             initial.m21 == transform.m21 && initial.m22 == transform.m22);
+        // The batch captures at its first draw. If intervening paint touches a later read, start a new capture.
+        // Limit the union area to avoid capturing mostly empty space between widely separated draws.
+        compatible = (shader == nullptr) == (anchor_shader == nullptr) && (!shader || *shader == *anchor_shader) &&
+            settings.blur_sigma == BackdropAccess::Sampling(anchor.command->filter).blur_sigma && same_scale &&
+            Area(united) <= (capture_area + Area(read)) * 2.0 &&
+            std::ranges::none_of(writes, [&](Rect write) { return TouchesOrIntersects(write, read); });
+      }
+      if (!compatible) {
+        Barrier();
+        batches.emplace_back();
+        united = read;
+      }
+      batches.back().push_back({index, &command, transform, clip, complex_clip_or_isolated});
+      capture = united;
+      capture_area += Area(read);
+      Write(output);
+    }
+
+    void Write(Rect rect) {
+      if (!capture.IsEmpty() && !rect.IsEmpty()) {
+        writes.push_back({rect.x - padding, rect.y - padding, rect.width + 2.0F * padding,
+                          rect.height + 2.0F * padding});
+      }
+    }
+
+    void Sequence(const PaintSequence& sequence, Transform2D transform, std::optional<Rect> clip, bool isolated,
+                  bool complex_clip) {
+      const Rect sequence_bounds = TransformBounds(transform, sequence.Bounds());
+      std::vector<Transform2D> transforms;
+      std::vector<std::pair<std::optional<Rect>, bool>> clips;
+      for (const auto& command : sequence.Commands()) {
+        if (std::holds_alternative<PlacePlatformViewCommand>(command)) {
+          leading = false;
+          Barrier();
+          continue;
+        }
+        const std::size_t index = cursor++;
+        const bool in_slice = index >= first && index - first < count;
+        std::visit([&](const auto& value) {
+          using Command = std::decay_t<decltype(value)>;
+          if constexpr (std::same_as<Command, PushTransformCommand>) {
+            transforms.push_back(transform);
+            transform = ComposeTransform(transform, value.transform);
+          } else if constexpr (std::same_as<Command, PopTransformCommand>) {
+            transform = transforms.back();
+            transforms.pop_back();
+          } else if constexpr (std::same_as<Command, PushClipCommand> || std::same_as<Command, PushPathClipCommand>) {
+            clips.emplace_back(clip, complex_clip);
+            complex_clip |= !IsRectangular(value, transform);
+            const Rect bounds = TransformBounds(transform, RenderClipBounds(value));
+            clip = clip ? clip->Intersection(bounds) : bounds;
+          } else if constexpr (std::same_as<Command, PopClipCommand>) {
+            clip = clips.back().first;
+            complex_clip = clips.back().second;
+            clips.pop_back();
+          } else if (in_slice) {
+            if constexpr (std::same_as<Command, DrawBackdropCommand>) {
+              leading = false;
+              Add(value, index, transform, clip, isolated || complex_clip);
+            } else {
+              Rect bounds = sequence_bounds;
+              if constexpr (std::same_as<Command, DrawRectCommand> || std::same_as<Command, DrawTextCommand>) {
+                bounds = TransformBounds(transform, value.rect);
+              } else if constexpr (std::same_as<Command, DrawImageCommand>) {
+                bounds = TransformBounds(transform, value.destination);
+              }
+              if (replay != nullptr) {
+                // Use the recording's bounds for text, shadows, and other paint that can extend past its geometry.
+                const Rect replay_bounds = std::same_as<Command, DrawRectCommand> ? bounds : sequence_bounds;
+                const auto slot = index - first;
+                if (replay->ordinary.size() <= slot) replay->ordinary.resize(slot + 1);
+                replay->ordinary[slot] = {clip ? replay_bounds.Intersection(*clip) : replay_bounds, isolated};
+                if constexpr (std::same_as<Command, DrawRectCommand>) {
+                  const auto* color = std::get_if<Color>(&value.brush.Get());
+                  leading = leading && replay->leading_fills.size() < 4 && !isolated && !complex_clip &&
+                            value.corner_radius == 0.0F && IsAxisAligned(transform) && color && color->alpha == 1.0F;
+                  if (leading) {
+                    replay->leading_fills.push_back({index, replay->ordinary[slot].bounds, *color});
+                  }
+                } else {
+                  leading = false;
+                }
+              }
+              if constexpr (std::same_as<Command, DrawExternalTextureCommand>) {
+                Barrier();
+              } else {
+                Write(clip ? bounds.Intersection(*clip) : bounds);
+              }
+            }
+          }
+        }, command);
+      }
+    }
+
+    void Node(const RenderNode& node, Transform2D transform, const std::optional<Rect>& clip, bool isolated = false,
+              bool complex_clip = false) {
+      if (!node.visible || node.opacity <= 0.0F || (cursor >= first && cursor - first >= count)) {
+        return;
+      }
+      if (node.opacity < 1.0F) Barrier();
+      isolated |= node.opacity < 1.0F;
+      transform = ComposeTransform(transform, ComposeTransform(TranslationTransform(node.offset), node.transform));
+      Sequence(node.content, transform, clip, isolated, complex_clip);
+      const auto child_clip = ResolveClip(clip, transform, node.child_clips);
+      const bool complex_child_clip = complex_clip || std::ranges::any_of(node.child_clips, [&](const RenderClip& local) {
+        return std::visit([&](const auto& command) { return !IsRectangular(command, transform); }, local);
+      });
+      const auto child_transform = ComposeTransform(transform, node.children_transform);
+      for (const RenderNode* child : node.children) {
+        if (child != nullptr) Node(*child, child_transform, child_clip, isolated, complex_child_clip);
+      }
+      Sequence(node.foreground, transform, clip, isolated, complex_clip);
+      if (node.opacity < 1.0F) Barrier();
+    }
+  };
+
+  if (replay != nullptr) *replay = {};
+  Planner planner{first, count, pixel_padding, replay, 0, {}, {}, {}, 0.0, true};
+  planner.Node(root, Transform2D{}, std::nullopt);
+  return std::move(planner.batches);
+}
+
 DamageRegion ComputeDamageRegion(
     const RenderNode* root,
     Size viewport,
@@ -1077,8 +1283,9 @@ DamageRegion ComputeDamageRegion(
       viewport.height,
   };
   RenderDamageSnapshot current_scene;
+  std::vector<BackdropRead> backdrops;
   if (root != nullptr) {
-    SnapshotRenderNode(*root, Transform2D{}, std::nullopt, current_scene);
+    SnapshotRenderNode(*root, Transform2D{}, std::nullopt, current_scene, backdrops);
   }
 
   DamageRegion damage;
@@ -1122,6 +1329,13 @@ DamageRegion ComputeDamageRegion(
     for (const auto& [id, previous] : committed_scene) {
       if (!current_scene.contains(id)) {
         AddSnapshotBounds(damage, previous, true, viewport_bounds);
+      }
+    }
+    // Earlier paint can invalidate a filter without rerecording it. Walk in paint order so its changed output
+    // can also invalidate later filters in the same pass.
+    for (const BackdropRead& backdrop : backdrops) {
+      if (std::ranges::any_of(damage.rects, [&](Rect rect) { return TouchesOrIntersects(rect, backdrop.sample); })) {
+        AddDamageRect(damage, backdrop.output, viewport_bounds);
       }
     }
   }
