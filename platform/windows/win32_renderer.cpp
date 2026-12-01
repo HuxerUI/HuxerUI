@@ -2251,6 +2251,7 @@ struct Win32Renderer::Impl {
         FAILED(layer->CreateBitmapFromDxgiSurface(dxgi.Get(), &props, bitmap.GetAddressOf()))) {
       return false;
     }
+    layer->SetDpi(dpi_, dpi_);
     auto saved = std::move(device_context_);
     auto clip = std::move(clip_stack_);
     auto transforms = std::move(transform_stack_);
