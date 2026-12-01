@@ -1651,22 +1651,24 @@ private:
       return false;
     }
     GdkSurface* surface = gtk_native_get_surface(GTK_NATIVE(window_));
-    if (surface == nullptr || !GDK_IS_TOPLEVEL(surface)) {
+    if (surface == nullptr || !GDK_IS_TOPLEVEL(surface) || gdk_event_get_surface(event) != surface) {
       return false;
     }
     GdkDevice* device = gdk_event_get_device(event);
-    if (device == nullptr) {
+    double surface_x = 0.0;
+    double surface_y = 0.0;
+    if (device == nullptr || !gdk_event_get_position(event, &surface_x, &surface_y)) {
       return false;
     }
     const guint32 time = gdk_event_get_time(event);
     if (const auto edge = HitTestResizeEdge(point)) {
       gdk_toplevel_begin_resize(
-          GDK_TOPLEVEL(surface), GdkResizeEdge(*edge), device, static_cast<int>(button), point.x, point.y, time
+          GDK_TOPLEVEL(surface), GdkResizeEdge(*edge), device, static_cast<int>(button), surface_x, surface_y, time
       );
       return true;
     }
     if (UiWindow::IsWindowDragRegion(point)) {
-      gdk_toplevel_begin_move(GDK_TOPLEVEL(surface), device, static_cast<int>(button), point.x, point.y, time);
+      gdk_toplevel_begin_move(GDK_TOPLEVEL(surface), device, static_cast<int>(button), surface_x, surface_y, time);
       return true;
     }
     return false;
@@ -2053,14 +2055,24 @@ private:
     }
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
-    if (self.window_ != nullptr) {
-      double offset_x = 0.0;
-      double offset_y = 0.0;
-      gtk_native_get_surface_transform(GTK_NATIVE(self.window_), &offset_x, &offset_y);
-      x += offset_x;
-      y += offset_y;
+    GdkSurface* surface = gdk_event_get_surface(event);
+    if (surface == nullptr || self.input_area_ == nullptr) {
+      return FALSE;
     }
-    const Point position{static_cast<float>(x), static_cast<float>(y)};
+    GtkNative* native = gtk_native_get_for_surface(surface);
+    if (native == nullptr) {
+      return FALSE;
+    }
+    double offset_x = 0.0;
+    double offset_y = 0.0;
+    gtk_native_get_surface_transform(native, &offset_x, &offset_y);
+    // Match GTK's motion controller by converting the surface position to input widget coordinates.
+    const graphene_point_t native_position{static_cast<float>(x - offset_x), static_cast<float>(y - offset_y)};
+    graphene_point_t local_position{};
+    if (!gtk_widget_compute_point(GTK_WIDGET(native), self.input_area_, &native_position, &local_position)) {
+      return FALSE;
+    }
+    const Point position{local_position.x, local_position.y};
     const guint platform_button = gdk_button_event_get_button(event);
     const PointerButton button = TranslatePointerButton(platform_button);
     if (button == PointerButton::None) {
