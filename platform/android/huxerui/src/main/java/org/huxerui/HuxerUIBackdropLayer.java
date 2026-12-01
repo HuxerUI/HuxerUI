@@ -42,6 +42,8 @@ final class HuxerUIBackdropLayer extends TextureView implements TextureView.Surf
 
     private boolean bound;
     private boolean canRecover;
+    private long initialOutputTimestamp;
+    private boolean outputLatched;
 
     HuxerUIBackdropLayer(Context owner) {
         super(owner);
@@ -132,6 +134,14 @@ final class HuxerUIBackdropLayer extends TextureView implements TextureView.Surf
         return swapped;
     }
 
+    boolean hasLatchedOutput() {
+        if (!outputLatched) {
+            final SurfaceTexture texture = getSurfaceTexture();
+            outputLatched = texture != null && texture.getTimestamp() != initialOutputTimestamp;
+        }
+        return outputLatched;
+    }
+
     @Override
     public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
         canRecover = true;
@@ -178,6 +188,8 @@ final class HuxerUIBackdropLayer extends TextureView implements TextureView.Surf
         GLES20.glGenTextures(1, textureInfo, 0);
         ++textureInfo[1];
         capture = new Capture(textureInfo[0], handler);
+        initialOutputTimestamp = texture.getTimestamp();
+        outputLatched = false;
         unbind();
         requestFrame();
     }

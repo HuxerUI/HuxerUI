@@ -188,9 +188,9 @@ public final class HuxerUIView extends ViewGroup {
     private final LongSparseArray<PlatformViewContainer> platformViews = new LongSparseArray<>();
     private final LongSparseArray<HuxerUITextureLayer> textureLayers = new LongSparseArray<>();
 
-    // Once the TextureView is available, show it only when it has presented the current frame.
+    // Once the TextureView is available, draw it only after submitting the current frame.
     private HuxerUIBackdropLayer backdropLayer;
-    private boolean backdropPresented;
+    private boolean backdropSubmitted;
 
     // Reuse the pixel buffer and paints when a slice uses the bitmap fallback.
     private ByteBuffer backdropBuffer;
@@ -722,7 +722,7 @@ public final class HuxerUIView extends ViewGroup {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        backdropPresented = false;
+        backdropSubmitted = false;
         canvas.drawColor(0xFFF7F8FA);
         if (nativeHandle == 0L || textureLayers.size() != 0) {
             return;
@@ -774,8 +774,8 @@ public final class HuxerUIView extends ViewGroup {
             }
             long drawingTime = getDrawingTime();
             if (backdropLayer != null && backdropLayer.getParent() == this) {
-                // The first draw gives TextureView its Surface. Subsequent draws show only the current backdrop frame.
-                if (backdropPresented || !backdropLayer.isAvailable()) {
+                // The first draw gives TextureView its Surface.
+                if (backdropSubmitted || !backdropLayer.isAvailable()) {
                     drawChild(canvas, backdropLayer, drawingTime);
                 }
             }
@@ -2223,8 +2223,9 @@ public final class HuxerUIView extends ViewGroup {
     }
 
     private boolean presentGpuBackdrop(boolean ready) {
-        backdropPresented = backdropLayer.present(ready);
-        return backdropPresented;
+        backdropSubmitted = backdropLayer.present(ready);
+        // Keep the bitmap beneath the layer until TextureView has latched its first output buffer.
+        return backdropSubmitted && backdropLayer.hasLatchedOutput();
     }
 
     private static final class BackdropCanvas extends Canvas {

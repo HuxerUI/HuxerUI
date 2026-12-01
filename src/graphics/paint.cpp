@@ -253,12 +253,7 @@ Transform2D detail::ResolveGradientTransform(Rect rect, const RadialGradient& gr
 }
 
 struct BackdropShader::Impl {
-  struct Source {
-    Language language;
-    std::string code;
-  };
-
-  std::vector<Source> sources;
+  std::vector<detail::BackdropAccess::ShaderSource> sources;
   std::size_t parameter_count = 0;
 };
 
@@ -283,13 +278,15 @@ BackdropShader BackdropShader::FromSources(std::span<const Source> sources, std:
     if (source.code.empty() || source.code.find('\0') != std::string_view::npos) {
       throw std::invalid_argument("HuxerUI backdrop shader source must be nonempty text");
     }
-    if (std::ranges::any_of(impl->sources, [&](const Impl::Source& entry) {
+    if (std::ranges::any_of(impl->sources, [&](const auto& entry) {
           return entry.language == source.language;
         })) {
       throw std::invalid_argument("HuxerUI backdrop shader language is duplicated");
     }
     impl->sources.push_back({source.language, std::string(source.code)});
   }
+  // Keep structural captures independent of the caller's source declaration order.
+  std::ranges::sort(impl->sources, {}, &detail::BackdropAccess::ShaderSource::language);
   return BackdropShader(std::move(impl));
 }
 
@@ -340,13 +337,16 @@ std::span<const float> detail::BackdropAccess::Parameters(const BackdropFilter& 
   return filter.parameters_ ? std::span<const float>(*filter.parameters_) : std::span<const float>{};
 }
 
+std::span<const detail::BackdropAccess::ShaderSource> detail::BackdropAccess::Sources(
+    const BackdropShader& shader) noexcept {
+  return shader.impl_ ? std::span<const ShaderSource>(shader.impl_->sources) : std::span<const ShaderSource>{};
+}
+
 std::string_view detail::BackdropAccess::Source(
     const BackdropShader& shader, BackdropShader::Language language) noexcept {
-  if (shader.impl_) {
-    for (const auto& source : shader.impl_->sources) {
-      if (source.language == language) {
-        return source.code;
-      }
+  for (const auto& source : Sources(shader)) {
+    if (source.language == language) {
+      return source.code;
     }
   }
   return {};

@@ -132,6 +132,7 @@ The internal batch planner works over each raster slice. It can collect compatib
 
 On Android, an eligible base slice records the ordinary Canvas paint into a compact GPU atlas. Each batch samples the composite after all preceding paint and backdrop batches. Axis-aligned rectangular clips constrain the GPU output. Isolated effects, complex clips, and separately presented content use the existing Canvas composition paths.
 The first atlas at a new buffer size and any capture that misses the wait budget use the bitmap fallback for that draw. The renderer consumes and discards the outstanding atlas before submitting another one.
+The bitmap also remains underneath the output layer until its TextureView has latched its first GPU buffer.
 
 On Linux, GTK composites external textures directly. Ranges that need a readable backdrop use Cairo image storage. An opacity group containing external textures stays intact in GTK, with backdrop filters in that group falling back.
 

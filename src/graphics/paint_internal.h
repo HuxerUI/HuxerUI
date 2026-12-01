@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include <huxerui/paint.h>
 
 namespace huxerui {
@@ -9,9 +11,15 @@ struct RenderNode;
 namespace huxerui::detail {
 
 struct BackdropAccess {
+  struct ShaderSource {
+    BackdropShader::Language language;
+    std::string code;
+  };
+
   static const BackdropFilter::Sampling& Sampling(const BackdropFilter& filter) noexcept;
   static const BackdropShader* Shader(const BackdropFilter& filter) noexcept;
   static std::span<const float> Parameters(const BackdropFilter& filter) noexcept;
+  static std::span<const ShaderSource> Sources(const BackdropShader& shader) noexcept;
   static std::string_view Source(const BackdropShader& shader, BackdropShader::Language language) noexcept;
   static Rect SampleBounds(const DrawBackdropCommand& command) noexcept;
   static bool HasCommands(const PaintSequence& sequence) noexcept;
