@@ -130,9 +130,9 @@ vec4 huxerui_backdrop(HuxerUIBackdropInput data) {
 
 The internal batch planner works over each raster slice. It can collect compatible effects across nodes when intervening writes cannot touch later samples. Renderers apply the prepared outputs at the corresponding commands, retaining their own clip and transform. Invalidation propagates damage intersecting a capture footprint to the filter output, including when the filter's own paint sequence stays clean.
 
-On Android, an eligible base slice records the ordinary Canvas paint into a compact GPU atlas. Each batch samples the composite after all preceding paint and backdrop batches. Axis-aligned rectangular clips constrain the GPU output. Isolated effects, complex clips, and separately presented content use the existing Canvas composition paths.
-The first atlas at a new buffer size and any capture that misses the wait budget use the bitmap fallback for that draw. The renderer consumes and discards the outstanding atlas before submitting another one.
-The bitmap also remains underneath the output layer until its TextureView has latched its first GPU buffer.
+On Android, an eligible base slice records the ordinary Canvas paint into a compact GPU atlas. The producer keeps its capacity while the tiles fit and reserves bounded space when it grows for the same viewport. Each batch samples the composite after all preceding paint and backdrop batches. The GPU reuses a bounded set of textures at the exact sample size and allocates intermediate targets only when the filter needs them. Axis-aligned rectangular clips constrain the GPU output. Isolated effects, complex clips, and separately presented content use the existing Canvas composition paths.
+
+Only one atlas is in flight per window. Its SurfaceTexture callback composites the captured pixels with the filter parameters and geometry from the same frame. A bitmap covers the first output until the TextureView consumes a buffer from the current activation. The TextureView keeps the last complete output during later captures. A capture timeout can renew the input queue without losing that output. If presentation stays unavailable, the base slice uses the Canvas fallback.
 
 On Linux, GTK composites external textures directly. Ranges that need a readable backdrop use Cairo image storage. An opacity group containing external textures stays intact in GTK, with backdrop filters in that group falling back.
 

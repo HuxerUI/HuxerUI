@@ -2518,7 +2518,8 @@ void AppKitRenderer::DrawSlice(
 ) {
   impl_->PruneExternalTextures();
   if (frame != nullptr && command_count > 0 && RenderSceneHasBackdrop(frame->scene.root)) {
-    const auto transform = CGContextGetCTM(context);
+    // AppKit's implicit backing scale is part of the user-to-device transform.
+    const auto transform = CGContextGetUserSpaceToDeviceSpaceTransform(context);
     const auto scale = std::max(std::hypot(transform.a, transform.b), std::hypot(transform.c, transform.d));
     const auto width = std::ceil(viewport.size.width * scale);
     const auto height = std::ceil(viewport.size.height * scale);

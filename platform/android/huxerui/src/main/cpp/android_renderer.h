@@ -41,6 +41,9 @@ public:
       std::size_t command_count,
       bool draw_background = false
   );
+  // A null transform cancels the matching capture.
+  bool CompleteBackdropCapture(JNIEnv* environment, jlong revision, jint generation,
+                               jint texture, jfloatArray transform);
 
 private:
   struct CommandRange;
@@ -82,17 +85,8 @@ private:
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const PopTransformCommand& command);
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const PlacePlatformViewCommand& command);
 
-  bool DrawGpuBackdrop(JNIEnv* environment, jobject view, jobject canvas, const RenderNode& root,
-                       const CommandRange& range, const BackdropReplayBounds& replay);
-
-  // Atlas capture and presentation through the Java TextureView.
-  jmethodID prepare_gpu_backdrop_ = nullptr;
-  jmethodID begin_gpu_backdrop_ = nullptr;
-  jmethodID push_gpu_backdrop_tile_ = nullptr;
-  jmethodID end_gpu_backdrop_ = nullptr;
-  jmethodID acquire_gpu_backdrop_ = nullptr;
-  jmethodID present_gpu_backdrop_ = nullptr;
-  std::unique_ptr<GpuBackdropRenderer> gpu_backdrop_;
+  bool CaptureGpuBackdrop(JNIEnv* environment, jobject view, jobject canvas, const RenderFrame& frame,
+                          const CommandRange& range, const BackdropReplayBounds& replay);
 
   // Bitmap-backed Canvas capture, pixel access, and replacement.
   jmethodID begin_backdrop_ = nullptr;
@@ -102,13 +96,22 @@ private:
   jmethodID make_backdrop_bitmap_ = nullptr;
   jmethodID draw_backdrop_ = nullptr;
 
+  // The bitmap fallback owns its EGL context independently of the TextureView.
+  std::unique_ptr<BackdropRenderer> backdrop_;
+
   // Both capture paths use the View's size and density to compute device-pixel bounds.
   jmethodID get_width_ = nullptr;
   jmethodID get_height_ = nullptr;
   jmethodID backdrop_density_ = nullptr;
 
-  // The bitmap fallback owns its EGL context independently of the TextureView.
-  std::unique_ptr<BackdropRenderer> backdrop_;
+  // Atlas capture and presentation through the Java TextureView.
+  jmethodID reuse_gpu_backdrop_ = nullptr;
+  jmethodID prepare_gpu_backdrop_ = nullptr;
+  jmethodID use_gpu_backdrop_ = nullptr;
+  jmethodID begin_gpu_backdrop_ = nullptr;
+  jmethodID push_gpu_backdrop_tile_ = nullptr;
+  jmethodID end_gpu_backdrop_ = nullptr;
+  std::unique_ptr<GpuBackdropRenderer> gpu_backdrop_;
 
   jmethodID draw_brush_rect_ = nullptr;
   jmethodID draw_text_ = nullptr;

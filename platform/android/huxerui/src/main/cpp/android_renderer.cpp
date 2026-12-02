@@ -15,6 +15,7 @@
 #include <cstring>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -205,8 +206,9 @@ public:
   }
 
   GLuint Filter(GLuint source, int width, int height, Point capture_origin, Transform2D to_pixels,
-                const BackdropBatch& batch) {
-    if (width <= 0 || height <= 0 || batch.empty() || !Prepare(width, height)) return 0;
+                const BackdropBatch& batch, std::array<GLuint, 3>* scratch = nullptr) {
+    if (width <= 0 || height <= 0 || batch.empty() || !Prepare(width, height, scratch == nullptr)) return 0;
+    auto& textures = scratch ? *scratch : textures_;
     const auto& filter = batch.front().command->filter;
     const auto& sampling = BackdropAccess::Sampling(filter);
     GLuint blurred = source;
@@ -218,16 +220,23 @@ public:
                                     static_cast<float>(width));
       const float sigma_y = std::min(sampling.blur_sigma * scale(transform.m12, transform.m22),
                                     static_cast<float>(height));
-      if (blur_program_ && DrawBlur(source, textures_[0], width, height, 1.0F, 0.0F, sigma_x) &&
-          DrawBlur(textures_[0], textures_[1], width, height, 0.0F, 1.0F, sigma_y)) {
-        blurred = textures_[1];
+      if (blur_program_) {
+        if (scratch && (!PrepareScratch(textures[0], width, height) || !PrepareScratch(textures[1], width, height))) {
+          return 0;
+        }
+        if (DrawBlur(source, textures[0], width, height, 1.0F, 0.0F, sigma_x) &&
+            DrawBlur(textures[0], textures[1], width, height, 0.0F, 1.0F, sigma_y)) {
+          blurred = textures[1];
+        }
       }
     }
 
     const auto* shader = BackdropAccess::Shader(filter);
     if (shader == nullptr) return blurred;
     const GLuint program = ProgramFor(*shader, BackdropAccess::Parameters(filter).size());
-    if (!program || !Target(textures_[2], width, height)) return blurred;
+    if (!program) return blurred;
+    if (scratch && !PrepareScratch(textures[2], width, height)) return 0;
+    if (!Target(textures[2], width, height)) return blurred;
     Use(program);
     Bind(program, "hui_sharp", source, 0);
     Bind(program, "hui_blurred", blurred, 1);
@@ -269,7 +278,7 @@ public:
       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
     glDisable(GL_SCISSOR_TEST);
-    return glGetError() == GL_NO_ERROR ? textures_[2] : blurred;
+    return glGetError() == GL_NO_ERROR ? textures[2] : blurred;
   }
 
   bool Read(GLuint texture, int width, int height, void* rgba) {
@@ -277,6 +286,21 @@ public:
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     return glGetError() == GL_NO_ERROR;
+  }
+
+  void DetachTarget() const {
+    if (!framebuffer_) return;
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+  }
+
+  static bool PrepareScratch(GLuint& texture, int width, int height) {
+    if (texture) return true;
+    glGenTextures(1, &texture);
+    if (texture && Upload(texture, width, height, nullptr)) return true;
+    glDeleteTextures(1, &texture);
+    texture = 0;
+    return false;
   }
 
   static bool Upload(GLuint texture, int width, int height, const void* rgba) {
@@ -315,16 +339,16 @@ private:
     return name;
   }
 
-  bool Prepare(int width, int height) {
+  bool Prepare(int width, int height, bool use_owned_textures) {
     if (!framebuffer_) {
       glGenFramebuffers(1, &framebuffer_);
-      glGenTextures(textures_.size(), textures_.data());
       glGenBuffers(1, &vertices_);
       glBindBuffer(GL_ARRAY_BUFFER, vertices_);
       const float strip[]{-1, -1, 1, -1, -1, 1, 1, 1};
       glBufferData(GL_ARRAY_BUFFER, sizeof(strip), strip, GL_STATIC_DRAW);
     }
-    if (width != width_ || height != height_) {
+    if (use_owned_textures && (width != width_ || height != height_)) {
+      if (!textures_.front()) glGenTextures(textures_.size(), textures_.data());
       width_ = height_ = 0;
       for (GLuint texture : textures_) {
         if (!Upload(texture, width, height, nullptr)) return false;
@@ -595,6 +619,12 @@ struct AndroidRenderer::BackdropRenderer {
 };
 
 struct AndroidRenderer::CommandRange {
+  // Entries follow node preorder. The count includes the node itself.
+  struct Subtree {
+    std::size_t command_end;
+    std::size_t node_count;
+  };
+
   std::size_t first = 0;
   std::size_t end = 0;
   std::size_t cursor = 0;
@@ -609,6 +639,7 @@ struct AndroidRenderer::CommandRange {
   int height = 0;
   float scale = 1.0F;
   bool replay_stacks = false;
+  std::span<const Subtree> subtrees{};
 };
 
 struct AndroidRenderer::GpuBackdropRenderer {
@@ -629,7 +660,7 @@ struct AndroidRenderer::GpuBackdropRenderer {
     Pixels bounds;
     int atlas_x = 0;
     int atlas_y = 0;
-    const BackdropBatch* batch = nullptr;
+    std::optional<std::size_t> batch = std::nullopt;
   };
 
   struct Fill {
@@ -638,18 +669,63 @@ struct AndroidRenderer::GpuBackdropRenderer {
   };
 
   struct Atlas {
-    std::vector<Tile> tiles;
-    std::vector<Fill> fills;
+    Atlas() = default;
+    Atlas(Atlas&&) = default;
+    Atlas& operator=(Atlas&&) = default;
+
+    jlong revision = 0;
+    jint generation = 0;
     int width = 0;
     int height = 0;
+    int view_width = 0;
+    int view_height = 0;
+    float scale = 1.0F;
+    std::vector<Tile> tiles;
+    std::vector<Fill> fills;
+    std::vector<DrawBackdropCommand> commands;
+    std::vector<BackdropBatch> batches;
+
+    void RetainBatches(std::vector<BackdropBatch> source) {
+      // The RenderFrame can change before the SurfaceTexture callback. Retain only the effects needed to
+      // composite this atlas, and keep the addresses used by the GL filter stable until it is consumed.
+      std::size_t count = 0;
+      for (const auto& batch : source) count += batch.size();
+      commands.reserve(count);
+      for (auto& batch : source) {
+        for (auto& draw : batch) draw.command = &commands.emplace_back(*draw.command);
+      }
+      batches = std::move(source);
+    }
   };
 
   ~GpuBackdropRenderer() {
     if (filter) filter->AbandonContext();
   }
 
+  static std::size_t IndexSubtrees(const RenderNode& node, std::size_t cursor,
+                                   std::vector<CommandRange::Subtree>& subtrees) {
+    if (!node.visible || node.opacity <= 0.0F) return cursor;
+    const auto raster_count = [](const PaintSequence& sequence) {
+      return std::ranges::count_if(sequence.Commands(), [](const PaintCommand& command) {
+        return !std::holds_alternative<PlacePlatformViewCommand>(command);
+      });
+    };
+    const auto index = subtrees.size();
+    subtrees.emplace_back();
+    cursor += raster_count(node.content);
+    for (const auto* child : node.children) {
+      if (child) cursor = IndexSubtrees(*child, cursor, subtrees);
+    }
+    cursor += raster_count(node.foreground);
+    subtrees[index] = {cursor, subtrees.size() - index};
+    return cursor;
+  }
+
   Atlas BuildAtlas(const CommandRange& range, const BackdropReplayBounds& replay, int limit) {
     Atlas atlas;
+    atlas.view_width = range.width;
+    atlas.view_height = range.height;
+    atlas.scale = range.scale;
     std::size_t first = range.first;
     const Transform2D to_pixels{range.scale, 0, 0, range.scale, 0, 0};
     for (const auto& fill : replay.leading_fills) {
@@ -675,7 +751,7 @@ struct AndroidRenderer::GpuBackdropRenderer {
       return ToPixels(TransformBounds(to_pixels, bounds), range.width, range.height, 2);
     };
     std::vector<Rect> suffix;
-    const auto add_tiles = [&](std::size_t end, const BackdropBatch* batch) {
+    const auto add_tiles = [&](std::size_t end, std::optional<std::size_t> batch) {
       const auto begin_slot = std::min(first - range.first, ordinary.size());
       const auto end_slot = std::min(end - range.first, ordinary.size());
       suffix.resize(end_slot - begin_slot + 1);
@@ -720,10 +796,10 @@ struct AndroidRenderer::GpuBackdropRenderer {
       }
       atlas.tiles.push_back({first, end, bounds, 0, 0, batch});
       first = end;
-      if (batch != nullptr) ++first;
+      if (batch) ++first;
     };
-    for (const auto& batch : range.batches) add_tiles(batch.front().command_index, &batch);
-    add_tiles(range.end, nullptr);
+    for (std::size_t i = 0; i < range.batches.size(); ++i) add_tiles(range.batches[i].front().command_index, i);
+    add_tiles(range.end, std::nullopt);
 
     const auto [width, height] = PackTiles(atlas.tiles, range.width, range.height, limit);
     atlas.width = width;
@@ -731,11 +807,14 @@ struct AndroidRenderer::GpuBackdropRenderer {
     return atlas;
   }
 
-  bool Draw(const CommandRange& range, const Atlas& atlas, const std::array<jint, 2>& images,
-            const std::array<float, 16>& transform) {
-    const int width = range.width;
-    const int height = range.height;
-    if (!Prepare(width, height, images[1])) return false;
+  void ForgetAtlasSize() {
+    packed_width = packed_height = 0;
+  }
+
+  bool Draw(const Atlas& atlas, jint texture, const std::array<float, 16>& transform) {
+    const int width = atlas.view_width;
+    const int height = atlas.view_height;
+    if (!Prepare(width, height, atlas.generation)) return false;
     Target(width, height);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, composite, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
@@ -752,7 +831,7 @@ struct AndroidRenderer::GpuBackdropRenderer {
       }
       glDisable(GL_SCISSOR_TEST);
     }
-    const Transform2D to_pixels{range.scale, 0, 0, range.scale, 0, 0};
+    const Transform2D to_pixels{atlas.scale, 0, 0, atlas.scale, 0, 0};
 
     // Atlas positions are independent of paint order. Replay each draw range before its following backdrop batch.
     for (const auto& tile : atlas.tiles) {
@@ -764,7 +843,7 @@ struct AndroidRenderer::GpuBackdropRenderer {
         glEnable(GL_SCISSOR_TEST);
         glScissor(bounds.x, bounds.y, bounds.width, bounds.height);
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_EXTERNAL_OES, images[0]);
+        glBindTexture(GL_TEXTURE_EXTERNAL_OES, texture);
         glUniform1i(glGetUniformLocation(atlas_program, "image"), 0);
         glUniformMatrix4fv(glGetUniformLocation(atlas_program, "transform"), 1, GL_FALSE, transform.data());
         glUniform2f(glGetUniformLocation(atlas_program, "size"), atlas.width, atlas.height);
@@ -773,7 +852,10 @@ struct AndroidRenderer::GpuBackdropRenderer {
         glDisable(GL_BLEND);
         glDisable(GL_SCISSOR_TEST);
       }
-      if (tile.batch != nullptr && !DrawBatch(width, height, to_pixels, *tile.batch)) return false;
+      if (tile.batch && !DrawBatch(width, height, to_pixels, atlas.batches[*tile.batch])) {
+        ClearScratch();
+        return false;
+      }
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -787,7 +869,26 @@ struct AndroidRenderer::GpuBackdropRenderer {
     return glGetError() == GL_NO_ERROR;
   }
 
+  // The replay stays alive until Java delivers or cancels the matching capture.
+  std::optional<Atlas> pending;
+
 private:
+  struct Scratch {
+    int width;
+    int height;
+    GLuint snapshot = 0;
+    std::array<GLuint, 3> targets{};
+
+    std::size_t ReservedBytes() const {
+      return std::size_t(width) * height * 4 * (1 + targets.size());
+    }
+
+    void DeleteTextures() const {
+      glDeleteTextures(1, &snapshot);
+      glDeleteTextures(targets.size(), targets.data());
+    }
+  };
+
   std::pair<int, int> PackTiles(std::vector<Tile>& tiles, int view_width, int view_height, int limit) {
     constexpr int alignment = 64;
     limit -= limit % alignment;
@@ -837,8 +938,9 @@ private:
     };
 
     // Keep the producer size while the tiles fit. Changing it discards a capture and reallocates gralloc buffers.
-    if (packed_view_width == view_width && packed_view_height == view_height &&
-        packed_width >= widest && packed_width <= limit && packed_height <= limit &&
+    const bool same_view = packed_view_width == view_width && packed_view_height == view_height;
+    const bool has_capacity = same_view && packed_width > 0 && packed_height > 0;
+    if (has_capacity && packed_width >= widest && packed_width <= limit && packed_height <= limit &&
         pack(packed_width, packed_height)) {
       place();
       return {packed_width, packed_height};
@@ -853,6 +955,16 @@ private:
         best_width = width;
         best_height = height;
       }
+    }
+    if (has_capacity && best_width) {
+      // During growth, reserve at most 4 MiB per RGBA buffer. The compact packing already fits this larger surface.
+      constexpr int maximum_extra_pixels = 1024 * 1024;
+      const int area = best_width * best_height;
+      const int extra = std::min(area / 4, maximum_extra_pixels);
+      const int capacity = area + extra;
+      best_height = std::min(limit, best_height + extra / (2 * best_width) / alignment * alignment);
+      best_width = std::min(limit, capacity / best_height / alignment * alignment);
+      best_height = std::min(limit, capacity / best_width / alignment * alignment);
     }
     packed_view_width = view_width;
     packed_view_height = view_height;
@@ -889,6 +1001,43 @@ private:
     glViewport(0, 0, width, height);
   }
 
+  Scratch& AcquireScratch(int width, int height) {
+    constexpr std::size_t maximum_cached_bytes = 32 * 1024 * 1024;
+    constexpr std::size_t maximum_cached_sizes = 32;
+    const auto hit = std::ranges::find_if(scratch, [=](const Scratch& entry) {
+      return entry.width == width && entry.height == height;
+    });
+    if (hit != scratch.end()) {
+      std::rotate(hit, hit + 1, scratch.end());
+      return scratch.back();
+    }
+
+    const Scratch entry{width, height};
+    const auto required = entry.ReservedBytes();
+    // A large crop can use the same storage path by itself. Count all potential targets against the cache budget.
+    const auto available = std::max(maximum_cached_bytes, required) - required;
+    if (scratch.size() >= maximum_cached_sizes || scratch_bytes > available) {
+      // The filter FBO can still hold an evicted texture alive after deletion from the composite FBO.
+      filter->DetachTarget();
+      glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+      do {
+        scratch_bytes -= scratch.front().ReservedBytes();
+        scratch.front().DeleteTextures();
+        scratch.erase(scratch.begin());
+      } while (scratch_bytes > available);
+    }
+    scratch_bytes += required;
+    return scratch.emplace_back(entry);
+  }
+
+  void ClearScratch() {
+    filter->DetachTarget();
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    for (const auto& entry : scratch) entry.DeleteTextures();
+    scratch.clear();
+    scratch_bytes = 0;
+  }
+
   bool DrawBatch(int width, int height, Transform2D to_pixels, const BackdropBatch& batch) {
     Rect sample;
     for (const auto& draw : batch) {
@@ -899,25 +1048,23 @@ private:
     const auto crop = ToPixels(sample, width, height, 1);
     if (crop.Empty()) return true;
 
+    auto& storage = AcquireScratch(crop.width, crop.height);
     glActiveTexture(GL_TEXTURE0);
-    if (crop.width != sample_width || crop.height != sample_height) {
-      if (!GlBackdrop::Upload(snapshot, crop.width, crop.height, nullptr)) return false;
-      sample_width = crop.width;
-      sample_height = crop.height;
-    }
-    glBindTexture(GL_TEXTURE_2D, snapshot);
+    if (!GlBackdrop::PrepareScratch(storage.snapshot, crop.width, crop.height)) return false;
+    glBindTexture(GL_TEXTURE_2D, storage.snapshot);
     // Give each batch an immutable copy of the preceding composite, including all earlier backdrop output.
     glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, crop.x, crop.y, crop.width, crop.height);
     if (glGetError() != GL_NO_ERROR) return false;
     const Point origin{static_cast<float>(crop.x), static_cast<float>(crop.y)};
-    const GLuint filtered = filter->Filter(snapshot, crop.width, crop.height, origin, to_pixels, batch);
+    const GLuint filtered =
+        filter->Filter(storage.snapshot, crop.width, crop.height, origin, to_pixels, batch, &storage.targets);
     Target(width, height);
-    if (!filtered || filtered == snapshot) return false;
+    if (!filtered || filtered == storage.snapshot) return false;
 
     Use(replace_program);
     glUniform4f(glGetUniformLocation(replace_program, "capture"), crop.x, crop.y, crop.width, crop.height);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, snapshot);
+    glBindTexture(GL_TEXTURE_2D, storage.snapshot);
     glUniform1i(glGetUniformLocation(replace_program, "sharp"), 0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, filtered);
@@ -990,8 +1137,8 @@ void main() {
 )");
       glGenFramebuffers(1, &framebuffer);
       glGenTextures(1, &composite);
-      glGenTextures(1, &snapshot);
-      sample_width = sample_height = 0;
+      scratch.clear();
+      scratch_bytes = 0;
       glGenBuffers(1, &quad);
       glBindBuffer(GL_ARRAY_BUFFER, quad);
       const float vertices[]{-1, -1, 1, -1, -1, 1, 1, 1};
@@ -1053,22 +1200,22 @@ void main() {
   GLuint replace_program = 0;
   GLuint atlas_program = 0;
   GLuint blit_program = 0;
-  GLuint snapshot = 0;
-  int sample_width = 0;
-  int sample_height = 0;
-
-  // Keep the producer's atlas allocation while tiles still fit for this viewport.
-  int packed_view_width = 0;
-  int packed_view_height = 0;
-  int packed_width = 0;
-  int packed_height = 0;
-
   GLuint framebuffer = 0;
   GLuint composite = 0;
   GLuint quad = 0;
   int frame_width = 0;
   int frame_height = 0;
   std::optional<GlBackdrop> filter;
+
+  // In least-recently-used order. The EGL context owns the GL names.
+  std::vector<Scratch> scratch;
+  std::size_t scratch_bytes = 0;
+
+  // Keep the producer's atlas allocation while tiles still fit for this viewport.
+  int packed_view_width = 0;
+  int packed_view_height = 0;
+  int packed_width = 0;
+  int packed_height = 0;
 };
 
 AndroidRenderer::AndroidRenderer() = default;
@@ -1123,16 +1270,16 @@ void AndroidRenderer::Initialize(JNIEnv* environment, jclass view_class) {
   get_height_ = environment->GetMethodID(view_class, "getHeight", "()I");
   backdrop_density_ = environment->GetMethodID(view_class, "backdropDensity", "()F");
 
+  reuse_gpu_backdrop_ = environment->GetMethodID(view_class, "reuseGpuBackdrop", "(Landroid/graphics/Canvas;J)Z");
   prepare_gpu_backdrop_ = environment->GetMethodID(view_class, "prepareGpuBackdrop", "(Landroid/graphics/Canvas;)I");
+  use_gpu_backdrop_ = environment->GetMethodID(view_class, "useGpuBackdrop", "(J)I");
   begin_gpu_backdrop_ = environment->GetMethodID(view_class, "beginGpuBackdrop", "(II)Landroid/graphics/Canvas;");
   push_gpu_backdrop_tile_ =
       environment->GetMethodID(view_class, "pushGpuBackdropTile", "(Landroid/graphics/Canvas;IIIIII)V");
-  end_gpu_backdrop_ = environment->GetMethodID(view_class, "endGpuBackdrop", "(Landroid/graphics/Canvas;)V");
-  acquire_gpu_backdrop_ = environment->GetMethodID(view_class, "acquireGpuBackdrop", "([F)[I");
-  present_gpu_backdrop_ = environment->GetMethodID(view_class, "presentGpuBackdrop", "(Z)Z");
+  end_gpu_backdrop_ = environment->GetMethodID(view_class, "endGpuBackdrop", "(Landroid/graphics/Canvas;JZ)I");
 
-  if (!prepare_gpu_backdrop_ || !begin_gpu_backdrop_ || !push_gpu_backdrop_tile_ || !end_gpu_backdrop_ ||
-      !acquire_gpu_backdrop_ || !present_gpu_backdrop_) {
+  if (!reuse_gpu_backdrop_ || !prepare_gpu_backdrop_ || !use_gpu_backdrop_ || !begin_gpu_backdrop_ ||
+      !push_gpu_backdrop_tile_ || !end_gpu_backdrop_) {
     throw std::runtime_error("HuxerUI Android GPU backdrop methods do not match the platform backend");
   }
   if (!begin_backdrop_ || !finish_backdrop_ || !backdrop_pixels_ || !backdrop_stride_ || !make_backdrop_bitmap_ ||
@@ -1233,6 +1380,17 @@ bool AndroidRenderer::RenderSceneNode(
   const float opacity = std::clamp(node.opacity, 0.0F, 1.0F);
   if (!node.visible || opacity <= 0.0F || environment->ExceptionCheck()) {
     return !environment->ExceptionCheck();
+  }
+
+  if (range && !range->subtrees.empty()) {
+    const auto subtree = range->subtrees.front();
+    // A complete subtree leaves the Canvas stack balanced. Skip it without replaying its clips and transforms.
+    if (subtree.command_end <= range->first || range->cursor >= range->end) {
+      range->cursor = subtree.command_end;
+      range->subtrees = range->subtrees.subspan(subtree.node_count);
+      return true;
+    }
+    range->subtrees = range->subtrees.subspan(1);
   }
 
   if (apply_opacity && opacity < 1.0F && range != nullptr && !range->batches.empty() &&
@@ -1840,8 +1998,8 @@ void AndroidRenderer::RenderCommand(
     JNIEnv*, jobject, jobject, const PlacePlatformViewCommand&
 ) {}
 
-bool AndroidRenderer::DrawGpuBackdrop(JNIEnv* environment, jobject view, jobject canvas, const RenderNode& root,
-                                      const CommandRange& range, const BackdropReplayBounds& replay) {
+bool AndroidRenderer::CaptureGpuBackdrop(JNIEnv* environment, jobject view, jobject canvas, const RenderFrame& frame,
+                                         const CommandRange& range, const BackdropReplayBounds& replay) {
   for (const auto& batch : range.batches) {
     const auto* shader = BackdropAccess::Shader(batch.front().command->filter);
     if (shader && BackdropAccess::Source(*shader, BackdropShader::Language::GlslEs100).empty()) return false;
@@ -1857,23 +2015,40 @@ bool AndroidRenderer::DrawGpuBackdrop(JNIEnv* environment, jobject view, jobject
   const auto limit = std::min(GpuBackdropRenderer::maximum_size,
                               environment->CallIntMethod(view, prepare_gpu_backdrop_, canvas));
   if (range.width > limit || range.height > limit || environment->ExceptionCheck()) return false;
-  if (!gpu_backdrop_) gpu_backdrop_ = std::make_unique<GpuBackdropRenderer>();
-  const auto atlas = gpu_backdrop_->BuildAtlas(range, replay, limit);
-  if (atlas.width == 0 || atlas.height == 0) return false;
+  // These values match the capture actions returned by HuxerUIBackdropLayer.
+  enum class CaptureAction : jint { Unavailable = 0, Reuse = 1, Record = 2 };
+  const auto revision = static_cast<jlong>(frame.revision);
+  const auto action = static_cast<CaptureAction>(
+      environment->CallIntMethod(view, use_gpu_backdrop_, revision));
+  if (environment->ExceptionCheck()) return false;
+  if (action != CaptureAction::Record) return action == CaptureAction::Reuse;
 
-  auto matrix = android::LocalRef<jfloatArray>(environment, environment->NewFloatArray(16));
-  if (!matrix || environment->ExceptionCheck()) return false;
+  if (!gpu_backdrop_) gpu_backdrop_ = std::make_unique<GpuBackdropRenderer>();
+  auto atlas = gpu_backdrop_->BuildAtlas(range, replay, limit);
+  if (atlas.width == 0 || atlas.height == 0) return false;
+  atlas.revision = revision;
+  std::vector<CommandRange::Subtree> subtrees;
+  const auto& root = *frame.scene.root;
+  GpuBackdropRenderer::IndexSubtrees(root, 0, subtrees);
+  atlas.RetainBatches(range.batches);
+
   auto capture = android::LocalRef<jobject>(environment, environment->CallObjectMethod(
       view, begin_gpu_backdrop_, atlas.width, atlas.height));
-  if (!capture || environment->ExceptionCheck()) return false;
-  const auto finish_capture = [&] {
+  if (!capture || environment->ExceptionCheck()) {
+    // The existing retry can request the compact size if the producer could not allocate the reserved capacity.
+    gpu_backdrop_->ForgetAtlasSize();
+    return false;
+  }
+  const auto finish_capture = [&](bool complete) {
     const auto exception = android::LocalRef<jthrowable>(environment, environment->ExceptionOccurred());
     if (exception) environment->ExceptionClear();
-    environment->CallVoidMethod(view, end_gpu_backdrop_, capture.Get());
+    const auto generation = environment->CallIntMethod(
+        view, end_gpu_backdrop_, capture.Get(), revision, static_cast<jboolean>(complete && !exception));
     if (exception) {
       environment->ExceptionClear();
       environment->Throw(exception.Get());
     }
+    return environment->ExceptionCheck() ? 0 : generation;
   };
   bool rendered = true;
   try {
@@ -1884,6 +2059,7 @@ bool AndroidRenderer::DrawGpuBackdrop(JNIEnv* environment, jobject view, jobject
                                   bounds.height, tile.atlas_x, tile.atlas_y);
       CommandRange pass{tile.first, tile.end, 0};
       pass.replay_stacks = true;
+      pass.subtrees = subtrees;
       if (!RenderSceneNode(environment, view, capture.Get(), root, &pass)) {
         rendered = false;
         break;
@@ -1892,39 +2068,17 @@ bool AndroidRenderer::DrawGpuBackdrop(JNIEnv* environment, jobject view, jobject
       if (environment->ExceptionCheck()) break;
     }
   } catch (...) {
-    finish_capture();
+    finish_capture(false);
     throw;
   }
-  finish_capture();
-  if (!rendered || environment->ExceptionCheck()) return false;
-
-  auto textures = android::LocalRef<jintArray>(environment, static_cast<jintArray>(
-      environment->CallObjectMethod(view, acquire_gpu_backdrop_, matrix.Get())));
-  if (!textures || environment->ExceptionCheck()) return false;
-  std::array<jint, 2> images{};
-  std::array<float, 16> transform{};
-  environment->GetIntArrayRegion(textures.Get(), 0, images.size(), images.data());
-  if (!environment->ExceptionCheck()) {
-    environment->GetFloatArrayRegion(matrix.Get(), 0, transform.size(), transform.data());
-  }
-  if (environment->ExceptionCheck()) {
-    // A successful acquire leaves the EGL context current until presentation, including on a JNI failure.
-    const auto exception = android::LocalRef<jthrowable>(environment, environment->ExceptionOccurred());
-    environment->ExceptionClear();
-    environment->CallBooleanMethod(view, present_gpu_backdrop_, JNI_FALSE);
-    environment->ExceptionClear();
-    environment->Throw(exception.Get());
+  atlas.generation = finish_capture(rendered);
+  if (atlas.generation == 0) {
+    gpu_backdrop_->ForgetAtlasSize();
     return false;
   }
-
-  bool ready;
-  try {
-    ready = gpu_backdrop_->Draw(range, atlas, images, transform);
-  } catch (...) {
-    environment->CallBooleanMethod(view, present_gpu_backdrop_, JNI_FALSE);
-    throw;
-  }
-  return environment->CallBooleanMethod(view, present_gpu_backdrop_, static_cast<jboolean>(ready)) == JNI_TRUE;
+  // The listener runs on the View thread after this call returns, so the posted atlas and snapshot stay paired.
+  gpu_backdrop_->pending.emplace(std::move(atlas));
+  return true;
 }
 
 void AndroidRenderer::DrawSlice(
@@ -1958,13 +2112,18 @@ void AndroidRenderer::DrawSlice(
     range.scale = scale;
     range.replay_stacks = first != first_command || last != end;
     const bool entire_base = background && first == first_command && last == end;
+    if (filter && entire_base && environment->CallBooleanMethod(
+        view, reuse_gpu_backdrop_, canvas, static_cast<jlong>(frame.revision)) == JNI_TRUE) {
+      return;
+    }
+    if (environment->ExceptionCheck()) return;
     BackdropReplayBounds replay;
     if (filter && width > 0 && height > 0 && width <= GpuBackdropRenderer::maximum_size &&
         height <= GpuBackdropRenderer::maximum_size && std::isfinite(scale) && scale > 0.0F) {
       range.batches = PlanBackdropBatches(*root, first, last - first, 1.0F / scale, entire_base ? &replay : nullptr);
     }
     if (!range.batches.empty()) {
-      if (entire_base && DrawGpuBackdrop(environment, view, canvas, *root, range, replay)) {
+      if (entire_base && CaptureGpuBackdrop(environment, view, canvas, frame, range, replay)) {
         return;
       }
       if (environment->ExceptionCheck()) return;
@@ -2021,6 +2180,23 @@ void AndroidRenderer::DrawSlice(
     first = index + 1;
   }
   draw(first, end, draw_background, true);
+}
+
+bool AndroidRenderer::CompleteBackdropCapture(
+    JNIEnv* environment, jlong revision, jint generation, jint texture, jfloatArray matrix
+) {
+  if (!gpu_backdrop_ || !gpu_backdrop_->pending || gpu_backdrop_->pending->revision != revision ||
+      gpu_backdrop_->pending->generation != generation) {
+    return false;
+  }
+  auto atlas = std::exchange(gpu_backdrop_->pending, std::nullopt);
+  if (!matrix) {
+    gpu_backdrop_->ForgetAtlasSize();
+    return false;
+  }
+  std::array<float, 16> transform{};
+  environment->GetFloatArrayRegion(matrix, 0, transform.size(), transform.data());
+  return !environment->ExceptionCheck() && gpu_backdrop_->Draw(*atlas, texture, transform);
 }
 
 // Nonempty attributes start with an inline object count and its offset, width, ascent and descent records.
