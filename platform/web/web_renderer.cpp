@@ -41,24 +41,38 @@ using emscripten::val;
 // clang-format off
 EM_JS(emscripten::EM_VAL, CreateWebBackdrop, (), {
   const canvas = document.createElement("canvas");
-  const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true });
-  if (!gl) return Emval.toHandle(null);
-  const [maxWidth, maxHeight] = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
-
   const capture = document.createElement("canvas");
   const captureContext = capture.getContext("2d");
-  const sharp = gl.createTexture();
-  const blurred = gl.createTexture();
+  if (!captureContext) return Emval.toHandle(null);
+  const blur = document.createElement("canvas");
+  const blurContext = blur.getContext("2d");
+
+  let gl, sharp, blurred, maxWidth, maxHeight;
   const programs = new Map();
-  gl.disable(gl.DITHER);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-  for (const texture of [sharp, blurred]) {
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  function shaderContextReady() {
+    if (gl !== undefined) return gl !== null && !gl.isContextLost();
+    gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true });
+    if (!gl) return false;
+    [maxWidth, maxHeight] = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+    sharp = gl.createTexture();
+    blurred = gl.createTexture();
+    gl.disable(gl.DITHER);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    for (const texture of [sharp, blurred]) {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+    const points = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, points);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(0);
+    return true;
   }
 
   function compile(stage, source) {
@@ -139,14 +153,6 @@ void main() {
     return result;
   }
 
-  const points = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, points);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  gl.enableVertexAttribArray(0);
-
-  const blur = document.createElement("canvas");
-  const blurContext = blur.getContext("2d");
   let lastError;
 
   // The batch's destination and sampled extent are in device pixels. The WebGL canvas may be larger.
@@ -159,7 +165,8 @@ void main() {
   const state = {
     capture(context, code, es300, data, count, sigma) {
       output = null;
-      if (gl.isContextLost()) return;
+      const canBlur = sigma > 0 && blurContext && typeof blurContext.filter === "string";
+      if (!canBlur && (!code || gl === null)) return;
       const stride = 22 + count;
       const matrix = index => new DOMMatrix(Array.from(data.subarray(index + 16, index + 22)));
       const root = context.getTransform().multiply(matrix(0).inverse());
@@ -190,7 +197,7 @@ void main() {
         captureContext.drawImage(context.canvas, left, top, w, h, 0, 0, w, h);
 
         let blurredInput = capture;
-        if (sigma > 0 && typeof blurContext.filter === "string") {
+        if (canBlur) {
           if (blur.width !== w || blur.height !== h) { blur.width = w; blur.height = h; }
           blurContext.globalCompositeOperation = "copy";
           const transform = transforms[0];
@@ -200,14 +207,15 @@ void main() {
           blurredInput = blur;
         }
 
-        const program = code && programFor(code, count, es300);
-        if (!program && blurredInput === capture) return;
-        output = blurredInput;
+        // Keep the Canvas 2D blur when the optional shader cannot run.
+        output = blurredInput === capture ? null : blurredInput;
         outputLeft = left;
         outputTop = top;
         outputWidth = w;
         outputHeight = h;
-        if (!program || w > maxWidth || h > maxHeight) return;
+        if (!code || !shaderContextReady() || w > maxWidth || h > maxHeight) return;
+        const program = programFor(code, count, es300);
+        if (!program) return;
 
         // Resizing a WebGL canvas recreates its drawing buffer. Reuse it across different batch sizes.
         if (w > canvas.width || h > canvas.height) {
@@ -267,7 +275,7 @@ void main() {
         gl.disable(gl.SCISSOR_TEST);
         if (gl.getError() === gl.NO_ERROR) output = canvas;
       } catch (error) {
-        gl.disable(gl.SCISSOR_TEST);
+        if (gl) gl.disable(gl.SCISSOR_TEST);
         if (lastError !== String(error)) {
           lastError = String(error);
           console.error("HuxerUI could not render a Web backdrop", error);

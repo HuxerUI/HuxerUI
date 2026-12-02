@@ -2142,13 +2142,14 @@ void AndroidRenderer::DrawSlice(
     HUXERUI_DISCARD(RenderSceneNode(environment, view, canvas, *root, &range));
   };
 
-  // A TextureView is drawn by the window Canvas. Keep it between independently readable raster ranges.
-  std::vector<std::size_t> boundaries;
+  // A TextureView and its enclosing opacity group must be composited together on the window Canvas.
+  std::vector<std::pair<std::size_t, std::size_t>> texture_ranges;
   std::size_t cursor = 0;
-  bool texture_in_group = false;
-  const auto visit = [&](auto&& self, const RenderNode& node, bool isolated) -> void {
+  const auto visit = [&](auto&& self, const RenderNode& node, bool* group_has_texture) -> void {
     if (!node.visible || node.opacity <= 0.0F || cursor >= end) return;
-    isolated |= node.opacity < 1.0F;
+    const auto first = std::max(cursor, first_command);
+    bool contains_texture = false;
+    if (!group_has_texture && node.opacity < 1.0F) group_has_texture = &contains_texture;
     const auto sequence = [&](const PaintSequence& paint) {
       for (const auto& command : paint.Commands()) {
         if (std::holds_alternative<PlacePlatformViewCommand>(command)) continue;
@@ -2156,28 +2157,25 @@ void AndroidRenderer::DrawSlice(
         if (index < first_command || index >= end) continue;
         const auto* texture = std::get_if<DrawExternalTextureCommand>(&command);
         if (texture != nullptr && !std::dynamic_pointer_cast<android::BitmapTexture>(texture->texture)) {
-          boundaries.push_back(index);
-          texture_in_group |= isolated;
+          if (group_has_texture) *group_has_texture = true;
+          else texture_ranges.emplace_back(index, index + 1);
         }
       }
     };
     sequence(node.content);
     for (const auto* child : node.children) {
-      if (child != nullptr) self(self, *child, isolated);
+      if (child != nullptr) self(self, *child, group_has_texture);
     }
     sequence(node.foreground);
+    if (contains_texture) texture_ranges.emplace_back(first, std::min(cursor, end));
   };
-  if (texture_layers_ != nullptr) visit(visit, *root, false);
-  if (texture_in_group) {
-    draw(first_command, end, draw_background, false);
-    return;
-  }
+  if (texture_layers_ != nullptr) visit(visit, *root, nullptr);
   std::size_t first = first_command;
-  for (const auto index : boundaries) {
-    draw(first, index, draw_background, true);
-    draw(index, index + 1, false, false);
+  for (const auto& [texture_first, texture_end] : texture_ranges) {
+    draw(first, texture_first, draw_background, true);
+    draw(texture_first, texture_end, false, false);
     draw_background = false;
-    first = index + 1;
+    first = texture_end;
   }
   draw(first, end, draw_background, true);
 }
