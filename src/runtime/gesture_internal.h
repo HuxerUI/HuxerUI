@@ -60,10 +60,8 @@ class GestureRecognizer {
 public:
   virtual ~GestureRecognizer() = default;
 
-  // A shared-tap recognizer is attached to the node's single TapRecognitionState instead of entering ownership
-  // resolution independently. UiWindow then uses only Canceled and TapAccepted for that recognizer. This keeps Click
-  // and
-  // MultiTap on the same movement, release-hit, disabled-state, and raw-target cancellation decision.
+  // A shared-tap recognizer may reject its own sequence in Update. Acceptance still belongs to the node's
+  // common tap, so other consumers keep their usual release-hit and cancellation behavior.
   [[nodiscard]] virtual bool SharesTap() const noexcept {
     return false;
   }

@@ -1509,6 +1509,10 @@ GestureDecision detail::PointerInteraction::UpdatePointerRecognition(
   }
   if (auto* tap_state = std::get_if<TapRecognitionState>(&recognition.state)) {
     recognition.active = true;
+    std::erase_if(tap_state->consumers, [&](const GestureRecognitionState& consumer) {
+      return consumer.recognizer->Update(GestureInput(consumer, event, runtime_state_.owner_.Now())) ==
+             GestureDecision::Reject;
+    });
     if (event.type != PointerEventType::Up) {
       return event.type == PointerEventType::Cancel ? GestureDecision::Reject : GestureDecision::Continue;
     }
