@@ -558,10 +558,12 @@ struct RefreshBoxStyle {
   float maximum_pull_distance = 96.0F;
   /// Leading-edge displacement required to request a refresh.
   float trigger_distance = 72.0F;
-  /// Content displacement retained while refreshing.
+  /// Pull distance retained by the indicator while refreshing.
   float refresh_distance = 56.0F;
   /// Motion used to reveal or settle the retained displacement.
   TweenSpec settle_motion{0.2, Easing::EaseOut};
+  /// Whether the content follows the indicator during the pull, refresh, and settle.
+  bool move_content_on_pull = true;
 
   static RefreshBoxStyle Default();
 

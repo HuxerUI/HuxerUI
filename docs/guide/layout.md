@@ -254,7 +254,7 @@ return RefreshBox(
 });
 ```
 
-Set `refreshing` while your task runs, then clear it to settle the content. A direct touch pull at the leading vertical boundary can request refresh, as can the accessibility Refresh action. A programmatic change to `refreshing` changes presentation without emitting a request. Use `RefreshBoxStyle` to set the indicator and motion for the active Theme. See [RefreshBox design](../design/refresh-box.md) for the overscroll handoff.
+Set `refreshing` while your task runs, then clear it to settle the content. A direct touch pull at the leading vertical boundary can request refresh, as can the accessibility Refresh action. A programmatic change to `refreshing` changes presentation without emitting a request. Use `RefreshBoxStyle` to set the indicator, motion, and `move_content_on_pull` behavior for the active Theme. See [RefreshBox design](../design/refresh-box.md) for the overscroll handoff.
 
 ## IndexedPages and Pager
 

@@ -42,6 +42,7 @@ std::vector<std::string> scroll_hook_calls;
 std::vector<ScrollActivity> scroll_activities;
 int refresh_requests = 0;
 bool accept_refresh_requests = true;
+float refresh_indicator_radius = 20.0F;
 
 struct ScrollHook {
   class Extension;
@@ -442,6 +443,26 @@ View NestedRefreshBoxApp() {
              false
   )
       .OnRefresh([] { ++refresh_requests; });
+}
+
+View StationaryContentRefreshBoxApp() {
+  auto refreshing = UseState(false);
+  refresh_box_refreshing = refreshing;
+  ThemeDefinition definition = FlatThemeDefinition();
+  huxerui::RefreshBoxStyle style = ThemeDefinitionValue<huxerui::RefreshBoxStyle>(definition);
+  style.move_content_on_pull = false;
+  refresh_indicator_radius = style.container_size * 0.5F;
+  definition.Set(style);
+  return Theme {
+    std::move(definition),
+    RefreshBox(Spacer().With(huxerui::Frame{100.0F, 100.0F}), refreshing)
+        .OnRefresh([refreshing] {
+          ++refresh_requests;
+          if (accept_refresh_requests) {
+            refreshing = true;
+          }
+        }),
+  };
 }
 
 TEST_CASE("TestScrollViewLayoutClipAndHitTest") {
@@ -1672,6 +1693,77 @@ TEST_CASE("RefreshBox receives only the pull remaining after nested content reac
 
   REQUIRE(refresh_content_scroll.Offset() == 0.0F);
   REQUIRE(refresh_requests == 1);
+}
+
+std::optional<float> RefreshIndicatorCenterY(const FlattenedScene& scene) {
+  std::optional<float> center_y;
+  for (const PaintCommand& command : scene.Commands()) {
+    const auto* circle = std::get_if<DrawCircleCommand>(&command);
+    if (circle != nullptr && std::abs(circle->radius - refresh_indicator_radius) < 0.01F) {
+      center_y = circle->center.y;
+    }
+  }
+  return center_y;
+}
+
+const detail::MountedNode* FindScrollNode(const detail::MountedNode& node) {
+  if (node.scroll_state) {
+    return &node;
+  }
+  for (const std::unique_ptr<detail::MountedNode>& child : node.children) {
+    if (child) {
+      if (const detail::MountedNode* found = FindScrollNode(*child)) {
+        return found;
+      }
+    }
+  }
+  return nullptr;
+}
+
+TEST_CASE("RefreshBox keeps content stationary while the indicator follows the pull") {
+  refresh_requests = 0;
+  accept_refresh_requests = true;
+  TestPlatform platform;
+  platform.platform_resources = BuiltinTestResources();
+  UiWindow runtime{StationaryContentRefreshBoxApp, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+  const auto content_y = [&runtime] {
+    const detail::MountedNode* refresh = FindScrollNode(*runtime.RootNode());
+    REQUIRE(refresh != nullptr);
+    REQUIRE(refresh->children.size() == 1);
+    return refresh->children.front()->PresentationBounds().y;
+  };
+  REQUIRE_FALSE(RefreshIndicatorCenterY(runtime.BuildFrame()).has_value());
+
+  runtime.HandlePointerEvent({PointerEventType::Down, 501, {50.0F, 20.0F}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Move, 501, {50.0F, 80.0F}, PointerDeviceKind::Touch});
+  REQUIRE(FindScrollNode(*runtime.RootNode())->scroll_state->Motion(Axis::Vertical).overscroll_offset < 0.0F);
+  const std::optional<float> short_indicator = RefreshIndicatorCenterY(runtime.BuildFrame());
+  REQUIRE(short_indicator.has_value());
+  REQUIRE(content_y() == Catch::Approx(0.0F));
+
+  runtime.HandlePointerEvent({PointerEventType::Move, 501, {50.0F, 240.0F}, PointerDeviceKind::Touch});
+  const std::optional<float> long_indicator = RefreshIndicatorCenterY(runtime.BuildFrame());
+  REQUIRE(long_indicator.has_value());
+  REQUIRE(*long_indicator > *short_indicator);
+  REQUIRE(content_y() == Catch::Approx(0.0F));
+
+  runtime.HandlePointerEvent({PointerEventType::Up, 501, {50.0F, 240.0F}, PointerDeviceKind::Touch});
+  REQUIRE(refresh_requests == 1);
+  REQUIRE(refresh_box_refreshing.Get());
+  for (int frame = 0; frame < 4; ++frame) {
+    platform.AdvanceTime(0.1);
+    REQUIRE(RefreshIndicatorCenterY(runtime.BuildFrame()).has_value());
+    REQUIRE(content_y() == Catch::Approx(0.0F));
+  }
+
+  refresh_box_refreshing = false;
+  for (int frame = 0; frame < 4; ++frame) {
+    platform.AdvanceTime(0.1);
+    runtime.BuildFrame();
+    REQUIRE(content_y() == Catch::Approx(0.0F));
+  }
+  REQUIRE_FALSE(RefreshIndicatorCenterY(runtime.BuildFrame()).has_value());
 }
 
 TEST_CASE("RefreshBox validates its required content") {
