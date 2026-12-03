@@ -39,6 +39,7 @@ Wheel and trackpad input never enter this state machine.
 
 The root clips its descendants and paints the built-in indicator as foreground content.
 The retained behavior writes one generic `NodePresentation::children_transform`; RenderScene, hit testing, semantics, text-input geometry, and PlatformView composition consume the same resolved presentation tree.
+When `RefreshBoxStyle::move_content` is `false`, the retained behavior skips composing the retained displacement onto descendants and composes the opposite of the active leading overscroll offset so descendants remain stationary while the indicator still tracks the pull and rests at `refresh_distance`.
 The transform is reset before every extension frame and recomputed from retained state, so it cannot leak across incompatible replacement or unmount.
 
 Visual movement invalidates paint and presentation damage only.
