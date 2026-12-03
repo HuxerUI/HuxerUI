@@ -508,6 +508,82 @@ TEST_CASE("ComboBoxExpansionEventsFollowKeyboardSelectionAndSubmission") {
   REQUIRE(combo_box_event_order[combo_box_event_order.size() - 2] == "collapsed");
 }
 
+TEST_CASE("ComboBoxReopensOnClickAfterEscapeWithoutLosingFocus") {
+  TestPlatform platform{BuiltinTestResources()};
+  UiWindow runtime{ComboBoxApp, platform};
+  runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
+  FocusComboBox(runtime);
+
+  REQUIRE(runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::Escape}));
+  combo_box_suggestions = std::vector<Suggestion>{{"Updated"}};
+  const auto collapsed = runtime.BuildCommit().semantic_frame;
+  const auto& field = FindRole(*collapsed, SemanticRole::ComboBox);
+  REQUIRE(field.focused);
+  REQUIRE(field.expanded == false);
+  REQUIRE_FALSE(HasRole(*collapsed, SemanticRole::List));
+
+  const Point position{field.bounds.x + field.bounds.width * 0.5F, field.bounds.y + field.bounds.height * 0.5F};
+  runtime.HandlePointerEvent({PointerEventType::Down, 37, position});
+  runtime.HandlePointerEvent({PointerEventType::Cancel, 37, position});
+  REQUIRE_FALSE(HasRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
+
+  ClickAt(runtime, position, 38);
+  const auto reopened = runtime.BuildCommit().semantic_frame;
+  REQUIRE(FindRole(*reopened, SemanticRole::ComboBox).focused);
+  REQUIRE(FindRole(*reopened, SemanticRole::ComboBox).expanded == true);
+  REQUIRE(ListItemAt(*reopened, FindRole(*reopened, SemanticRole::List), 0).label == "Updated");
+}
+
+TEST_CASE("ComboBoxDistinguishesTapsFromDragsOnTheFocusedEditor") {
+  TestPlatform platform{BuiltinTestResources()};
+  UiWindow runtime{ComboBoxApp, platform};
+  runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
+  FocusComboBox(runtime);
+  combo_box_value = TextEditingValue::FromText("Jamie");
+  runtime.BuildCommit();
+  REQUIRE(runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::Escape}));
+  const auto collapsed = runtime.BuildCommit().semantic_frame;
+  const auto& field = FindRole(*collapsed, SemanticRole::ComboBox);
+  REQUIRE(field.focused);
+  REQUIRE(field.expanded == false);
+  const Point arrow{field.bounds.x + field.bounds.width - 18.0F, field.bounds.y + field.bounds.height * 0.5F};
+  const Point text{field.bounds.x + 14.0F, arrow.y};
+
+  SECTION("A swipe that returns to the arrow does not reopen the popup") {
+    runtime.HandlePointerEvent({PointerEventType::Down, 41, arrow, PointerDeviceKind::Touch});
+    runtime.HandlePointerEvent({PointerEventType::Move, 41, text, PointerDeviceKind::Touch});
+    runtime.HandlePointerEvent({PointerEventType::Up, 41, arrow, PointerDeviceKind::Touch});
+    REQUIRE_FALSE(HasRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
+  }
+
+  SECTION("Dragging the mouse can select text without reopening the popup") {
+    runtime.HandlePointerEvent({PointerEventType::Down, 41, text});
+    runtime.HandlePointerEvent({PointerEventType::Move, 41, arrow});
+    runtime.HandlePointerEvent({PointerEventType::Up, 41, arrow});
+    REQUIRE(combo_box_value->selection.anchor != combo_box_value->selection.active);
+    REQUIRE_FALSE(HasRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
+  }
+
+  SECTION("One tap on the arrow reopens the popup") {
+    runtime.HandlePointerEvent({PointerEventType::Down, 41, arrow, PointerDeviceKind::Touch});
+    runtime.HandlePointerEvent({PointerEventType::Up, 41, arrow, PointerDeviceKind::Touch});
+    const auto reopened = runtime.BuildCommit().semantic_frame;
+    REQUIRE(FindRole(*reopened, SemanticRole::ComboBox).focused);
+    REQUIRE(HasRole(*reopened, SemanticRole::List));
+  }
+
+  SECTION("A tap while the results are empty allows the next results to open") {
+    combo_box_suggestions = std::vector<Suggestion>{};
+    runtime.BuildCommit();
+    runtime.HandlePointerEvent({PointerEventType::Down, 41, arrow, PointerDeviceKind::Touch});
+    runtime.HandlePointerEvent({PointerEventType::Up, 41, arrow, PointerDeviceKind::Touch});
+    REQUIRE_FALSE(HasRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
+    combo_box_suggestions = std::vector<Suggestion>{{"New network"}};
+    const auto reopened = runtime.BuildCommit().semantic_frame;
+    REQUIRE(ListItemAt(*reopened, FindRole(*reopened, SemanticRole::List), 0).label == "New network");
+  }
+}
+
 TEST_CASE("ComboBoxExpansionEventsFollowSemanticsOutsideDismissalAndDisable") {
   combo_box_expansion_changes.clear();
   combo_box_event_order.clear();

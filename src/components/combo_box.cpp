@@ -22,7 +22,9 @@
 
 #include "huxerui_builtin_resources.h"
 #include "indication_internal.h"
+#include "runtime/gesture_internal.h"
 #include "runtime/mounted_node_internal.h"
+#include "runtime/runtime_text_internal.h"
 #include "resources/resource_internal.h"
 #include "runtime/semantics_internal.h"
 #include "text/text_input_internal.h"
@@ -53,11 +55,10 @@ struct ComboBoxSession {
   std::shared_ptr<ComboBoxPopupState> popup_state;
   ViewFactory empty_content;
   std::optional<std::uint64_t> dismissed_revision;
-  std::uint64_t query_revision = 0;
+  std::weak_ptr<TextInputClient> editor;
   std::uint64_t generation = 0;
   float field_width = 0.0F;
   bool focused = false;
-  bool composing = false;
 };
 
 struct ComboBoxConfiguration {
@@ -137,16 +138,9 @@ bool HasIndependentPopupInteraction(const detail::MountedNode& node) {
   });
 }
 
-bool HasActiveTextComposition(detail::MountedNode& node) {
-  for (detail::NodeExtensionEntry& entry : node.extensions) {
-    if (!entry.extension) {
-      continue;
-    }
-    if (const std::shared_ptr<TextInputClient> client = entry.extension->GetTextInputClient()) {
-      return client->State().composition.has_value();
-    }
-  }
-  return false;
+TextInputState EditorState(const ComboBoxSession& session) {
+  const auto editor = session.editor.lock();
+  return editor ? editor->State() : TextInputState{};
 }
 
 void ResizePopupState(const std::shared_ptr<ComboBoxPopupState>& state, std::size_t item_count) {
@@ -219,7 +213,7 @@ void DismissComboBox(const std::shared_ptr<ComboBoxSession>& session, bool suppr
     return;
   }
   if (suppress_reopen) {
-    session->dismissed_revision = session->query_revision;
+    session->dismissed_revision = EditorState(*session).content_revision;
   }
   if (!session->layer.has_value()) {
     session->popup_state.reset();
@@ -537,9 +531,7 @@ void UpdateOpenPopup(const std::shared_ptr<ComboBoxSession>& session) {
 
 void OpenComboBox(const std::shared_ptr<ComboBoxSession>& session, bool allow_unfocused = false) {
   if (!session || !session->popup || !session->popup_target || session->layer.has_value() ||
-      (!session->focused && !allow_unfocused) ||
-      session->dismissed_revision == session->query_revision ||
-      !HasPopupContent(session)) {
+      (!session->focused && !allow_unfocused) || session->dismissed_revision || !HasPopupContent(session)) {
     return;
   }
   session->popup_state = std::make_shared<ComboBoxPopupState>();
@@ -563,9 +555,10 @@ void HandleEditedValue(const std::shared_ptr<ComboBoxSession>& session, const Te
   if (!session) {
     return;
   }
-  session->composing = value.composition.has_value();
-  ++session->query_revision;
-  session->dismissed_revision.reset();
+  // Moving the caret or dragging a selection also emits Changed, but keeps the same query.
+  if (session->dismissed_revision && *session->dismissed_revision != EditorState(*session).content_revision) {
+    session->dismissed_revision.reset();
+  }
   if (session->popup_state) {
     SetActiveSuggestion(session->popup_state, std::nullopt);
   }
@@ -579,7 +572,7 @@ void HandleEditedValue(const std::shared_ptr<ComboBoxSession>& session, const Te
 
 bool HandleComboBoxKey(const std::shared_ptr<ComboBoxSession>& session, const KeyEvent& event) {
   if (!session || event.type != KeyEventType::Down || event.modifiers.control || event.modifiers.meta ||
-      event.modifiers.shift || session->composing) {
+      event.modifiers.shift || EditorState(*session).composition) {
     return false;
   }
   if (event.modifiers.alt && event.key != Key::ArrowDown && event.key != Key::ArrowUp) {
@@ -627,6 +620,35 @@ bool HandleComboBoxKey(const std::shared_ptr<ComboBoxSession>& session, const Ke
   return true;
 }
 
+class ComboBoxReopenTapRecognizer final : public detail::GestureRecognizer {
+public:
+  ComboBoxReopenTapRecognizer(const std::shared_ptr<ComboBoxSession>& session, float pointer_slop)
+      : session_(session), pointer_slop_(pointer_slop) {}
+
+  bool SharesTap() const noexcept override { return true; }
+  detail::GestureDecision Update(const detail::GestureRecognizerInput& input) override {
+    if (input.event.type == PointerEventType::Down) {
+      origin_ = input.window_position;
+    } else if (std::hypot(input.window_position.x - origin_.x, input.window_position.y - origin_.y) > pointer_slop_) {
+      return detail::GestureDecision::Reject;
+    }
+    return detail::GestureDecision::Continue;
+  }
+
+  void TapAccepted(detail::MountedNode&, NodeExtension&, const detail::GestureRecognizerInput&) override {
+    const auto session = session_.lock();
+    if (session && session->focused && !session->layer && !EditorState(*session).composition) {
+      session->dismissed_revision.reset();
+      OpenComboBox(session);
+    }
+  }
+
+private:
+  std::weak_ptr<ComboBoxSession> session_;
+  float pointer_slop_;
+  Point origin_;
+};
+
 struct ComboBoxFieldBehavior {
   static const detail::ModifierDescriptor& Descriptor();
 
@@ -658,7 +680,6 @@ public:
     session_->popup_target = modifier.popup_target;
     session_->empty_content = modifier.empty_content;
     session_->focused = node.IsFocused();
-    session_->composing = HasActiveTextComposition(static_cast<detail::MountedNode&>(node));
     ++session_->generation;
 
     if (session_->popup_state) {
@@ -672,7 +693,6 @@ public:
   }
 
   FrameResult OnFrame(ViewNode& node, const FrameInfo&) override {
-    session_->composing = HasActiveTextComposition(static_cast<detail::MountedNode&>(node));
     if (!node.IsEnabled() && session_ && session_->layer.has_value()) {
       DismissComboBox(session_, false);
     }
@@ -696,18 +716,29 @@ public:
     return PaintInvalidation::None;
   }
 
-  void OnFocusChanged(ViewNode&, bool focused, bool) override {
+  void OnFocusChanged(ViewNode& node, bool focused, bool) override {
     if (!session_) {
       return;
     }
     session_->focused = focused;
     if (focused) {
+      session_->editor = detail::FindTextInputClient(static_cast<detail::MountedNode&>(node));
       session_->dismissed_revision.reset();
       OpenComboBox(session_);
     } else {
       DismissComboBox(session_, false);
     }
     InvalidateSemantics();
+  }
+
+  bool HitTest(ViewNode& node, Point position) const override {
+    return session_ && session_->focused && session_->dismissed_revision && node.IsEnabled() &&
+           node.Bounds().Contains(position);
+  }
+
+  std::shared_ptr<detail::GestureRecognizer>
+  CreateGestureRecognizer(ViewNode&, const PointerEvent&, double, const GestureSettings& settings, Transform2D) override {
+    return std::make_shared<ComboBoxReopenTapRecognizer>(session_, settings.pointer_slop);
   }
 
   void BuildSemantics(SemanticBuilder& builder) const override {
