@@ -110,7 +110,7 @@ public:
     if (!drag_active_) {
       motion_result = displacement_.Advance(frame);
       const float displacement = std::max(0.0F, displacement_.Value());
-      if (behavior_.style.move_content) {
+      if (behavior_.style.move_content_on_pull) {
         mounted.presentation.children_transform = detail::ComposeTransform(
             detail::TranslationTransform({0.0F, displacement}),
             mounted.presentation.children_transform
@@ -125,7 +125,7 @@ public:
         InvalidateSemantics();
       }
     }
-    if (!behavior_.style.move_content) {
+    if (!behavior_.style.move_content_on_pull) {
       // The leading pull is stored as the node's own overscroll, and ResolveChildrenTransform adds that
       // overscroll to the descendant translation, so a pull would still push the content down. Compose the
       // equal and opposite translation to cancel it for the descendants only; the indicator keeps using the

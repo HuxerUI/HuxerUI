@@ -450,7 +450,7 @@ View StationaryContentRefreshBoxApp() {
   refresh_box_refreshing = refreshing;
   ThemeDefinition definition = FlatThemeDefinition();
   huxerui::RefreshBoxStyle style = ThemeDefinitionValue<huxerui::RefreshBoxStyle>(definition);
-  style.move_content = false;
+  style.move_content_on_pull = false;
   refresh_indicator_radius = style.container_size * 0.5F;
   definition.Set(style);
   return Theme {
