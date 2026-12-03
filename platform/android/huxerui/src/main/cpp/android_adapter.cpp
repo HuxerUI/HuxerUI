@@ -1327,6 +1327,11 @@ public:
     }
   }
 
+  bool CompleteBackdropCapture(JNIEnv* environment, jlong revision, jint generation, jint texture,
+                               jfloatArray transform) {
+    return renderer_.CompleteBackdropCapture(environment, revision, generation, texture, transform);
+  }
+
   void SetTextureLayerSurface(
       JNIEnv* environment, std::uint64_t identity, jobject surface, int pixel_width, int pixel_height
   ) {
@@ -2107,6 +2112,19 @@ extern "C" JNIEXPORT void JNICALL Java_org_huxerui_HuxerUIView_nativeDrawSlice(
     }
   } catch (const std::exception& exception) {
     huxerui::detail::ThrowJavaException(environment, exception.what());
+  }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_org_huxerui_HuxerUIView_nativeCompleteBackdropCapture(
+    JNIEnv* environment, jclass, jlong handle, jlong revision, jint generation, jint texture, jfloatArray transform
+) {
+  try {
+    auto* session = huxerui::detail::Session(handle);
+    return session && session->CompleteBackdropCapture(environment, revision, generation, texture, transform)
+        ? JNI_TRUE : JNI_FALSE;
+  } catch (const std::exception& exception) {
+    huxerui::detail::ThrowJavaException(environment, exception.what());
+    return JNI_FALSE;
   }
 }
 

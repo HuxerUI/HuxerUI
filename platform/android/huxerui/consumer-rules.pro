@@ -27,6 +27,19 @@
         byte[]);
     private void drawPreparedText(android.graphics.Canvas, java.lang.Object, float, float, float, float, float, float,
         int);
+    private float backdropDensity();
+    private android.graphics.Canvas beginBackdropCanvas(android.graphics.Canvas, int);
+    private void finishBackdropCanvas(android.graphics.Canvas, android.graphics.Canvas, float);
+    private java.nio.ByteBuffer backdropPixels(android.graphics.Canvas);
+    private int backdropStride(android.graphics.Canvas);
+    private android.graphics.Bitmap makeBackdropBitmap(int, int, java.nio.ByteBuffer);
+    private void drawBackdropBitmap(android.graphics.Canvas, android.graphics.Bitmap, float, float);
+    private boolean reuseGpuBackdrop(android.graphics.Canvas, long);
+    private int prepareGpuBackdrop(android.graphics.Canvas);
+    private int useGpuBackdrop(long);
+    private android.graphics.Canvas beginGpuBackdrop(int, int);
+    private void pushGpuBackdropTile(android.graphics.Canvas, int, int, int, int, int, int);
+    private int endGpuBackdrop(android.graphics.Canvas, long, boolean);
 }
 -keepclassmembers class org.huxerui.HuxerUITextLayout {
     float[] measure();

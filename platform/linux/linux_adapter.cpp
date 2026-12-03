@@ -1542,7 +1542,10 @@ private:
     }
     frame_coordinator_.BeginPaint();
     try {
-      renderer_.Snapshot(snapshot, *committed_frame_, platform_views_.get());
+      const Size viewport{static_cast<float>(gtk_widget_get_width(drawing_area_)),
+                          static_cast<float>(gtk_widget_get_height(drawing_area_))};
+      renderer_.Snapshot(snapshot, *committed_frame_, platform_views_.get(), viewport,
+                         static_cast<float>(gtk_widget_get_scale_factor(drawing_area_)));
     } catch (...) {
       static_cast<LinuxRuntime&>(ApplicationRuntime()).ReportFailure(std::current_exception());
     }

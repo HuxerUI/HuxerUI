@@ -22,9 +22,13 @@ android::LocalRef<jbyteArray>
 AndroidTextAttributes(JNIEnv* environment, const AttributedText& text, const TextStyle& base);
 
 class AndroidTextureLayers;
+struct BackdropReplayBounds;
 
 class AndroidRenderer final {
 public:
+  AndroidRenderer();
+  ~AndroidRenderer();
+
   void Initialize(JNIEnv* environment, jclass view_class);
   void SetTextureLayers(AndroidTextureLayers* texture_layers) noexcept;
   void BeginDraw();
@@ -34,11 +38,17 @@ public:
       jobject canvas,
       const RenderFrame& frame,
       std::size_t first_command,
-      std::size_t command_count
+      std::size_t command_count,
+      bool draw_background = false
   );
+  // A null transform cancels the matching capture.
+  bool CompleteBackdropCapture(JNIEnv* environment, jlong revision, jint generation,
+                               jint texture, jfloatArray transform);
 
 private:
   struct CommandRange;
+  struct BackdropRenderer;
+  struct GpuBackdropRenderer;
   struct CachedExternalTexture {
     std::weak_ptr<ExternalTexture> texture;
     std::shared_ptr<const AndroidBitmapFrame> bitmap_frame;
@@ -48,7 +58,8 @@ private:
 
   bool RenderSequence(JNIEnv* environment, jobject view, jobject canvas, const PaintSequence& sequence,
     std::uint64_t node_identity, bool foreground, CommandRange* range);
-  bool RenderSceneNode(JNIEnv* environment, jobject view, jobject canvas, const RenderNode& node, CommandRange* range);
+  bool RenderSceneNode(JNIEnv* environment, jobject view, jobject canvas, const RenderNode& node, CommandRange* range,
+                       bool apply_opacity = true);
   [[nodiscard]] const AndroidBitmapFrame* BitmapFrameFor(const std::shared_ptr<ExternalTexture>& texture);
   [[nodiscard]] std::shared_ptr<const android::GlFrame> GpuFrameFor(const std::shared_ptr<ExternalTexture>& texture);
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const DrawRectCommand& command);
@@ -62,6 +73,8 @@ private:
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const DrawArcCommand& command);
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const DrawBorderCommand& command);
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const DrawShadowCommand& command);
+  void RenderBackdrop(JNIEnv* environment, jobject view, jobject canvas, const DrawBackdropCommand& command,
+                      CommandRange& range);
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const FillPathCommand& command);
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const StrokePathCommand& command);
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const DrawPathShadowCommand& command);
@@ -71,6 +84,34 @@ private:
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const PushTransformCommand& command);
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const PopTransformCommand& command);
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const PlacePlatformViewCommand& command);
+
+  bool CaptureGpuBackdrop(JNIEnv* environment, jobject view, jobject canvas, const RenderFrame& frame,
+                          const CommandRange& range, const BackdropReplayBounds& replay);
+
+  // Bitmap-backed Canvas capture, pixel access, and replacement.
+  jmethodID begin_backdrop_ = nullptr;
+  jmethodID finish_backdrop_ = nullptr;
+  jmethodID backdrop_pixels_ = nullptr;
+  jmethodID backdrop_stride_ = nullptr;
+  jmethodID make_backdrop_bitmap_ = nullptr;
+  jmethodID draw_backdrop_ = nullptr;
+
+  // The bitmap fallback owns its EGL context independently of the TextureView.
+  std::unique_ptr<BackdropRenderer> backdrop_;
+
+  // Both capture paths use the View's size and density to compute device-pixel bounds.
+  jmethodID get_width_ = nullptr;
+  jmethodID get_height_ = nullptr;
+  jmethodID backdrop_density_ = nullptr;
+
+  // Atlas capture and presentation through the Java TextureView.
+  jmethodID reuse_gpu_backdrop_ = nullptr;
+  jmethodID prepare_gpu_backdrop_ = nullptr;
+  jmethodID use_gpu_backdrop_ = nullptr;
+  jmethodID begin_gpu_backdrop_ = nullptr;
+  jmethodID push_gpu_backdrop_tile_ = nullptr;
+  jmethodID end_gpu_backdrop_ = nullptr;
+  std::unique_ptr<GpuBackdropRenderer> gpu_backdrop_;
 
   jmethodID draw_brush_rect_ = nullptr;
   jmethodID draw_text_ = nullptr;

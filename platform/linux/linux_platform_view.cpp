@@ -327,7 +327,8 @@ void LinuxPlatformViews::Allocate(int width, int height) {
   }
 }
 
-void LinuxPlatformViews::SnapshotView(GtkSnapshot* snapshot, const PlacePlatformViewCommand& command) const {
+void LinuxPlatformViews::SnapshotView(GtkSnapshot* snapshot, const PlacePlatformViewCommand& command,
+                                     bool world_coordinates) const {
   const auto it = impl_->views.find(command.Identity());
   if (it == impl_->views.end() || it->second->visible_bounds.IsEmpty()) {
     return;
@@ -336,9 +337,10 @@ void LinuxPlatformViews::SnapshotView(GtkSnapshot* snapshot, const PlacePlatform
   GtkSnapshot* child_snapshot = gtk_snapshot_new();
   gtk_widget_snapshot_child(impl_->canvas, view.clip, child_snapshot);
   if (GskRenderNode* node = gtk_snapshot_free_to_node(child_snapshot)) {
-    // GTK supplies the node in canvas coordinates. The painter is at the placement's local origin.
-    const float dx = command.Bounds().x - view.bounds.x;
-    const float dy = command.Bounds().y - view.bounds.y;
+    // GTK supplies canvas coordinates. Replay inside a render node shifts the snapshot to the command's local
+    // coordinates. Placement between raster slices uses the canvas coordinates directly.
+    const float dx = world_coordinates ? 0.0F : command.Bounds().x - view.bounds.x;
+    const float dy = world_coordinates ? 0.0F : command.Bounds().y - view.bounds.y;
     const Rect visible = view.visible_bounds;
     const graphene_rect_t clip{{visible.x + dx, visible.y + dy}, {visible.width, visible.height}};
     const graphene_point_t offset{dx, dy};

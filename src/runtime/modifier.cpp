@@ -463,6 +463,10 @@ void ApplyPadding(detail::ViewSpec& spec, const Padding& modifier) {
   spec.properties.padding = modifier.insets;
 }
 
+void ApplyBackdrop(detail::ViewSpec& spec, const Backdrop& modifier) {
+  spec.properties.backdrop = modifier.filter;
+}
+
 void ApplyBackground(detail::ViewSpec& spec, const Background& modifier) {
   ValidateVisualFill(modifier.fill);
   spec.properties.background = modifier.fill;
@@ -626,6 +630,10 @@ const detail::ModifierDescriptor& ViewHandle::Descriptor() {
 
 const detail::ModifierDescriptor& PointerCursor::Descriptor() {
   return ApplyOnlyModifierDescriptor<PointerCursor, ApplyPointerCursor>();
+}
+
+const detail::ModifierDescriptor& Backdrop::Descriptor() {
+  return ApplyOnlyModifierDescriptor<Backdrop, ApplyBackdrop>();
 }
 
 const detail::ModifierDescriptor& Background::Descriptor() {

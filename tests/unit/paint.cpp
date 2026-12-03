@@ -1,7 +1,9 @@
 #include <catch2/catch_amalgamated.hpp>
 
 #include <huxerui/paint.h>
+#include <huxerui/render_scene.h>
 
+#include <array>
 #include <concepts>
 #include <limits>
 #include <numbers>
@@ -82,6 +84,130 @@ TEST_CASE("PaintCommandsCompareByValue") {
 
   REQUIRE(left == equal);
   REQUIRE(left != different);
+}
+
+TEST_CASE("BackdropDrawRetainsShaderSourceAndPerDrawParameters") {
+  using Language = BackdropShader::Language;
+  std::string code = "vec4 huxerui_backdrop(HuxerUIBackdropInput sample_data) { return vec4(0.0); }";
+  const std::array sources{BackdropShader::Source{Language::GlslEs100, code}};
+  const auto shader = BackdropShader::FromSources(sources, 1);
+  code.clear();
+  std::array parameters{8.0F};
+  const auto filter = BackdropFilter::FromShader(shader, parameters, {
+      .outsets = EdgeInsets::Symmetric(3.0F, 4.0F),
+      .blur_sigma = 2.0F,
+  });
+  parameters[0] = 12.0F;
+
+  PaintSequence sequence;
+  PaintContext context{sequence, {0.0F, 0.0F, 100.0F, 80.0F}};
+  context.DrawBackdrop({2.0F, 3.0F, 25.0F, 20.0F}, BackdropFilter::GaussianBlur(0.0F));
+  context.DrawBackdrop({2.0F, 3.0F, 25.0F, 20.0F}, filter, CornerRadii{4.0F});
+  context.Finish();
+
+  REQUIRE(sequence.Commands().size() == 1);
+  const auto& command = std::get<DrawBackdropCommand>(sequence.Commands().front());
+  REQUIRE(command.corner_radii == CornerRadii{4.0F});
+  REQUIRE(command.filter == filter);
+  REQUIRE(sequence.Bounds() == command.rect);
+  REQUIRE(detail::BackdropAccess::SampleBounds(command) == Rect{-7.0F, -7.0F, 43.0F, 40.0F});
+  REQUIRE(detail::BackdropAccess::Parameters(command.filter).front() == 8.0F);
+  REQUIRE(detail::BackdropAccess::Source(shader, Language::GlslEs100).starts_with("vec4 huxerui_backdrop"));
+  REQUIRE_THROWS_AS(context.DrawBackdrop({}, filter), std::logic_error);
+}
+
+TEST_CASE("BackdropRejectsInvalidShaderAndSamplingConfiguration") {
+  using Language = BackdropShader::Language;
+  const BackdropShader::Source glsl{Language::GlslEs100, "effect"};
+  const std::array duplicate{glsl, glsl};
+  const std::array sources{glsl};
+  const auto shader = BackdropShader::FromSources(sources, 1);
+  const std::array parameters{0.0F};
+  REQUIRE_THROWS_AS(BackdropShader::FromSources({}, 0), std::invalid_argument);
+  REQUIRE_THROWS_AS(BackdropShader::FromSources(duplicate, 1), std::invalid_argument);
+  REQUIRE_THROWS_AS(BackdropFilter::GaussianBlur(-1.0F), std::invalid_argument);
+  REQUIRE_THROWS_AS(BackdropFilter::FromShader(shader), std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      BackdropFilter::FromShader(shader, parameters, {.outsets = EdgeInsets::All(-1.0F)}), std::invalid_argument
+  );
+}
+
+TEST_CASE("BackdropBatchesAcrossNodesWithoutSkippingInterveningWrites") {
+  RenderNode first;
+  first.offset = {10, 0};
+  RenderNode middle;
+  RenderNode last;
+  last.offset = {60, 0};
+  RenderNode root;
+  root.children = {&first, &middle, &last};
+  const auto filter = BackdropFilter::GaussianBlur(2.0F);
+
+  const auto record_effect = [&](RenderNode& node) {
+    PaintContext paint(node.content, {0, 0, 24, 24});
+    paint.DrawBackdrop({0, 0, 24, 24}, filter);
+    paint.Finish();
+  };
+  const auto record_middle = [&](Rect rect) {
+    PaintContext paint(middle.content, {0, 0, 100, 100});
+    paint.DrawRect(rect, Color::Black());
+    paint.Finish();
+  };
+  record_effect(first);
+  record_effect(last);
+  record_middle({40, 0, 5, 5});
+
+  auto batches = detail::PlanBackdropBatches(root, 0, 3, 1.0F);
+  REQUIRE(batches.size() == 1);
+  REQUIRE(batches[0].size() == 2);
+  CHECK(batches[0][0].command_index == 0);
+  CHECK(batches[0][1].command_index == 2);
+  CHECK(batches[0][1].transform.translate_x == 60.0F);
+
+  record_middle({51, 0, 8, 10});
+  batches = detail::PlanBackdropBatches(root, 0, 3, 1.0F);
+  REQUIRE(batches.size() == 2);
+  CHECK(batches[0].size() == 1);
+  CHECK(batches[1].size() == 1);
+
+  record_middle({40, 0, 5, 5});
+  last.opacity = 0.5F;
+  batches = detail::PlanBackdropBatches(root, 0, 3, 1.0F);
+  REQUIRE(batches.size() == 2);
+  batches = detail::PlanBackdropBatches(root, 1, 2, 1.0F);
+  REQUIRE(batches.size() == 1);
+  REQUIRE(batches[0].size() == 1);
+  CHECK(batches[0][0].command_index == 2);
+}
+
+TEST_CASE("BackdropReplayRetainsRectangularClipsAndMarksIsolation") {
+  RenderNode root;
+  RenderNode child;
+  constexpr Rect clip{4.0F, 5.0F, 28.0F, 24.0F};
+  constexpr Rect bounds{0.0F, 0.0F, 40.0F, 40.0F};
+  root.children = {&child};
+  root.child_clips = {PushClipCommand{clip}};
+  PaintContext background(root.content, bounds);
+  background.DrawRect(bounds, Color::White());
+  background.Finish();
+  PaintContext effect(child.content, bounds);
+  effect.DrawBackdrop(bounds, BackdropFilter::GaussianBlur(2.0F));
+  effect.Finish();
+
+  detail::BackdropReplayBounds replay;
+  auto batches = detail::PlanBackdropBatches(root, 0, 2, 1.0F, &replay);
+  REQUIRE(batches.size() == 1);
+  REQUIRE(batches[0].size() == 1);
+  CHECK(batches[0][0].clip == clip);
+  CHECK_FALSE(batches[0][0].complex_clip_or_isolated);
+  REQUIRE(replay.leading_fills.size() == 1);
+  CHECK(replay.leading_fills[0].command_index == 0);
+  CHECK(replay.leading_fills[0].bounds == bounds);
+
+  root.child_clips = {PushClipCommand{clip, 3.0F}};
+  CHECK(detail::PlanBackdropBatches(root, 0, 2, 1.0F)[0][0].complex_clip_or_isolated);
+  root.child_clips.clear();
+  child.opacity = 0.5F;
+  CHECK(detail::PlanBackdropBatches(root, 0, 2, 1.0F)[0][0].complex_clip_or_isolated);
 }
 
 TEST_CASE("PaintContextBuildsAnImmutableLocalSequence") {

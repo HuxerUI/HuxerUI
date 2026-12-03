@@ -42,7 +42,8 @@ public:
   std::unique_ptr<TextLayoutBackend> CreatePlatformTextLayout(
       const AttributedText& text, const TextStyle& style, float max_width, const TextLayoutOptions& options);
 
-  void Snapshot(GtkSnapshot* snapshot, const RenderFrame& frame, const LinuxPlatformViews* platform_views = nullptr);
+  void Snapshot(GtkSnapshot* snapshot, const RenderFrame& frame, const LinuxPlatformViews* platform_views = nullptr,
+                Size viewport = {}, float scale = 1.0F);
 
 public:
   struct Impl;

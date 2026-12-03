@@ -19,6 +19,7 @@ Modifiers apply from left to right. Property modifiers alter declaration data wi
 | `Spacing`, `MainAlign`, `CrossAlign` | Linear and Flow container layout policy |
 | `Align` | `Stack` child-placement policy; unrelated to the component-specific `Text::Align` and `TextField::Align` methods |
 | `Grow` | Immediate parent-child layout metadata |
+| `Backdrop` | [Filters previously painted pixels](canvas-paint-and-images.md#backdrop-filters) within the View's corner shape |
 | `Background`, `Border`, `CornerRadius`, `Shadow`, `Foreground`, `Opacity` | Paint/presentation; some affect clipping or presentation bounds as defined by the active SDK |
 | `FontSize` | Inherited text styling |
 | `ClipChildren` | Descendant clipping without adding a wrapper |

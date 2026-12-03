@@ -453,7 +453,8 @@ void AndroidPlatformViews::DrawBase(JNIEnv* environment, jobject canvas) {
         canvas,
         *impl_->frame,
         impl_->base_slice->first_command,
-        impl_->base_slice->command_count
+        impl_->base_slice->command_count,
+        true
     );
     return;
   }

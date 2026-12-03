@@ -1,7 +1,8 @@
 #include <catch2/catch_amalgamated.hpp>
 
-#include <chrono>
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -920,6 +921,50 @@ TEST_CASE("Windowless snapshots compare bitmap pixels by value", "[ui-testing]")
   count = 0;
   ui.Pump();
   REQUIRE(ui.CaptureSnapshot() == before);
+}
+
+TEST_CASE("Windowless snapshots compare backdrop filters by value", "[ui-testing]") {
+  Application application([] {
+    count = UseState(0);
+    const int variant = count.Get();
+    using Language = BackdropShader::Language;
+    const auto* glsl_source = variant == 3
+        ? "vec4 huxerui_backdrop(HuxerUIBackdropInput data) { return vec4(1.0); }"
+        : "vec4 huxerui_backdrop(HuxerUIBackdropInput data) { return vec4(0.0); }";
+    std::array sources{
+        BackdropShader::Source{Language::Glsl, glsl_source},
+        BackdropShader::Source{Language::Metal,
+                              "float4 huxerui_backdrop(HuxerUIBackdropInput data) { return float4(0.0); }"},
+    };
+    if (variant == 1) std::ranges::reverse(sources);
+    const std::array parameters{variant == 2 ? 0.75F : 0.25F};
+    auto filter = BackdropFilter::FromShader(BackdropShader::FromSources(sources, parameters.size()), parameters,
+                                             {{.left = 3.0F}, 2.0F});
+    return Canvas([filter = std::move(filter)](PaintContext& paint, Size) {
+      paint.DrawBackdrop({0, 0, 20, 20}, BackdropFilter::GaussianBlur(4.0F));
+      paint.DrawBackdrop({20, 0, 20, 20}, filter, {1.0F, 2.0F, 3.0F, 4.0F});
+    }).With(Frame{40.0F, 20.0F});
+  }, {.show_debug_overlay = false});
+  UiTest ui(application);
+  const auto baseline = ui.CaptureSnapshot();
+  const auto text = baseline.ToString();
+  REQUIRE(text.find("blur_sigma=4.000000") != std::string::npos);
+  REQUIRE(text.find("left=3.000000") != std::string::npos);
+  REQUIRE(text.find("bottom_left=4.000000") != std::string::npos);
+
+  count = 1;
+  ui.Pump();
+  REQUIRE(ui.CaptureSnapshot() == baseline);
+
+  count = 2;
+  ui.Pump();
+  REQUIRE(ui.CaptureSnapshot().Diff(baseline).find("/parameters/item[0]: 0.250000 -> 0.750000") != std::string::npos);
+
+  count = 3;
+  ui.Pump();
+  const auto diff = ui.CaptureSnapshot().Diff(baseline);
+  REQUIRE(diff.find("/code:") != std::string::npos);
+  REQUIRE(diff.find("return vec4(1.0);") != std::string::npos);
 }
 
 TEST_CASE("Windowless snapshot reports bound display without truncating equality", "[ui-testing]") {

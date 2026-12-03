@@ -135,6 +135,22 @@ return Row {
 
 The active layer is selected in press, hover, then visible-focus order. Its foreground switches with the interaction state. A missing override uses the ordinary foreground. `Foreground` can supply that color from any ancestor, including a non-interactive layout. Opted-in text or vector images with no ancestor color retain their own text style or image tint. A nested activation target uses its own indication. An explicit `Indication` replaces the default state layers and ripple, so an indication with only a press foreground gives color-only feedback.
 
+## Backdrop filters
+
+Use `Backdrop` to filter the pixels already drawn behind a View. It uses the View's resolved corner radii and runs before its background fill, border, and content. A translucent `Background` can tint the result and keeps the foreground readable when no sampled pixels are available.
+
+```cpp
+toolbar.With(
+    Backdrop(BackdropFilter::GaussianBlur(8.0F)),
+    Background(Color::Rgb(255, 255, 255, 0.24F)),
+    CornerRadius(16.0F)
+);
+```
+
+The Gaussian standard deviation is in logical pixels. Use `PaintContext::DrawBackdrop(rect, filter, radii)` to apply the same filter in a Canvas. The filter samples the current frame in the drawing slice and opacity group containing the command. PlatformView boundaries and independently presented surfaces delimit that source.
+
+Third-party libraries use `BackdropShader::FromSources()` for custom effects such as pixelation and refraction. See the [fragment function contract](../design/canvas.md#backdrop-filters) for the backend variants and their inputs.
+
 ## Animation
 
 Retained animation updates mounted presentation state without recomposing application state every frame.

@@ -42,6 +42,19 @@ Respect fill rules when filling, clipping, or querying paths. Text painting uses
 
 Canvas text with an empty shaping locale inherits the node's Locale, while a TextMeasurer needs explicit locale input. Keep custom measurement and painting consistent using the [locale and shaping contract](resources-files-network.md#locale-and-text-shaping).
 
+## Backdrop filters
+
+Use `.With(Backdrop(BackdropFilter::GaussianBlur(sigma)))` to filter pixels behind a View within its resolved corner shape, before its background and content are painted. Use `PaintContext::DrawBackdrop(rect, filter, radii)` to place the same effect at a specific point in the paint order. Sigma is the Gaussian standard deviation in logical pixels.
+
+Backdrop sampling reads earlier paint in the current drawing slice and opacity group. A `PlatformView` or independently presented surface delimits the capture. A backend may fall back to the requested Gaussian blur when a custom shader is unavailable. An unreadable backdrop leaves the existing pixels intact.
+
+Create a custom program with `BackdropShader::FromSources()` and pass per-draw parameters to `BackdropFilter::FromShader()`. Define `huxerui_backdrop(HuxerUIBackdropInput data)` in each source variant and use the same parameter count and order across variants. Reuse the program when parameters change.
+
+- `data.position`, `data.size`, and `data.corner_radii` use logical pixels. Fragment and sample positions are relative to the destination's top-left corner. The radii are ordered top-left, top-right, bottom-right, bottom-left.
+- `huxerui_sample_backdrop(data, position)` reads the original capture. `huxerui_sample_blurred_backdrop(data, position)` reads the same capture with the Gaussian blur requested by `Sampling::blur_sigma`. When sigma is zero, both read the original capture. Samples and shader return values use premultiplied sRGB RGBA.
+- Both samplers clamp positions to the destination expanded by `Sampling::outsets`. The draw rectangle and clip still determine output coverage.
+- `huxerui_parameter(data, index)` reads a per-draw float by its zero-based index. Use a constant index with GLSL ES 1.00.
+
 ## External textures
 
 `ExternalTexture` is the shared base identity of a retained frame producer displayed through `Image(texture)`. Include the matching `<huxerui/<platform>/external_texture.h>` explicitly and select the concrete type from the producer source:

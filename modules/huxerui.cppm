@@ -45,6 +45,9 @@ export namespace huxerui {
     using huxerui::Axis;
     using huxerui::BackEvent;
     using huxerui::BackPhase;
+    using huxerui::Backdrop;
+    using huxerui::BackdropFilter;
+    using huxerui::BackdropShader;
     using huxerui::Background;
     using huxerui::BackgroundTask;
     using huxerui::Bitmap;
@@ -116,6 +119,7 @@ export namespace huxerui {
     using huxerui::DragSource;
     using huxerui::DragSourceEvents;
     using huxerui::DrawArcCommand;
+    using huxerui::DrawBackdropCommand;
     using huxerui::DrawBorderCommand;
     using huxerui::DrawCircleCommand;
     using huxerui::DrawExternalTextureCommand;

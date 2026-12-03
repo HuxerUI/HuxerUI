@@ -178,6 +178,7 @@ struct ViewProperties {
   // Cursor resolution reads this declaration from the final pointer hit route without affecting layout or paint.
   std::optional<PointerCursorKind> pointer_cursor;
   Frame frame;
+  std::optional<BackdropFilter> backdrop;
   std::optional<VisualFill> background;
   std::optional<VisualFill> disabled_background;
   std::optional<Border> border;
@@ -217,9 +218,10 @@ struct ViewProperties {
   }
 
   [[nodiscard]] bool ContentPaintEquals(const ViewProperties& other) const {
-    return padding == other.padding && safe_area_padding == other.safe_area_padding && background == other.background &&
-           disabled_background == other.disabled_background && border == other.border &&
-           disabled_border == other.disabled_border && shadow == other.shadow && text_style == other.text_style &&
+    return padding == other.padding && safe_area_padding == other.safe_area_padding && backdrop == other.backdrop &&
+           background == other.background && disabled_background == other.disabled_background &&
+           border == other.border && disabled_border == other.disabled_border && shadow == other.shadow &&
+           text_style == other.text_style &&
            text_layout_options == other.text_layout_options &&
            text_line_limit == other.text_line_limit && text_overflow == other.text_overflow &&
            disabled_foreground == other.disabled_foreground && corner_radii == other.corner_radii;
