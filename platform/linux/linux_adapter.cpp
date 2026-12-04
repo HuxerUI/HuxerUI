@@ -1376,6 +1376,19 @@ public:
     return true;
   }
 
+  void ApplyWindowOwnership(UiWindow* owner) override {
+    if (window_ == nullptr) return;
+    GtkWindow* owner_window = owner != nullptr ? static_cast<LinuxUiWindow*>(owner)->window_ : nullptr;
+    gtk_window_set_transient_for(window_, owner_window);
+  }
+
+  void ApplyWindowModalState(bool modal, bool blocked) override {
+    input_blocked_ = blocked;
+    if (window_ == nullptr) return;
+    gtk_window_set_modal(window_, modal ? TRUE : FALSE);
+    if (blocked) CancelPointer();
+  }
+
   void RequestFullscreen(bool fullscreen) override {
     if (!IsInitialized() || window_ == nullptr) return;
     if (fullscreen) {
@@ -1649,8 +1662,8 @@ private:
   }
 
   bool BeginWindowOperation(GdkEvent* event, guint button, Point point) {
-    if ((!custom_chrome_ && !borderless_) || window_ == nullptr || !IsInitialized() || event == nullptr ||
-        gtk_window_is_fullscreen(window_)) {
+    if (input_blocked_ || (!custom_chrome_ && !borderless_) || window_ == nullptr || !IsInitialized() ||
+        event == nullptr || gtk_window_is_fullscreen(window_)) {
       return false;
     }
     GdkSurface* surface = gtk_native_get_surface(GTK_NATIVE(window_));
@@ -1679,7 +1692,7 @@ private:
 
   void SendPointer(PointerEventType type, Point position, PointerButton changed_button = PointerButton::None,
       PointerButton pressed_buttons = PointerButton::None, KeyModifiers modifiers = {}) {
-    if (!IsInitialized() || platform_drag_) {
+    if (!IsInitialized() || platform_drag_ || (input_blocked_ && type != PointerEventType::Cancel)) {
       return;
     }
     last_pointer_position_ = position;
@@ -1707,7 +1720,7 @@ private:
   }
 
   bool SendKey(KeyEventType type, guint key_value, GdkModifierType state, GdkEvent* event, bool repeat = false) {
-    if (!IsInitialized()) {
+    if (!IsInitialized() || input_blocked_) {
       return false;
     }
     const KeyEvent key_event{
@@ -1993,9 +2006,13 @@ private:
   }
 
   static gboolean ApplicationDragAccepted(GtkDropTargetAsync*, GdkDrop* drop, gpointer data) {
-    if (!gdk_content_formats_contain_mime_type(gdk_drop_get_formats(drop), application_drag_format)) return FALSE;
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    if (self.input_blocked_ ||
+        !gdk_content_formats_contain_mime_type(gdk_drop_get_formats(drop), application_drag_format)) {
+      return FALSE;
+    }
     const auto drag = LocalApplicationDrag(drop);
-    return static_cast<LinuxUiWindow*>(data)->IsInitialized() && drag && drag->Active();
+    return self.IsInitialized() && drag && drag->Active();
   }
 
   static GdkDragAction ApplicationDragMoved(GtkDropTargetAsync*, GdkDrop* drop, double x, double y, gpointer data) {
@@ -2143,7 +2160,7 @@ private:
   static gboolean Scrolled(GtkEventControllerScroll* controller, double dx, double dy, gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
-    if (self.IsInitialized()) {
+    if (self.IsInitialized() && !self.input_blocked_) {
       GdkEvent* event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
       const GdkModifierType state = event ? gdk_event_get_modifier_state(event) : GdkModifierType{};
       const Point consumed = self.UiWindow::HandleScrollInput({
@@ -2162,6 +2179,9 @@ private:
   ) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    if (self.input_blocked_) {
+      return TRUE;
+    }
     if (key_value == GDK_KEY_Escape && self.platform_drag_) {
       self.CancelApplicationDrag();
       return TRUE;
@@ -2245,6 +2265,7 @@ private:
   bool custom_chrome_ = false;
   bool borderless_ = false;
   bool pointer_pass_through_ = false;
+  bool input_blocked_ = false;
   float custom_title_bar_height_ = 0.0F;
   PointerButton pressed_buttons_ = PointerButton::None;
   GdkDevice* pointer_device_ = nullptr;

@@ -314,6 +314,26 @@ Hidden windows count, while initial windowless startup, failed creation, and ret
 
 [Multiple-window example](../../examples/multi_window/main.cpp) uses shared application state to move tabs between two open windows. Click **Open secondary**, then drag a tab onto the other window's tab bar to move and select it.
 
+### Window relationships
+
+Pass a `WindowRelationship` to `ApplicationHandle::OpenWindow(content, options, relationship)` or call `window.SetRelationship(relationship)` on a live desktop window to declare top-level ownership and modality.
+
+```cpp
+auto application = UseApplication();
+auto main_window = UseWindow();
+auto dialog = application.OpenWindow(
+    [] { return MaterialTheme { Text("Settings") }; },
+    {.title = "Settings", .initial_size = {420.0F, 320.0F}},
+    {.owner = main_window, .modal = true}
+);
+```
+
+An owned window stays ordered above its owner and closes deepest-first when its owner closes.
+Setting `modal = true` with an `owner` blocks user input to that owner's owned subtree (except the modal window and windows it owns) without starting a nested event loop; setting `modal = true` with no `owner` makes the window application-modal across all other windows of the application.
+When the last modal blocking an owner closes, HuxerUI unblocks and reactivates that owner.
+Self-ownership and owner cycles throw `std::invalid_argument`; retired handles or handles from another `Runtime` throw `std::logic_error`.
+See [Window Relationships](../design/window-relationship.md) for cascade, modal stacking, and platform details.
+
 ### Platform window access
 
 Pass a `WindowHandle` to the platform getter when a library needs the original window's host object, for example to parent an operating system dialog.

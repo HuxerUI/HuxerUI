@@ -783,7 +783,8 @@ public:
         window_.backgroundColor = NSColor.clearColor;
       }
       if (options.always_on_top) window_.level = NSFloatingWindowLevel;
-      window_.ignoresMouseEvents = options.pointer_pass_through;
+      pointer_pass_through_ = options.pointer_pass_through;
+      ApplyMouseEvents();
       if (options.minimum_size.has_value()) {
         window_.contentMinSize = NSMakeSize(options.minimum_size->width, options.minimum_size->height);
       }
@@ -955,10 +956,40 @@ public:
 
   bool SetWindowPointerPassThrough(bool enabled) override {
     if (window_ == nil || (enabled && view_ != nil && view_->huxeruiOutgoingDrag)) return false;
-    if (window_.ignoresMouseEvents == enabled) return true;
-    window_.ignoresMouseEvents = enabled;
+    if (pointer_pass_through_ == enabled) return true;
+    pointer_pass_through_ = enabled;
+    ApplyMouseEvents();
     if (enabled) [view_ cancelPointer];
     return true;
+  }
+
+  void ApplyWindowOwnership(UiWindow* owner) override {
+    if (window_ == nil) return;
+    if (window_.parentWindow != nil) {
+      [window_.parentWindow removeChildWindow:window_];
+    }
+    if (owner != nullptr) {
+      NSWindow* owner_window = static_cast<MacUiWindow*>(owner)->window_;
+      [owner_window addChildWindow:window_ ordered:NSWindowAbove];
+    }
+  }
+
+  void ApplyWindowModalState(bool, bool blocked) override {
+    if (input_blocked_ == blocked) return;
+    input_blocked_ = blocked;
+    ApplyMouseEvents();
+    if (blocked) {
+      [view_ cancelPointer];
+      if (text_input_) text_input_->ApplicationActiveChanged(false);
+      [window_ resignKeyWindow];
+      [window_ resignMainWindow];
+    } else if (text_input_) {
+      text_input_->ApplicationActiveChanged(NSApplication.sharedApplication.active && window_.keyWindow);
+    }
+  }
+
+  [[nodiscard]] bool IsInputBlocked() const noexcept {
+    return input_blocked_;
   }
 
   void RequestFullscreen(bool fullscreen) override {
@@ -1024,8 +1055,8 @@ public:
   }
 
   bool BeginWindowDrag(NSEvent* event) {
-    if ((!custom_chrome_ && !borderless_) || !IsInitialized() || view_ == nil || window_ == nil || event == nil ||
-        (window_.styleMask & NSWindowStyleMaskFullScreen) != 0) {
+    if (input_blocked_ || (!custom_chrome_ && !borderless_) || !IsInitialized() || view_ == nil || window_ == nil ||
+        event == nil || (window_.styleMask & NSWindowStyleMaskFullScreen) != 0) {
       return false;
     }
     const NSPoint point = [view_ convertPoint:event.locationInWindow fromView:nil];
@@ -1172,13 +1203,13 @@ public:
   }
 
   bool HandleTextInputEvent(NSEvent* event) {
-    return text_input_ && text_input_->HandleEvent(event);
+    return !input_blocked_ && text_input_ && text_input_->HandleEvent(event);
   }
 
   void ApplicationActiveChanged(bool active) {
     UpdateWindowLifecycleState();
     if (text_input_) {
-      text_input_->ApplicationActiveChanged(active);
+      text_input_->ApplicationActiveChanged(active && !input_blocked_);
     }
   }
 
@@ -1353,10 +1384,18 @@ private:
     return invalidated;
   }
 
+  void ApplyMouseEvents() const {
+    if (window_ != nil) {
+      window_.ignoresMouseEvents = pointer_pass_through_ || input_blocked_;
+    }
+  }
+
   AppKitRenderer renderer_;
   bool custom_chrome_ = false;
   bool borderless_ = false;
   bool activatable_ = true;
+  bool pointer_pass_through_ = false;
+  bool input_blocked_ = false;
   float custom_title_bar_height_ = 0.0F;
   __strong NSWindow* window_ = nil;
   __strong HuxerUIView* view_ = nil;
@@ -1428,10 +1467,18 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
 @implementation HuxerUIWindow
 
 - (BOOL)canBecomeKeyWindow {
+  id<NSWindowDelegate> delegate = self.delegate;
+  auto* window = [(id)delegate isKindOfClass:HuxerUIWindowDelegate.class]
+      ? ((HuxerUIWindowDelegate*)delegate)->huxeruiWindow : nullptr;
+  if (window != nullptr && window->IsInputBlocked()) return NO;
   return (self.styleMask & NSWindowStyleMaskTitled) == 0 || [super canBecomeKeyWindow];
 }
 
 - (BOOL)canBecomeMainWindow {
+  id<NSWindowDelegate> delegate = self.delegate;
+  auto* window = [(id)delegate isKindOfClass:HuxerUIWindowDelegate.class]
+      ? ((HuxerUIWindowDelegate*)delegate)->huxeruiWindow : nullptr;
+  if (window != nullptr && window->IsInputBlocked()) return NO;
   return (self.styleMask & NSWindowStyleMaskTitled) == 0 || [super canBecomeMainWindow];
 }
 
@@ -1441,6 +1488,9 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
       ? ((HuxerUIWindowDelegate*)delegate)->huxeruiWindow : nullptr;
   huxerui::detail::ExecutionGuard guard(window == nullptr ? nullptr :
       huxerui::detail::InternalAccess::WindowExecution(*window));
+  if (window != nullptr && window->IsInputBlocked()) {
+    return;
+  }
   if (window == nullptr || !window->BeginPlatformViewFocusTraversal(event)) {
     [super sendEvent:event];
     return;
@@ -1486,7 +1536,8 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
   huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
       huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
   [self draggingExited:nil];
-  if (huxeruiWindow == nullptr || !(sender.draggingSourceOperationMask & NSDragOperationCopy)) {
+  if (huxeruiWindow == nullptr || huxeruiWindow->IsInputBlocked() ||
+      !(sender.draggingSourceOperationMask & NSDragOperationCopy)) {
     return NSDragOperationNone;
   }
   const NSPoint position = [self convertPoint:sender.draggingLocation fromView:nil];
@@ -1517,7 +1568,8 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
   huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
       huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
-  if (!(sender.draggingSourceOperationMask & NSDragOperationCopy)) {
+  if (huxeruiWindow == nullptr || huxeruiWindow->IsInputBlocked() ||
+      !(sender.draggingSourceOperationMask & NSDragOperationCopy)) {
     [self draggingExited:nil];
     return NSDragOperationNone;
   }
@@ -1572,7 +1624,7 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
       return NO;
     }
   }
-  if (huxeruiWindow == nullptr || !huxeruiFileDropHover ||
+  if (huxeruiWindow == nullptr || huxeruiWindow->IsInputBlocked() || !huxeruiFileDropHover ||
       !(sender.draggingSourceOperationMask & NSDragOperationCopy)) {
     [self draggingExited:nil];
     return NO;
@@ -1893,6 +1945,7 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
 - (void)keyDown:(NSEvent*)event {
   huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
       huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
+  if (huxeruiWindow != nullptr && huxeruiWindow->IsInputBlocked()) return;
   if (huxeruiWindow != nullptr && huxeruiWindow->IsTextInputActive()) {
     if (!huxeruiWindow->HandleTextInputEvent(event)) {
       [super keyDown:event];
@@ -1992,7 +2045,7 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
 - (void)scrollWheel:(NSEvent*)event {
   huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
       huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
-  if (huxeruiWindow == nullptr || !huxeruiWindow->IsInitialized()) {
+  if (huxeruiWindow == nullptr || !huxeruiWindow->IsInitialized() || huxeruiWindow->IsInputBlocked()) {
     return;
   }
 

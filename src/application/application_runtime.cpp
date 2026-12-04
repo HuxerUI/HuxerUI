@@ -386,6 +386,212 @@ bool Runtime::IsInitialized() const noexcept {
   return state_ && state_->phase == ApplicationRuntimeState::Phase::Running;
 }
 
+void Runtime::SetRelationship(
+    detail::WindowService& target, const std::shared_ptr<detail::WindowService>& owner_service, bool modal) {
+  if (!state_) {
+    throw std::logic_error("HuxerUI cannot change a window relationship before the application is initialized");
+  }
+  state_->RequireThread();
+  if (state_->phase != ApplicationRuntimeState::Phase::Running) {
+    throw std::logic_error("HuxerUI cannot change a window relationship while the application is not running");
+  }
+  UiWindow* const target_window = RequireLiveWindow(target);
+  ExecutionGuard guard(InternalAccess::WindowExecution(*target_window));
+  UiWindow* owner = nullptr;
+  if (owner_service != nullptr) {
+    if (owner_service.get() == &target) {
+      throw std::invalid_argument("HuxerUI window cannot own itself");
+    }
+    owner = RequireLiveWindow(*owner_service);
+    for (UiWindow* cursor = owner; cursor != nullptr;) {
+      if (cursor == target_window) {
+        throw std::invalid_argument("HuxerUI window relationship would create an owner cycle");
+      }
+      const auto relation = state_->window_relations.find(cursor);
+      if (relation == state_->window_relations.end() || relation->second.owner == nullptr) {
+        break;
+      }
+      cursor = relation->second.owner;
+    }
+  }
+  ApplyWindowRelationship(target, owner_service.get(), modal);
+  RebuildWindowBlocking({});
+}
+
+UiWindow* Runtime::RequireLiveWindow(const detail::WindowService& service) const {
+  UiWindow* const window = service.NativeWindow();
+  if (window == nullptr || !window->IsInitialized() || &window->ApplicationRuntime() != this) {
+    throw std::logic_error("HuxerUI window has retired");
+  }
+  return window;
+}
+
+std::vector<UiWindow*> Runtime::LiveWindows() const {
+  std::vector<UiWindow*> live;
+  if (!state_) {
+    return live;
+  }
+  for (const auto& weak : state_->uis) {
+    if (const auto ui = weak.lock(); ui && ui->ui_window && ui->ui_window->IsInitialized()) {
+      live.push_back(ui->ui_window);
+    }
+  }
+  return live;
+}
+
+std::vector<UiWindow*> Runtime::OwnedSubtree(UiWindow& root) const {
+  std::vector<UiWindow*> result{&root};
+  const std::function<void(UiWindow*)> walk = [&](UiWindow* window) {
+    const auto edges = state_->owned_window_edges.find(window);
+    if (edges == state_->owned_window_edges.end()) {
+      return;
+    }
+    for (UiWindow* child : edges->second) {
+      result.push_back(child);
+      walk(child);
+    }
+  };
+  walk(&root);
+  return result;
+}
+
+void Runtime::ApplyWindowRelationship(detail::WindowService& target, detail::WindowService* owner_service, bool modal) {
+  UiWindow* const target_window = RequireLiveWindow(target);
+  UiWindow* const owner = owner_service != nullptr ? RequireLiveWindow(*owner_service) : nullptr;
+  const auto previous = state_->window_relations.find(target_window);
+  if (previous != state_->window_relations.end()) {
+    UiWindow* const previous_owner = previous->second.owner;
+    if (previous_owner != nullptr && previous_owner != owner) {
+      auto& edges = state_->owned_window_edges[previous_owner];
+      std::erase(edges, target_window);
+      if (edges.empty()) {
+        state_->owned_window_edges.erase(previous_owner);
+      }
+    }
+  }
+  ApplicationRuntimeState::WindowRelationRecord record{owner, modal, 0};
+  // Re-affirming an unchanged relationship keeps its place in the modal stack; only an actual
+  // change establishes a new priority.
+  if (previous != state_->window_relations.end() && previous->second.owner == owner &&
+      previous->second.modal == modal) {
+    record.sequence = previous->second.sequence;
+  } else {
+    record.sequence = state_->next_relationship_sequence++;
+  }
+  state_->window_relations[target_window] = record;
+  if (owner != nullptr) {
+    auto& edges = state_->owned_window_edges[owner];
+    if (std::find(edges.begin(), edges.end(), target_window) == edges.end()) {
+      edges.push_back(target_window);
+    }
+  }
+  target_window->ApplyWindowOwnership(owner);
+}
+
+UiWindow* Runtime::RemoveWindowRelations(UiWindow& window) {
+  state_->window_blocked_state.erase(&window);
+  const auto relation = state_->window_relations.find(&window);
+  if (relation == state_->window_relations.end()) {
+    state_->owned_window_edges.erase(&window);
+    return nullptr;
+  }
+  UiWindow* const owner = relation->second.owner;
+  const bool modal = relation->second.modal;
+  if (owner != nullptr) {
+    auto& edges = state_->owned_window_edges[owner];
+    std::erase(edges, &window);
+    if (edges.empty()) {
+      state_->owned_window_edges.erase(owner);
+    }
+  }
+  state_->window_relations.erase(relation);
+  state_->owned_window_edges.erase(&window);
+  if (modal && owner != nullptr && owner->IsInitialized()) {
+    return owner;
+  }
+  return nullptr;
+}
+
+void Runtime::RebuildWindowBlocking(const std::vector<UiWindow*>& reactivate) {
+  const std::vector<UiWindow*> live = LiveWindows();
+  std::vector<UiWindow*> modals;
+  for (UiWindow* window : live) {
+    const auto relation = state_->window_relations.find(window);
+    if (relation != state_->window_relations.end() && relation->second.modal) {
+      modals.push_back(window);
+    }
+  }
+  const auto contains = [](const std::vector<UiWindow*>& windows, const UiWindow* needle) {
+    return std::find(windows.begin(), windows.end(), needle) != windows.end();
+  };
+  // A modal protects its own chain: a covering modal only blocks a window when it is newer than
+  // every modal whose chain contains that window, so sibling modals stack newest-on-top instead
+  // of disabling each other and leaving no interactive window to dismiss them.
+  const auto protection_sequence = [&](const UiWindow* window) {
+    std::uint64_t newest = 0;
+    for (UiWindow* modal : modals) {
+      const auto relation = state_->window_relations.find(modal);
+      if (relation == state_->window_relations.end() || relation->second.sequence <= newest) {
+        continue;
+      }
+      const std::vector<UiWindow*> chain = OwnedSubtree(*modal);
+      if (contains(chain, window)) {
+        newest = relation->second.sequence;
+      }
+    }
+    return newest;
+  };
+  for (UiWindow* window : live) {
+    const auto relation = state_->window_relations.find(window);
+    const bool modal = relation != state_->window_relations.end() && relation->second.modal;
+    const std::uint64_t protected_by = protection_sequence(window);
+    bool blocked = false;
+    for (UiWindow* covering : modals) {
+      if (covering == window) {
+        continue;
+      }
+      const auto covering_relation = state_->window_relations.find(covering);
+      if (covering_relation != state_->window_relations.end() && covering_relation->second.sequence <= protected_by) {
+        continue;
+      }
+      const UiWindow* const covering_owner =
+          covering_relation != state_->window_relations.end() ? covering_relation->second.owner : nullptr;
+      const std::vector<UiWindow*> excluded = OwnedSubtree(*covering);
+      if (contains(excluded, window)) {
+        continue;
+      }
+      if (covering_owner == nullptr) {
+        blocked = true;
+        break;
+      }
+      const std::vector<UiWindow*> covered = OwnedSubtree(const_cast<UiWindow&>(*covering_owner));
+      if (contains(covered, window)) {
+        blocked = true;
+        break;
+      }
+    }
+    const auto pushed = state_->window_blocked_state.find(window);
+    const std::pair<bool, bool> state_value{modal, blocked};
+    if (pushed == state_->window_blocked_state.end() || pushed->second != state_value) {
+      window->ApplyWindowModalState(modal, blocked);
+      state_->window_blocked_state[window] = state_value;
+    }
+  }
+  for (UiWindow* owner : reactivate) {
+    if (owner == nullptr || !owner->IsInitialized()) {
+      continue;
+    }
+    const auto state_it = state_->window_blocked_state.find(owner);
+    if (state_it != state_->window_blocked_state.end() && state_it->second.second) {
+      continue;
+    }
+    const auto& service = owner->state_->window_service_;
+    if (service) {
+      service->Request(WindowCommand::Activate);
+    }
+  }
+}
+
 bool Runtime::SupportsMultipleWindows() const noexcept {
   return false;
 }
@@ -412,7 +618,19 @@ void Runtime::ValidateWindowCreation(const ViewFactory& content, const WindowOpt
 }
 
 WindowHandle Runtime::OpenWindow(ViewFactory content, WindowOptions options) {
+  return OpenWindow(std::move(content), std::move(options), {});
+}
+
+WindowHandle Runtime::OpenWindow(
+    ViewFactory content, WindowOptions options, const WindowRelationship& relationship) {
   ValidateWindowCreation(content, options);
+  if (relationship.owner && !relationship.owner->service_) {
+    throw std::logic_error("HuxerUI window has retired");
+  }
+  const auto owner_service = relationship.owner ? relationship.owner->service_ : nullptr;
+  if (owner_service) {
+    static_cast<void>(RequireLiveWindow(*owner_service));
+  }
   if (!SupportsMultipleWindows()) {
     throw std::runtime_error("HuxerUI host does not support creating top-level windows");
   }
@@ -437,14 +655,27 @@ WindowHandle Runtime::OpenWindow(ViewFactory content, WindowOptions options) {
   owned_windows_.push_back(std::move(window));
   try {
     ExecutionGuard window_guard(created->state_->execution_);
-    created->RequestWindowCommand(options.activatable ? WindowCommand::Activate : WindowCommand::Show);
+    ApplyWindowRelationship(*created->state_->window_service_, owner_service.get(), relationship.modal);
+    RebuildWindowBlocking({});
+    if (created->IsInitialized()) {
+      created->RequestWindowCommand(options.activatable ? WindowCommand::Activate : WindowCommand::Show);
+    }
   } catch (...) {
     const auto found = std::find_if(owned_windows_.begin(), owned_windows_.end(),
                                   [created](const auto& entry) { return entry.get() == created; });
     auto failed = std::move(*found);
     owned_windows_.erase(found);
+    const auto failure = std::current_exception();
+    std::vector<UiWindow*> reactivate;
+    if (UiWindow* owner = RemoveWindowRelations(*failed)) {
+      reactivate.push_back(owner);
+    }
     failed->Retire();
-    throw;
+    try {
+      RebuildWindowBlocking(reactivate);
+    } catch (...) {
+    }
+    std::rethrow_exception(failure);
   }
   return handle;
 }
@@ -459,10 +690,29 @@ void Runtime::CloseWindow(UiWindow& window) {
                    [&window](const auto& entry) { return entry.get() == &window; })) {
     throw std::logic_error("HuxerUI cannot close an externally owned UI attachment");
   }
-  window.state_->closing_ = true;
-  window.state_->window_service_->BeginClose();
+  const auto retiring = OwnedSubtree(window);
+  for (UiWindow* entry : retiring) {
+    if (!entry->state_ || entry->state_->retired_) continue;
+    entry->state_->closing_ = true;
+    entry->state_->window_service_->BeginClose();
+  }
   window_maintenance_needed_ = true;
   ScheduleWindowMaintenance();
+}
+
+void Runtime::OrderWindowRetirement(std::vector<UiWindow*>& windows) const {
+  const auto depth = [this](const UiWindow* window) {
+    std::size_t result = 0;
+    for (auto found = state_->window_relations.find(const_cast<UiWindow*>(window));
+         found != state_->window_relations.end() && found->second.owner;
+         found = state_->window_relations.find(found->second.owner)) {
+      ++result;
+    }
+    return result;
+  };
+  std::stable_sort(windows.begin(), windows.end(), [&](const UiWindow* left, const UiWindow* right) {
+    return depth(left) > depth(right);
+  });
 }
 
 void Runtime::ScheduleWindowMaintenance() {
@@ -505,8 +755,38 @@ void Runtime::MaintainWindows() {
     return true;
   });
   const bool removed_window = !closed.empty();
-  for (auto& window : closed) window->Retire();
-  closed.clear();
+  std::vector<UiWindow*> retiring;
+  for (const auto& weak : state_->uis) {
+    if (const auto ui = weak.lock(); ui && ui->ui_window && ui->ui_window->state_->closing_) {
+      retiring.push_back(ui->ui_window);
+    }
+  }
+  for (const auto& window : closed) {
+    if (std::find(retiring.begin(), retiring.end(), window.get()) == retiring.end()) {
+      retiring.push_back(window.get());
+    }
+  }
+  OrderWindowRetirement(retiring);
+  std::vector<UiWindow*> reactivate;
+  for (UiWindow* window : retiring) {
+    if (UiWindow* owner = RemoveWindowRelations(*window)) {
+      reactivate.push_back(owner);
+    }
+    window->Retire();
+    const auto owned = std::find_if(closed.begin(), closed.end(),
+                                  [window](const auto& entry) { return entry.get() == window; });
+    if (owned != closed.end()) {
+      owned->reset();
+    }
+  }
+  std::erase_if(reactivate, [&](UiWindow* owner) {
+    return std::find(retiring.begin(), retiring.end(), owner) != retiring.end();
+  });
+  RebuildWindowBlocking(reactivate);
+  std::erase_if(state_->uis, [](const auto& weak) {
+    const auto ui = weak.lock();
+    return !ui || !ui->ui_window;
+  });
   if (removed_window && owned_windows_.empty() && state_->declaration->options.quit_on_last_window_closed) {
     RequestShutdown();
   }
@@ -526,12 +806,27 @@ void Runtime::RequestShutdown() {
 }
 
 void Runtime::RetireWindowsAndTasks() noexcept {
+  std::vector<UiWindow*> windows;
   for (const auto& weak : state_->uis) {
     if (const auto ui = weak.lock(); ui && ui->ui_window) {
-      ui->ui_window->Retire();
+      windows.push_back(ui->ui_window);
+    }
+  }
+  OrderWindowRetirement(windows);
+  for (UiWindow* window : windows) {
+    static_cast<void>(RemoveWindowRelations(*window));
+    window->Retire();
+    const auto owned = std::find_if(owned_windows_.begin(), owned_windows_.end(),
+                                  [window](const auto& entry) { return entry.get() == window; });
+    if (owned != owned_windows_.end()) {
+      auto released = std::move(*owned);
+      owned_windows_.erase(owned);
     }
   }
   owned_windows_.clear();
+  state_->window_relations.clear();
+  state_->owned_window_edges.clear();
+  state_->window_blocked_state.clear();
   CloseTaskScope(state_->tasks);
 }
 

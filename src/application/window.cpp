@@ -358,6 +358,18 @@ void WindowService::Request(WindowCommand command) {
   ui_window_->RequestWindowCommand(command);
 }
 
+UiWindow* WindowService::NativeWindow() const {
+  return ui_window_;
+}
+
+void WindowService::ApplyRelationship(const std::shared_ptr<WindowService>& owner, bool modal) {
+  const auto state = application_.lock();
+  if (!state || !state->owner || !ui_window_) {
+    throw std::logic_error("HuxerUI window has retired");
+  }
+  state->owner->SetRelationship(*this, owner, modal);
+}
+
 bool WindowService::SetAlwaysOnTop(bool enabled) {
   if (!ui_window_ || !IsOpen()) return false;
   ExecutionGuard guard(InternalAccess::WindowExecution(*ui_window_));
@@ -649,6 +661,16 @@ bool WindowHandle::SetAlwaysOnTop(bool enabled) const {
 
 bool WindowHandle::SetPointerPassThrough(bool enabled) const {
   return service_->SetPointerPassThrough(enabled);
+}
+
+void WindowHandle::SetRelationship(const WindowRelationship& relationship) const {
+  if (!service_) {
+    throw std::logic_error("HuxerUI window has retired");
+  }
+  if (relationship.owner && !relationship.owner->service_) {
+    throw std::logic_error("HuxerUI window has retired");
+  }
+  service_->ApplyRelationship(relationship.owner ? relationship.owner->service_ : nullptr, relationship.modal);
 }
 
 void WindowHandle::Minimize() const {

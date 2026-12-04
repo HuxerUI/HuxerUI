@@ -562,6 +562,12 @@ WindowHandle ApplicationService::OpenWindow(ViewFactory content, WindowOptions o
   return runtime_->OpenWindow(std::move(content), std::move(options));
 }
 
+WindowHandle ApplicationService::OpenWindow(
+    ViewFactory content, WindowOptions options, const WindowRelationship& relationship) const {
+  if (!runtime_) throw std::logic_error("HuxerUI application is disconnected");
+  return runtime_->OpenWindow(std::move(content), std::move(options), relationship);
+}
+
 void ApplicationService::Quit() const {
   if (runtime_ != nullptr) {
     runtime_->RequestShutdown();
@@ -703,6 +709,11 @@ WindowCapabilities ApplicationHandle::WindowSupport() const {
 
 WindowHandle ApplicationHandle::OpenWindow(ViewFactory content, WindowOptions options) const {
   return service_->OpenWindow(std::move(content), std::move(options));
+}
+
+WindowHandle ApplicationHandle::OpenWindow(
+    ViewFactory content, WindowOptions options, const WindowRelationship& relationship) const {
+  return service_->OpenWindow(std::move(content), std::move(options), relationship);
 }
 
 void ApplicationHandle::Quit() const {
