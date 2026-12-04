@@ -2092,7 +2092,8 @@ public final class HuxerUIView extends ViewGroup {
 
     private boolean prepareBrush(int brushKind, int color, float[] geometry, float[] stops, int[] colors,
             Paint.Style style, float strokeWidth) {
-        preparePaint(color, style, strokeWidth);
+        // Gradient stops own their alpha; the unused solid-color argument must not make the shader transparent.
+        preparePaint(brushKind == BRUSH_COLOR ? color : 0xFFFFFFFF, style, strokeWidth);
         if (brushKind == BRUSH_COLOR) {
             return true;
         }
