@@ -766,8 +766,8 @@ TEST_CASE("LinuxTextMeasurementCacheReturnsIdenticalMetricsAcrossEvictions") {
 
   const TextStyle style{Font::System(14.0F), Color::Black()};
   std::vector<std::string> texts;
-  texts.reserve(300);
-  for (int index = 0; index < 300; ++index) {
+  texts.reserve(600);
+  for (int index = 0; index < 600; ++index) {
     texts.push_back("message " + std::to_string(index) +
                     " with enough text to wrap a few times inside a narrow viewport");
   }
@@ -945,6 +945,162 @@ TEST_CASE("LinuxCustomFontsKeepExactFaceAndPrivateMapAcrossRendererDiscard") {
   renderer.Discard();
   REQUIRE(layout->Measure().width == Catch::Approx(26.0F));
   REQUIRE(layout->HitTest({20.0F, 10.0F}).offset == 2);
+}
+
+TEST_CASE("LinuxSnapshotDrawsAtlasSubRectImageViaCachedTexture") {
+  detail::LinuxRenderer renderer;
+  renderer.Initialize();
+
+  // Build a 4x4 RGBA atlas with four distinct 2x2 solid quadrants:
+  // top-left red, top-right green, bottom-left blue, bottom-right yellow.
+  Bytes pixels(4 * 4 * 4);
+  const auto write_pixel = [&](int x, int y, unsigned char r, unsigned char g, unsigned char b) {
+    const std::size_t idx = static_cast<std::size_t>((y * 4 + x) * 4);
+    pixels[idx + 0] = static_cast<std::byte>(r);
+    pixels[idx + 1] = static_cast<std::byte>(g);
+    pixels[idx + 2] = static_cast<std::byte>(b);
+    pixels[idx + 3] = static_cast<std::byte>(255);
+  };
+  for (int y = 0; y < 4; ++y) {
+    for (int x = 0; x < 4; ++x) {
+      if (y < 2 && x < 2) write_pixel(x, y, 255, 0, 0);
+      else if (y < 2 && x >= 2) write_pixel(x, y, 0, 255, 0);
+      else if (y >= 2 && x < 2) write_pixel(x, y, 0, 0, 255);
+      else write_pixel(x, y, 255, 255, 0);
+    }
+  }
+  const Bitmap atlas = Bitmap::FromRgba8(4, 4, std::move(pixels));
+
+  RenderNode root;
+  PaintContext paint(root.content, {0.0F, 0.0F, 16.0F, 8.0F});
+  paint.DrawImageRect(atlas, {2.0F, 0.0F, 2.0F, 2.0F}, {0.0F, 0.0F, 8.0F, 8.0F}, ImageSampling::Nearest, 1.0F);
+  paint.DrawImageRect(atlas, {0.0F, 2.0F, 2.0F, 2.0F}, {8.0F, 0.0F, 8.0F, 8.0F}, ImageSampling::Nearest, 1.0F);
+  paint.Finish();
+  const RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true}, .revision = 1};
+
+  cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 16, 8);
+  REQUIRE(cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS);
+  RenderSnapshot(renderer, frame, surface);
+  const auto* out = reinterpret_cast<const std::uint32_t*>(cairo_image_surface_get_data(surface));
+  REQUIRE(out[4 * 16 + 4] == 0xFF00FF00U);
+  REQUIRE(out[4 * 16 + 12] == 0xFF0000FFU);
+  cairo_surface_destroy(surface);
+  renderer.Discard();
+}
+
+TEST_CASE("LinuxSnapshotCullsOffscreenScrollChildrenWithoutClippingVisibleContent") {
+  detail::LinuxRenderer renderer;
+  renderer.Initialize();
+
+  RenderNode offscreen_only;
+  offscreen_only.offset = {0.0F, 200.0F};
+  {
+    PaintContext paint(offscreen_only.content, {0.0F, 0.0F, 32.0F, 32.0F});
+    paint.DrawRect({0.0F, 0.0F, 32.0F, 32.0F}, Color::Rgb(255, 0, 0));
+    paint.Finish();
+  }
+  {
+    GtkSnapshot* snapshot = gtk_snapshot_new();
+    const RenderFrame frame{.scene = {.root = &offscreen_only}, .damage = {.full = true}, .revision = 1};
+    renderer.Snapshot(snapshot, frame, nullptr, {64.0F, 64.0F}, 1.0F);
+    GskRenderNode* node = gtk_snapshot_free_to_node(snapshot);
+    REQUIRE(node == nullptr);
+  }
+
+  RenderNode visible_child;
+  visible_child.offset = {0.0F, 100.0F};
+  {
+    PaintContext paint(visible_child.content, {0.0F, 0.0F, 32.0F, 32.0F});
+    paint.DrawRect({0.0F, 0.0F, 32.0F, 32.0F}, Color::Rgb(0, 255, 0));
+    paint.Finish();
+  }
+  RenderNode offscreen_above;
+  offscreen_above.offset = {0.0F, 0.0F};
+  {
+    PaintContext paint(offscreen_above.content, {0.0F, 0.0F, 32.0F, 32.0F});
+    paint.DrawRect({0.0F, 0.0F, 32.0F, 32.0F}, Color::Rgb(255, 0, 0));
+    paint.Finish();
+  }
+  RenderNode scroll_root;
+  scroll_root.child_clips.push_back(PushClipCommand{.rect = {0.0F, 0.0F, 64.0F, 64.0F}, .corner_radius = 0.0F});
+  scroll_root.children_transform = Transform2D{1.0F, 0.0F, 0.0F, 1.0F, 0.0F, -100.0F};
+  scroll_root.children = {&offscreen_above, &visible_child};
+
+  GtkSnapshot* snapshot = gtk_snapshot_new();
+  const RenderFrame frame{.scene = {.root = &scroll_root}, .damage = {.full = true}, .revision = 2};
+  renderer.Snapshot(snapshot, frame, nullptr, {64.0F, 64.0F}, 1.0F);
+  GskRenderNode* node = gtk_snapshot_free_to_node(snapshot);
+  REQUIRE(node != nullptr);
+
+  cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 64, 64);
+  REQUIRE(cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS);
+  cairo_t* cr = cairo_create(surface);
+  gsk_render_node_draw(node, cr);
+  cairo_destroy(cr);
+  gsk_render_node_unref(node);
+  cairo_surface_flush(surface);
+
+  const auto* out = reinterpret_cast<const std::uint32_t*>(cairo_image_surface_get_data(surface));
+  REQUIRE(out[16 * 64 + 16] == 0xFF00FF00U);
+  REQUIRE(out[48 * 64 + 48] == 0U);
+  cairo_surface_destroy(surface);
+  renderer.Discard();
+}
+
+TEST_CASE("LinuxTextRunCachePreservesMetricsAcrossEvictionsAndDpiChanges") {
+  detail::LinuxRenderer renderer;
+  renderer.Initialize();
+
+  const TextStyle style{Font::System(14.0F), Color::Black()};
+  std::vector<std::string> labels;
+  labels.reserve(600);
+  std::vector<float> first_advances;
+  first_advances.reserve(600);
+  for (int index = 0; index < 600; ++index) {
+    labels.push_back("Proxy Node #" + std::to_string(index));
+    first_advances.push_back(renderer.MeasureRun(labels.back(), style, {}).advance);
+  }
+  for (std::size_t index = 0; index < labels.size(); ++index) {
+    REQUIRE(renderer.MeasureRun(labels[index], style, {}).advance == Catch::Approx(first_advances[index]));
+  }
+  REQUIRE(renderer.UpdateTextDpi(144.0));
+  REQUIRE(renderer.MeasureRun(labels[0], style, {}).advance > first_advances[0]);
+  REQUIRE(renderer.UpdateTextDpi(96.0));
+  REQUIRE(renderer.MeasureRun(labels[0], style, {}).advance == Catch::Approx(first_advances[0]));
+  renderer.Discard();
+}
+
+TEST_CASE("LinuxSnapshotPreservesScaledVectorIconBoundsAtLargeTranslatedOrigin") {
+  detail::LinuxRenderer renderer;
+  renderer.Initialize();
+
+  const auto icon = VectorAsset::Create({0.0F, 0.0F, 24.0F, 24.0F}, {24.0F, 24.0F}, [](VectorBuilder& builder) {
+    builder.FillPath(Path{}.MoveTo({7.0F, 2.0F}).LineTo({17.0F, 2.0F}).LineTo({17.0F, 22.0F})
+                         .LineTo({7.0F, 22.0F}).Close(), Color::Black());
+  });
+  RenderNode icon_node;
+  icon_node.offset = {300.0F, 300.0F};
+  {
+    PaintContext paint(icon_node.content, {0.0F, 0.0F, 20.0F, 20.0F});
+    paint.DrawImageRect(icon, {0.0F, 0.0F, 24.0F, 24.0F}, {0.0F, 0.0F, 20.0F, 20.0F}, Color::Rgb(0, 255, 0), 1.0F);
+    paint.Finish();
+  }
+  GtkSnapshot* snapshot = gtk_snapshot_new();
+  const RenderFrame frame{.scene = {.root = &icon_node}, .damage = {.full = true}, .revision = 1};
+  renderer.Snapshot(snapshot, frame, nullptr, {600.0F, 600.0F}, 1.0F);
+  GskRenderNode* node = gtk_snapshot_free_to_node(snapshot);
+  REQUIRE(node != nullptr);
+  // Scaled vector paths must stay wrapped in a GskTransformNode so GTK4 does not
+  // fold a 2D affine scale into gtk_snapshot_append_cairo at large translated origins.
+  graphene_rect_t bounds;
+  gsk_render_node_get_bounds(node, &bounds);
+  REQUIRE(bounds.origin.x == Catch::Approx(300.0F + 7.0F * 20.0F / 24.0F).margin(0.2F));
+  REQUIRE(bounds.origin.y == Catch::Approx(300.0F + 2.0F * 20.0F / 24.0F).margin(0.2F));
+  REQUIRE(bounds.size.width == Catch::Approx(10.0F * 20.0F / 24.0F).margin(0.2F));
+  REQUIRE(bounds.size.height == Catch::Approx(20.0F * 20.0F / 24.0F).margin(0.2F));
+  REQUIRE(gsk_render_node_get_node_type(node) == GSK_TRANSFORM_NODE);
+  gsk_render_node_unref(node);
+  renderer.Discard();
 }
 
 } // namespace huxerui::test

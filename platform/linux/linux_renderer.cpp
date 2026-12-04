@@ -1285,7 +1285,33 @@ struct LinuxRenderer::Impl {
   struct CachedImage {
     std::uint64_t identity = 0;
     GdkPixbuf* pixbuf = nullptr;
+    ::GdkTexture* gdk_texture = nullptr;
+    cairo_surface_t* cairo_surface = nullptr;
     std::uint64_t bytes = 0;
+  };
+
+  struct TextRunCacheKey {
+    std::string text;
+    Font font;
+    TextDecoration decoration = TextDecoration::None;
+    TextShapingOptions shaping;
+
+    bool operator==(const TextRunCacheKey&) const = default;
+  };
+
+  struct TextRunCacheEntry {
+    TextRunCacheKey key;
+    std::size_t text_hash = 0;
+    PangoLayout* layout = nullptr;
+    float baseline = 0.0F;
+    float advance = 0.0F;
+    Rect visual_bounds{};
+    std::uint64_t bytes = 0;
+  };
+
+  struct FontMetricsCacheEntry {
+    Font font;
+    FontMetrics metrics;
   };
 
   struct CachedExternalTexture {
@@ -1340,6 +1366,7 @@ struct LinuxRenderer::Impl {
 
   struct TextLayoutCacheEntry {
     TextLayoutCacheKey key;
+    std::size_t text_hash = 0;
     PangoLayout* layout = nullptr;
     TextLayoutMetrics metrics;
     std::uint64_t bytes = 0;
@@ -1354,7 +1381,15 @@ struct LinuxRenderer::Impl {
 
   ~Impl() {
     for (CachedImage& image : images) {
-      g_object_unref(image.pixbuf);
+      if (image.cairo_surface != nullptr) {
+        cairo_surface_destroy(image.cairo_surface);
+      }
+      if (image.gdk_texture != nullptr) {
+        g_object_unref(image.gdk_texture);
+      }
+      if (image.pixbuf != nullptr) {
+        g_object_unref(image.pixbuf);
+      }
     }
     for (CachedExternalTexture& texture : external_textures) {
       if (texture.gdk_texture != nullptr) {
@@ -1379,9 +1414,17 @@ struct LinuxRenderer::Impl {
     }
     text_layouts.clear();
     text_layout_bytes = 0;
+    for (TextRunCacheEntry& entry : text_runs) {
+      if (entry.layout != nullptr) {
+        g_object_unref(entry.layout);
+      }
+    }
+    text_runs.clear();
+    text_run_bytes = 0;
+    font_metrics.clear();
   }
 
-  GdkPixbuf* ImageFor(const RasterImage& image) {
+  CachedImage* ImageEntryFor(const RasterImage& image) {
     const auto identity = RasterImageIdentity(image);
     if (identity == 0) return nullptr;
     const auto existing = std::find_if(images.begin(), images.end(), [identity](const CachedImage& candidate) {
@@ -1389,7 +1432,7 @@ struct LinuxRenderer::Impl {
     });
     if (existing != images.end()) {
       std::rotate(existing, existing + 1, images.end());
-      return images.back().pixbuf;
+      return &images.back();
     }
     GdkPixbuf* pixbuf = std::visit([](const auto& value) {
       if constexpr (std::same_as<std::decay_t<decltype(value)>, Bitmap>) {
@@ -1398,18 +1441,93 @@ struct LinuxRenderer::Impl {
         return DecodeImage(value);
       }
     }, image);
-    if (pixbuf != nullptr) {
-      const std::uint64_t decoded_bytes = gdk_pixbuf_get_byte_length(pixbuf);
-      while (!images.empty() &&
-             (images.size() >= kMaxImages || image_cache_bytes + decoded_bytes > kImageCacheBudget)) {
-        image_cache_bytes -= images.front().bytes;
-        g_object_unref(images.front().pixbuf);
-        images.erase(images.begin());
-      }
-      images.push_back({identity, pixbuf, decoded_bytes});
-      image_cache_bytes += decoded_bytes;
+    if (pixbuf == nullptr) {
+      return nullptr;
     }
-    return pixbuf;
+    const std::uint64_t decoded_bytes = gdk_pixbuf_get_byte_length(pixbuf);
+    while (!images.empty() &&
+           (images.size() >= kMaxImages || image_cache_bytes + decoded_bytes > kImageCacheBudget)) {
+      image_cache_bytes -= images.front().bytes;
+      if (images.front().cairo_surface != nullptr) {
+        cairo_surface_destroy(images.front().cairo_surface);
+      }
+      if (images.front().gdk_texture != nullptr) {
+        g_object_unref(images.front().gdk_texture);
+      }
+      if (images.front().pixbuf != nullptr) {
+        g_object_unref(images.front().pixbuf);
+      }
+      images.erase(images.begin());
+    }
+    images.push_back({identity, pixbuf, nullptr, nullptr, decoded_bytes});
+    image_cache_bytes += decoded_bytes;
+    return &images.back();
+  }
+
+  GdkPixbuf* ImageFor(const RasterImage& image) {
+    CachedImage* entry = ImageEntryFor(image);
+    return entry != nullptr ? entry->pixbuf : nullptr;
+  }
+
+  ::GdkTexture* ImageTextureFor(const RasterImage& image) {
+    CachedImage* entry = ImageEntryFor(image);
+    if (entry == nullptr || entry->pixbuf == nullptr) {
+      return nullptr;
+    }
+    if (entry->gdk_texture == nullptr) {
+      GdkPixbuf* pixbuf = entry->pixbuf;
+      const int width = gdk_pixbuf_get_width(pixbuf);
+      const int height = gdk_pixbuf_get_height(pixbuf);
+      const int channels = gdk_pixbuf_get_n_channels(pixbuf);
+      const int bps = gdk_pixbuf_get_bits_per_sample(pixbuf);
+      if (width > 0 && height > 0 && bps == 8 && (channels == 3 || channels == 4)) {
+        const auto format = channels == 4 ? GDK_MEMORY_R8G8B8A8 : GDK_MEMORY_R8G8B8;
+        const int rowstride = gdk_pixbuf_get_rowstride(pixbuf);
+        const std::size_t length = gdk_pixbuf_get_byte_length(pixbuf);
+        GBytes* bytes = g_bytes_new_with_free_func(
+            gdk_pixbuf_read_pixels(pixbuf),
+            length,
+            [](gpointer data) { g_object_unref(static_cast<GdkPixbuf*>(data)); },
+            g_object_ref(pixbuf)
+        );
+        entry->gdk_texture = gdk_memory_texture_new(width, height, format, bytes, static_cast<gsize>(rowstride));
+        g_bytes_unref(bytes);
+      } else {
+        G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+        entry->gdk_texture = gdk_texture_new_for_pixbuf(pixbuf);
+        G_GNUC_END_IGNORE_DEPRECATIONS
+      }
+    }
+    return entry->gdk_texture;
+  }
+
+  cairo_surface_t* ImageSurfaceFor(const RasterImage& image) {
+    CachedImage* entry = ImageEntryFor(image);
+    if (entry == nullptr || entry->pixbuf == nullptr) {
+      return nullptr;
+    }
+    if (entry->cairo_surface == nullptr) {
+      const int width = gdk_pixbuf_get_width(entry->pixbuf);
+      const int height = gdk_pixbuf_get_height(entry->pixbuf);
+      if (width <= 0 || height <= 0) {
+        return nullptr;
+      }
+      cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+      if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(surface);
+        return nullptr;
+      }
+      cairo_t* cr = cairo_create(surface);
+      G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+      gdk_cairo_set_source_pixbuf(cr, entry->pixbuf, 0.0, 0.0);
+      G_GNUC_END_IGNORE_DEPRECATIONS
+      cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+      cairo_paint(cr);
+      cairo_destroy(cr);
+      cairo_surface_flush(surface);
+      entry->cairo_surface = surface;
+    }
+    return entry->cairo_surface;
   }
 
   SnapshotTexture AcquireSnapshotTexture(const std::shared_ptr<ExternalTexture>& texture) {
@@ -1548,9 +1666,10 @@ struct LinuxRenderer::Impl {
   // this cache because virtual lists re-run their item factories every frame.
   ScopedTextLayout TextLayoutFor(const AttributedText& text, const TextStyle& style, float max_width,
       const TextLayoutOptions& options) {
+    const std::size_t text_hash = std::hash<std::string_view>{}(text.PlainText());
     const auto matches = [&](const TextLayoutCacheEntry& entry) {
-      return entry.key.max_width == max_width && entry.key.style == style && entry.key.options == options &&
-          entry.key.text == text;
+      return entry.text_hash == text_hash && entry.key.max_width == max_width &&
+          entry.key.style == style && entry.key.options == options && entry.key.text == text;
     };
     for (std::size_t position = 0; position < text_layouts.size(); ++position) {
       if (matches(text_layouts[position])) {
@@ -1576,6 +1695,7 @@ struct LinuxRenderer::Impl {
     // metadata, and the platform's shaped-glyph bookkeeping.
     TextLayoutCacheEntry entry;
     entry.key = {text, style, max_width, options};
+    entry.text_hash = text_hash;
     entry.layout = layout;
     entry.metrics = LayoutMetrics(layout);
     entry.bytes = ParagraphCacheCost(text);
@@ -1602,6 +1722,141 @@ struct LinuxRenderer::Impl {
     return ScopedTextLayout::Cached(text_layouts.back());
   }
 
+  class ScopedTextRun {
+  public:
+    ScopedTextRun() = default;
+    ScopedTextRun(const ScopedTextRun&) = delete;
+    ScopedTextRun& operator=(const ScopedTextRun&) = delete;
+    ScopedTextRun(ScopedTextRun&& other) noexcept
+        : layout_(std::exchange(other.layout_, nullptr)),
+          baseline_(other.baseline_),
+          advance_(other.advance_),
+          visual_bounds_(other.visual_bounds_),
+          owned_(std::exchange(other.owned_, false)) {}
+    ~ScopedTextRun() {
+      if (owned_ && layout_ != nullptr) {
+        g_object_unref(layout_);
+      }
+    }
+
+    static ScopedTextRun Cached(const TextRunCacheEntry& entry) {
+      ScopedTextRun handle;
+      handle.layout_ = entry.layout;
+      handle.baseline_ = entry.baseline;
+      handle.advance_ = entry.advance;
+      handle.visual_bounds_ = entry.visual_bounds;
+      return handle;
+    }
+    static ScopedTextRun Owning(PangoLayout* layout, float baseline, float advance, Rect visual_bounds) {
+      ScopedTextRun handle;
+      handle.layout_ = layout;
+      handle.baseline_ = baseline;
+      handle.advance_ = advance;
+      handle.visual_bounds_ = visual_bounds;
+      handle.owned_ = true;
+      return handle;
+    }
+
+    [[nodiscard]] PangoLayout* layout() const { return layout_; }
+    [[nodiscard]] float baseline() const { return baseline_; }
+    [[nodiscard]] float advance() const { return advance_; }
+    [[nodiscard]] Rect visual_bounds() const { return visual_bounds_; }
+
+  private:
+    PangoLayout* layout_ = nullptr;
+    float baseline_ = 0.0F;
+    float advance_ = 0.0F;
+    Rect visual_bounds_{};
+    bool owned_ = false;
+  };
+
+  ScopedTextRun TextRunFor(std::string_view text, const TextStyle& style, const TextShapingOptions& shaping) {
+    const std::size_t text_hash = std::hash<std::string_view>{}(text);
+    for (std::size_t position = 0; position < text_runs.size(); ++position) {
+      const TextRunCacheEntry& entry = text_runs[position];
+      if (entry.text_hash == text_hash && entry.key.decoration == style.decoration &&
+          entry.key.font == style.font && entry.key.shaping == shaping && entry.key.text == text) {
+        std::rotate(text_runs.begin() + static_cast<std::ptrdiff_t>(position),
+            text_runs.begin() + static_cast<std::ptrdiff_t>(position) + 1, text_runs.end());
+        return ScopedTextRun::Cached(text_runs.back());
+      }
+    }
+    PangoFontMap* font_map = pango_context_get_font_map(context);
+    PangoContext* layout_context = pango_font_map_create_context(font_map);
+    pango_context_set_language(layout_context, pango_context_get_language(context));
+    pango_cairo_context_set_resolution(layout_context, pango_cairo_context_get_resolution(context));
+    std::unique_ptr<PangoLayout, decltype(&g_object_unref)> owned_layout{
+        pango_layout_new(layout_context), g_object_unref};
+    PangoLayout* layout = owned_layout.get();
+    g_object_unref(layout_context);
+    ConfigureLayout(
+        layout,
+        text,
+        style,
+        std::numeric_limits<float>::infinity(),
+        {.shaping = shaping, .wrap = TextWrap::NoWrap}
+    );
+    PangoRectangle ink{};
+    PangoRectangle logical{};
+    pango_layout_get_extents(layout, &ink, &logical);
+    const float baseline = PangoUnits(pango_layout_get_baseline(layout));
+    const float advance = PangoUnits(logical.width);
+    const Rect visual_bounds{PangoUnits(ink.x), PangoUnits(ink.y) - baseline, PangoUnits(ink.width), PangoUnits(ink.height)};
+    const std::uint64_t bytes = 1024U + static_cast<std::uint64_t>(text.size()) * 8U;
+    if (bytes > paragraph_cache_budget) {
+      return ScopedTextRun::Owning(owned_layout.release(), baseline, advance, visual_bounds);
+    }
+    while (!text_runs.empty() &&
+           (text_run_bytes + bytes > paragraph_cache_budget || text_runs.size() >= kMaxTextRuns)) {
+      text_run_bytes -= text_runs.front().bytes;
+      if (text_runs.front().layout != nullptr) {
+        g_object_unref(text_runs.front().layout);
+      }
+      text_runs.erase(text_runs.begin());
+    }
+    TextRunCacheEntry entry;
+    entry.key = {std::string(text), style.font, style.decoration, shaping};
+    entry.text_hash = text_hash;
+    entry.layout = owned_layout.release();
+    entry.baseline = baseline;
+    entry.advance = advance;
+    entry.visual_bounds = visual_bounds;
+    entry.bytes = bytes;
+    text_runs.push_back(std::move(entry));
+    text_run_bytes += text_runs.back().bytes;
+    return ScopedTextRun::Cached(text_runs.back());
+  }
+
+  FontMetrics FontMetricsFor(const Font& font) {
+    for (const FontMetricsCacheEntry& entry : font_metrics) {
+      if (entry.font == font) {
+        return entry.metrics;
+      }
+    }
+    PangoFontDescription* description = CreateFontDescription(font, context);
+    PangoFontMetrics* metrics = pango_context_get_metrics(context, description, nullptr);
+    pango_font_description_free(description);
+    const float ascent = PangoUnits(pango_font_metrics_get_ascent(metrics));
+    const float descent = PangoUnits(pango_font_metrics_get_descent(metrics));
+    const float height = PangoUnits(pango_font_metrics_get_height(metrics));
+    const FontMetrics result{
+        .ascent = ascent,
+        .descent = descent,
+        .leading = std::max(0.0F, height - ascent - descent),
+        .underline_position = std::abs(PangoUnits(pango_font_metrics_get_underline_position(metrics))),
+        .underline_thickness = std::max(1.0F, PangoUnits(pango_font_metrics_get_underline_thickness(metrics))),
+        .strike_through_position = PangoUnits(pango_font_metrics_get_strikethrough_position(metrics)),
+        .strike_through_thickness =
+            std::max(1.0F, PangoUnits(pango_font_metrics_get_strikethrough_thickness(metrics))),
+    };
+    pango_font_metrics_unref(metrics);
+    if (font_metrics.size() >= kMaxFontMetrics) {
+      font_metrics.erase(font_metrics.begin());
+    }
+    font_metrics.push_back({font, result});
+    return result;
+  }
+
   PangoContext* context = nullptr;
   std::vector<CachedImage> images;
   std::vector<CachedExternalTexture> external_textures;
@@ -1610,17 +1865,22 @@ struct LinuxRenderer::Impl {
   std::vector<PathShadowMaskEntry> path_shadow_masks;
   std::vector<unsigned char> blur_scratch;
   std::vector<TextLayoutCacheEntry> text_layouts;
+  std::vector<TextRunCacheEntry> text_runs;
+  std::vector<FontMetricsCacheEntry> font_metrics;
   std::uint64_t shadow_mask_bytes = 0;
   std::uint64_t path_shadow_mask_bytes = 0;
   std::uint64_t image_cache_bytes = 0;
   std::uint64_t text_layout_bytes = 0;
+  std::uint64_t text_run_bytes = 0;
   static constexpr std::uint64_t kImageCacheBudget = 32 * 1024 * 1024;
   static constexpr std::size_t kMaxImages = 64;
   static constexpr std::uint64_t kShadowMaskBudget = 32 * 1024 * 1024;
   static constexpr std::uint64_t kPathShadowMaskBudget = 32 * 1024 * 1024;
   static constexpr std::size_t kMaxShadowMasks = 64;
   static constexpr std::size_t kMaxPathShadowMasks = 32;
-  static constexpr std::size_t kMaxTextLayouts = 128;
+  static constexpr std::size_t kMaxTextLayouts = 512;
+  static constexpr std::size_t kMaxTextRuns = 512;
+  static constexpr std::size_t kMaxFontMetrics = 64;
 };
 
 namespace {
@@ -1759,19 +2019,10 @@ private:
       if (run.text.empty() || run.bounds.IsEmpty() || run.style.foreground.alpha <= 0.0F) {
         continue;
       }
-      PangoLayout* layout = pango_layout_new(impl_.context);
-      ConfigureLayout(
-          layout,
-          run.text,
-          run.style,
-          std::numeric_limits<float>::infinity(),
-          {.shaping = run.shaping, .wrap = TextWrap::NoWrap}
-      );
+      const auto cached = impl_.TextRunFor(run.text, run.style, run.shaping);
       SetSourceColor(context_, run.style.foreground);
-      const float baseline = PangoUnits(pango_layout_get_baseline(layout));
-      cairo_move_to(context_, run.baseline_origin.x, run.baseline_origin.y - baseline);
-      pango_cairo_show_layout(context_, layout);
-      g_object_unref(layout);
+      cairo_move_to(context_, run.baseline_origin.x, run.baseline_origin.y - cached.baseline());
+      pango_cairo_show_layout(context_, cached.layout());
     }
   }
 
@@ -1779,8 +2030,8 @@ private:
     if (command.destination.IsEmpty() || command.source.IsEmpty() || command.opacity <= 0.0F) {
       return;
     }
-    GdkPixbuf* pixbuf = impl_.ImageFor(command.image);
-    if (pixbuf == nullptr) {
+    cairo_surface_t* surface = impl_.ImageSurfaceFor(command.image);
+    if (surface == nullptr) {
       return;
     }
     cairo_save(context_);
@@ -1794,11 +2045,9 @@ private:
     const double scale_y = command.destination.height / (command.source.height * image_scale);
     cairo_translate(context_, command.destination.x, command.destination.y);
     cairo_scale(context_, scale_x, scale_y);
-    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-    gdk_cairo_set_source_pixbuf(
-        context_, pixbuf, -command.source.x * image_scale, -command.source.y * image_scale
+    cairo_set_source_surface(
+        context_, surface, -command.source.x * image_scale, -command.source.y * image_scale
     );
-    G_GNUC_END_IGNORE_DEPRECATIONS
     cairo_pattern_set_filter(
         cairo_get_source(context_),
         command.sampling == ImageSampling::Nearest ? CAIRO_FILTER_NEAREST : CAIRO_FILTER_BILINEAR
@@ -2244,6 +2493,16 @@ void ApplySnapshotTransform(GtkSnapshot* snapshot, const Transform2D& transform)
   if (transform.IsIdentity()) {
     return;
   }
+  // Use gtk_snapshot_translate only for pure 2D translations (e.g. ScrollView children_transform).
+  // Scaled transforms must keep gtk_snapshot_transform_matrix so GTK4 wraps gtk_snapshot_append_cairo
+  // in a GskTransformNode instead of folding a 2D affine scale into Cairo recording bounds (which
+  // mis-clips scaled SVG icons at large translated origins on GTK 4.22+).
+  if (transform.m11 == 1.0F && transform.m12 == 0.0F && transform.m21 == 0.0F && transform.m22 == 1.0F) {
+    graphene_point_t offset;
+    graphene_point_init(&offset, transform.translate_x, transform.translate_y);
+    gtk_snapshot_translate(snapshot, &offset);
+    return;
+  }
   graphene_matrix_t matrix;
   graphene_matrix_init_from_2d(
       &matrix,
@@ -2453,14 +2712,59 @@ private:
   std::size_t draw_ = 0;
 };
 
+bool RectsIntersect(Rect a, Rect b) noexcept {
+  if (a.IsEmpty() || b.IsEmpty()) {
+    return false;
+  }
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
+Rect IntersectRect(Rect a, Rect b) noexcept {
+  if (!RectsIntersect(a, b)) {
+    return {};
+  }
+  const float left = std::max(a.x, b.x);
+  const float top = std::max(a.y, b.y);
+  const float right = std::min(a.x + a.width, b.x + b.width);
+  const float bottom = std::min(a.y + a.height, b.y + b.height);
+  return {left, top, std::max(0.0F, right - left), std::max(0.0F, bottom - top)};
+}
+
+std::optional<Rect> MapClipInverse(const std::optional<Rect>& clip, const Transform2D& transform) noexcept {
+  if (!clip) {
+    return std::nullopt;
+  }
+  if (clip->IsEmpty()) {
+    return Rect{};
+  }
+  if (transform.IsIdentity()) {
+    return clip;
+  }
+  if (transform.m12 != 0.0F || transform.m21 != 0.0F || transform.m11 <= 0.0F || transform.m22 <= 0.0F) {
+    return std::nullopt;
+  }
+  return Rect{
+      (clip->x - transform.translate_x) / transform.m11,
+      (clip->y - transform.translate_y) / transform.m22,
+      clip->width / transform.m11,
+      clip->height / transform.m22,
+  };
+}
+
 class SnapshotScenePainter final {
 public:
-  SnapshotScenePainter(LinuxRenderer::Impl& impl, GtkSnapshot* snapshot, const LinuxPlatformViews* platform_views)
-      : impl_(impl), snapshot_(snapshot), platform_views_(platform_views) {}
+  SnapshotScenePainter(LinuxRenderer::Impl& impl, GtkSnapshot* snapshot, const LinuxPlatformViews* platform_views,
+                       Size viewport = {})
+      : impl_(impl), snapshot_(snapshot), platform_views_(platform_views), viewport_(viewport) {}
 
   void Draw(const RenderScene& scene, std::optional<RasterRange> range = std::nullopt) {
     range_ = range;
     cursor_ = 0;
+    if (viewport_.width > 0.0F && viewport_.height > 0.0F) {
+      active_clip_ = Rect{0.0F, 0.0F, viewport_.width, viewport_.height};
+    } else {
+      active_clip_.reset();
+    }
     if (scene.root != nullptr) {
       DrawNode(*scene.root);
     }
@@ -2473,9 +2777,27 @@ private:
     Rect bounds;
   };
 
+  void IntersectActiveClip(Rect rect) noexcept {
+    if (active_clip_) {
+      active_clip_ = IntersectRect(*active_clip_, rect);
+    } else {
+      active_clip_ = rect;
+    }
+  }
+
   void DrawNode(const RenderNode& node) {
     const float opacity = std::clamp(node.opacity, 0.0F, 1.0F);
     if (!node.visible || opacity <= 0.0F || (range_ && cursor_ >= range_->end)) {
+      return;
+    }
+    const std::optional<Rect> saved_clip = active_clip_;
+    if (active_clip_ && !active_clip_->IsEmpty()) {
+      active_clip_->x -= node.offset.x;
+      active_clip_->y -= node.offset.y;
+    }
+    active_clip_ = MapClipInverse(active_clip_, node.transform);
+    if (!range_ && active_clip_ && active_clip_->IsEmpty()) {
+      active_clip_ = saved_clip;
       return;
     }
     gtk_snapshot_save(snapshot_);
@@ -2487,30 +2809,47 @@ private:
       gtk_snapshot_push_opacity(snapshot_, opacity);
     }
     DrawSequence(node.content);
+    const std::optional<Rect> content_clip = active_clip_;
     for (const RenderClip& clip : node.child_clips) {
-      std::visit([this](const auto& value) { PushClip(value); }, clip);
+      std::visit([this](const auto& value) {
+        PushClip(value);
+        if constexpr (std::same_as<std::decay_t<decltype(value)>, PushClipCommand>) {
+          IntersectActiveClip(value.rect);
+        } else {
+          IntersectActiveClip(value.path.Bounds());
+        }
+      }, clip);
     }
-    gtk_snapshot_save(snapshot_);
-    ApplySnapshotTransform(snapshot_, node.children_transform);
-    for (const RenderNode* child : node.children) {
-      if (child != nullptr) {
-        DrawNode(*child);
+    const std::optional<Rect> children_clip = MapClipInverse(active_clip_, node.children_transform);
+    if (range_ || !children_clip || !children_clip->IsEmpty()) {
+      active_clip_ = children_clip;
+      gtk_snapshot_save(snapshot_);
+      ApplySnapshotTransform(snapshot_, node.children_transform);
+      for (const RenderNode* child : node.children) {
+        if (child != nullptr) {
+          DrawNode(*child);
+        }
       }
+      gtk_snapshot_restore(snapshot_);
     }
-    gtk_snapshot_restore(snapshot_);
     for (std::size_t index = 0; index < node.child_clips.size(); ++index) {
       gtk_snapshot_pop(snapshot_);
     }
+    active_clip_ = content_clip;
     DrawSequence(node.foreground);
     if (opacity < 1.0F) {
       gtk_snapshot_pop(snapshot_);
     }
     gtk_snapshot_restore(snapshot_);
+    active_clip_ = saved_clip;
   }
 
   void DrawSequence(const PaintSequence& sequence) {
     CairoBatch batch{sequence, {}, {}};
     batch.commands.reserve(sequence.Commands().size());
+    std::vector<std::optional<Rect>> sequence_clip_stack;
+    std::vector<std::optional<Rect>> sequence_transform_stack;
+    const std::optional<Rect> saved_clip = active_clip_;
     for (const PaintCommand& command : sequence.Commands()) {
       if (range_) {
         if (std::holds_alternative<PlacePlatformViewCommand>(command)) continue;
@@ -2520,9 +2859,45 @@ private:
             std::holds_alternative<PushTransformCommand>(command) || std::holds_alternative<PopTransformCommand>(command);
         if (!stack_command && (index < range_->first || index >= range_->end)) continue;
       }
-      std::visit([this, &batch, &command](const auto& value) { DrawCommand(batch, command, value); }, command);
+      std::visit([this, &batch, &command, &sequence_clip_stack, &sequence_transform_stack](const auto& value) {
+        using Value = std::decay_t<decltype(value)>;
+        if constexpr (std::same_as<Value, PushClipCommand>) {
+          Flush(batch);
+          sequence_clip_stack.push_back(active_clip_);
+          PushClip(value);
+          IntersectActiveClip(value.rect);
+        } else if constexpr (std::same_as<Value, PushPathClipCommand>) {
+          Flush(batch);
+          sequence_clip_stack.push_back(active_clip_);
+          PushClip(value);
+          IntersectActiveClip(value.path.Bounds());
+        } else if constexpr (std::same_as<Value, PopClipCommand>) {
+          Flush(batch);
+          gtk_snapshot_pop(snapshot_);
+          if (!sequence_clip_stack.empty()) {
+            active_clip_ = sequence_clip_stack.back();
+            sequence_clip_stack.pop_back();
+          }
+        } else if constexpr (std::same_as<Value, PushTransformCommand>) {
+          Flush(batch);
+          sequence_transform_stack.push_back(active_clip_);
+          gtk_snapshot_save(snapshot_);
+          ApplySnapshotTransform(snapshot_, value.transform);
+          active_clip_ = MapClipInverse(active_clip_, value.transform);
+        } else if constexpr (std::same_as<Value, PopTransformCommand>) {
+          Flush(batch);
+          gtk_snapshot_restore(snapshot_);
+          if (!sequence_transform_stack.empty()) {
+            active_clip_ = sequence_transform_stack.back();
+            sequence_transform_stack.pop_back();
+          }
+        } else {
+          DrawCommand(batch, command, value);
+        }
+      }, command);
     }
     Flush(batch);
+    active_clip_ = saved_clip;
   }
 
   template <CairoPaintCommand Command>
@@ -2531,8 +2906,59 @@ private:
     if (bounds.IsEmpty()) {
       return;
     }
+    if (active_clip_ && !RectsIntersect(*active_clip_, bounds)) {
+      return;
+    }
     batch.bounds = UnionRect(batch.bounds, bounds);
     batch.commands.push_back(&command);
+  }
+
+  void DrawCommand(CairoBatch& batch, const PaintCommand&, const DrawImageCommand& command) {
+    Flush(batch);
+    if (command.destination.IsEmpty() || command.source.IsEmpty() || command.opacity <= 0.0F) {
+      return;
+    }
+    if (active_clip_ && !RectsIntersect(*active_clip_, command.destination)) {
+      return;
+    }
+    ::GdkTexture* texture = impl_.ImageTextureFor(command.image);
+    if (texture == nullptr) {
+      return;
+    }
+    const float image_scale = RasterImageScale(command.image);
+    const float src_x = command.source.x * image_scale;
+    const float src_y = command.source.y * image_scale;
+    const float src_w = command.source.width * image_scale;
+    const float src_h = command.source.height * image_scale;
+    if (src_w <= 0.0F || src_h <= 0.0F) {
+      return;
+    }
+    const float intrinsic_width = static_cast<float>(gdk_texture_get_width(texture));
+    const float intrinsic_height = static_cast<float>(gdk_texture_get_height(texture));
+    const float scale_x = command.destination.width / src_w;
+    const float scale_y = command.destination.height / src_h;
+    const Rect texture_bounds{
+        command.destination.x - src_x * scale_x,
+        command.destination.y - src_y * scale_y,
+        intrinsic_width * scale_x,
+        intrinsic_height * scale_y,
+    };
+    const graphene_rect_t clip = GrapheneRect(command.destination);
+    const graphene_rect_t bounds = GrapheneRect(texture_bounds);
+    gtk_snapshot_push_clip(snapshot_, &clip);
+    if (command.opacity < 1.0F) {
+      gtk_snapshot_push_opacity(snapshot_, std::clamp(command.opacity, 0.0F, 1.0F));
+    }
+    gtk_snapshot_append_scaled_texture(
+        snapshot_,
+        texture,
+        command.sampling == ImageSampling::Nearest ? GSK_SCALING_FILTER_NEAREST : GSK_SCALING_FILTER_LINEAR,
+        &bounds
+    );
+    if (command.opacity < 1.0F) {
+      gtk_snapshot_pop(snapshot_);
+    }
+    gtk_snapshot_pop(snapshot_);
   }
 
   void DrawCommand(CairoBatch& batch, const PaintCommand&, const DrawExternalTextureCommand& command) {
@@ -2622,6 +3048,11 @@ private:
     if (batch.commands.empty()) {
       return;
     }
+    if (active_clip_ && !RectsIntersect(*active_clip_, batch.bounds)) {
+      batch.commands.clear();
+      batch.bounds = {};
+      return;
+    }
     const graphene_rect_t cairo_bounds = GrapheneRect(batch.bounds);
     cairo_t* context = gtk_snapshot_append_cairo(snapshot_, &cairo_bounds);
     CairoCommandPainter painter(impl_, context);
@@ -2670,6 +3101,8 @@ private:
   LinuxRenderer::Impl& impl_;
   GtkSnapshot* snapshot_ = nullptr;
   const LinuxPlatformViews* platform_views_;
+  Size viewport_{};
+  std::optional<Rect> active_clip_;
   std::optional<RasterRange> range_;
   std::size_t cursor_ = 0;
 };
@@ -2699,24 +3132,7 @@ bool LinuxRenderer::UpdateTextDpi(double dpi) {
 }
 
 FontMetrics LinuxRenderer::Metrics(const Font& font) {
-  PangoFontDescription* description = CreateFontDescription(font, impl_->context);
-  PangoFontMetrics* metrics = pango_context_get_metrics(impl_->context, description, nullptr);
-  pango_font_description_free(description);
-  const float ascent = PangoUnits(pango_font_metrics_get_ascent(metrics));
-  const float descent = PangoUnits(pango_font_metrics_get_descent(metrics));
-  const float height = PangoUnits(pango_font_metrics_get_height(metrics));
-  FontMetrics result{
-      .ascent = ascent,
-      .descent = descent,
-      .leading = std::max(0.0F, height - ascent - descent),
-      .underline_position = std::abs(PangoUnits(pango_font_metrics_get_underline_position(metrics))),
-      .underline_thickness = std::max(1.0F, PangoUnits(pango_font_metrics_get_underline_thickness(metrics))),
-      .strike_through_position = PangoUnits(pango_font_metrics_get_strikethrough_position(metrics)),
-      .strike_through_thickness =
-          std::max(1.0F, PangoUnits(pango_font_metrics_get_strikethrough_thickness(metrics))),
-  };
-  pango_font_metrics_unref(metrics);
-  return result;
+  return impl_->FontMetricsFor(font);
 }
 
 TextRunMetrics LinuxRenderer::MeasureRun(
@@ -2725,26 +3141,12 @@ TextRunMetrics LinuxRenderer::MeasureRun(
   if (text.find_first_of("\r\n") != std::string_view::npos) {
     throw std::invalid_argument("HuxerUI text runs must not contain line breaks");
   }
-  PangoLayout* layout = pango_layout_new(impl_->context);
-  ConfigureLayout(
-      layout,
-      text,
-      style,
-      std::numeric_limits<float>::infinity(),
-      {.shaping = options, .wrap = TextWrap::NoWrap}
-  );
-  PangoRectangle ink{};
-  PangoRectangle logical{};
-  pango_layout_get_extents(layout, &ink, &logical);
-  const float baseline = PangoUnits(pango_layout_get_baseline(layout));
-  const FontMetrics font_metrics = Metrics(style.font);
-  const TextRunMetrics result{
-      .advance = PangoUnits(logical.width),
-      .visual_bounds = {PangoUnits(ink.x), PangoUnits(ink.y) - baseline, PangoUnits(ink.width), PangoUnits(ink.height)},
-      .font_metrics = font_metrics,
+  const auto cached = impl_->TextRunFor(text, style, options);
+  return {
+      .advance = cached.advance(),
+      .visual_bounds = cached.visual_bounds(),
+      .font_metrics = impl_->FontMetricsFor(style.font),
   };
-  g_object_unref(layout);
-  return result;
 }
 
 TextLayoutMetrics LinuxRenderer::MeasureText(std::string_view text, const TextStyle& style, float max_width,
@@ -2779,7 +3181,7 @@ void LinuxRenderer::Snapshot(GtkSnapshot* snapshot, const RenderFrame& frame, co
   if (snapshot == nullptr) {
     throw std::invalid_argument("HuxerUI Linux renderer requires a GTK snapshot");
   }
-  SnapshotScenePainter painter(*impl_, snapshot, platform_views);
+  SnapshotScenePainter painter(*impl_, snapshot, platform_views, viewport);
   if (!RenderSceneHasBackdrop(frame.scene.root) || viewport.width <= 0 || viewport.height <= 0 ||
       scale <= 0 || viewport.width * scale > 16384 || viewport.height * scale > 16384) {
     painter.Draw(frame.scene);
