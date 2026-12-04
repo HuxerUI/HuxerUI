@@ -29,6 +29,7 @@ These documents describe the current implementation, including ownership, invari
 - [Split and Docking Layouts](split-and-docking.md): shared pane sizing, controlled resizing, docking, and panel retention.
 - [Window Insets and System Bars](window-insets.md): safe area, edge-to-edge content, and system-bar appearance.
 - [Window Chrome](window-chrome.md): system and custom desktop chrome.
+- [Window Relationships](window-relationship.md): top-level ownership, cascade retirement, and non-nested modality.
 - [System Tray and Window Visibility](system-tray.md): tray presentation, window request handling, visibility, and application termination.
 - [Application Permissions](permissions.md): typed authorization, Task delivery, native policy, and platform mapping.
 - [Local Notifications](local-notifications.md): shared authorization, presentation, scheduling, activation, and target platform boundaries.

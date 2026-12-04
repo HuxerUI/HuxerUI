@@ -72,6 +72,8 @@ public:
   void BeginClose();
 
   void Request(WindowCommand command);
+  [[nodiscard]] UiWindow* NativeWindow() const;
+  void ApplyRelationship(const std::shared_ptr<WindowService>& owner, bool modal);
   bool SetAlwaysOnTop(bool enabled);
   bool SetPointerPassThrough(bool enabled);
   void RequestKeyboard(bool show);
