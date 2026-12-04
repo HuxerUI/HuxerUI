@@ -2493,15 +2493,14 @@ void ApplySnapshotTransform(GtkSnapshot* snapshot, const Transform2D& transform)
   if (transform.IsIdentity()) {
     return;
   }
-  if (transform.m12 == 0.0F && transform.m21 == 0.0F) {
-    if (transform.translate_x != 0.0F || transform.translate_y != 0.0F) {
-      graphene_point_t offset;
-      graphene_point_init(&offset, transform.translate_x, transform.translate_y);
-      gtk_snapshot_translate(snapshot, &offset);
-    }
-    if (transform.m11 != 1.0F || transform.m22 != 1.0F) {
-      gtk_snapshot_scale(snapshot, transform.m11, transform.m22);
-    }
+  // Use gtk_snapshot_translate only for pure 2D translations (e.g. ScrollView children_transform).
+  // Scaled transforms must keep gtk_snapshot_transform_matrix so GTK4 wraps gtk_snapshot_append_cairo
+  // in a GskTransformNode instead of folding a 2D affine scale into Cairo recording bounds (which
+  // mis-clips scaled SVG icons at large translated origins on GTK 4.22+).
+  if (transform.m11 == 1.0F && transform.m12 == 0.0F && transform.m21 == 0.0F && transform.m22 == 1.0F) {
+    graphene_point_t offset;
+    graphene_point_init(&offset, transform.translate_x, transform.translate_y);
+    gtk_snapshot_translate(snapshot, &offset);
     return;
   }
   graphene_matrix_t matrix;

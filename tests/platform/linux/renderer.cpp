@@ -1070,4 +1070,37 @@ TEST_CASE("LinuxTextRunCachePreservesMetricsAcrossEvictionsAndDpiChanges") {
   renderer.Discard();
 }
 
+TEST_CASE("LinuxSnapshotPreservesScaledVectorIconBoundsAtLargeTranslatedOrigin") {
+  detail::LinuxRenderer renderer;
+  renderer.Initialize();
+
+  const auto icon = VectorAsset::Create({0.0F, 0.0F, 24.0F, 24.0F}, {24.0F, 24.0F}, [](VectorBuilder& builder) {
+    builder.FillPath(Path{}.MoveTo({7.0F, 2.0F}).LineTo({17.0F, 2.0F}).LineTo({17.0F, 22.0F})
+                         .LineTo({7.0F, 22.0F}).Close(), Color::Black());
+  });
+  RenderNode icon_node;
+  icon_node.offset = {300.0F, 300.0F};
+  {
+    PaintContext paint(icon_node.content, {0.0F, 0.0F, 20.0F, 20.0F});
+    paint.DrawImageRect(icon, {0.0F, 0.0F, 24.0F, 24.0F}, {0.0F, 0.0F, 20.0F, 20.0F}, Color::Rgb(0, 255, 0), 1.0F);
+    paint.Finish();
+  }
+  GtkSnapshot* snapshot = gtk_snapshot_new();
+  const RenderFrame frame{.scene = {.root = &icon_node}, .damage = {.full = true}, .revision = 1};
+  renderer.Snapshot(snapshot, frame, nullptr, {600.0F, 600.0F}, 1.0F);
+  GskRenderNode* node = gtk_snapshot_free_to_node(snapshot);
+  REQUIRE(node != nullptr);
+  // Scaled vector paths must stay wrapped in a GskTransformNode so GTK4 does not
+  // fold a 2D affine scale into gtk_snapshot_append_cairo at large translated origins.
+  graphene_rect_t bounds;
+  gsk_render_node_get_bounds(node, &bounds);
+  REQUIRE(bounds.origin.x == Catch::Approx(300.0F + 7.0F * 20.0F / 24.0F).margin(0.2F));
+  REQUIRE(bounds.origin.y == Catch::Approx(300.0F + 2.0F * 20.0F / 24.0F).margin(0.2F));
+  REQUIRE(bounds.size.width == Catch::Approx(10.0F * 20.0F / 24.0F).margin(0.2F));
+  REQUIRE(bounds.size.height == Catch::Approx(20.0F * 20.0F / 24.0F).margin(0.2F));
+  REQUIRE(gsk_render_node_get_node_type(node) == GSK_TRANSFORM_NODE);
+  gsk_render_node_unref(node);
+  renderer.Discard();
+}
+
 } // namespace huxerui::test
