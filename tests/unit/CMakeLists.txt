@@ -9,6 +9,7 @@ huxerui_add_test_suite(huxerui_unit_tests HuxerUIUnitTests
             external_texture.cpp
             file.cpp
             geometry.cpp
+            modifier.cpp
             platform_frame.cpp
             paint.cpp
             path.cpp
