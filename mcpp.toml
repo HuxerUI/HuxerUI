@@ -79,16 +79,22 @@ manifest     = "platform/android/huxerui/src/main/AndroidManifest.xml"
 [target.'cfg(all(os = "linux", not(env = "android")))'.build]
 sources = ["platform/linux/*.cpp"]
 
-# THE GTK STACK COMES FROM XLINGS, NOT FROM THE MACHINE.
+# THE GTK STACK COMES FROM XLINGS BY DEFAULT, OR FROM THE HOST WITH A HOST SYSROOT.
 #
-# mcpp compiles with its own toolchain and its own glibc. Reaching for the
-# host's GTK mixes two C libraries in one binary: `pkg-config --cflags gtk4` on
-# Debian emits the system multiarch include dir, the payload glibc's <time.h>
-# then finds the SYSTEM's <bits/time.h>, and every core TU fails with
-# `'time' has not been declared in '::'`. build.mcpp points PKG_CONFIG_LIBDIR at
-# these payloads only. CMake keeps using the distribution's packages, as
-# cmake/platform/Linux.cmake requires -- the two answer "where does GTK come
-# from" differently on purpose.
+# By default, mcpp compiles with its own toolchain and its own glibc. Reaching
+# for the host's GTK in that mode mixes two C libraries in one binary:
+# `pkg-config --cflags gtk4` on Debian emits the system multiarch include dir,
+# the payload glibc's <time.h> then finds the SYSTEM's <bits/time.h>, and every
+# core TU fails with `'time' has not been declared in '::'`. build.mcpp points
+# PKG_CONFIG_LIBDIR at these payloads only.
+#
+# When a build explicitly selects the host system sysroot (`--sysroot path:/`,
+# `--sysroot glibc@system`, or the manifest equivalent), mcpp compiles against
+# the host's glibc instead, and build.mcpp probes the host's pkg-config so
+# distribution packages (`mcpp pack --sysroot path:/ --mode system`) link the
+# distribution's shared GTK libraries. `provision = "on-request"` keeps these
+# payloads from being downloaded in that mode while preserving zero-setup
+# provisioning for the default xlings build.
 #
 # The list is the transitive .pc closure of GTK, epoxy, libsoup and custom-font support, pinned. A
 # missing entry surfaces as `Package <x> was not found in the pkg-config search
@@ -100,42 +106,42 @@ sources = ["platform/linux/*.cpp"]
 # from the top-level table only, so a PUBLISHED package carries none of this --
 # see docs/design/mcpp-build-system.md.
 [target.'cfg(all(os = "linux", not(env = "android")))'.xlings.workspace]
-"xim:cairo" = "1.18.4"
-"xim:expat" = "2.6.2"
-"xim:fontconfig" = "2.15.0.1"
-"xim:freetype" = "2.13.2"
-"xim:fribidi" = "1.0.13"
-"xim:gdk-pixbuf" = "2.44.8"
-"xim:glib" = "2.88.3"
-"xim:graphene" = "1.10.8"
-"xim:gtk4" = "4.16.13"
-"xim:harfbuzz" = "14.4.0"
-"xim:libX11" = "1.8.10"
-"xim:libXau" = "1.0.11"
-"xim:libXdmcp" = "1.1.5"
-"xim:libXext" = "1.3.6"
-"xim:libXft" = "2.3.9"
-"xim:libXrender" = "0.9.11"
-"xim:libdatrie" = "0.2.14"
-"xim:libepoxy" = "1.5.10"
-"xim:libffi" = "3.4.4"
-"xim:libglvnd" = "1.7.0.1"
-"xim:libjpeg-turbo" = "3.2.0"
-"xim:libpng" = "1.6.43"
-"xim:libpsl" = "0.23.3"
-"xim:libselinux" = "3.11"
-"xim:libsoup" = "3.6.6"
-"xim:libthai" = "0.1.30"
-"xim:libtiff" = "4.7.2"
-"xim:libxcb" = "1.17.0"
-"xim:nghttp2" = "1.70.0"
-"xim:pango" = "1.52.1"
-"xim:pcre2" = "10.42"
-"xim:pixman" = "0.42.2"
-"xim:sqlite" = "3.53.4"
-"xim:util-linux" = "2.40.2"
-"xim:xorgproto" = "2024.1"
-"xim:zlib" = "1.3.1"
+"xim:cairo" = { version = "1.18.4", provision = "on-request" }
+"xim:expat" = { version = "2.6.2", provision = "on-request" }
+"xim:fontconfig" = { version = "2.15.0.1", provision = "on-request" }
+"xim:freetype" = { version = "2.13.2", provision = "on-request" }
+"xim:fribidi" = { version = "1.0.13", provision = "on-request" }
+"xim:gdk-pixbuf" = { version = "2.44.8", provision = "on-request" }
+"xim:glib" = { version = "2.88.3", provision = "on-request" }
+"xim:graphene" = { version = "1.10.8", provision = "on-request" }
+"xim:gtk4" = { version = "4.16.13", provision = "on-request" }
+"xim:harfbuzz" = { version = "14.4.0", provision = "on-request" }
+"xim:libX11" = { version = "1.8.10", provision = "on-request" }
+"xim:libXau" = { version = "1.0.11", provision = "on-request" }
+"xim:libXdmcp" = { version = "1.1.5", provision = "on-request" }
+"xim:libXext" = { version = "1.3.6", provision = "on-request" }
+"xim:libXft" = { version = "2.3.9", provision = "on-request" }
+"xim:libXrender" = { version = "0.9.11", provision = "on-request" }
+"xim:libdatrie" = { version = "0.2.14", provision = "on-request" }
+"xim:libepoxy" = { version = "1.5.10", provision = "on-request" }
+"xim:libffi" = { version = "3.4.4", provision = "on-request" }
+"xim:libglvnd" = { version = "1.7.0.1", provision = "on-request" }
+"xim:libjpeg-turbo" = { version = "3.2.0", provision = "on-request" }
+"xim:libpng" = { version = "1.6.43", provision = "on-request" }
+"xim:libpsl" = { version = "0.23.3", provision = "on-request" }
+"xim:libselinux" = { version = "3.11", provision = "on-request" }
+"xim:libsoup" = { version = "3.6.6", provision = "on-request" }
+"xim:libthai" = { version = "0.1.30", provision = "on-request" }
+"xim:libtiff" = { version = "4.7.2", provision = "on-request" }
+"xim:libxcb" = { version = "1.17.0", provision = "on-request" }
+"xim:nghttp2" = { version = "1.70.0", provision = "on-request" }
+"xim:pango" = { version = "1.52.1", provision = "on-request" }
+"xim:pcre2" = { version = "10.42", provision = "on-request" }
+"xim:pixman" = { version = "0.42.2", provision = "on-request" }
+"xim:sqlite" = { version = "3.53.4", provision = "on-request" }
+"xim:util-linux" = { version = "2.40.2", provision = "on-request" }
+"xim:xorgproto" = { version = "2024.1", provision = "on-request" }
+"xim:zlib" = { version = "1.3.1", provision = "on-request" }
 
 # -------------------------------------------------------------- Windows ----
 [target.windows.build]
