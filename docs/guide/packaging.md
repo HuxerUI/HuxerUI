@@ -52,7 +52,7 @@ DEB and RPM take their maintainer from the first `[package] authors` entry; set 
 The mcpp packages differ from the CMake packages in these ways:
 
 - The Windows setup uses WiX's standard bootstrapper interface rather than the HuxerUI installer interface.
-- DEB and RPM install the staged application under `/opt/<name>` with the GTK libraries mcpp resolved, rather than depending on the distribution's GTK.
+- By default, DEB and RPM install the staged application under `/opt/<name>` with the GTK libraries mcpp resolved from xlings payloads; pass `--sysroot path:/ --mode system` (with `.package.depends` set in `huxerui::rules::configure()`) to dynamically link the distribution's GTK packages and omit them from the bundle.
 - Android packages need no Gradle project: the build rules generate the application and activity classes, and the framework's Java host and manifest entries come from its own manifest.
 
 ## Linux package formats
