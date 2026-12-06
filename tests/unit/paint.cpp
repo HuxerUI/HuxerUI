@@ -210,6 +210,55 @@ TEST_CASE("BackdropReplayRetainsRectangularClipsAndMarksIsolation") {
   CHECK(detail::PlanBackdropBatches(root, 0, 2, 1.0F)[0][0].complex_clip_or_isolated);
 }
 
+TEST_CASE("PlanBackdropBlurUsesCompactPassForSmallSigmaAndDownsamplesLargeRadius") {
+  const auto small = detail::PlanBackdropBlur(200, 120, 1.5F, 4.0F);
+  REQUIRE(small.downsample.empty());
+  CHECK(small.blur_width == 200);
+  CHECK(small.blur_height == 120);
+  CHECK(small.blur_sigma_x == Catch::Approx(1.5F));
+  CHECK(small.blur_sigma_y == Catch::Approx(4.0F));
+
+  const auto large = detail::PlanBackdropBlur(256, 256, 32.0F, 32.0F);
+  REQUIRE(large.downsample.size() == 3);
+  CHECK(large.downsample[0].width == 128);
+  CHECK(large.downsample[0].height == 128);
+  CHECK(large.downsample[0].offset_u == Catch::Approx(0.5F / 256.0F));
+  CHECK(large.downsample[0].offset_v == Catch::Approx(0.5F / 256.0F));
+  CHECK(large.downsample[1].width == 64);
+  CHECK(large.downsample[2].width == 32);
+  CHECK(large.blur_width == 32);
+  CHECK(large.blur_height == 32);
+  CHECK(large.blur_sigma_x == Catch::Approx(4.0F));
+  CHECK(large.blur_sigma_y == Catch::Approx(4.0F));
+
+  // Non-uniform scale reduces only the axis whose sigma exceeds the compact limit.
+  const auto anisotropic = detail::PlanBackdropBlur(200, 100, 16.0F, 2.0F);
+  REQUIRE(anisotropic.downsample.size() == 2);
+  CHECK(anisotropic.downsample[0].width == 100);
+  CHECK(anisotropic.downsample[0].height == 100);
+  CHECK(anisotropic.downsample[0].offset_u == Catch::Approx(0.5F / 200.0F));
+  CHECK(anisotropic.downsample[0].offset_v == 0.0F);
+  CHECK(anisotropic.blur_width == 50);
+  CHECK(anisotropic.blur_height == 100);
+  CHECK(anisotropic.blur_sigma_x == Catch::Approx(4.0F));
+  CHECK(anisotropic.blur_sigma_y == Catch::Approx(2.0F));
+
+  // Odd and tiny dimensions stay >= 1 with residual sigma within the compact kernel bound.
+  const auto odd = detail::PlanBackdropBlur(127, 93, 16.0F, 16.0F);
+  REQUIRE_FALSE(odd.downsample.empty());
+  CHECK(odd.blur_width >= 1);
+  CHECK(odd.blur_height >= 1);
+  CHECK(odd.blur_sigma_x <= detail::BackdropBlurPlan::kCompactMaxSigma);
+  CHECK(odd.blur_sigma_y <= detail::BackdropBlurPlan::kCompactMaxSigma);
+
+  const auto tiny = detail::PlanBackdropBlur(4, 4, 32.0F, 32.0F);
+  CHECK(tiny.downsample.empty());
+  CHECK(tiny.blur_width == 4);
+  CHECK(tiny.blur_height == 4);
+  CHECK(tiny.blur_sigma_x == Catch::Approx(4.0F));
+  CHECK(tiny.blur_sigma_y == Catch::Approx(4.0F));
+}
+
 TEST_CASE("PaintContextBuildsAnImmutableLocalSequence") {
   PaintSequence sequence;
   REQUIRE(sequence.Revision() == 0);

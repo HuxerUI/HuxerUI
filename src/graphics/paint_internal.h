@@ -59,6 +59,27 @@ std::vector<BackdropBatch> PlanBackdropBatches(
     const RenderNode& root, std::size_t first, std::size_t count, float pixel_padding,
     BackdropReplayBounds* replay = nullptr);
 
+struct BackdropBlurStep {
+  int width = 0;
+  int height = 0;
+  // Source-UV half-texel offsets for 4-tap box downsampling along each reduced axis.
+  float offset_u = 0.0F;
+  float offset_v = 0.0F;
+};
+
+struct BackdropBlurPlan {
+  // Maximum residual sigma in texels covered continuously by the 6-pair bilinear Gaussian kernel (radius 12 = 3*sigma).
+  static constexpr float kCompactMaxSigma = 4.0F;
+
+  std::vector<BackdropBlurStep> downsample;
+  int blur_width = 0;
+  int blur_height = 0;
+  float blur_sigma_x = 0.0F;
+  float blur_sigma_y = 0.0F;
+};
+
+BackdropBlurPlan PlanBackdropBlur(int width, int height, float sigma_x, float sigma_y);
+
 using RasterImage = decltype(DrawImageCommand::image);
 
 inline Size RasterImageSize(const RasterImage& image) noexcept {

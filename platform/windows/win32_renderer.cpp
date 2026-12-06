@@ -108,15 +108,20 @@ public:
         blur_ = PixelShader(device, R"(
 float4 huxerui_backdrop(HuxerUIBackdropInput data) {
   const float sigma = max(hui_blur.z, 0.01);
-  const float step_size = max(1.0, 3.0 * sigma / 8.0);
-  float4 color = 0.0;
-  float total = 0.0;
-  [unroll] for(int i = -8; i <= 8; ++i) {
-    float offset = i * step_size;
-    float ratio = offset / sigma;
-    float weight = abs(ratio) <= 3.0 ? exp(-0.5 * ratio * ratio) : 0.0;
+  float4 color = huxerui_sample_backdrop(data, data.position);
+  float total = 1.0;
+  [unroll] for (int pair = 1; pair <= 6; ++pair) {
+    float i0 = (float)(2 * pair - 1);
+    float i1 = (float)(2 * pair);
+    float r0 = i0 / sigma;
+    float r1 = i1 / sigma;
+    float w0 = r0 <= 3.5 ? exp(-0.5 * r0 * r0) : 0.0;
+    float w1 = r1 <= 3.5 ? exp(-0.5 * r1 * r1) : 0.0;
+    float weight = w0 + w1;
+    float offset = i0 + (weight > 0.0 ? w1 / weight : 0.0);
     color += weight * huxerui_sample_backdrop(data, data.position + hui_blur.xy * offset);
-    total += weight;
+    color += weight * huxerui_sample_backdrop(data, data.position - hui_blur.xy * offset);
+    total += 2.0 * weight;
   }
   return color / total;
 }
@@ -124,13 +129,9 @@ float4 huxerui_backdrop(HuxerUIBackdropInput data) {
       }
       if (blur_) {
         const auto matrix = ComposeTransform(to_pixels, batch.front().transform);
-        const float sigma_x = std::min(sampling.blur_sigma * std::hypot(matrix.m11, matrix.m21), float(width));
-        const float sigma_y = std::min(sampling.blur_sigma * std::hypot(matrix.m12, matrix.m22), float(height));
-        Constants geometry = ForTexture(width, height);
-        geometry.blur = {1, 0, sigma_x, 0};
-        const bool horizontal = Draw(device, *blur_.Get(), sharp_, sharp_, first_blur_, geometry, {}, {});
-        geometry.blur = {0, 1, sigma_y, 0};
-        if (horizontal && Draw(device, *blur_.Get(), first_blur_, first_blur_, second_blur_, geometry, {}, {})) {
+        const float sigma_x = sampling.blur_sigma * std::hypot(matrix.m11, matrix.m21);
+        const float sigma_y = sampling.blur_sigma * std::hypot(matrix.m12, matrix.m22);
+        if (RunBlur(device, width, height, desc.Format, sigma_x, sigma_y)) {
           input = &second_blur_;
         }
       }
@@ -193,6 +194,9 @@ private:
     ComPtr<ID3D11Texture2D> texture;
     ComPtr<ID3D11RenderTargetView> render_target;
     ComPtr<ID3D11ShaderResourceView> shader_view;
+    UINT width = 0;
+    UINT height = 0;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
   };
 
   using Vector = std::array<float, 4>;
@@ -256,27 +260,91 @@ float4 main(uint index : SV_VertexID) : SV_POSITION {
         SUCCEEDED(device.CreateDeferredContext(0, deferred_.GetAddressOf()));
   }
 
-  bool PrepareTextures(ID3D11Device& device, UINT width, UINT height, DXGI_FORMAT format) {
-    if (width == width_ && height == height_ && format == format_) return true;
-    width_ = height_ = 0;
+  static bool EnsureTexture(ID3D11Device& device, Texture& target, UINT width, UINT height, DXGI_FORMAT format) {
+    if (target.texture && target.width == width && target.height == height && target.format == format) return true;
+    target = {};
     const D3D11_TEXTURE2D_DESC desc{
         width, height, 1, 1, format, {1, 0}, D3D11_USAGE_DEFAULT,
         D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0,
     };
+    if (FAILED(device.CreateTexture2D(&desc, nullptr, target.texture.GetAddressOf())) ||
+        FAILED(device.CreateRenderTargetView(target.texture.Get(), nullptr, target.render_target.GetAddressOf())) ||
+        FAILED(device.CreateShaderResourceView(target.texture.Get(), nullptr, target.shader_view.GetAddressOf()))) {
+      target = {};
+      return false;
+    }
+    target.width = width;
+    target.height = height;
+    target.format = format;
+    return true;
+  }
+
+  bool PrepareTextures(ID3D11Device& device, UINT width, UINT height, DXGI_FORMAT format) {
+    if (width == width_ && height == height_ && format == format_) return true;
+    width_ = height_ = 0;
     for (auto* texture : {&sharp_, &first_blur_, &second_blur_, &result_}) {
-      *texture = {};
-      if (FAILED(device.CreateTexture2D(&desc, nullptr, texture->texture.GetAddressOf())) ||
-          FAILED(device.CreateRenderTargetView(texture->texture.Get(), nullptr,
-                                               texture->render_target.GetAddressOf())) ||
-          FAILED(device.CreateShaderResourceView(texture->texture.Get(), nullptr,
-                                                 texture->shader_view.GetAddressOf()))) {
-        return false;
-      }
+      if (!EnsureTexture(device, *texture, width, height, format)) return false;
     }
     width_ = width;
     height_ = height;
     format_ = format;
     return true;
+  }
+
+  bool RunBlur(ID3D11Device& device, UINT width, UINT height, DXGI_FORMAT format, float sigma_x, float sigma_y) {
+    const BackdropBlurPlan plan =
+        PlanBackdropBlur(static_cast<int>(width), static_cast<int>(height), sigma_x, sigma_y);
+    if (plan.downsample.empty()) {
+      Constants geometry = ForTexture(width, height);
+      geometry.blur = {1.0F, 0.0F, plan.blur_sigma_x, 0.0F};
+      if (!Draw(device, *blur_.Get(), sharp_, sharp_, first_blur_, geometry, {}, {})) return false;
+      geometry.blur = {0.0F, 1.0F, plan.blur_sigma_y, 0.0F};
+      return Draw(device, *blur_.Get(), first_blur_, first_blur_, second_blur_, geometry, {}, {});
+    }
+    if (!resample_) {
+      resample_ = PixelShader(device, R"(
+float4 huxerui_backdrop(HuxerUIBackdropInput data) {
+  const float2 uv = data.position / hui_capture_size.xy;
+  float4 color = float4(0.0, 0.0, 0.0, 0.0);
+  if (hui_blur.x == 0.0 && hui_blur.y == 0.0) {
+    color = hui_sharp.SampleLevel(hui_sampler, uv, 0.0);
+  } else {
+    color = hui_sharp.SampleLevel(hui_sampler, uv + float2(-hui_blur.x, -hui_blur.y), 0.0);
+    color += hui_sharp.SampleLevel(hui_sampler, uv + float2(hui_blur.x, -hui_blur.y), 0.0);
+    color += hui_sharp.SampleLevel(hui_sampler, uv + float2(-hui_blur.x, hui_blur.y), 0.0);
+    color += hui_sharp.SampleLevel(hui_sampler, uv + float2(hui_blur.x, hui_blur.y), 0.0);
+    color *= 0.25;
+  }
+  return color;
+}
+)", 0);
+    }
+    if (!resample_) return false;
+    if (pyramid_.size() < plan.downsample.size()) pyramid_.resize(plan.downsample.size());
+    Texture* current = &sharp_;
+    for (std::size_t i = 0; i < plan.downsample.size(); ++i) {
+      const auto& step = plan.downsample[i];
+      const UINT dst_width = static_cast<UINT>(step.width);
+      const UINT dst_height = static_cast<UINT>(step.height);
+      if (!EnsureTexture(device, pyramid_[i], dst_width, dst_height, format)) return false;
+      Constants geometry = ForTexture(dst_width, dst_height);
+      geometry.blur = {step.offset_u, step.offset_v, 0.0F, 0.0F};
+      if (!Draw(device, *resample_.Get(), *current, *current, pyramid_[i], geometry, {}, {})) return false;
+      current = &pyramid_[i];
+    }
+    const UINT blur_width = static_cast<UINT>(plan.blur_width);
+    const UINT blur_height = static_cast<UINT>(plan.blur_height);
+    if (!EnsureTexture(device, pyramid_scratch_, blur_width, blur_height, format)) return false;
+    Constants blur_geometry = ForTexture(blur_width, blur_height);
+    blur_geometry.blur = {1.0F, 0.0F, plan.blur_sigma_x, 0.0F};
+    if (!Draw(device, *blur_.Get(), *current, *current, pyramid_scratch_, blur_geometry, {}, {})) return false;
+    blur_geometry.blur = {0.0F, 1.0F, plan.blur_sigma_y, 0.0F};
+    if (!Draw(device, *blur_.Get(), pyramid_scratch_, pyramid_scratch_, *current, blur_geometry, {}, {})) {
+      return false;
+    }
+    Constants upsample = ForTexture(width, height);
+    upsample.blur = {0.0F, 0.0F, 0.0F, 0.0F};
+    return Draw(device, *resample_.Get(), *current, *current, second_blur_, upsample, {}, {});
   }
 
   ComPtr<ID3D11PixelShader> PixelShader(ID3D11Device& device, std::string_view code, std::size_t count) {
@@ -350,8 +418,9 @@ float4 main(float4 pixel : SV_POSITION) : SV_TARGET {
     ID3D11Buffer* constants[]{uniform.Get(), arguments.Get()};
     ID3D11RenderTargetView* draw_target = output.render_target.Get();
     ID3D11ShaderResourceView* images[]{sharp.shader_view.Get(), blurred.shader_view.Get()};
-    const D3D11_VIEWPORT viewport{0, 0, float(width_), float(height_), 0, 1};
-    const auto clip = scissor.value_or(D3D11_RECT{0, 0, static_cast<LONG>(width_), static_cast<LONG>(height_)});
+    const D3D11_VIEWPORT viewport{0, 0, float(output.width), float(output.height), 0, 1};
+    const auto clip =
+        scissor.value_or(D3D11_RECT{0, 0, static_cast<LONG>(output.width), static_cast<LONG>(output.height)});
     deferred_->RSSetState(raster_.Get());
     deferred_->RSSetViewports(1, &viewport);
     deferred_->RSSetScissorRects(1, &clip);
@@ -373,6 +442,7 @@ float4 main(float4 pixel : SV_POSITION) : SV_TARGET {
   ComPtr<ID3D11DeviceContext> deferred_;
   ComPtr<ID3D11VertexShader> vertex_;
   ComPtr<ID3D11PixelShader> blur_;
+  ComPtr<ID3D11PixelShader> resample_;
   ComPtr<ID3D11RasterizerState> raster_;
   ComPtr<ID3D11SamplerState> sampler_;
   std::vector<std::pair<BackdropShader, ComPtr<ID3D11PixelShader>>> programs_;
@@ -382,6 +452,8 @@ float4 main(float4 pixel : SV_POSITION) : SV_TARGET {
   Texture first_blur_;
   Texture second_blur_;
   Texture result_;
+  std::vector<Texture> pyramid_;
+  Texture pyramid_scratch_;
   UINT width_ = 0;
   UINT height_ = 0;
   DXGI_FORMAT format_ = DXGI_FORMAT_UNKNOWN;
