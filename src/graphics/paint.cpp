@@ -365,6 +365,41 @@ bool detail::BackdropAccess::HasCommands(const PaintSequence& sequence) noexcept
   return sequence.has_backdrop_commands_;
 }
 
+detail::BackdropBlurPlan detail::PlanBackdropBlur(int width, int height, float sigma_x, float sigma_y) {
+  BackdropBlurPlan plan;
+  if (width <= 0 || height <= 0) {
+    return plan;
+  }
+  const float clamped_x = std::isfinite(sigma_x) ? std::clamp(sigma_x, 0.0F, static_cast<float>(width)) : 0.0F;
+  const float clamped_y = std::isfinite(sigma_y) ? std::clamp(sigma_y, 0.0F, static_cast<float>(height)) : 0.0F;
+  int current_width = width;
+  int current_height = height;
+  float current_sigma_x = clamped_x;
+  float current_sigma_y = clamped_y;
+  while ((current_sigma_x > BackdropBlurPlan::kCompactMaxSigma && current_width > 1) ||
+         (current_sigma_y > BackdropBlurPlan::kCompactMaxSigma && current_height > 1)) {
+    const bool shrink_x = current_sigma_x > BackdropBlurPlan::kCompactMaxSigma && current_width > 1;
+    const bool shrink_y = current_sigma_y > BackdropBlurPlan::kCompactMaxSigma && current_height > 1;
+    const int next_width = shrink_x ? (current_width + 1) / 2 : current_width;
+    const int next_height = shrink_y ? (current_height + 1) / 2 : current_height;
+    plan.downsample.push_back({
+        next_width,
+        next_height,
+        shrink_x ? 0.5F / static_cast<float>(current_width) : 0.0F,
+        shrink_y ? 0.5F / static_cast<float>(current_height) : 0.0F,
+    });
+    current_width = next_width;
+    current_height = next_height;
+    current_sigma_x = clamped_x * (static_cast<float>(current_width) / static_cast<float>(width));
+    current_sigma_y = clamped_y * (static_cast<float>(current_height) / static_cast<float>(height));
+  }
+  plan.blur_width = current_width;
+  plan.blur_height = current_height;
+  plan.blur_sigma_x = current_sigma_x;
+  plan.blur_sigma_y = current_sigma_y;
+  return plan;
+}
+
 PaintContext::PaintContext(PaintSequence& sequence, Rect bounds) : PaintContext(sequence, bounds, {}) {}
 
 PaintContext detail::InternalAccess::CreatePaintContext(
