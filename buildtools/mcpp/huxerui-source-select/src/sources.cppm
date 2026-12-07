@@ -79,12 +79,33 @@ export namespace huxerui::rules::sources {
     return match_parts(patternParts, textParts);
 }
 
-// The same pre-filter cmake/HuxerUICodegen.cmake applies with file(READ) plus
-// string(FIND): a source with neither marker gets no transform edge at all.
-// Without it every source in a project would grow a needless graph node.
+[[nodiscard]] inline std::string strip_noncode(std::string_view text);
+
+// Pre-filter matching hcg's composable marker and UseXxx() hook convention:
+// strip comments, literals, and directives first so ordinary identifiers like
+// `User` or `Mouse`, comments, and string literals do not trigger codegen.
 [[nodiscard]] inline bool needs_codegen(std::string_view source) {
-    return source.find("[[huxerui::composable]]") != std::string_view::npos
-        || source.find("Use") != std::string_view::npos;
+    const std::string code = strip_noncode(source);
+    if (code.find("[[huxerui::composable]]") != std::string::npos) return true;
+    const auto is_ident = [](char ch) {
+        const auto uc = static_cast<unsigned char>(ch);
+        return std::isalnum(uc) != 0 || ch == '_';
+    };
+    for (std::size_t i = 0; i < code.size();) {
+        const auto uc = static_cast<unsigned char>(code[i]);
+        if (std::isalpha(uc) || code[i] == '_') {
+            const std::size_t start = i++;
+            while (i < code.size() && is_ident(code[i])) ++i;
+            const std::string_view token(code.data() + start, i - start);
+            if (token.size() > 3 && token.starts_with("Use") &&
+                std::isupper(static_cast<unsigned char>(token[3]))) {
+                return true;
+            }
+        } else {
+            ++i;
+        }
+    }
+    return false;
 }
 
 // `sources` minus the target's entry. A build program can ADD a source but
@@ -135,33 +156,54 @@ struct module_interface {
 
 [[nodiscard]] inline module_interface scan_module_interface(std::string_view source) {
     module_interface out;
+    const std::string code = strip_noncode(source);
+    const auto add_import = [&out](std::string name) {
+        if (!name.empty() && std::ranges::find(out.imports, name) == out.imports.end()) {
+            out.imports.push_back(std::move(name));
+        }
+    };
     std::size_t line_start = 0;
-    while (line_start <= source.size()) {
-        const std::size_t line_end = source.find('\n', line_start);
-        std::string_view line = source.substr(
-            line_start, (line_end == std::string_view::npos ? source.size() : line_end) - line_start);
-        line_start = (line_end == std::string_view::npos) ? source.size() + 1 : line_end + 1;
+    while (line_start <= code.size()) {
+        const std::size_t line_end = code.find('\n', line_start);
+        std::string_view line = std::string_view(code).substr(
+            line_start, (line_end == std::string_view::npos ? code.size() : line_end) - line_start);
+        line_start = (line_end == std::string_view::npos) ? code.size() + 1 : line_end + 1;
 
         // Trim leading space; a declaration is at column zero in practice but
         // nothing forbids indenting it.
         while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
-        if (line.starts_with("//")) continue;
+        if (line.empty()) continue;
 
-        auto take_name = [](std::string_view rest) {
+        auto take_name = [](std::string_view& rest) {
             while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) rest.remove_prefix(1);
             std::size_t n = 0;
             while (n < rest.size() &&
                    (std::isalnum(static_cast<unsigned char>(rest[n])) || rest[n] == '_' || rest[n] == '.')) {
                 ++n;
             }
-            return std::string(rest.substr(0, n));
+            std::string name(rest.substr(0, n));
+            rest.remove_prefix(n);
+            return name;
         };
 
         if (line.starts_with("export module ")) {
-            out.name = take_name(line.substr(std::string_view("export module ").size()));
+            std::string_view rest = line.substr(std::string_view("export module ").size());
+            out.name = take_name(rest);
+        } else if (line.starts_with("export import ")) {
+            std::string_view rest = line.substr(std::string_view("export import ").size());
+            add_import(take_name(rest));
         } else if (line.starts_with("import ")) {
-            const std::string name = take_name(line.substr(std::string_view("import ").size()));
-            if (!name.empty()) out.imports.push_back(name);
+            std::string_view rest = line.substr(std::string_view("import ").size());
+            add_import(take_name(rest));
+        } else if (line.starts_with("module ")) {
+            // A module implementation unit (`module foo;`) implicitly imports
+            // its primary module interface; exclude `module;` and `module :private;`.
+            std::string_view rest = line.substr(std::string_view("module ").size());
+            std::string name = take_name(rest);
+            while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) rest.remove_prefix(1);
+            if (!name.empty() && !rest.empty() && (rest.front() == ';' || rest.front() == ':')) {
+                add_import(std::move(name));
+            }
         }
     }
     return out;
