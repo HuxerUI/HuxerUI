@@ -196,6 +196,33 @@ void strip_noncode_removes_what_it_should() {
     check(std::ranges::count(out, '\n') == 3, "line structure survives");
 }
 
+void strip_noncode_preserves_digit_separators() {
+    const std::string out = strip_noncode(
+        "int a = 10'000;\n"
+        "unsigned b = 0xFF'AA;\n"
+        "double c = 3.14'15;\n"
+        "double d = 0x1.a'bp+2;\n"
+        "char8_t e = u8'}';\n"
+        "char8_t f = u8'a';\n");
+    check(out.find("10'000") != std::string::npos, "decimal digit separator survives");
+    check(out.find("0xFF'AA") != std::string::npos, "hex digit separator survives");
+    check(out.find("3.14'15") != std::string::npos, "floating digit separator survives");
+    check(out.find("0x1.a'bp+2") != std::string::npos, "hex float digit separator survives");
+    check(out.find('}') == std::string::npos, "u8 char literal containing brace is still stripped");
+    check(out.find("u8'a'") == std::string::npos, "u8 char literal with hex digit char is still stripped");
+
+    const auto names = public_names(
+        "namespace huxerui::terminal {\n"
+        "struct TerminalOptions {\n"
+        "  int scrollback_lines = 10'000;\n"
+        "};\n"
+        "class TerminalSession {};\n"
+        "}\n",
+        "huxerui::terminal");
+    check(has(names, "TerminalOptions"), "declaration containing digit separator is found");
+    check(has(names, "TerminalSession"), "declarations after a digit separator are not swallowed");
+}
+
 void cmake_lists_keep_quoted_tokens_whole() {
     // `"-framework AppKit"` is ONE token; splitting on whitespace made every
     // macOS framework look unmatched.
@@ -386,6 +413,7 @@ int main() {
     header_scan_survives_braces_in_literals_and_macros();
     header_scan_handles_templates_and_qualified_names();
     strip_noncode_removes_what_it_should();
+    strip_noncode_preserves_digit_separators();
     cmake_lists_keep_quoted_tokens_whole();
     macro_definitions_come_out_verbatim();
     umbrella_includes_are_read_in_order();
