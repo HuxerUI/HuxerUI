@@ -87,6 +87,17 @@ export namespace huxerui::rules::sources {
         || source.find("Use") != std::string_view::npos;
 }
 
+// Flatten a package-relative path into a single filename component used for
+// both the generated codegen file and its build-graph action id, avoiding
+// collisions between same-stem sources in different directories or extensions.
+[[nodiscard]] inline std::string codegen_flat_name(std::string_view relative_path) {
+    std::string flat(relative_path);
+    for (char& c : flat) {
+        if (c == '/' || c == '\\') c = '_';
+    }
+    return flat;
+}
+
 // `sources` minus the target's entry. A build program can ADD a source but
 // cannot replace one, so a transformed copy of the entry would link beside the
 // original as `multiple definition of main`.

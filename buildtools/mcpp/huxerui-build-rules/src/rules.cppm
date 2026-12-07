@@ -187,13 +187,11 @@ inline std::vector<edge> plan_codegen(std::span<const std::string> sources) {
         const std::string text = detail::read_file(abs);
         if (text.empty() || !detail::needs_codegen(text)) continue;
 
-        std::string stem = abs.stem().string();
-        std::string flat = rel;
-        for (char& c : flat) if (c == '/' || c == '\\') c = '_';
+        const std::string flat = huxerui::rules::sources::codegen_flat_name(rel);
         const std::string gen = odir + "/" + flat;
 
         edge e{
-            .id          = "hcg:" + stem,
+            .id          = "hcg:" + flat,
             .role        = "source",
             .description = "huxerui composable " + rel,
             .command     = { hcg, "--input", abs.string(), "--output", gen },

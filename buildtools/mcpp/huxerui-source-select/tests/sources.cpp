@@ -15,6 +15,7 @@ void check(bool condition, std::string_view what) {
 }
 
 using huxerui::rules::sources::matches;
+using huxerui::rules::sources::codegen_flat_name;
 using huxerui::rules::sources::needs_codegen;
 using huxerui::rules::sources::identifier;
 using huxerui::rules::sources::cmake_list;
@@ -72,6 +73,16 @@ void entry_is_excluded_from_the_transform_set() {
     const std::vector<std::string> kept = without_entry(sources, "src/main.cpp");
     check(kept.size() == 1 && kept.front() == "src/counter.cpp", "entry is removed");
     check(without_entry(sources, "src/absent.cpp").size() == 2, "an absent entry removes nothing");
+}
+
+void codegen_flat_names_disambiguate_same_stem_sources() {
+    const std::string a = codegen_flat_name("src/a/view.cppm");
+    const std::string b = codegen_flat_name("src/b/view.cppm");
+    const std::string cpp = codegen_flat_name("src/a/view.cpp");
+    check(a == "src_a_view.cppm", "forward slashes are flattened");
+    check(codegen_flat_name("src\\a\\view.cppm") == a, "backslashes match forward slashes");
+    check(a != b, "same stem in different directories yields distinct names");
+    check(a != cpp, "same stem with different extensions yields distinct names");
 }
 
 void package_names_become_identifiers() {
@@ -396,6 +407,7 @@ int main() {
     glob_anchors_at_both_ends();
     codegen_prefilter_matches_the_cmake_rule();
     entry_is_excluded_from_the_transform_set();
+    codegen_flat_names_disambiguate_same_stem_sources();
     test_upgrade_code();
     test_name_uuid();
     test_render_at_tokens();
