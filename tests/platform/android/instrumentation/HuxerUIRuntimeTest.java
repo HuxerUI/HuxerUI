@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.os.Bundle;
 import android.os.Build;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.text.Layout;
@@ -35,6 +37,7 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
         Bundle result = new Bundle();
         try {
             verifyHostFocusHighlight();
+            verifyGradientBrushes();
             verifyGeometry();
             int notificationAssertions = HuxerUILocalNotificationTest.verify(getTargetContext());
             int systemTaskAssertions = HuxerUISystemTasksTest.verify(this);
@@ -78,6 +81,45 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
         ++assertions;
         if (!value) {
             throw new AssertionError(message);
+        }
+    }
+
+    private void verifyGradientBrushes() {
+        final Throwable[] failure = new Throwable[1];
+        runOnMainSync(() -> {
+            Bitmap target = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888);
+            try {
+                HuxerUIView host = new HuxerUIView(getTargetContext());
+                Method draw = HuxerUIView.class.getDeclaredMethod("drawBrushRect", Canvas.class, float.class,
+                        float.class, float.class, float.class, int.class, int.class, float[].class, float[].class,
+                        int[].class, float.class);
+                draw.setAccessible(true);
+                Canvas canvas = new Canvas(target);
+                float[] geometry = {0.0F, 0.0F, 1.0F, 0.0F, 8.0F, 0.0F, 0.0F, 8.0F, 0.0F, 0.0F};
+                float[] stops = {0.0F, 1.0F};
+                draw.invoke(host, canvas, 0.0F, 0.0F, 8.0F, 8.0F, 2, 0, geometry, stops,
+                        new int[] {0xFFFF0000, 0xFF0000FF}, 0.0F);
+                check((target.getPixel(4, 4) >>> 24) == 255, "Gradient alpha comes from its stops");
+                check(((target.getPixel(0, 4) >>> 16) & 255) > (target.getPixel(0, 4) & 255),
+                        "Linear gradient retains its starting color");
+                check((target.getPixel(7, 4) & 255) > ((target.getPixel(7, 4) >>> 16) & 255),
+                        "Linear gradient retains its ending color");
+                target.eraseColor(0);
+                geometry[0] = 0.5F;
+                geometry[1] = 0.5F;
+                geometry[2] = 0.5F;
+                geometry[3] = 0.5F;
+                draw.invoke(host, canvas, 0.0F, 0.0F, 8.0F, 8.0F, 3, 0, geometry, stops,
+                        new int[] {0x40FF0000, 0x400000FF}, 0.0F);
+                check((target.getPixel(4, 4) >>> 24) == 64, "Radial gradient preserves translucent stop alpha");
+            } catch (Throwable error) {
+                failure[0] = error;
+            } finally {
+                target.recycle();
+            }
+        });
+        if (failure[0] != null) {
+            throw new AssertionError("Android gradient brush checks failed", failure[0]);
         }
     }
 
