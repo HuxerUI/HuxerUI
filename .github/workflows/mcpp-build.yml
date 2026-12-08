@@ -368,6 +368,63 @@ jobs:
             echo "--- $example"
             ( cd "$example" && mcpp build )
           done
+
+      # Verify both paths on one macOS application that has resources and tests:
+      # the test pass reads deployed resources without assembling `.app`,
+      # `--configure-only` does not fail or poison the build-program cache, and
+      # a plain `mcpp build` still assembles the `.app` bundle.
+      - name: Verify macOS app test and build paths
+        run: |
+          set -euo pipefail
+          repo_root="$(pwd)"
+          work="$RUNNER_TEMP/macos-app-with-tests"
+          rm -rf "$work"
+          mkdir -p "$work/tests"
+          cp -R buildtools/mcpp/examples/02-module-units/. "$work/"
+          rm -rf "$work/target" "$work/mcpp.lock"
+          python3 -c '
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1]) / "mcpp.toml"
+          p.write_text(p.read_text().replace("../../../..", sys.argv[2]))
+          ' "$work" "$repo_root"
+          cat > "$work/tests/resources_smoke.cpp" << 'EOF'
+          import std;
+          import huxerui;
+          import app.resources;
+
+          int main(int argc, char** argv) {
+            if (argc < 1 || argv[0] == nullptr) return 1;
+            const auto exe = std::filesystem::weakly_canonical(argv[0]);
+            const auto package_dir = exe.parent_path() / "HuxerUI";
+            const auto resources = huxerui::Resources::OpenPackage(huxerui::File(package_dir.string()));
+            const std::string title = resources.GetString(app::strings::app_title);
+            if (title != "mcpp + HuxerUI") {
+              std::cerr << "unexpected app_title: " << title << "\n";
+              return 1;
+            }
+            return 0;
+          }
+          EOF
+          cd "$work"
+
+          MCPP_BIN_HUXERUI_EXAMPLE_MODULE_UNITS=/usr/bin/true mcpp test --no-programs
+          app_bundles=$(find target -name 'huxerui_example_module_units.app')
+          test -z "$app_bundles" || { echo "mcpp test --no-programs unexpectedly assembled an .app bundle"; exit 1; }
+          test_ninja=$(find target -name 'test.ninja' | awk 'NR==1{p=$0} END{print p}')
+          test -n "$test_ninja" || { echo "expected test.ninja"; exit 1; }
+          if grep -q '^build [^:]*/huxerui_example_module_units\.app/Contents/' "$test_ninja"; then
+            echo "test.ninja unexpectedly contains .app bundle edges"
+            exit 1
+          fi
+
+          mcpp build --configure-only
+          mcpp build
+          app_bin=$(find target -path '*/bin/huxerui_example_module_units.app/Contents/MacOS/huxerui_example_module_units' | awk 'NR==1{p=$0} END{print p}')
+          app_res=$(find target -path '*/bin/huxerui_example_module_units.app/Contents/Resources/HuxerUI/huxerui/resources.bin' | awk 'NR==1{p=$0} END{print p}')
+          test -x "$app_bin" || { echo "mcpp build did not assemble the .app executable"; exit 1; }
+          test -f "$app_res" || { echo "mcpp build did not stage resources into the .app bundle"; exit 1; }
+
+          mcpp test
       # The suite that says the LIBRARY works, not just that it links. Same
       # sources tests/unit/CMakeLists.txt compiles and the same vendored
       # Catch2, against the framework mcpp built.

@@ -489,8 +489,9 @@ struct library {
 
 struct project_graph {
     bool                      is_root = false;
-    std::vector<std::string>  programs;    // the root package's program targets
-    std::vector<library>      libraries;   // contract order
+    bool                      has_tests = false;  // true when mcpp plans test targets (omitting program link units)
+    std::vector<std::string>  programs;           // the root package's program targets
+    std::vector<library>      libraries;          // contract order
 };
 
 inline project_graph load_graph() {
@@ -523,6 +524,7 @@ inline project_graph load_graph() {
         for (const detail::json_value& target : targets->items) {
             const std::string kind = target.string_at("kind");
             if (kind == "bin" || kind == "app") graph.programs.push_back(target.string_at("name"));
+            else if (kind == "test") graph.has_tests = true;
         }
     }
 
@@ -785,59 +787,72 @@ inline std::vector<edge> plan_resources(const options& opt, const project_graph&
     if (final_package.empty()) return out;
 
     if (std::string_view(mcpp::target_os()) == "macos") {
-        // A macOS application is a bundle, and the Runtime reads the package
-        // from the bundle's resources. The shell owns Info.plist and the icon;
-        // the rule assembles `<program>.app` beside the linked program, one
-        // file per action: the engine copies each (`${mcpp.self} stage`), so no
-        // action is a shell script.
-        const std::filesystem::path shell =
-            std::filesystem::path(mcpp::manifest_dir()) / "platform" / "macos";
-        for (const std::string& program : graph.programs) {
-            const std::string bundle = "${mcpp.bin_dir}/" + program + ".app/Contents";
-            const auto copy = [&](const std::string& id, const std::string& from, const std::string& to) {
-                out.push_back(edge{
-                    .id          = "bundle:" + program + ":" + id,
-                    .role        = "artifact",
-                    .description = "macOS application bundle " + program + ".app: " + id,
-                    .command     = { "${mcpp.self}", "stage", "--verify", "content", "--output", to, from },
-                    .inputs      = { from },
-                    .outputs     = { to },
-                });
-            };
-            copy("program", "${mcpp.target_file:" + program + "}", bundle + "/MacOS/" + program);
-            for (std::size_t index = 0; index < package_files.size(); ++index)
-                copy("package-" + std::to_string(index), final_package + "/" + package_files[index],
-                     bundle + "/Resources/HuxerUI/" + package_files[index]);
-
-            const std::filesystem::path plist_template = shell / "Info.plist.in";
-            if (std::filesystem::exists(plist_template)) {
-                std::string plist = detail::read_text(plist_template);
-                const auto replace = [&](std::string_view token, std::string_view value) {
-                    for (std::size_t at = plist.find(token); at != std::string::npos;
-                         at = plist.find(token, at + value.size()))
-                        plist.replace(at, token.size(), value);
+        // Whenever the graph carries test targets (`mcpp test`, `mcpp build --configure-only`,
+        // `mcpp emit build-database`), mcpp enters test mode and omits program link units, so
+        // `${mcpp.target_file:<program>}` is absent. Keep resource deployment and skip bundle
+        // assembly in those graphs; a plain `mcpp build` has no test targets and invalidates
+        // the build-program cache through `graph.json`.
+        if (!graph.has_tests) {
+            // A macOS application is a bundle, and the Runtime reads the package
+            // from the bundle's resources. The shell owns Info.plist and the icon;
+            // the rule assembles `<program>.app` beside the linked program, one
+            // file per action: the engine copies each (`${mcpp.self} stage`), so no
+            // action is a shell script.
+            const std::filesystem::path shell =
+                std::filesystem::path(mcpp::manifest_dir()) / "platform" / "macos";
+            for (const std::string& program : graph.programs) {
+                const std::string bundle = "${mcpp.bin_dir}/" + program + ".app/Contents";
+                const auto copy = [&](const std::string& id, const std::string& from, const std::string& to) {
+                    out.push_back(edge{
+                        .id          = "bundle:" + program + ":" + id,
+                        .role        = "artifact",
+                        .description = "macOS application bundle " + program + ".app: " + id,
+                        .command     = { "${mcpp.self}", "stage", "--verify", "content", "--output", to, from },
+                        .inputs      = { from },
+                        .outputs     = { to },
+                    });
                 };
-                replace("${MACOSX_BUNDLE_EXECUTABLE_NAME}", program);
-                replace("${MACOSX_BUNDLE_SHORT_VERSION_STRING}", mcpp::package_version());
-                replace("${MACOSX_BUNDLE_BUNDLE_VERSION}", mcpp::package_version());
-                const std::string rendered = odir + "/bundle/" + program + "/Info.plist";
-                detail::write_if_changed(rendered, plist);
-                mcpp::rerun_if_changed(plist_template.string().c_str());
-                copy("info-plist", rendered, bundle + "/Info.plist");
-            } else {
-                // A bundle without Info.plist has no identifier, and AppKit services refuse to start in it.
-                mcpp::warning(("huxerui.rules: " + plist_template.string() +
-                               " is missing; the macOS bundle will have no Info.plist").c_str());
+                copy("program", "${mcpp.target_file:" + program + "}", bundle + "/MacOS/" + program);
+                for (std::size_t index = 0; index < package_files.size(); ++index)
+                    copy("package-" + std::to_string(index), final_package + "/" + package_files[index],
+                         bundle + "/Resources/HuxerUI/" + package_files[index]);
+
+                const std::filesystem::path plist_template = shell / "Info.plist.in";
+                if (std::filesystem::exists(plist_template)) {
+                    std::string plist = detail::read_text(plist_template);
+                    const auto replace = [&](std::string_view token, std::string_view value) {
+                        for (std::size_t at = plist.find(token); at != std::string::npos;
+                             at = plist.find(token, at + value.size()))
+                            plist.replace(at, token.size(), value);
+                    };
+                    replace("${MACOSX_BUNDLE_EXECUTABLE_NAME}", program);
+                    replace("${MACOSX_BUNDLE_SHORT_VERSION_STRING}", mcpp::package_version());
+                    replace("${MACOSX_BUNDLE_BUNDLE_VERSION}", mcpp::package_version());
+                    const std::string rendered = odir + "/bundle/" + program + "/Info.plist";
+                    detail::write_if_changed(rendered, plist);
+                    mcpp::rerun_if_changed(plist_template.string().c_str());
+                    copy("info-plist", rendered, bundle + "/Info.plist");
+                } else {
+                    // A bundle without Info.plist has no identifier, and AppKit services refuse to start in it.
+                    mcpp::warning(("huxerui.rules: " + plist_template.string() +
+                                   " is missing; the macOS bundle will have no Info.plist").c_str());
+                }
+                const std::filesystem::path icon = shell / "AppIcon.icns";
+                if (std::filesystem::exists(icon))
+                    copy("icon", icon.generic_string(), bundle + "/Resources/AppIcon.icns");
             }
-            const std::filesystem::path icon = shell / "AppIcon.icns";
-            if (std::filesystem::exists(icon))
-                copy("icon", icon.generic_string(), bundle + "/Resources/AppIcon.icns");
         }
         deploy_package(final_package, package_files, "HuxerUI");
         return out;
     }
 
     if (std::string_view(mcpp::target_os()) == "ios") {
+        // The application dist-apple writes reads the package from the bundle's
+        // root, where its deployed files land.
+        deploy_package(final_package, package_files, "HuxerUI");
+        // Same as macOS above: graphs with test targets omit program link units.
+        if (graph.has_tests) return out;
+
         // The iOS application core the Xcode shell links, in the layout the CMake
         // integration uses: one static archive with the application, its libraries
         // and the framework, the link inputs that go with it, and the package.
@@ -857,9 +872,6 @@ inline std::vector<edge> plan_resources(const options& opt, const project_graph&
                 }
             }
         }
-        // The application dist-apple writes reads the package from the bundle's
-        // root, where its deployed files land.
-        deploy_package(final_package, package_files, "HuxerUI");
         for (const std::string& program : graph.programs) {
             const std::string core = "huxerui-ios/" + program;
             for (const std::string& file : package_files) {
