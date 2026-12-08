@@ -166,7 +166,7 @@ struct module_interface {
         return name;
     };
 
-    std::string module;
+    std::string primary_name;
     for (auto raw_line : std::string_view(code) | std::views::split('\n')) {
         std::string_view line(raw_line.begin(), raw_line.end());
         skip_space(line);
@@ -174,11 +174,11 @@ struct module_interface {
         if (consume_keyword(line, "module")) {
             auto name = take_name(line);
             if (name.empty()) continue;  // Global and private module fragments keep the current module.
-            module = name;
+            primary_name = name;
             if (line.starts_with(':')) {
                 line.remove_prefix(1);
                 skip_space(line);
-                out.name = module + ":" + take_name(line);
+                out.name = primary_name + ":" + take_name(line);
             } else if (exported) {
                 out.name = std::move(name);
             } else {
@@ -186,10 +186,10 @@ struct module_interface {
                 add_import(std::move(name));
             }
         } else if (consume_keyword(line, "import")) {
-            if (line.starts_with(':') && !module.empty()) {
+            if (line.starts_with(':') && !primary_name.empty()) {
                 line.remove_prefix(1);
                 skip_space(line);
-                add_import(module + ":" + take_name(line));
+                add_import(primary_name + ":" + take_name(line));
             } else {
                 add_import(take_name(line));
             }
