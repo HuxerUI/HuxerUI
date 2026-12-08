@@ -494,7 +494,7 @@ struct library {
 
 struct project_graph {
     bool                      is_root = false;
-    bool                      has_tests = false;  // true during mcpp test builds
+    bool                      has_tests = false;  // true when mcpp plans test targets (omitting program link units)
     std::vector<std::string>  programs;           // the root package's program targets
     std::vector<library>      libraries;          // contract order
 };
@@ -792,9 +792,11 @@ inline std::vector<edge> plan_resources(const options& opt, const project_graph&
     if (final_package.empty()) return out;
 
     if (std::string_view(mcpp::target_os()) == "macos") {
-        // Test builds only activate test targets, so `${mcpp.target_file:<program>}`
-        // is absent from the build graph; keep resource deployment and skip
-        // application bundle assembly during test passes.
+        // Whenever the graph carries test targets (`mcpp test`, `mcpp build --configure-only`,
+        // `mcpp emit build-database`), mcpp enters test mode and omits program link units, so
+        // `${mcpp.target_file:<program>}` is absent. Keep resource deployment and skip bundle
+        // assembly in those graphs; a plain `mcpp build` has no test targets and invalidates
+        // the build-program cache through `graph.json`.
         if (!graph.has_tests) {
             // A macOS application is a bundle, and the Runtime reads the package
             // from the bundle's resources. The shell owns Info.plist and the icon;
@@ -853,6 +855,7 @@ inline std::vector<edge> plan_resources(const options& opt, const project_graph&
         // The application dist-apple writes reads the package from the bundle's
         // root, where its deployed files land.
         deploy_package(final_package, package_files, "HuxerUI");
+        // Same as macOS above: graphs with test targets omit program link units.
         if (graph.has_tests) return out;
 
         // The iOS application core the Xcode shell links, in the layout the CMake
