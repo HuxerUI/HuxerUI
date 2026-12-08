@@ -187,18 +187,15 @@ inline std::vector<edge> plan_codegen(std::span<const std::string> sources) {
         const std::string text = detail::read_file(abs);
         if (text.empty() || !detail::needs_codegen(text)) continue;
 
-        std::string stem = abs.stem().string();
-        std::string flat = rel;
-        for (char& c : flat) if (c == '/' || c == '\\') c = '_';
-        const std::string gen = odir + "/" + flat;
+        const auto target = huxerui::rules::sources::codegen_edge_target(odir, rel);
 
         edge e{
-            .id          = "hcg:" + stem,
+            .id          = target.action_id,
             .role        = "source",
             .description = "huxerui composable " + rel,
-            .command     = { hcg, "--input", abs.string(), "--output", gen },
+            .command     = { hcg, "--input", abs.string(), "--output", target.output_path },
             .inputs      = { abs.string(), hcg },
-            .outputs     = { gen },
+            .outputs     = { target.output_path },
         };
         // The transformed copy is a new file to the module scanner, so the modules it imports are declared with the
         // action: an interface unit's own name and imports, and the imports of an ordinary unit that has some, such as

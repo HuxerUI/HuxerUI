@@ -15,6 +15,8 @@ void check(bool condition, std::string_view what) {
 }
 
 using huxerui::rules::sources::matches;
+using huxerui::rules::sources::codegen_flat_name;
+using huxerui::rules::sources::codegen_edge_target;
 using huxerui::rules::sources::needs_codegen;
 using huxerui::rules::sources::identifier;
 using huxerui::rules::sources::cmake_list;
@@ -72,6 +74,30 @@ void entry_is_excluded_from_the_transform_set() {
     const std::vector<std::string> kept = without_entry(sources, "src/main.cpp");
     check(kept.size() == 1 && kept.front() == "src/counter.cpp", "entry is removed");
     check(without_entry(sources, "src/absent.cpp").size() == 2, "an absent entry removes nothing");
+}
+
+void codegen_flat_names_disambiguate_same_stem_sources() {
+    const std::string a = codegen_flat_name("src/a/view.cppm");
+    const std::string b = codegen_flat_name("src/b/view.cppm");
+    const std::string cpp = codegen_flat_name("src/a/view.cpp");
+    check(a == "src_-a_-view.cppm", "forward slashes are flattened");
+    check(codegen_flat_name("src\\a\\view.cppm") == a, "backslashes match forward slashes");
+    check(a != b, "same stem in different directories yields distinct names");
+    check(a != cpp, "same stem with different extensions yields distinct names");
+
+    const auto slash_then_under = codegen_edge_target("out/hcg", "src/a/b_view.cppm");
+    const auto under_then_slash = codegen_edge_target("out/hcg", "src/a_b/view.cppm");
+    check(slash_then_under.action_id != under_then_slash.action_id,
+          "underscore and separator boundaries yield distinct action ids");
+    check(slash_then_under.output_path != under_then_slash.output_path,
+          "underscore and separator boundaries yield distinct output paths");
+
+    const auto nested = codegen_edge_target("out/hcg", "src/a/b/view.cppm");
+    const auto literal_escape = codegen_edge_target("out/hcg", "src/a_-b/view.cppm");
+    check(nested.action_id != literal_escape.action_id,
+          "literal escape sequence in a path segment yields a distinct action id");
+    check(nested.output_path != literal_escape.output_path,
+          "literal escape sequence in a path segment yields a distinct output path");
 }
 
 void package_names_become_identifiers() {
@@ -429,6 +455,7 @@ int main() {
     glob_anchors_at_both_ends();
     codegen_prefilter_matches_the_cmake_rule();
     entry_is_excluded_from_the_transform_set();
+    codegen_flat_names_disambiguate_same_stem_sources();
     test_upgrade_code();
     test_name_uuid();
     test_render_at_tokens();
