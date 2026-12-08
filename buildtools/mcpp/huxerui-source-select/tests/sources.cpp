@@ -61,15 +61,10 @@ void glob_anchors_at_both_ends() {
 void codegen_prefilter_matches_the_cmake_rule() {
     check(needs_codegen("[[huxerui::composable]]\nView Counter() {}"), "marker is detected");
     check(needs_codegen("auto value = UseState(0);"), "Use call is detected");
-    check(needs_codegen("auto theme = huxerui::UseTheme();"), "qualified Use call is detected");
     // Anything else must produce NO transform edge; the cost of a false
     // positive is a needless build-graph node per source.
     check(!needs_codegen("#include <huxerui/huxerui.h>\nint main() { return 0; }"),
           "plain source needs no transform");
-    check(!needs_codegen("struct User { int Username; }; void HandleMouse();"),
-          "ordinary identifiers containing Use do not trigger codegen");
-    check(!needs_codegen("// UseState(0)\nconst char* label = \"UseTheme\";\n"),
-          "comments and string literals do not trigger codegen");
 }
 
 void entry_is_excluded_from_the_transform_set() {
@@ -110,33 +105,26 @@ void module_interface_is_read_from_the_source() {
         "// export module ghost;\n/* import phantom; */\nexport module real;\n");
     check(commented.name == "real" && commented.imports.empty(), "a comment is not a declaration");
 
-    // Non-partition module implementation units (`module app;` or `module\tapp;`)
-    // implicitly import their primary interface, whereas module partitions
-    // (`module app:detail;`), `module;`, and `module :private;` do not.
-    const auto impl = scan_module_interface(
-        "module;\n"
-        "#include <cstdio>\n"
-        "module app.ssh;\n"
-        "import std;\n"
-        "export import app.common;\n"
-        "module :private;\n");
-    check(impl.name.empty(), "a module implementation unit does not provide an interface");
-    check(impl.imports == std::vector<std::string>{"app.ssh", "std", "app.common"},
-          "implementation module and export import are recorded as imports");
+    const auto literal = scan_module_interface(
+        "const char* text = R\"ui(6\" display\nimport phantom;\n)ui\";\nimport real;\n");
+    check(literal.imports == std::vector<std::string>{"real"}, "only imports outside a raw string are recorded");
 
-    const auto partition = scan_module_interface(
-        "module app:detail;\n"
-        "import std;\n");
-    check(partition.name.empty(), "a partition implementation unit declares no primary interface");
-    check(partition.imports == std::vector<std::string>{"std"},
-          "a module partition does not implicitly import the primary module");
+    const auto primary = scan_module_interface(
+        "export\tmodule app;\nexport import :detail;\nexport import app.common;\nmodule :private;\n");
+    check(primary.name == "app" && primary.imports == std::vector<std::string>{"app:detail", "app.common"},
+          "the primary interface re-exports its partition and a named module");
 
-    const auto tabbed = scan_module_interface(
-        "module\tapp;\n"
-        "import\tstd;\n");
-    check(tabbed.name.empty(), "a tab-separated implementation unit declares no interface");
-    check(tabbed.imports == std::vector<std::string>{"app", "std"},
-          "tab after module or import keyword is still scanned");
+    const auto partition = scan_module_interface("export module app:detail;\nimport :internal;\n");
+    check(partition.name == "app:detail" && partition.imports == std::vector<std::string>{"app:internal"},
+          "an interface partition provides its full name and resolves sibling imports against the primary name");
+
+    const auto internal = scan_module_interface("module app : internal;\nimport std;\n");
+    check(internal.name == "app:internal" && internal.imports == std::vector<std::string>{"std"},
+          "an implementation partition provides its full name without implicitly importing the primary");
+
+    const auto impl = scan_module_interface("module\tapp;\nimport\t:internal;\n");
+    check(impl.name.empty() && impl.imports == std::vector<std::string>{"app", "app:internal"},
+          "an implementation unit imports its primary interface and its explicitly named partition");
 }
 
 bool has(const std::vector<std::string>& names, std::string_view what) {

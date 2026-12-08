@@ -79,33 +79,12 @@ export namespace huxerui::rules::sources {
     return match_parts(patternParts, textParts);
 }
 
-[[nodiscard]] inline std::string strip_noncode(std::string_view text);
-
-// Pre-filter matching hcg's composable marker and UseXxx() hook convention:
-// strip comments, literals, and directives first so ordinary identifiers like
-// `User` or `Mouse`, comments, and string literals do not trigger codegen.
+// The same pre-filter cmake/HuxerUICodegen.cmake applies with file(READ) plus
+// string(FIND): a source with neither marker gets no transform edge at all.
+// Without it every source in a project would grow a needless graph node.
 [[nodiscard]] inline bool needs_codegen(std::string_view source) {
-    const std::string code = strip_noncode(source);
-    if (code.find("[[huxerui::composable]]") != std::string::npos) return true;
-    const auto is_ident = [](char ch) {
-        const auto uc = static_cast<unsigned char>(ch);
-        return std::isalnum(uc) != 0 || ch == '_';
-    };
-    for (std::size_t i = 0; i < code.size();) {
-        const auto uc = static_cast<unsigned char>(code[i]);
-        if (std::isalpha(uc) || code[i] == '_') {
-            const std::size_t start = i++;
-            while (i < code.size() && is_ident(code[i])) ++i;
-            const std::string_view token(code.data() + start, i - start);
-            if (token.size() > 3 && token.starts_with("Use") &&
-                std::isupper(static_cast<unsigned char>(token[3]))) {
-                return true;
-            }
-        } else {
-            ++i;
-        }
-    }
-    return false;
+    return source.find("[[huxerui::composable]]") != std::string_view::npos
+        || source.find("Use") != std::string_view::npos;
 }
 
 // `sources` minus the target's entry. A build program can ADD a source but
@@ -154,6 +133,8 @@ struct module_interface {
     std::vector<std::string> imports;
 };
 
+[[nodiscard]] inline std::string strip_noncode(std::string_view text);
+
 [[nodiscard]] inline module_interface scan_module_interface(std::string_view source) {
     module_interface out;
     const std::string code = strip_noncode(source);
@@ -162,57 +143,55 @@ struct module_interface {
             out.imports.push_back(std::move(name));
         }
     };
-    const auto skip_hspace = [](std::string_view& v) {
-        while (!v.empty() && (v.front() == ' ' || v.front() == '\t' || v.front() == '\r')) v.remove_prefix(1);
+    const auto skip_space = [](std::string_view& text) {
+        text.remove_prefix(std::min(text.find_first_not_of(" \t\r"), text.size()));
     };
-    const auto consume_keyword = [&skip_hspace](std::string_view& v, std::string_view keyword) {
-        if (!v.starts_with(keyword)) return false;
-        if (v.size() == keyword.size() || (v[keyword.size()] != ' ' && v[keyword.size()] != '\t')) return false;
-        v.remove_prefix(keyword.size());
-        skip_hspace(v);
+    const auto consume_keyword = [&skip_space](std::string_view& text, std::string_view keyword) {
+        if (!text.starts_with(keyword)) return false;
+        const auto next = text.substr(keyword.size());
+        if (!next.empty() && (std::isalnum(static_cast<unsigned char>(next.front())) || next.front() == '_')) {
+            return false;
+        }
+        text = next;
+        skip_space(text);
         return true;
     };
-    const auto take_name = [&skip_hspace](std::string_view& rest) {
-        skip_hspace(rest);
+    const auto take_name = [&skip_space](std::string_view& text) {
         std::size_t n = 0;
-        while (n < rest.size() &&
-               (std::isalnum(static_cast<unsigned char>(rest[n])) || rest[n] == '_' || rest[n] == '.')) {
-            ++n;
-        }
-        std::string name(rest.substr(0, n));
-        rest.remove_prefix(n);
+        while (n < text.size() &&
+               (std::isalnum(static_cast<unsigned char>(text[n])) || text[n] == '_' || text[n] == '.')) ++n;
+        const std::string name(text.substr(0, n));
+        text.remove_prefix(n);
+        skip_space(text);
         return name;
     };
 
-    std::size_t line_start = 0;
-    while (line_start <= code.size()) {
-        const std::size_t line_end = code.find('\n', line_start);
-        std::string_view line = std::string_view(code).substr(
-            line_start, (line_end == std::string_view::npos ? code.size() : line_end) - line_start);
-        line_start = (line_end == std::string_view::npos) ? code.size() + 1 : line_end + 1;
-
-        // Trim leading space; a declaration is at column zero in practice but
-        // nothing forbids indenting it.
-        skip_hspace(line);
-        if (line.empty()) continue;
-
-        std::string_view rest = line;
-        if (consume_keyword(rest, "export")) {
-            if (consume_keyword(rest, "module")) {
-                out.name = take_name(rest);
-            } else if (consume_keyword(rest, "import")) {
-                add_import(take_name(rest));
-            }
-        } else if (consume_keyword(rest, "import")) {
-            add_import(take_name(rest));
-        } else if (consume_keyword(rest, "module")) {
-            // Per [module.unit], only a non-partition module implementation unit
-            // (`module foo;`) implicitly imports the primary module interface;
-            // partitions (`module foo:part;`), `module;`, and `module :private;` do not.
-            std::string name = take_name(rest);
-            skip_hspace(rest);
-            if (!name.empty() && !rest.empty() && rest.front() == ';') {
+    std::string module;
+    for (auto raw_line : std::string_view(code) | std::views::split('\n')) {
+        std::string_view line(raw_line.begin(), raw_line.end());
+        skip_space(line);
+        const bool exported = consume_keyword(line, "export");
+        if (consume_keyword(line, "module")) {
+            auto name = take_name(line);
+            if (name.empty()) continue;  // Global and private module fragments keep the current module.
+            module = name;
+            if (line.starts_with(':')) {
+                line.remove_prefix(1);
+                skip_space(line);
+                out.name = module + ":" + take_name(line);
+            } else if (exported) {
+                out.name = std::move(name);
+            } else {
+                // Only a non-partition implementation implicitly imports its primary interface.
                 add_import(std::move(name));
+            }
+        } else if (consume_keyword(line, "import")) {
+            if (line.starts_with(':') && !module.empty()) {
+                line.remove_prefix(1);
+                skip_space(line);
+                add_import(module + ":" + take_name(line));
+            } else {
+                add_import(take_name(line));
             }
         }
     }
@@ -420,6 +399,19 @@ namespace detail {
         const char next = (i + 1 < text.size()) ? text[i + 1] : '\0';
         switch (state) {
         case In::Code:
+            if (c == 'R' && next == '"') {
+                const auto opening = text.substr(i + 2, 17);
+                const auto paren = opening.find_first_of("() \\\t\r\n\v\f");
+                if (paren != std::string_view::npos && opening[paren] == '(') {
+                    const std::string end = ")" + std::string(opening.substr(0, paren)) + '"';
+                    const auto closing = text.find(end, i + 3 + paren);
+                    if (closing != std::string_view::npos) {
+                        for (const char ch : text.substr(i, closing + end.size() - i)) out += (ch == '\n' ? '\n' : ' ');
+                        i = closing + end.size() - 1;
+                        continue;
+                    }
+                }
+            }
             if (c == '/' && next == '*') { state = In::Block; out += "  "; ++i; continue; }
             if (c == '/' && next == '/') { state = In::Line;  out += "  "; ++i; continue; }
             if (c == '"')  { state = In::String; out += ' '; continue; }
