@@ -1147,6 +1147,54 @@ TEST_CASE("TestStackAndStretchAlignment") {
   REQUIRE(root->children[0]->bounds.width == 120.0F);
 }
 
+TEST_CASE("A stretched Stack reuses scroll text measurements during a height-only resize") {
+  CountingTextPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return Stack {
+      ScrollView(Text("This paragraph wraps at narrower widths.")),
+    }.With(Align{HorizontalAlignment::Stretch, VerticalAlignment::Stretch});
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {240.0F, 80.0F}});
+  runtime.BuildFrame();
+  const auto* text = FindMountedKind(*runtime.RootNode(), detail::NodeKind::Text);
+  REQUIRE(text != nullptr);
+  const float initial_height = text->bounds.height;
+
+  platform.measure_text_calls = 0;
+  runtime.SetWindowMetrics({.viewport = {240.0F, 100.0F}});
+  runtime.BuildFrame();
+  CHECK(platform.measure_text_calls == 0);
+  CHECK(text->bounds.height == initial_height);
+
+  platform.measure_text_calls = 0;
+  runtime.SetWindowMetrics({.viewport = {120.0F, 100.0F}});
+  runtime.BuildFrame();
+  CHECK(platform.measure_text_calls > 0);
+  CHECK(text->bounds.height > initial_height);
+}
+
+TEST_CASE("A stretched Stack sizes its loose axis from its children") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    const auto stretched = [](Frame frame) {
+      return Stack {
+        Spacer().With(Frame{.width = 30.0F, .height = 20.0F}),
+      }.With(frame, Align{HorizontalAlignment::Stretch, VerticalAlignment::Stretch});
+    };
+    return Stack {
+      stretched(Frame{.width = 120.0F}),
+      stretched(Frame{.height = 60.0F}),
+    }.With(Align{HorizontalAlignment::Start, VerticalAlignment::Start});
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {240.0F, 100.0F}});
+  runtime.BuildFrame();
+
+  const auto& children = runtime.RootNode()->children;
+  REQUIRE(children.size() == 2);
+  CHECK(children[0]->LayoutSize() == (Size{120.0F, 20.0F}));
+  CHECK(children[1]->LayoutSize() == (Size{30.0F, 60.0F}));
+}
+
 TEST_CASE("TestTightCrossAxisAvoidsNestedStretchRemeasurement") {
   CountingTextPlatform platform;
   AppOptions options;

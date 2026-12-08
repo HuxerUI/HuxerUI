@@ -1197,6 +1197,20 @@ LayoutResult Flow::Measure(LayoutContext& context, ViewNode& node, Constraints c
 }
 
 LayoutResult Stack::Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
+  const bool stretch_width = node.HorizontalAlignmentValue() == HorizontalAlignment::Stretch;
+  const bool stretch_height = node.VerticalAlignmentValue() == VerticalAlignment::Stretch;
+  LayoutResult result;
+  if (stretch_width && stretch_height && constraints.HasBoundedWidth() && constraints.HasBoundedHeight() &&
+      constraints.min_width == constraints.max_width && constraints.min_height == constraints.max_height) {
+    // Both extents are fixed, so the children's intrinsic sizes cannot affect their final constraints.
+    for (ViewNode& child : node.Children()) {
+      context.Measure(child, constraints);
+      result.Place(child, {});
+    }
+    result.SetSize({constraints.max_width, constraints.max_height});
+    return result;
+  }
+
   const Constraints loose = constraints.Loose();
   for (ViewNode& child : node.Children()) {
     context.Measure(child, loose);
@@ -1211,8 +1225,6 @@ LayoutResult Stack::Measure(LayoutContext& context, ViewNode& node, Constraints 
   width = constraints.ConstrainWidth(width);
   height = constraints.ConstrainHeight(height);
 
-  const bool stretch_width = node.HorizontalAlignmentValue() == HorizontalAlignment::Stretch;
-  const bool stretch_height = node.VerticalAlignmentValue() == VerticalAlignment::Stretch;
   if (stretch_width) {
     for (ViewNode& child : node.Children()) {
       context.Measure(child, loose.TightWidth(width));
@@ -1233,7 +1245,6 @@ LayoutResult Stack::Measure(LayoutContext& context, ViewNode& node, Constraints 
     }
   }
 
-  LayoutResult result;
   for (ViewNode& child : node.Children()) {
     const Size child_size = child.LayoutSize();
     result.Place(
