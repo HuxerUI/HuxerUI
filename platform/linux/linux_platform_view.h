@@ -23,9 +23,10 @@ public:
                      GtkWidget* input);
   ~LinuxPlatformViews();
 
-  void Commit(const RenderFrame& frame);
+  [[nodiscard]] bool Commit(const RenderFrame& frame);
   void Allocate(int width, int height);
-  void SnapshotView(GtkSnapshot* snapshot, const PlacePlatformViewCommand& command, bool world_coordinates = false) const;
+  void SnapshotView(GtkSnapshot* snapshot, const PlacePlatformViewCommand& command, bool world_coordinates = false,
+                    float subpixel_y = 0.0F) const;
 
   bool TargetsHuxerUI(Point point) const;
   void SynchronizeFocusFromGtk();

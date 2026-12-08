@@ -8,6 +8,7 @@
 
 #include <huxerui/app.h>
 #include <huxerui/event.h>
+#include <huxerui/render_scene.h>
 #include <huxerui/window.h>
 
 namespace huxerui::detail {
@@ -123,6 +124,63 @@ public:
 private:
   std::unordered_set<std::uint32_t> pressed_keys_;
   std::unordered_set<std::uint32_t> filtered_keys_;
+};
+
+// Accumulates RenderFrame damage and host invalidation signals across commits until GTK snapshots the canvas.
+class LinuxFrameDamageTracker final {
+public:
+  void MarkFullRedraw() noexcept {
+    damage_.full = true;
+    damage_.rects.clear();
+    redraw_pending_ = true;
+  }
+
+  void MarkPresentationRedraw() noexcept {
+    redraw_pending_ = true;
+  }
+
+  void Merge(const DamageRegion& damage, bool force_full_redraw) {
+    if (force_full_redraw || damage.full) {
+      MarkFullRedraw();
+      return;
+    }
+    if (damage.rects.empty()) {
+      return;
+    }
+    redraw_pending_ = true;
+    if (damage_.full) {
+      return;
+    }
+    if (damage_.rects.size() + damage.rects.size() > kMaxTrackedRects) {
+      damage_.full = true;
+      damage_.rects.clear();
+      return;
+    }
+    damage_.rects.insert(damage_.rects.end(), damage.rects.begin(), damage.rects.end());
+  }
+
+  [[nodiscard]] bool ShouldQueueDraw() const noexcept {
+    return redraw_pending_ || damage_.full || !damage_.rects.empty();
+  }
+
+  [[nodiscard]] DamageRegion ConsumeForSnapshot() noexcept {
+    DamageRegion result = std::move(damage_);
+    damage_ = {};
+    redraw_pending_ = false;
+    return result;
+  }
+
+  void Reset() noexcept {
+    damage_ = {};
+    redraw_pending_ = true;
+    damage_.full = true;
+  }
+
+private:
+  static constexpr std::size_t kMaxTrackedRects = 64;
+
+  DamageRegion damage_{.full = true, .rects = {}};
+  bool redraw_pending_ = true;
 };
 
 } // namespace huxerui::detail

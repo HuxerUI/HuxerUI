@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string_view>
 
@@ -13,8 +15,23 @@ namespace huxerui::detail {
 class LinuxPlatformViews;
 class TextLayoutBackend;
 
-// Records the platform-neutral scene into GTK Snapshot nodes, using Cairo nodes
-// for ordinary drawing and texture nodes for GPU-backed external frames.
+struct LinuxRendererStats {
+  std::size_t cached_sequence_nodes = 0;
+  std::size_t cached_subtree_nodes = 0;
+  std::size_t cached_backdrops = 0;
+  std::uint64_t sequence_cache_hits = 0;
+  std::uint64_t sequence_cache_misses = 0;
+  std::uint64_t subtree_cache_hits = 0;
+  std::uint64_t subtree_cache_misses = 0;
+  std::uint64_t backdrop_cache_hits = 0;
+  std::uint64_t backdrop_filter_executions = 0;
+  std::uint64_t native_blur_backdrop_executions = 0;
+  std::uint64_t last_backdrop_capture_pixels = 0;
+};
+
+// Records the platform-neutral scene into GTK Snapshot nodes, using native GSK
+// GPU nodes where equivalent, cached RenderNode subtrees/sequences across frames,
+// and Cairo fallbacks where required.
 class LinuxRenderer final {
 public:
   LinuxRenderer();
@@ -44,6 +61,8 @@ public:
 
   void Snapshot(GtkSnapshot* snapshot, const RenderFrame& frame, const LinuxPlatformViews* platform_views = nullptr,
                 Size viewport = {}, float scale = 1.0F);
+
+  [[nodiscard]] LinuxRendererStats Stats() const noexcept;
 
 public:
   struct Impl;

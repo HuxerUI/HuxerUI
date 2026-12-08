@@ -135,17 +135,21 @@ struct HostedView {
     controller_revision = command.ControllerRevision();
   }
 
-  void Update(const PlacePlatformViewCommand& command) {
+  bool Update(const PlacePlatformViewCommand& command) {
+    bool changed = false;
     if (properties_revision != command.PropertiesRevision()) {
       if (!factory->update) {
         throw std::logic_error("HuxerUI GTK PlatformView factory does not support property updates");
       }
       factory->update(instance, command.Properties());
       properties_revision = command.PropertiesRevision();
+      changed = true;
     }
     if (controller_revision != command.ControllerRevision()) {
       UpdateController(command);
+      changed = true;
     }
+    return changed;
   }
 };
 
@@ -201,7 +205,7 @@ struct LinuxPlatformViews::Impl {
     return hosted;
   }
 
-  void Place(HostedView& view, const PlatformViewPlacement& placement) {
+  bool Place(HostedView& view, const PlatformViewPlacement& placement) {
     const Rect bounds = placement.world_bounds;
     const Rect visible = !placement.visible ? Rect{} :
         (placement.clip ? bounds.Intersection(*placement.clip) : bounds);
@@ -212,7 +216,9 @@ struct LinuxPlatformViews::Impl {
       gtk_widget_queue_allocate(view.clip);
       // Only the canvas allocator knows the child's new position in the window.
       gtk_widget_queue_allocate(canvas);
+      return true;
     }
+    return false;
   }
 
   std::optional<std::uint64_t> FocusIdentity() const {
@@ -267,10 +273,11 @@ LinuxPlatformViews::~LinuxPlatformViews() {
   impl_->views.clear();
 }
 
-void LinuxPlatformViews::Commit(const RenderFrame& frame) {
+bool LinuxPlatformViews::Commit(const RenderFrame& frame) {
   Impl::FocusGuard guard{impl_->changing};
   const RenderComposition composition = BuildRenderComposition(frame.scene);
   Impl::Views next;
+  bool changed = false;
   for (const auto& layer : composition.layers) {
     const auto* placement = std::get_if<PlatformViewPlacement>(&layer);
     if (!placement) {
@@ -280,8 +287,9 @@ void LinuxPlatformViews::Commit(const RenderFrame& frame) {
     const auto found = impl_->views.find(command.Identity());
     if (found == impl_->views.end() || found->second->type != command.Type()) {
       next.emplace(command.Identity(), impl_->Create(command));
-    } else {
-      found->second->Update(command);
+      changed = true;
+    } else if (found->second->Update(command)) {
+      changed = true;
     }
   }
 
@@ -300,9 +308,15 @@ void LinuxPlatformViews::Commit(const RenderFrame& frame) {
     auto& view = *found->second;
     if (gtk_widget_get_parent(view.clip) != impl_->canvas || gtk_widget_get_prev_sibling(view.clip) != sibling) {
       gtk_widget_insert_after(view.clip, impl_->canvas, sibling);
+      changed = true;
     }
     sibling = view.clip;
-    impl_->Place(view, *placement);
+    if (impl_->Place(view, *placement)) {
+      changed = true;
+    }
+  }
+  if (!impl_->views.empty()) {
+    changed = true;
   }
   impl_->views.swap(next);
   next.clear();
@@ -310,6 +324,7 @@ void LinuxPlatformViews::Commit(const RenderFrame& frame) {
     hosted->route->active = true;
   }
   impl_->ApplyFocusToGtk(false);
+  return changed;
 }
 
 void LinuxPlatformViews::Allocate(int width, int height) {
@@ -328,7 +343,7 @@ void LinuxPlatformViews::Allocate(int width, int height) {
 }
 
 void LinuxPlatformViews::SnapshotView(GtkSnapshot* snapshot, const PlacePlatformViewCommand& command,
-                                     bool world_coordinates) const {
+                                     bool world_coordinates, float subpixel_y) const {
   const auto it = impl_->views.find(command.Identity());
   if (it == impl_->views.end() || it->second->visible_bounds.IsEmpty()) {
     return;
@@ -337,16 +352,25 @@ void LinuxPlatformViews::SnapshotView(GtkSnapshot* snapshot, const PlacePlatform
   GtkSnapshot* child_snapshot = gtk_snapshot_new();
   gtk_widget_snapshot_child(impl_->canvas, view.clip, child_snapshot);
   if (GskRenderNode* node = gtk_snapshot_free_to_node(child_snapshot)) {
-    // GTK supplies canvas coordinates. Replay inside a render node shifts the snapshot to the command's local
-    // coordinates. Placement between raster slices uses the canvas coordinates directly.
+    // GTK supplies canvas coordinates from view.clip's allocation (which stays unrounded so GTK event picking
+    // and gtk_widget_compute_bounds stay exact). When replaying inside a pure-translate render node, adding
+    // subpixel_y shifts the command origin into snapshot space so dy cancels the parent integer Y translation
+    // back to identity instead of emitting a fractional 2D_TRANSLATE GskTransformNode.
     const float dx = world_coordinates ? 0.0F : command.Bounds().x - view.bounds.x;
-    const float dy = world_coordinates ? 0.0F : command.Bounds().y - view.bounds.y;
+    const float raw_dy = world_coordinates
+        ? 0.0F
+        : static_cast<float>((static_cast<double>(command.Bounds().y) + static_cast<double>(subpixel_y)) -
+                             static_cast<double>(view.bounds.y));
+    const float rounded_dy = std::round(raw_dy);
+    const float dy = std::abs(raw_dy - rounded_dy) < 1e-4F ? rounded_dy : raw_dy;
     const Rect visible = view.visible_bounds;
     const graphene_rect_t clip{{visible.x + dx, visible.y + dy}, {visible.width, visible.height}};
-    const graphene_point_t offset{dx, dy};
     gtk_snapshot_push_clip(snapshot, &clip);
     gtk_snapshot_save(snapshot);
-    gtk_snapshot_translate(snapshot, &offset);
+    if (dx != 0.0F || dy != 0.0F) {
+      const graphene_point_t offset{dx, dy};
+      gtk_snapshot_translate(snapshot, &offset);
+    }
     gtk_snapshot_append_node(snapshot, node);
     gtk_snapshot_restore(snapshot);
     gtk_snapshot_pop(snapshot);
