@@ -127,8 +127,30 @@ void module_interface_is_read_from_the_source() {
     check(none.name.empty(), "an ordinary translation unit declares no module");
 
     // A commented-out declaration is not one.
-    const auto commented = scan_module_interface("// export module ghost;\nexport module real;\n");
-    check(commented.name == "real", "a comment is not a declaration");
+    const auto commented = scan_module_interface(
+        "// export module ghost;\n/* import phantom; */\nexport module real;\n");
+    check(commented.name == "real" && commented.imports.empty(), "a comment is not a declaration");
+
+    const auto literal = scan_module_interface(
+        "const char* text = R\"ui(6\" display\nimport phantom;\n)ui\";\nimport real;\n");
+    check(literal.imports == std::vector<std::string>{"real"}, "only imports outside a raw string are recorded");
+
+    const auto primary = scan_module_interface(
+        "export\tmodule app;\nexport import :detail;\nexport import app.common;\nmodule :private;\n");
+    check(primary.name == "app" && primary.imports == std::vector<std::string>{"app:detail", "app.common"},
+          "the primary interface re-exports its partition and a named module");
+
+    const auto partition = scan_module_interface("export module app:detail;\nimport :internal;\n");
+    check(partition.name == "app:detail" && partition.imports == std::vector<std::string>{"app:internal"},
+          "an interface partition provides its full name and resolves sibling imports against the primary name");
+
+    const auto internal = scan_module_interface("module app : internal;\nimport std;\n");
+    check(internal.name == "app:internal" && internal.imports == std::vector<std::string>{"std"},
+          "an implementation partition provides its full name without implicitly importing the primary");
+
+    const auto impl = scan_module_interface("module\tapp;\nimport\t:internal;\n");
+    check(impl.name.empty() && impl.imports == std::vector<std::string>{"app", "app:internal"},
+          "an implementation unit imports its primary interface and its explicitly named partition");
 }
 
 bool has(const std::vector<std::string>& names, std::string_view what) {

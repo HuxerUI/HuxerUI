@@ -197,11 +197,9 @@ inline std::vector<edge> plan_codegen(std::span<const std::string> sources) {
             .inputs      = { abs.string(), hcg },
             .outputs     = { target.output_path },
         };
-        // The transformed copy is a new file to the module scanner, so the modules it imports are declared with the
-        // action: an interface unit's own name and imports, and the imports of an ordinary unit that has some, such as
-        // `import <library>;` beside a composable.
+        // The generated copy may not exist yet. Declare the modules it provides and imports from the original source.
         const auto declared = huxerui::rules::sources::scan_module_interface(text);
-        if (abs.extension() == ".cppm") e.provides = declared.name;
+        e.provides = declared.name;
         e.imports = declared.imports;
         out.push_back(std::move(e));
     }
@@ -1249,7 +1247,7 @@ inline bool plan_module_interface() {
         mcpp::rerun_if_changed((root / unit).string().c_str());
         const std::string text = detail::read_text(root / unit);
         const std::string name = sources::scan_module_interface(text).name;
-        if (name.starts_with(module + ".")) {
+        if (name.starts_with(module + ".") && name.find(':') == std::string::npos) {
             reexports.push_back(name);
             mapped += text;
         }
