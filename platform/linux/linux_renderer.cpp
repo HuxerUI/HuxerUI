@@ -975,6 +975,12 @@ private:
     GLuint name;
   };
 
+  struct PyramidTexture {
+    GLuint texture = 0;
+    int width = 0;
+    int height = 0;
+  };
+
   bool Prepare() {
     if (context_) {
       gdk_gl_context_make_current(context_);
@@ -1123,6 +1129,21 @@ private:
     return true;
   }
 
+  bool EnsurePyramidTexture(PyramidTexture& slot, int width, int height) {
+    if (!slot.texture) {
+      glGenTextures(1, &slot.texture);
+      if (!slot.texture) return false;
+    }
+    if (slot.width != width || slot.height != height) {
+      slot.width = slot.height = 0;
+      glActiveTexture(GL_TEXTURE0);
+      if (!Upload(slot.texture, width, height, nullptr)) return false;
+      slot.width = width;
+      slot.height = height;
+    }
+    return true;
+  }
+
   bool Target(GLuint texture, int width, int height) const {
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
@@ -1156,27 +1177,6 @@ private:
     glUniformMatrix2fv(glGetUniformLocation(program, "hui_backward"), 1, GL_FALSE, identity);
     glUniform2f(glGetUniformLocation(program, "hui_origin"), 0, 0);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-  }
-
-  struct PyramidTexture {
-    GLuint texture = 0;
-    int width = 0;
-    int height = 0;
-  };
-
-  bool EnsurePyramidTexture(PyramidTexture& slot, int width, int height) {
-    if (!slot.texture) {
-      glGenTextures(1, &slot.texture);
-      if (!slot.texture) return false;
-    }
-    if (slot.width != width || slot.height != height) {
-      slot.width = slot.height = 0;
-      glActiveTexture(GL_TEXTURE0);
-      if (!Upload(slot.texture, width, height, nullptr)) return false;
-      slot.width = width;
-      slot.height = height;
-    }
-    return true;
   }
 
   bool DrawResample(GLuint source, GLuint target, int dst_width, int dst_height, float offset_u, float offset_v) {

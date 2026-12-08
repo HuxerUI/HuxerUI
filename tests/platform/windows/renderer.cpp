@@ -1,13 +1,17 @@
 #include <catch2/catch_amalgamated.hpp>
 
+#include <d2d1_1.h>
 #include <objbase.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 #include <huxerui/text.h>
 
@@ -132,6 +136,54 @@ TEST_CASE("Win32CustomFontsKeepExactFaceAndLoaderLifetimeAcrossRendererDiscard")
   REQUIRE(layout->HitTest({20.0F, 10.0F}).offset == 2);
 }
 
+namespace {
+
+struct PaintFixture {
+  struct Apartment {
+    Apartment() { REQUIRE(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))); }
+    ~Apartment() { CoUninitialize(); }
+  } apartment;
+
+  struct Window {
+    HWND handle = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, nullptr, nullptr);
+    ~Window() {
+      if (handle) DestroyWindow(handle);
+    }
+  } window;
+
+  detail::Win32Renderer renderer;
+  float dpi = 96.0F;
+
+  PaintFixture() {
+    REQUIRE(window.handle != nullptr);
+    renderer.Initialize();
+  }
+
+  std::vector<std::uint32_t> Draw(const RenderNode& node) {
+    RECT client{};
+    REQUIRE(GetClientRect(window.handle, &client));
+    const RenderFrame frame{.scene = {&node}, .damage = {.full = true}};
+    REQUIRE(renderer.Render(window.handle, dpi, frame, client) == detail::Win32RenderResult::Presented);
+
+    Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
+    REQUIRE(SUCCEEDED(renderer.CopySceneForReadback(bitmap.GetAddressOf())));
+    const auto size = bitmap->GetPixelSize();
+    REQUIRE(size.width == static_cast<UINT>(client.right));
+    REQUIRE(size.height == static_cast<UINT>(client.bottom));
+    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(size.width) * size.height);
+    D2D1_MAPPED_RECT mapped{};
+    REQUIRE(SUCCEEDED(bitmap->Map(D2D1_MAP_OPTIONS_READ, &mapped)));
+    for (UINT y = 0; y < size.height; ++y) {
+      std::memcpy(pixels.data() + static_cast<std::size_t>(y) * size.width,
+                  mapped.bits + static_cast<std::size_t>(y) * mapped.pitch, size.width * sizeof(pixels[0]));
+    }
+    REQUIRE(SUCCEEDED(bitmap->Unmap()));
+    return pixels;
+  }
+};
+
+} // namespace
+
 TEST_CASE("Win32BackdropGaussianBlurEliminatesLargeRadiusAliasingAndPreservesShaderContract", "[paint-resources]") {
   PaintFixture fixture;
   constexpr int width = 240;
@@ -193,7 +245,7 @@ TEST_CASE("Win32BackdropGaussianBlurEliminatesLargeRadiusAliasingAndPreservesSha
             BackdropShader::Language::Hlsl,
             R"(
 float4 huxerui_backdrop(HuxerUIBackdropInput data) {
-  if (data.position.x < data.size.x * 0.5) {
+  if (data.position.x < data.size.x * huxerui_parameter(data, 0)) {
     return huxerui_sample_backdrop(data, data.position);
   }
   return huxerui_sample_blurred_backdrop(data, data.position);
@@ -201,8 +253,8 @@ float4 huxerui_backdrop(HuxerUIBackdropInput data) {
 )",
         },
     };
-    const auto shader = BackdropShader::FromSources(sources, 0);
-    const auto custom_filter = BackdropFilter::FromShader(shader, {}, {.blur_sigma = 16.0F});
+    const auto shader = BackdropShader::FromSources(sources, 1);
+    const auto custom_filter = BackdropFilter::FromShader(shader, std::array{0.5F}, {.blur_sigma = 16.0F});
     RenderNode custom;
     {
       PaintContext paint(custom.content, {0.0F, 0.0F, logical_w, logical_h});
