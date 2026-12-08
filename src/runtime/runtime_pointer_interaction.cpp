@@ -1404,7 +1404,7 @@ GestureDecision detail::PointerInteraction::UpdatePointerRecognition(
       return event.type == PointerEventType::Cancel ? GestureDecision::Reject : GestureDecision::Continue;
     }
     std::vector<detail::MountedNode*> route;
-    if (!BuildPointerRoute(*runtime_state_.mounted_root_, event.position, route)) {
+    if (!BuildContextMenuRoute(*runtime_state_.mounted_root_, event.position, route)) {
       return GestureDecision::Reject;
     }
     const auto target = std::ranges::find(route, context_menu->node_identity, &detail::MountedNode::identity);
@@ -1704,7 +1704,7 @@ bool detail::PointerInteraction::HasContextMenuHandler(Point position) const {
     return false;
   }
   std::vector<detail::MountedNode*> route;
-  if (!BuildPointerRoute(*runtime_state_.mounted_root_, position, route)) {
+  if (!BuildContextMenuRoute(*runtime_state_.mounted_root_, position, route)) {
     return false;
   }
   return std::ranges::any_of(route.rbegin(), route.rend(), [](const detail::MountedNode* node) {
@@ -1896,15 +1896,16 @@ void detail::PointerInteraction::HandlePointerDown(const PointerEvent& event) {
     }
   }
 
-  std::vector<detail::MountedNode*> route;
-  if (!BuildPointerRoute(*runtime_state_.mounted_root_, event.position, route) &&
-      (event.device_kind != PointerDeviceKind::Touch || event.changed_button != PointerButton::Primary)) {
-    return;
-  }
   const PointerButton initiating_button = event.changed_button;
   const PointerButton pressed_buttons = event.pressed_buttons;
   const bool primary = initiating_button == PointerButton::Primary && !HasMultipleButtons(pressed_buttons);
   const bool secondary = initiating_button == PointerButton::Secondary && !HasMultipleButtons(pressed_buttons);
+  std::vector<detail::MountedNode*> route;
+  const auto build_route = secondary ? BuildContextMenuRoute : BuildPointerRoute;
+  if (!build_route(*runtime_state_.mounted_root_, event.position, route) &&
+      (event.device_kind != PointerDeviceKind::Touch || initiating_button != PointerButton::Primary)) {
+    return;
+  }
   if (!primary) {
     runtime_state_.text_->ResetSelectionGesture();
   }

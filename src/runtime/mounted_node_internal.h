@@ -649,6 +649,7 @@ void DeactivateExternalTextures(
 );
 void UpdateInteraction(MountedNode& node, InteractionState state, std::optional<InteractionEvent> event = std::nullopt);
 bool BuildPointerRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
+bool BuildContextMenuRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
 bool BuildPointerCursorRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
 bool BuildHoverRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
 MountedNode* HitTestPointer(MountedNode& node, Point position);

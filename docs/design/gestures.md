@@ -225,6 +225,7 @@ return content.On<ViewEvents::ContextMenuRequested>([menu](Point position) {
 
 The event signature is `Event<void(Point)>`, and its position is window-local logical geometry from the successful Up.
 The deepest enabled binding on the committed route is the single candidate.
+Secondary-button Down, release validation, and pointer-position menu queries share the same hit route, which also admits enabled nodes with only a context menu binding.
 Binding presence claims the request; a result-controlled parent search would reintroduce event bubbling through a semantic callback.
 Movement outside successful-tap rules, a chord, PointerIntercept acceptance, cancellation, disable, or removal rejects the request without transferring it to another node.
 Compatible recomposition retains the candidate identity and uses its current binding.

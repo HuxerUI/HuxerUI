@@ -722,6 +722,72 @@ TEST_CASE("Context menu candidate does not transfer to an ancestor") {
   REQUIRE(context_menu_positions.empty());
 }
 
+TEST_CASE("Plain view with only ContextMenuRequested receives right click without stealing left click") {
+  ResetGestureEvents();
+  View (*app)() = []() -> View {
+    return Column {
+      Row {
+        Text("cell"),
+      }.With(huxerui::Frame{60.0F, 60.0F})
+          .On<ViewEvents::ContextMenuRequested>([](Point position) {
+            gesture_events.emplace_back("plain child context");
+            context_menu_positions.push_back(position);
+          }),
+    }.With(huxerui::Frame{120.0F, 60.0F})
+        .OnClick([] {
+          ++gesture_clicks;
+          gesture_events.emplace_back("parent click");
+        });
+  };
+
+  TestPlatform platform;
+  UiWindow runtime{app, platform};
+  runtime.SetWindowMetrics({.viewport = {120.0F, 60.0F}});
+  runtime.BuildFrame();
+
+  REQUIRE(runtime.HasContextMenuHandler({20.0F, 30.0F}));
+
+  Pointer(runtime, PointerEventType::Down, 60, {20.0F, 30.0F}, PointerButton::Primary, PointerButton::Primary);
+  Pointer(runtime, PointerEventType::Up, 60, {20.0F, 30.0F}, PointerButton::Primary, PointerButton::None);
+  REQUIRE(gesture_events == std::vector<std::string>{"parent click"});
+  REQUIRE(gesture_clicks == 1);
+
+  Pointer(runtime, PointerEventType::Down, 61, {20.0F, 30.0F}, PointerButton::Secondary, PointerButton::Secondary);
+  Pointer(runtime, PointerEventType::Up, 61, {22.0F, 32.0F}, PointerButton::Secondary, PointerButton::None);
+  REQUIRE(gesture_events == std::vector<std::string>{"parent click", "plain child context"});
+  REQUIRE(gesture_clicks == 1);
+  REQUIRE(context_menu_positions == std::vector<Point>{{22.0F, 32.0F}});
+}
+
+TEST_CASE("A context menu overlay passes primary clicks and wheel input to the sibling behind it") {
+  ResetGestureEvents();
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return Stack {
+      Row {}.With(huxerui::Frame{100.0F, 100.0F})
+          .OnClick([] { ++gesture_clicks; })
+          .On<ViewEvents::ScrollInput>([](const ScrollInputEvent&) { return true; }),
+      Row {}.With(huxerui::Frame{100.0F, 100.0F})
+          .On<ViewEvents::ContextMenuRequested>([](Point position) { context_menu_positions.push_back(position); }),
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+  runtime.BuildFrame();
+
+  const Point point{30.0F, 30.0F};
+  REQUIRE(runtime.HasContextMenuHandler(point));
+  Pointer(runtime, PointerEventType::Down, 1, point, PointerButton::Primary, PointerButton::Primary);
+  Pointer(runtime, PointerEventType::Up, 1, point, PointerButton::Primary, PointerButton::None);
+  CHECK(gesture_clicks == 1);
+  CHECK(runtime.HandleScrollInput({.position = point, .delta_y = 40.0F}) == Point{0.0F, 40.0F});
+
+  Pointer(runtime, PointerEventType::Down, 2, point, PointerButton::Secondary, PointerButton::Secondary);
+  REQUIRE(context_menu_positions.empty());
+  Pointer(runtime, PointerEventType::Up, 2, point, PointerButton::Secondary, PointerButton::None);
+  REQUIRE(context_menu_positions == std::vector<Point>{point});
+  REQUIRE(gesture_clicks == 1);
+}
+
 TEST_CASE("Keyboard context menu uses the focused View center") {
   ResetGestureEvents();
   TestPlatform platform;

@@ -638,6 +638,7 @@ Use `IsButtonPressed()` for chords and raw custom interaction; primary-button in
 Use `ViewEvents::Pointer` only when an application needs the complete raw Down, Move, Up, and Cancel lifecycle for the deepest eligible target.
 It is a void notification; use `PointerIntercept` when custom recognition must take ownership of the sequence.
 Attach `ViewEvents::ContextMenuRequested` when a View owns context actions instead of reconstructing a right-click sequence from raw Down.
+A View can bind this event on its own and still let primary clicks and wheel input reach controls behind it.
 The event reports a window-local position for secondary-button input and the focused View center for the Context Menu key or Shift+F10.
 `ViewEvents::PointerIntercept` may take exclusive ownership of any button stream by returning `true`; pending built-in recognizers and the raw target receive `Cancel` when another participant wins.
 
