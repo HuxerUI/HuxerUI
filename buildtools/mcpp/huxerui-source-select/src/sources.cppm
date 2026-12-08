@@ -353,6 +353,34 @@ namespace detail {
 // Over-inclusion is caught by the compiler -- every entry becomes a `using`
 // declaration -- so this errs toward finding too much rather than too little.
 
+namespace detail {
+
+// C++14 digit separators sit between digits of a numeric literal (e.g. 10'000,
+// 0xFF'AA, 3.14'15, 0x.a'bp+0), unlike character-literal prefixes such as u8'a'.
+[[nodiscard]] inline bool is_digit_separator(std::string_view text, std::size_t index) {
+    if (index == 0 || index + 1 >= text.size()) return false;
+    const auto prev = static_cast<unsigned char>(text[index - 1]);
+    const auto next = static_cast<unsigned char>(text[index + 1]);
+    if (!std::isxdigit(prev) || !std::isxdigit(next)) return false;
+    std::size_t start = index;
+    while (start > 0) {
+        const auto ch = static_cast<unsigned char>(text[start - 1]);
+        if (std::isalnum(ch) || ch == '_' || ch == '\'') {
+            --start;
+        } else if (ch == '.' &&
+                   ((start >= 2 && std::isxdigit(static_cast<unsigned char>(text[start - 2]))) ||
+                    (start >= 3 && (text[start - 2] == 'x' || text[start - 2] == 'X') &&
+                     text[start - 3] == '0'))) {
+            --start;
+        } else {
+            break;
+        }
+    }
+    return std::isdigit(static_cast<unsigned char>(text[start])) != 0;
+}
+
+} // namespace detail
+
 // Comments, string and character literals, and whole preprocessor directives
 // (continuations included) replaced by whitespace, so nothing inside them is
 // mistaken for a brace or a declaration. Newlines are preserved so line
@@ -371,7 +399,7 @@ namespace detail {
             if (c == '/' && next == '*') { state = In::Block; out += "  "; ++i; continue; }
             if (c == '/' && next == '/') { state = In::Line;  out += "  "; ++i; continue; }
             if (c == '"')  { state = In::String; out += ' '; continue; }
-            if (c == '\'') { state = In::Char;   out += ' '; continue; }
+            if (c == '\'' && !detail::is_digit_separator(text, i)) { state = In::Char; out += ' '; continue; }
             // A directive owns the rest of its logical line, and its
             // continuations: `#define X \` + a body with a stray brace is a
             // real shape in view.h.
