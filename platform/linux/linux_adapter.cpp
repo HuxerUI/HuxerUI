@@ -1460,10 +1460,8 @@ private:
     g_signal_connect(drop, "drop", G_CALLBACK(ApplicationDragDropped), this);
     gtk_widget_add_controller(input_area_, GTK_EVENT_CONTROLLER(drop));
 
-    GtkEventController* scroll = gtk_event_controller_scroll_new(
-        static_cast<GtkEventControllerScrollFlags>(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES |
-                                                   GTK_EVENT_CONTROLLER_SCROLL_DISCRETE)
-    );
+    // Preserve fractional deltas from touchpads and high-resolution wheels.
+    GtkEventController* scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
     g_signal_connect(scroll, "scroll", G_CALLBACK(Scrolled), this);
     gtk_widget_add_controller(input_area_, scroll);
 
@@ -2146,10 +2144,12 @@ private:
     if (self.IsInitialized()) {
       GdkEvent* event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
       const GdkModifierType state = event ? gdk_event_get_modifier_state(event) : GdkModifierType{};
+      const GdkScrollUnit unit = gtk_event_controller_scroll_get_unit(controller);
+      const float scale = unit == GDK_SCROLL_UNIT_WHEEL ? kDipsPerScrollStep : 1.0F;
       const Point consumed = self.UiWindow::HandleScrollInput({
           self.last_pointer_position_,
-          static_cast<float>(dx * kDipsPerScrollStep),
-          static_cast<float>(dy * kDipsPerScrollStep),
+          static_cast<float>(dx * scale),
+          static_cast<float>(dy * scale),
           TranslateModifiers(state),
       });
       return consumed.x != 0.0F || consumed.y != 0.0F;
