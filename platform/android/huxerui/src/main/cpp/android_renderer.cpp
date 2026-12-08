@@ -196,8 +196,13 @@ public:
     if (abandoned_) return;
     for (const auto& item : programs_) glDeleteProgram(item.name);
     glDeleteProgram(blur_program_);
+    glDeleteProgram(resample_program_);
     glDeleteFramebuffers(1, &framebuffer_);
     glDeleteTextures(3, textures_.data());
+    for (const auto& entry : pyramid_) {
+      if (entry.texture) glDeleteTextures(1, &entry.texture);
+    }
+    if (pyramid_scratch_.texture) glDeleteTextures(1, &pyramid_scratch_.texture);
     glDeleteBuffers(1, &vertices_);
   }
 
@@ -216,17 +221,25 @@ public:
       if (!blur_program_) blur_program_ = Compile(BlurShader(), 0, language_);
       const auto scale = [](float x, float y) { return std::hypot(x, y); };
       const auto transform = ComposeTransform(to_pixels, batch.front().transform);
-      const float sigma_x = std::min(sampling.blur_sigma * scale(transform.m11, transform.m21),
-                                    static_cast<float>(width));
-      const float sigma_y = std::min(sampling.blur_sigma * scale(transform.m12, transform.m22),
-                                    static_cast<float>(height));
+      const float sigma_x = sampling.blur_sigma * scale(transform.m11, transform.m21);
+      const float sigma_y = sampling.blur_sigma * scale(transform.m12, transform.m22);
       if (blur_program_) {
-        if (scratch && (!PrepareScratch(textures[0], width, height) || !PrepareScratch(textures[1], width, height))) {
-          return 0;
-        }
-        if (DrawBlur(source, textures[0], width, height, 1.0F, 0.0F, sigma_x) &&
-            DrawBlur(textures[0], textures[1], width, height, 0.0F, 1.0F, sigma_y)) {
-          blurred = textures[1];
+        const BackdropBlurPlan plan = PlanBackdropBlur(width, height, sigma_x, sigma_y);
+        if (plan.downsample.empty()) {
+          if (scratch && (!PrepareScratch(textures[0], width, height) || !PrepareScratch(textures[1], width, height))) {
+            return 0;
+          }
+          if (DrawBlur(source, textures[0], width, height, 1.0F, 0.0F, plan.blur_sigma_x) &&
+              DrawBlur(textures[0], textures[1], width, height, 0.0F, 1.0F, plan.blur_sigma_y)) {
+            blurred = textures[1];
+          }
+        } else {
+          if (scratch && !PrepareScratch(textures[1], width, height)) {
+            return 0;
+          }
+          if (RunPyramidBlur(source, textures[1], width, height, plan)) {
+            blurred = textures[1];
+          }
         }
       }
     }
@@ -320,6 +333,12 @@ private:
     GLuint name;
   };
 
+  struct PyramidTexture {
+    GLuint texture = 0;
+    int width = 0;
+    int height = 0;
+  };
+
   GLuint ProgramFor(const BackdropShader& shader, std::size_t parameter_count) {
     for (const auto& item : programs_) {
       if (item.shader == shader) return item.name;
@@ -359,6 +378,21 @@ private:
     return true;
   }
 
+  bool EnsurePyramidTexture(PyramidTexture& slot, int width, int height) {
+    if (!slot.texture) {
+      glGenTextures(1, &slot.texture);
+      if (!slot.texture) return false;
+    }
+    if (slot.width != width || slot.height != height) {
+      slot.width = slot.height = 0;
+      glActiveTexture(GL_TEXTURE0);
+      if (!Upload(slot.texture, width, height, nullptr)) return false;
+      slot.width = width;
+      slot.height = height;
+    }
+    return true;
+  }
+
   bool Target(GLuint texture, int width, int height) const {
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
@@ -394,6 +428,14 @@ private:
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   }
 
+  bool DrawResample(GLuint source, GLuint target, int dst_width, int dst_height, float offset_u, float offset_v) {
+    if (!Target(target, dst_width, dst_height)) return false;
+    glUseProgram(resample_program_);
+    glUniform2f(glGetUniformLocation(resample_program_, "hui_offset"), offset_u, offset_v);
+    DrawTexture(resample_program_, source, dst_width, dst_height);
+    return glGetError() == GL_NO_ERROR;
+  }
+
   bool DrawBlur(GLuint source, GLuint target, int width, int height, float x, float y, float sigma) {
     if (!Target(target, width, height)) return false;
     glUseProgram(blur_program_);
@@ -403,6 +445,27 @@ private:
     return glGetError() == GL_NO_ERROR;
   }
 
+  bool RunPyramidBlur(GLuint source, GLuint target, int width, int height, const BackdropBlurPlan& plan) {
+    if (!resample_program_) resample_program_ = Compile(ResampleShader(), 0, language_);
+    if (!resample_program_) return false;
+    if (pyramid_.size() < plan.downsample.size()) pyramid_.resize(plan.downsample.size());
+    GLuint current = source;
+    for (std::size_t i = 0; i < plan.downsample.size(); ++i) {
+      const auto& step = plan.downsample[i];
+      if (!EnsurePyramidTexture(pyramid_[i], step.width, step.height) ||
+          !DrawResample(current, pyramid_[i].texture, step.width, step.height, step.offset_u, step.offset_v)) {
+        return false;
+      }
+      current = pyramid_[i].texture;
+    }
+    if (!EnsurePyramidTexture(pyramid_scratch_, plan.blur_width, plan.blur_height)) return false;
+    return DrawBlur(current, pyramid_scratch_.texture, plan.blur_width, plan.blur_height, 1.0F, 0.0F,
+                    plan.blur_sigma_x) &&
+           DrawBlur(pyramid_scratch_.texture, current, plan.blur_width, plan.blur_height, 0.0F, 1.0F,
+                    plan.blur_sigma_y) &&
+           DrawResample(current, target, width, height, 0.0F, 0.0F);
+  }
+
   static std::string_view BlurShader() {
     return R"(
 uniform vec2 hui_axis;
@@ -410,17 +473,40 @@ uniform float hui_sigma;
 
 vec4 huxerui_backdrop(HuxerUIBackdropInput data) {
   float sigma = max(hui_sigma, 0.01);
-  float step_size = max(1.0, 3.0 * sigma / 8.0);
-  vec4 color = vec4(0.0);
-  float total = 0.0;
-  for (int i = -8; i <= 8; ++i) {
-    float offset = float(i) * step_size;
-    float ratio = offset / sigma;
-    float weight = abs(ratio) <= 3.0 ? exp(-0.5 * ratio * ratio) : 0.0;
+  vec4 color = huxerui_sample_backdrop(data, data.position);
+  float total = 1.0;
+  for (int pair = 1; pair <= 6; ++pair) {
+    float i0 = float(2 * pair - 1);
+    float i1 = float(2 * pair);
+    float r0 = i0 / sigma;
+    float r1 = i1 / sigma;
+    float w0 = r0 <= 3.5 ? exp(-0.5 * r0 * r0) : 0.0;
+    float w1 = r1 <= 3.5 ? exp(-0.5 * r1 * r1) : 0.0;
+    float weight = w0 + w1;
+    float offset = i0 + (weight > 0.0 ? w1 / weight : 0.0);
     color += weight * huxerui_sample_backdrop(data, data.position + hui_axis * offset);
-    total += weight;
+    color += weight * huxerui_sample_backdrop(data, data.position - hui_axis * offset);
+    total += 2.0 * weight;
   }
   return color / total;
+}
+)";
+  }
+
+  static std::string_view ResampleShader() {
+    return R"(
+uniform vec2 hui_offset;
+
+vec4 huxerui_backdrop(HuxerUIBackdropInput data) {
+  vec2 uv = data.position / hui_capture_size;
+  if (hui_offset.x == 0.0 && hui_offset.y == 0.0) {
+    return hui_sample(hui_sharp, uv);
+  }
+  vec4 color = hui_sample(hui_sharp, uv + vec2(-hui_offset.x, -hui_offset.y));
+  color += hui_sample(hui_sharp, uv + vec2(hui_offset.x, -hui_offset.y));
+  color += hui_sample(hui_sharp, uv + vec2(-hui_offset.x, hui_offset.y));
+  color += hui_sample(hui_sharp, uv + vec2(hui_offset.x, hui_offset.y));
+  return color * 0.25;
 }
 )";
   }
@@ -504,7 +590,10 @@ void main() {
   GLuint framebuffer_ = 0;
   GLuint vertices_ = 0;
   std::array<GLuint, 3> textures_{};
+  std::vector<PyramidTexture> pyramid_;
+  PyramidTexture pyramid_scratch_{};
   GLuint blur_program_ = 0;
+  GLuint resample_program_ = 0;
   int width_ = 0;
   int height_ = 0;
   std::vector<Program> programs_;

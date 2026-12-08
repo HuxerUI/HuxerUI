@@ -2,6 +2,8 @@
 
 #include <gtk/gtk.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -945,6 +947,373 @@ TEST_CASE("LinuxCustomFontsKeepExactFaceAndPrivateMapAcrossRendererDiscard") {
   renderer.Discard();
   REQUIRE(layout->Measure().width == Catch::Approx(26.0F));
   REQUIRE(layout->HitTest({20.0F, 10.0F}).offset == 2);
+}
+
+namespace {
+
+std::vector<std::uint32_t> RenderBackdropPixels(detail::LinuxRenderer& renderer, const RenderNode& root,
+                                                Size viewport, float scale) {
+  GtkSnapshot* snapshot = gtk_snapshot_new();
+  const RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true, .rects = {}}, .revision = 1};
+  renderer.Snapshot(snapshot, frame, nullptr, viewport, scale);
+  GskRenderNode* node = gtk_snapshot_free_to_node(snapshot);
+  REQUIRE(node != nullptr);
+  const int pixel_width = static_cast<int>(std::ceil(viewport.width * scale));
+  const int pixel_height = static_cast<int>(std::ceil(viewport.height * scale));
+  cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pixel_width, pixel_height);
+  REQUIRE(cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS);
+  cairo_surface_set_device_scale(surface, scale, scale);
+  cairo_t* context = cairo_create(surface);
+  REQUIRE(cairo_status(context) == CAIRO_STATUS_SUCCESS);
+  gsk_render_node_draw(node, context);
+  cairo_destroy(context);
+  gsk_render_node_unref(node);
+  cairo_surface_flush(surface);
+
+  std::vector<std::uint32_t> pixels(static_cast<std::size_t>(pixel_width) * pixel_height);
+  const int stride = cairo_image_surface_get_stride(surface);
+  const auto* data = cairo_image_surface_get_data(surface);
+  for (int y = 0; y < pixel_height; ++y) {
+    const auto* row = reinterpret_cast<const std::uint32_t*>(data + y * stride);
+    std::copy_n(row, pixel_width, pixels.data() + static_cast<std::size_t>(y) * pixel_width);
+  }
+  cairo_surface_destroy(surface);
+  return pixels;
+}
+
+std::vector<double> ReferenceGaussianBlurChannel(const std::vector<std::uint32_t>& argb, int width, int height,
+                                                 int shift, double sigma_x, double sigma_y) {
+  const auto kernel = [](double sigma) {
+    const int radius = std::max(1, static_cast<int>(std::ceil(4.0 * sigma)));
+    std::vector<double> weights(static_cast<std::size_t>(2 * radius + 1));
+    double total = 0.0;
+    for (int i = -radius; i <= radius; ++i) {
+      const double w = std::exp(-0.5 * (static_cast<double>(i) / sigma) * (static_cast<double>(i) / sigma));
+      weights[static_cast<std::size_t>(i + radius)] = w;
+      total += w;
+    }
+    for (double& w : weights) w /= total;
+    return weights;
+  };
+  const auto kx = kernel(sigma_x);
+  const auto ky = kernel(sigma_y);
+  const int rx = static_cast<int>(kx.size() / 2);
+  const int ry = static_cast<int>(ky.size() / 2);
+
+  std::vector<double> temp(static_cast<std::size_t>(width) * height);
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      double acc = 0.0;
+      for (int i = -rx; i <= rx; ++i) {
+        const int sx = std::clamp(x + i, 0, width - 1);
+        acc += kx[static_cast<std::size_t>(i + rx)] *
+               static_cast<double>((argb[static_cast<std::size_t>(y) * width + sx] >> shift) & 0xFFU);
+      }
+      temp[static_cast<std::size_t>(y) * width + x] = acc;
+    }
+  }
+  std::vector<double> out(static_cast<std::size_t>(width) * height);
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      double acc = 0.0;
+      for (int i = -ry; i <= ry; ++i) {
+        const int sy = std::clamp(y + i, 0, height - 1);
+        acc += ky[static_cast<std::size_t>(i + ry)] * temp[static_cast<std::size_t>(sy) * width + x];
+      }
+      out[static_cast<std::size_t>(y) * width + x] = acc;
+    }
+  }
+  return out;
+}
+
+bool HasGtkGlBackdropDisplay() {
+  if (gdk_display_get_default() == nullptr) return false;
+  GError* error = nullptr;
+  GdkGLContext* context = gdk_display_create_gl_context(gdk_display_get_default(), &error);
+  if (context != nullptr) {
+    gdk_gl_context_set_allowed_apis(context, GDK_GL_API_GL);
+    gdk_gl_context_set_required_version(context, 3, 2);
+  }
+  const bool ok = context != nullptr && gdk_gl_context_realize(context, &error);
+  if (context != nullptr) g_object_unref(context);
+  if (error != nullptr) g_error_free(error);
+  return ok;
+}
+
+} // namespace
+
+TEST_CASE("LinuxBackdropGaussianBlurEliminatesLargeRadiusAliasingAt1xAnd2xScale") {
+  if (!HasGtkGlBackdropDisplay()) {
+    SKIP("The current test host has no GTK OpenGL display");
+  }
+
+  detail::LinuxRenderer renderer;
+  renderer.Initialize();
+
+  constexpr Size viewport{240.0F, 160.0F};
+  constexpr Rect panel{48.0F, 32.0F, 144.0F, 96.0F};
+
+  // High-frequency 1px vertical stripes and 2px checkerboard at 1x and 2x scale.
+  for (const float scale : {1.0F, 2.0F}) {
+    CAPTURE(scale);
+    const int pw = static_cast<int>(viewport.width * scale);
+    const int ph = static_cast<int>(viewport.height * scale);
+    const int x0 = static_cast<int>((panel.x + 20.0F) * scale);
+    const int x1 = static_cast<int>((panel.x + panel.width - 20.0F) * scale);
+    const int y0 = static_cast<int>((panel.y + 16.0F) * scale);
+    const int y1 = static_cast<int>((panel.y + panel.height - 16.0F) * scale);
+
+    for (const bool checkerboard : {false, true}) {
+      CAPTURE(checkerboard);
+      RenderNode root;
+      {
+        PaintContext paint(root.content, {0.0F, 0.0F, viewport.width, viewport.height});
+        paint.DrawRect({0.0F, 0.0F, viewport.width, viewport.height}, Color::Black());
+        if (!checkerboard) {
+          for (int x = 0; x < static_cast<int>(viewport.width); x += 2) {
+            paint.DrawRect({static_cast<float>(x), 0.0F, 1.0F, viewport.height}, Color::White());
+          }
+        } else {
+          for (int y = 0; y < static_cast<int>(viewport.height); y += 2) {
+            for (int x = 0; x < static_cast<int>(viewport.width); x += 2) {
+              if (((x / 2) + (y / 2)) % 2 == 0) {
+                paint.DrawRect({static_cast<float>(x), static_cast<float>(y), 2.0F, 2.0F}, Color::White());
+              }
+            }
+          }
+        }
+        paint.DrawBackdrop(panel, BackdropFilter::GaussianBlur(16.0F));
+        paint.Finish();
+      }
+      const auto blurred = RenderBackdropPixels(renderer, root, viewport, scale);
+
+      double sum = 0.0;
+      double sum_sq = 0.0;
+      double max_grad = 0.0;
+      int count = 0;
+      for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
+          const double v = static_cast<double>((blurred[static_cast<std::size_t>(y) * pw + x] >> 16U) & 0xFFU);
+          sum += v;
+          sum_sq += v * v;
+          ++count;
+          if (x + 1 < x1) {
+            const double right =
+                static_cast<double>((blurred[static_cast<std::size_t>(y) * pw + (x + 1)] >> 16U) & 0xFFU);
+            max_grad = std::max(max_grad, std::abs(right - v));
+          }
+          if (y + 1 < y1) {
+            const double down =
+                static_cast<double>((blurred[static_cast<std::size_t>(y + 1) * pw + x] >> 16U) & 0xFFU);
+            max_grad = std::max(max_grad, std::abs(down - v));
+          }
+        }
+      }
+      const double mean = sum / count;
+      const double variance = std::max(0.0, sum_sq / count - mean * mean);
+      const double stddev = std::sqrt(variance);
+      // Old 17-tap sparse sampling produced alternating 0/255 grid aliasing (stddev > 100, max_grad = 255).
+      CHECK(mean == Catch::Approx(127.5).margin(4.0));
+      CHECK(stddev <= 2.5);
+      CHECK(max_grad <= 2.0);
+    }
+
+    // High-contrast thin text + step edge compared against high-density reference Gaussian convolution.
+    for (const float sigma : {1.5F, 16.0F, 32.0F}) {
+      CAPTURE(sigma);
+      RenderNode background_only;
+      RenderNode with_backdrop;
+      const auto record_scene = [&](RenderNode& node, bool include_backdrop) {
+        PaintContext paint(node.content, {0.0F, 0.0F, viewport.width, viewport.height});
+        paint.DrawRect({0.0F, 0.0F, viewport.width, viewport.height}, Color::White());
+        paint.DrawRect({viewport.width * 0.5F, 0.0F, viewport.width * 0.5F, viewport.height}, Color::Rgb(30, 80, 190));
+        const TextStyle text_style{Font::System(12.0F), Color::Black()};
+        for (int row = 0; row < 8; ++row) {
+          paint.DrawText({8.0F, 8.0F + row * 18.0F, viewport.width - 16.0F, 18.0F},
+                         "HuxerUI crisp thin text 1234567890 IIIlll", text_style, {.wrap = TextWrap::NoWrap});
+        }
+        if (include_backdrop) {
+          paint.DrawBackdrop(panel, BackdropFilter::GaussianBlur(sigma));
+        }
+        paint.Finish();
+      };
+      record_scene(background_only, false);
+      record_scene(with_backdrop, true);
+
+      const auto sharp = RenderBackdropPixels(renderer, background_only, viewport, scale);
+      const auto actual = RenderBackdropPixels(renderer, with_backdrop, viewport, scale);
+      const double physical_sigma = static_cast<double>(sigma) * static_cast<double>(scale);
+      const auto expected_r = ReferenceGaussianBlurChannel(sharp, pw, ph, 16, physical_sigma, physical_sigma);
+
+      double total_err = 0.0;
+      double max_err = 0.0;
+      int count = 0;
+      for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
+          const std::size_t idx = static_cast<std::size_t>(y) * pw + x;
+          const double actual_r = static_cast<double>((actual[idx] >> 16U) & 0xFFU);
+          const double err = std::abs(actual_r - expected_r[idx]);
+          total_err += err;
+          max_err = std::max(max_err, err);
+          ++count;
+        }
+      }
+      CHECK(total_err / count <= 3.0);
+      CHECK(max_err <= 8.0);
+    }
+  }
+
+  renderer.Discard();
+}
+
+TEST_CASE("LinuxBackdropBlurHandlesEdgeCasesPremultipliedAlphaAndCustomShaders") {
+  if (!HasGtkGlBackdropDisplay()) {
+    SKIP("The current test host has no GTK OpenGL display");
+  }
+
+  detail::LinuxRenderer renderer;
+  renderer.Initialize();
+
+  // 1. sigma = 0 leaves sharp backdrop unchanged.
+  {
+    constexpr Size viewport{64.0F, 64.0F};
+    RenderNode root;
+    PaintContext paint(root.content, {0.0F, 0.0F, viewport.width, viewport.height});
+    paint.DrawRect({0.0F, 0.0F, viewport.width, viewport.height}, Color::Black());
+    for (int x = 0; x < 64; x += 2) {
+      paint.DrawRect({static_cast<float>(x), 0.0F, 1.0F, viewport.height}, Color::White());
+    }
+    paint.DrawBackdrop({8.0F, 8.0F, 48.0F, 48.0F}, BackdropFilter::GaussianBlur(0.0F));
+    paint.Finish();
+    const auto pixels = RenderBackdropPixels(renderer, root, viewport, 1.0F);
+    CHECK(pixels[32 * 64 + 20] == 0xFFFFFFFFU);
+    CHECK(pixels[32 * 64 + 21] == 0xFF000000U);
+  }
+
+  // 2. Tiny 4x4 control with large sigma renders cleanly without crash or edge artifacts.
+  {
+    constexpr Size viewport{4.0F, 4.0F};
+    RenderNode root;
+    PaintContext paint(root.content, {0.0F, 0.0F, viewport.width, viewport.height});
+    paint.DrawRect({0.0F, 0.0F, 4.0F, 4.0F}, Color::Rgb(40, 120, 200));
+    paint.DrawBackdrop({0.0F, 0.0F, 4.0F, 4.0F}, BackdropFilter::GaussianBlur(32.0F));
+    paint.Finish();
+    const auto pixels = RenderBackdropPixels(renderer, root, viewport, 2.0F);
+    REQUIRE(pixels.size() == 8 * 8);
+    CHECK(((pixels[4 * 8 + 4] >> 24U) & 0xFFU) == 255U);
+    CHECK(((pixels[4 * 8 + 4] >> 16U) & 0xFFU) == Catch::Approx(40).margin(2));
+    CHECK(((pixels[4 * 8 + 4] >> 8U) & 0xFFU) == Catch::Approx(120).margin(2));
+    CHECK((pixels[4 * 8 + 4] & 0xFFU) == Catch::Approx(200).margin(2));
+  }
+
+  // 3. Premultiplied sRGB RGBA transparency stays drift-free without dark fringing.
+  {
+    constexpr Size viewport{96.0F, 96.0F};
+    RenderNode root;
+    PaintContext paint(root.content, {0.0F, 0.0F, viewport.width, viewport.height});
+    paint.DrawRect({0.0F, 0.0F, viewport.width, viewport.height}, Color::Rgb(255, 0, 0, 0.5F));
+    paint.DrawBackdrop({16.0F, 16.0F, 64.0F, 64.0F}, BackdropFilter::GaussianBlur(16.0F));
+    paint.Finish();
+    const auto pixels = RenderBackdropPixels(renderer, root, viewport, 2.0F);
+    const std::uint32_t center = pixels[96 * 192 + 96];
+    const unsigned a = (center >> 24U) & 0xFFU;
+    const unsigned r = (center >> 16U) & 0xFFU;
+    const unsigned g = (center >> 8U) & 0xFFU;
+    const unsigned b = center & 0xFFU;
+    CHECK(a == Catch::Approx(128).margin(2));
+    CHECK(r == Catch::Approx(128).margin(2));
+    CHECK(r <= a);
+    CHECK(g == 0U);
+    CHECK(b == 0U);
+  }
+
+  // 4. Custom BackdropShader sampling both sharp and pyramid-blurred inputs at 2x scale keeps aligned UVs.
+  {
+    constexpr Size viewport{160.0F, 96.0F};
+    constexpr Rect panel{16.0F, 16.0F, 128.0F, 64.0F};
+    const std::array sources{
+        BackdropShader::Source{
+            BackdropShader::Language::Glsl,
+            R"(
+vec4 huxerui_backdrop(HuxerUIBackdropInput data) {
+  if (data.position.x < data.size.x * 0.5) {
+    return huxerui_sample_backdrop(data, data.position);
+  }
+  return huxerui_sample_blurred_backdrop(data, data.position);
+}
+)",
+        },
+    };
+    const auto shader = BackdropShader::FromSources(sources, 0);
+    const auto filter = BackdropFilter::FromShader(shader, {}, {.blur_sigma = 16.0F});
+
+    RenderNode root;
+    PaintContext paint(root.content, {0.0F, 0.0F, viewport.width, viewport.height});
+    paint.DrawRect({0.0F, 0.0F, viewport.width, viewport.height}, Color::Black());
+    for (int x = 0; x < static_cast<int>(viewport.width); x += 2) {
+      paint.DrawRect({static_cast<float>(x), 0.0F, 1.0F, viewport.height}, Color::White());
+    }
+    paint.DrawBackdrop(panel, filter);
+    paint.Finish();
+
+    constexpr float scale = 2.0F;
+    const int pw = static_cast<int>(viewport.width * scale);
+    const auto pixels = RenderBackdropPixels(renderer, root, viewport, scale);
+    const int mid_y = static_cast<int>((panel.y + panel.height * 0.5F) * scale);
+
+    // Left half uses huxerui_sample_backdrop: sharp alternating 2px-wide physical stripes (0 and 255).
+    const int sharp_x = static_cast<int>((panel.x + 20.0F) * scale);
+    const unsigned sharp_a = (pixels[static_cast<std::size_t>(mid_y) * pw + sharp_x] >> 16U) & 0xFFU;
+    const unsigned sharp_b = (pixels[static_cast<std::size_t>(mid_y) * pw + sharp_x + 2] >> 16U) & 0xFFU;
+    CHECK(std::abs(static_cast<int>(sharp_a) - static_cast<int>(sharp_b)) >= 250);
+
+    // Right half uses huxerui_sample_blurred_backdrop: smooth gray ~127.5 with no stripe aliasing.
+    const int blur_start = static_cast<int>((panel.x + panel.width * 0.5F + 8.0F) * scale);
+    const int blur_end = static_cast<int>((panel.x + panel.width - 8.0F) * scale);
+    for (int x = blur_start; x < blur_end; ++x) {
+      const unsigned v = (pixels[static_cast<std::size_t>(mid_y) * pw + x] >> 16U) & 0xFFU;
+      CHECK(v == Catch::Approx(127.5).margin(5.0));
+    }
+
+    // Re-rendering the same frame reuses cached pyramid targets identically.
+    REQUIRE(RenderBackdropPixels(renderer, root, viewport, scale) == pixels);
+  }
+
+  // 5. Non-uniform transform (sigma_x = 16, sigma_y = 2) blurs horizontally without smearing vertically.
+  {
+    constexpr Size viewport{160.0F, 120.0F};
+    RenderNode background;
+    {
+      PaintContext paint(background.content, {0.0F, 0.0F, viewport.width, viewport.height});
+      paint.DrawRect({0.0F, 0.0F, viewport.width, viewport.height}, Color::Black());
+      // Top half has 1px vertical stripes; bottom half is solid black.
+      for (int x = 0; x < static_cast<int>(viewport.width); x += 2) {
+        paint.DrawRect({static_cast<float>(x), 0.0F, 1.0F, 60.0F}, Color::White());
+      }
+      paint.Finish();
+    }
+    RenderNode panel_node;
+    panel_node.offset = {16.0F, 16.0F};
+    panel_node.transform = {.m11 = 2.0F, .m22 = 0.25F};
+    {
+      PaintContext paint(panel_node.content, {0.0F, 0.0F, 64.0F, 352.0F});
+      paint.DrawBackdrop({0.0F, 0.0F, 64.0F, 352.0F}, BackdropFilter::GaussianBlur(8.0F));
+      paint.Finish();
+    }
+    RenderNode root;
+    root.children = {&background, &panel_node};
+    const auto pixels = RenderBackdropPixels(renderer, root, viewport, 1.0F);
+    // Inside the top half (y = 32), horizontal stripes average smoothly to ~127.5.
+    for (int x = 40; x < 120; ++x) {
+      const unsigned v = (pixels[static_cast<std::size_t>(32) * 160 + x] >> 16U) & 0xFFU;
+      CHECK(v == Catch::Approx(127.5).margin(4.0));
+    }
+    // 10px below the y = 60 boundary (5 * sigma_y with sigma_y = 2), vertical blur has decayed to ~0.
+    const unsigned below = (pixels[static_cast<std::size_t>(70) * 160 + 80] >> 16U) & 0xFFU;
+    CHECK(below <= 2U);
+  }
+
+  renderer.Discard();
 }
 
 } // namespace huxerui::test
