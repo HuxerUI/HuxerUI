@@ -17,7 +17,7 @@ project.
 |---|---|---|
 | Platforms | Linux, Windows, macOS, Android, iOS, Web | Linux, Windows, macOS, Android, iOS, Web |
 | Consumption | `#include <huxerui/huxerui.h>` | `import huxerui;` *and* the headers |
-| Linux dependencies | the distribution's packages | xlings payloads |
+| Linux dependencies | the distribution's packages | xlings payloads by default; host `pkg-config` with `--sysroot path:/` (`glibc@system`) |
 | Toolchain | the host's | mcpp's own, per target |
 | SDK packaging | `sdk-release.yml` | `mcpp pack` |
 
@@ -193,29 +193,28 @@ boundary. Two different holes, two different fixes:
 The prelude is generated from `view.h` by the same `huxerui-module-gen`, so the
 two definitions cannot drift into an illegal redefinition.
 
-## 5. Linux dependencies come from xlings, not from the machine
+## 5. Linux dependencies: xlings by default, host `pkg-config` with host sysroot
 
-mcpp is payload-first: it compiles with its own toolchain and its own glibc.
-Reaching for the host's GTK mixes two C libraries in one binary, and it does
-not fail politely. `pkg-config --cflags gtk4` on Debian emits the system
-multiarch include directory, the payload glibc's `<time.h>` then finds the
-**system's** `<bits/time.h>`, and every core translation unit fails:
+By default mcpp is payload-first: it compiles with its own toolchain and its own glibc.
+Reaching for the host's GTK in that mode mixes two C libraries in one binary, and it does not fail politely.
+`pkg-config --cflags gtk4` on Debian emits the system multiarch include directory, the payload glibc's `<time.h>` then finds the **system's** `<bits/time.h>`, and every core translation unit fails:
 
 ```
 error: 'time' has not been declared in '::'
 error: 'struct timespec' has no member named 'tv_sec'
 ```
 
-Not only the platform units — a build program's include directories colour the
-whole package. `-idirafter` makes it compile again and is still wrong: the link
-would then join libraries built against one glibc to objects compiled against
-another.
+Not only the platform units — a build program's include directories colour the whole package.
+`-idirafter` makes it compile again and is still wrong: the link would then join libraries built against one glibc to objects compiled against another.
 
-So the transitive `.pc` closure of `gtk4 + epoxy + libsoup` is declared as
-xlings payloads and `build.mcpp` points `PKG_CONFIG_LIBDIR` at those only,
-which keeps the host out entirely. They are declared on the **target** axis
-(`[target.'cfg(all(os = "linux", not(env = "android")))'.xlings.workspace]`) because they are what the produced
-code is compiled and linked against.
+Conversely, when a build selects the host machine's glibc (`--sysroot path:/`, `--sysroot glibc@system`, or the manifest equivalent, where `mcpp::toolchain_sysroot()` resolves to `/`), linking against the xlings GTK payloads produces a broken ELF closure whose dynamic loader resolves host libraries while the link read xlings payloads.
+
+`build.mcpp` therefore binds GTK provenance directly to the resolved sysroot:
+
+- **Default (`mcpp::toolchain_sysroot() != "/"`):** `build.mcpp` requests the transitive `.pc` closure of `gtk4 + epoxy + libsoup + pangoft2 + fontconfig` from `[target.'cfg(all(os = "linux", not(env = "android")))'.xlings.workspace]` through `mcpp::xpkg_request()` and points `PKG_CONFIG_LIBDIR` (with `--define-prefix`) at those payloads only, keeping the host out entirely.
+- **Host sysroot (`/`):** A native Linux build uses the host's `pkg-config` environment and the paths in the distribution's `.pc` files. A different target cannot use the host's GTK packages.
+
+The xlings payloads remain declared on the **target** axis (`[target.'cfg(all(os = "linux", not(env = "android")))'.xlings.workspace]`) with `provision = "on-request"` because they are what the produced code is compiled and linked against in the default mode.
 
 ### Dialect flags belong to the whole graph
 
@@ -266,6 +265,7 @@ alone. Unconditional is correct: the engine renders it only for Mach-O.
 
 The identity is `[package.metadata.huxerui] name` and `id` in the application's manifest, or `bundle_name` and `bundle_identifier` in `configure()`.
 Packaging options beyond it are `configure({.package = {...}})`: categories, maintainer, depends, manufacturer, and upgrade code.
+For lightweight distribution-linked Linux packages, build and pack against the host sysroot with `mcpp pack --sysroot path:/ --mode system --pkg-format deb` (or `rpm`), declaring the distribution's runtime packages in `.package.depends`; `build.mcpp` then links against the host's GTK stack instead of xlings payloads and `--mode system` omits those system libraries from `/opt/<name>/lib/`.
 An Android package needs the identifier; without one the rule warns and configures no package, and the build goes on.
 
 The final resource package is deployed where each format's Runtime reads it: `<program>.resources/` beside the program on the desktop, `HuxerUI/` for the Apple bundles (`Contents/Resources/HuxerUI` on macOS, the bundle root on iOS), and the asset root of an APK.

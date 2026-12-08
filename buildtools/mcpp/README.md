@@ -10,11 +10,18 @@ three worked applications are in [`examples/`](examples/).
 
 ```bash
 mcpp build                          # the framework
-cd mcpp/examples/01-import && mcpp build  # an application on top of it
+cd buildtools/mcpp/examples/01-import && mcpp build  # an application on top of it
 ```
 
-**Nothing needs to be installed first.** The GTK 4 stack comes from the xlings
-payloads declared in `../mcpp.toml`, which mcpp provisions on the first build.
+**Nothing needs to be installed first.** By default the GTK 4 stack comes from the xlings payloads declared in `../mcpp.toml`, which mcpp provisions on demand on the first build.
+
+To build against the distribution's installed GTK 4 development packages instead (for example when building lightweight `.deb` or `.rpm` packages on Linux), select the host sysroot:
+
+```bash
+mcpp build --sysroot path:/
+```
+
+For native Linux builds, `--sysroot path:/` and `--sysroot glibc@system` select the distribution's GTK packages. See [Linux system packages](../../docs/guide/packaging.md#linux-system-packages-with-mcpp) for DEB and RPM examples.
 
 ## What lives here
 
@@ -64,14 +71,7 @@ On Windows with the MSVC ABI, the application templates and examples keep `main(
 
 ## Three things worth knowing before editing
 
-**The GTK stack is NOT the machine's.** mcpp compiles with its own toolchain and
-its own glibc, so reaching for the host's GTK mixes two C libraries in one
-binary. Measured: `pkg-config --cflags gtk4` emits
-`-I/usr/include/x86_64-linux-gnu`, the payload glibc's `<time.h>` then reaches
-the system's `<bits/time.h>`, and every core translation unit fails on
-`'time' has not been declared in '::'`. The payload list in `../mcpp.toml` is
-the transitive `.pc` closure, pinned. CMake keeps using the distribution's
-packages, as `cmake/platform/Linux.cmake` and AGENTS.md require.
+**The GTK stack follows the C library sysroot.** In the default build, mcpp compiles with its own toolchain and its own glibc, so reaching for the host's GTK mixes two C libraries in one binary (`pkg-config --cflags gtk4` on Debian emits `-I/usr/include/x86_64-linux-gnu`, the payload glibc's `<time.h>` then reaches the system's `<bits/time.h>`, and every core translation unit fails on `'time' has not been declared in '::'`). The pinned `provision = "on-request"` payload list in `../mcpp.toml` supplies the transitive `.pc` closure in that default mode. Only when the build explicitly targets the host's `glibc@system` (`--sysroot path:/` or `--sysroot glibc@system`) does `build.mcpp` switch to host `pkg-config` so the binary links the distribution's GTK libraries cleanly. CMake keeps using the distribution's packages, as `cmake/platform/Linux.cmake` and AGENTS.md require.
 
 **The host tools are built from source, not taken from `tools/prebuilt/`.**
 Those binaries are produced for the host's C library by
