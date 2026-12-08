@@ -1012,6 +1012,51 @@ bool RequestedSemanticFocus(UiWindow& runtime, std::string_view label) {
 
 } // namespace
 
+TEST_CASE("Editor keyboard input preserves the focus ring until focus traversal") {
+  const bool focus_visible = GENERATE(false, true);
+  static constexpr Color ring_color = Color::Rgb(40, 180, 90);
+  ResetTextInputProbes();
+  ProbePlatformTextInput text_input;
+  TestPlatform platform;
+  platform.platform_text_input = &text_input;
+  UiWindow runtime{[]() -> View {
+    ThemeSpec theme = FlatLightThemeSpec();
+    theme.interactions.focus_ring = FocusRing{ring_color, 3.0F, 4.0F};
+    return Theme {ThemeDefinition{theme}, ProgrammaticTextInputApp()};
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
+  runtime.BuildFrame();
+
+  const auto shows_ring = [&] { return FindBorderWithColor(runtime.BuildFrame(), ring_color) != nullptr; };
+  REQUIRE(input_focus[0]->RequestFocus(focus_visible));
+  REQUIRE(shows_ring() == focus_visible);
+  const TextInputSessionId session = first_text_client->State().session_id;
+  REQUIRE(session != 0);
+
+  // Some platforms deliver the key without text before the platform text commit.
+  REQUIRE_FALSE(runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::A}));
+  REQUIRE(shows_ring() == focus_visible);
+  TextInputCommand commit;
+  commit.kind = TextInputCommandKind::CommitText;
+  commit.text = "a";
+  REQUIRE(runtime.HandleTextInputCommands({session, {commit}}).result_code == TextInputResultCode::Ok);
+  REQUIRE(shows_ring() == focus_visible);
+
+  first_text_client->handle_keys = true;
+  REQUIRE(runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::Tab}));
+  REQUIRE(first_text_client->last_key == Key::Tab);
+  REQUIRE(first_text_client->State().session_id == session);
+  REQUIRE(shows_ring() == focus_visible);
+
+  first_text_client->handle_keys = false;
+  REQUIRE(runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::Tab}));
+  REQUIRE(RequestedSemanticFocus(runtime, "second requested editor"));
+  REQUIRE(shows_ring());
+  REQUIRE(runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::Tab, .modifiers = {.shift = true}}));
+  REQUIRE(RequestedSemanticFocus(runtime, "first requested editor"));
+  REQUIRE(shows_ring());
+}
+
 TEST_CASE("Programmatic focus and keyboard presentation work outside input dispatch and after a Task resumes") {
   const bool task_callback = GENERATE(false, true);
   ResetTextInputProbes();

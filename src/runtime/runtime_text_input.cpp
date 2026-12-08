@@ -239,6 +239,10 @@ bool detail::TextInteraction::HasSession() const noexcept {
   return text_input_session_.has_value();
 }
 
+bool detail::TextInteraction::HasSessionFor(std::uint64_t node_identity) const noexcept {
+  return text_input_session_ && text_input_session_->node_identity == node_identity;
+}
+
 detail::TextInteraction::KeyboardDispatch::KeyboardDispatch(TextInteraction& text)
     : text_(text), first_request_(text.keyboard_requests_.size()) {
   ++text_.keyboard_dispatch_depth_;
@@ -797,13 +801,10 @@ detail::TextInteraction::QueryTextInputPosition(TextInputSessionId session_id, P
 }
 
 bool detail::TextInteraction::HandleFocusedTextInputKey(const KeyEvent& event) {
-  if (!text_input_session_.has_value() || !runtime_state_.focused_node_identity_.has_value()) {
+  if (!runtime_state_.focused_node_identity_ || !HasSessionFor(*runtime_state_.focused_node_identity_)) {
     return false;
   }
   const detail::ActiveTextInputSession& active = *text_input_session_;
-  if (active.node_identity != *runtime_state_.focused_node_identity_) {
-    return false;
-  }
   const std::uint64_t node_identity = active.node_identity;
   const TextInputSessionId session_id = active.session_id;
   const std::shared_ptr<TextInputClient> client = active.client;

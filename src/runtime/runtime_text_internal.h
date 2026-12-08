@@ -133,6 +133,7 @@ public:
   void PaintTextSelectionOverlay();
 
   bool HasSession() const noexcept;
+  bool HasSessionFor(std::uint64_t node_identity) const noexcept;
   void RequestKeyboardForNode(std::uint64_t node, bool show);
   void RequestAutomaticKeyboard(std::uint64_t node);
   bool SessionBelongsTo(const MountedNode& root) const;

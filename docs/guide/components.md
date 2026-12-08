@@ -360,6 +360,8 @@ Do not recreate Button, Select, Menu, or text-editing key behavior in an applica
 
 Create a stable `ViewHandle` with `UseViewHandle()` during composition and bind it with `.With(target)`. Binding the handle preserves the View's existing focus eligibility. Use a built-in focusable control or add `Focusable{}` to a custom View. Call `RequestFocus()` on the application thread from an event handler or a resumed Task. It synchronously returns `true` when the mounted target accepts logical focus, including when it already owns focus. Focus indication is hidden by default. Pass `true` to show it. Actual focus changes emit the existing `ViewEvents::FocusChanged` event.
 
+An editor with an active text-input session keeps its current focus indication while you type. When Tab or Shift+Tab moves focus, the new target gets visible focus indication.
+
 ```cpp
 [[huxerui::composable]]
 View SearchForm(State<TextEditingValue> query) {

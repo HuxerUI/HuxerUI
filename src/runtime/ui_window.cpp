@@ -2985,10 +2985,10 @@ bool UiWindow::DispatchKeyEvent(const KeyEvent& event) {
     );
   }
 
-  if (event.type == KeyEventType::Down && !IsModifierKey(event.key)) {
-    if (focused) {
-      SetFocusedNode(focused->identity, true);
-    }
+  // Typing keeps the editor's focus indication even when the platform delivers text separately.
+  if (focused && event.type == KeyEventType::Down && !IsModifierKey(event.key) &&
+      !state_->text_->HasSessionFor(focused->identity)) {
+    SetFocusedNode(focused->identity, true);
   }
 
   const auto cancel_keyboard_activation = [this, &event] {

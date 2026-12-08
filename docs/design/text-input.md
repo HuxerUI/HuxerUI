@@ -214,6 +214,8 @@ Mouse and pen presses focus a node before platform input synchronization. Touch 
 
 Platform input starts or updates after the current pointer dispatch completes. The platform therefore sees the resulting selection and geometry rather than the caret position from the previous frame.
 
+While the focused node owns the active text-input session, key dispatch skips automatic focus indication. The editor can still consume Tab for editing. When UiWindow performs focus traversal, it sets the destination's focus visibility to `true`.
+
 Modal focus capture and restoration use the same lifecycle. Restoring focus to an editable node creates a new HuxerUI text-input session rather than reviving an old session ID.
 
 PointerInteraction requests keyboard presentation by node identity without obtaining text-input session IDs. SemanticTree routes text actions to TextInteraction, which invokes the original extension action, validates the client's resulting state, and synchronizes any active session. Semantic editing does not require the target to own focus or an active text-input session.
