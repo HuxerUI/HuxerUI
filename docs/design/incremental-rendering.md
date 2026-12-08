@@ -44,7 +44,8 @@ The implementation remains conservative in several areas:
 - Equality-comparable retained modifier values skip unchanged updates when their node inputs are also unchanged; other values update conservatively.
 - Geometry-dependent extensions prepare value snapshots after final presentation resolution and invalidate foreground paint only when those snapshots change.
 - Windows and macOS invalidate conservative platform update bounds derived from DamageRegion.
-- Linux and Android still calculate shared DamageRegion output, but their current toolkit surfaces invalidate and replay the full platform surface.
+- Linux skips canvas invalidation on empty damage when neither the host nor embedded widgets need a redraw. GTK snapshots still replay the whole canvas.
+- Android invalidates and replays its full platform surface.
 
 ## Current pipeline
 

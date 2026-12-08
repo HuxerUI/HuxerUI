@@ -135,17 +135,21 @@ struct HostedView {
     controller_revision = command.ControllerRevision();
   }
 
-  void Update(const PlacePlatformViewCommand& command) {
+  bool Update(const PlacePlatformViewCommand& command) {
+    bool changed = false;
     if (properties_revision != command.PropertiesRevision()) {
       if (!factory->update) {
         throw std::logic_error("HuxerUI GTK PlatformView factory does not support property updates");
       }
       factory->update(instance, command.Properties());
       properties_revision = command.PropertiesRevision();
+      changed = true;
     }
     if (controller_revision != command.ControllerRevision()) {
       UpdateController(command);
+      changed = true;
     }
+    return changed;
   }
 };
 
@@ -201,7 +205,7 @@ struct LinuxPlatformViews::Impl {
     return hosted;
   }
 
-  void Place(HostedView& view, const PlatformViewPlacement& placement) {
+  bool Place(HostedView& view, const PlatformViewPlacement& placement) {
     const Rect bounds = placement.world_bounds;
     const Rect visible = !placement.visible ? Rect{} :
         (placement.clip ? bounds.Intersection(*placement.clip) : bounds);
@@ -212,7 +216,9 @@ struct LinuxPlatformViews::Impl {
       gtk_widget_queue_allocate(view.clip);
       // Only the canvas allocator knows the child's new position in the window.
       gtk_widget_queue_allocate(canvas);
+      return true;
     }
+    return false;
   }
 
   std::optional<std::uint64_t> FocusIdentity() const {
@@ -267,10 +273,11 @@ LinuxPlatformViews::~LinuxPlatformViews() {
   impl_->views.clear();
 }
 
-void LinuxPlatformViews::Commit(const RenderFrame& frame) {
+bool LinuxPlatformViews::Commit(const RenderFrame& frame) {
   Impl::FocusGuard guard{impl_->changing};
   const RenderComposition composition = BuildRenderComposition(frame.scene);
   Impl::Views next;
+  bool changed = false;
   for (const auto& layer : composition.layers) {
     const auto* placement = std::get_if<PlatformViewPlacement>(&layer);
     if (!placement) {
@@ -280,8 +287,9 @@ void LinuxPlatformViews::Commit(const RenderFrame& frame) {
     const auto found = impl_->views.find(command.Identity());
     if (found == impl_->views.end() || found->second->type != command.Type()) {
       next.emplace(command.Identity(), impl_->Create(command));
-    } else {
-      found->second->Update(command);
+      changed = true;
+    } else if (found->second->Update(command)) {
+      changed = true;
     }
   }
 
@@ -300,9 +308,15 @@ void LinuxPlatformViews::Commit(const RenderFrame& frame) {
     auto& view = *found->second;
     if (gtk_widget_get_parent(view.clip) != impl_->canvas || gtk_widget_get_prev_sibling(view.clip) != sibling) {
       gtk_widget_insert_after(view.clip, impl_->canvas, sibling);
+      changed = true;
     }
     sibling = view.clip;
-    impl_->Place(view, *placement);
+    if (impl_->Place(view, *placement)) {
+      changed = true;
+    }
+  }
+  if (!impl_->views.empty()) {
+    changed = true;
   }
   impl_->views.swap(next);
   next.clear();
@@ -310,6 +324,7 @@ void LinuxPlatformViews::Commit(const RenderFrame& frame) {
     hosted->route->active = true;
   }
   impl_->ApplyFocusToGtk(false);
+  return changed;
 }
 
 void LinuxPlatformViews::Allocate(int width, int height) {

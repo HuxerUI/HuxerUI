@@ -102,6 +102,56 @@ bool IsEntry(GtkWidget* picked, GtkWidget* entry) {
   return picked && (picked == entry || gtk_widget_is_ancestor(picked, entry));
 }
 
+struct IdleFrameProbe {
+  int ticks = 0;
+  int invalidations = 0;
+  int idle_invalidations = -1;
+  GdkPaintable* paintable = nullptr;
+  guint timer = 0;
+  gint64 deadline = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
+
+  ~IdleFrameProbe() {
+    if (timer) g_source_remove(timer);
+    g_clear_object(&paintable);
+  }
+
+  struct Modifier {
+    IdleFrameProbe* probe;
+    bool operator==(const Modifier&) const = default;
+
+    struct Extension final : NodeExtension {
+      Extension(ViewNode&, const Modifier& modifier) : probe(modifier.probe) {}
+      void Update(ViewNode&, const Modifier& modifier) { probe = modifier.probe; }
+
+      FrameResult OnFrame(ViewNode&, const FrameInfo&) override {
+        ++probe->ticks;
+        if (!probe->paintable && probe->ticks >= 5) {
+          GtkWindow* window = linux::GetPlatformWindow(UseWindow());
+          GtkWidget* canvas = window ? gtk_window_get_child(window) : nullptr;
+          if (canvas && gtk_widget_get_mapped(canvas)) {
+            probe->paintable = gtk_widget_paintable_new(canvas);
+            g_signal_connect(probe->paintable, "invalidate-contents", G_CALLBACK(+[](GdkPaintable*, gpointer data) {
+              ++static_cast<IdleFrameProbe*>(data)->invalidations;
+            }), probe);
+            probe->ticks = 0;
+          }
+        } else if (probe->paintable && probe->ticks == 8) {
+          probe->idle_invalidations = probe->invalidations;
+          InvalidatePaint(PaintInvalidation::Foreground);
+        }
+        if (probe->idle_invalidations >= 0) return {};
+        return probe->ticks % 2 == 0 ? FrameResult{.needs_frame = true} : FrameResult{.wake_after = 0.016};
+      }
+
+      void PaintAboveContent(const ViewNode&, PaintContext& paint) const override {
+        paint.DrawRect({0, 0, 24, 24}, probe->idle_invalidations < 0 ? Color::Black() : Color::White());
+      }
+
+      IdleFrameProbe* probe;
+    };
+  };
+};
+
 } // namespace
 
 TEST_CASE("Linux PlatformView retains and clips an interactive GTK child") {
@@ -221,6 +271,32 @@ TEST_CASE("Linux PlatformView retains and clips an interactive GTK child") {
   }
   REQUIRE(test.creates == 1);
   REQUIRE(test.disposals == 1);
+}
+
+TEST_CASE("Linux empty animation frames skip canvas invalidation and resume painting on damage") {
+  if (!gdk_display_get_default()) SKIP("GTK display unavailable");
+
+  IdleFrameProbe test;
+  static IdleFrameProbe* active;
+  active = &test;
+  const Application app(+[] { return Spacer().With(IdleFrameProbe::Modifier{active}); }, {
+      .window = {.title = "Empty frame test", .initial_size = {80, 60}},
+      .show_debug_overlay = false,
+  });
+  test.timer = g_timeout_add(25, +[](gpointer data) -> gboolean {
+    auto& probe = *static_cast<IdleFrameProbe*>(data);
+    if ((probe.idle_invalidations < 0 || probe.invalidations == probe.idle_invalidations) &&
+        g_get_monotonic_time() < probe.deadline) return G_SOURCE_CONTINUE;
+    probe.timer = 0;
+    g_clear_object(&probe.paintable);
+    UseApplication().Quit();
+    return G_SOURCE_REMOVE;
+  }, &test);
+  const int result = detail::RunPlatformApplication(app);
+  active = nullptr;
+  REQUIRE(result == 0);
+  REQUIRE(test.idle_invalidations == 0);
+  REQUIRE(test.invalidations > test.idle_invalidations);
 }
 
 } // namespace huxerui::test

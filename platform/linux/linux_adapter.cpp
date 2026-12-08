@@ -1515,21 +1515,29 @@ private:
         platform_views_ =
             std::make_unique<LinuxPlatformViews>(*this, PlatformRegistry(), window_, drawing_area_, input_area_);
       }
-      if (platform_views_) {
-        platform_views_->Commit(commit.render_frame);
-      }
+      const bool views_changed = platform_views_ && platform_views_->Commit(commit.render_frame);
       committed_frame_ = &commit.render_frame;
-      frame_coordinator_.MarkPaintPending();
-      gtk_widget_queue_draw(GTK_WIDGET(drawing_area_));
+      const DamageRegion& damage = commit.render_frame.damage;
+      if (host_draw_pending_ || damage.full || !damage.rects.empty() || views_changed ||
+          frame_coordinator_.PaintInterrupted()) {
+        host_draw_pending_ = false;
+        frame_coordinator_.MarkPaintPending();
+        gtk_widget_queue_draw(drawing_area_);
+      }
       if (commit.next_frame_deadline.has_value()) {
         RequestFrameAt(*commit.next_frame_deadline);
       }
     });
-    FlushDeferredFrame();
-  }
-
-  void FlushDeferredFrame() {
-    if (const std::optional<double> deadline = frame_coordinator_.TakeDeferred(drawing_area_ != nullptr && running_)) {
+    if (auto deadline = frame_coordinator_.TakeDeferred(drawing_area_ != nullptr && running_)) {
+      // An empty commit has no GTK paint to pace an immediate animation tick.
+      const double now = Now();
+      if (*deadline <= now) {
+        gint64 interval = G_TIME_SPAN_SECOND / 60;
+        if (auto* clock = gtk_widget_get_frame_clock(drawing_area_)) {
+          gdk_frame_clock_get_refresh_info(clock, g_get_monotonic_time(), &interval, nullptr);
+        }
+        *deadline = now + static_cast<double>(interval) / G_TIME_SPAN_SECOND;
+      }
       ScheduleFrame(*deadline);
     }
   }
@@ -1804,6 +1812,7 @@ private:
   static void StyleChanged(gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.host_draw_pending_ = true;
     if (self.IsInitialized()) self.RequestFrameAt(self.Now());
   }
 
@@ -1911,6 +1920,7 @@ private:
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
     if (self.IsInitialized()) {
+      self.host_draw_pending_ = true;
       self.UiWindow::UpdateResourceConfiguration(self.Configuration());
       self.UpdateRuntimeViewport();
       self.RequestFrameAt(self.Now());
@@ -2237,6 +2247,7 @@ private:
   std::unique_ptr<LinuxPlatformViews> platform_views_;
   FrameCoordinator frame_coordinator_;
   const RenderFrame* committed_frame_ = nullptr;
+  bool host_draw_pending_ = true;
   guint frame_source_ = 0;
   bool running_ = false;
   bool minimized_ = false;
