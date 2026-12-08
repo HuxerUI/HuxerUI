@@ -162,6 +162,28 @@ struct module_interface {
             out.imports.push_back(std::move(name));
         }
     };
+    const auto skip_hspace = [](std::string_view& v) {
+        while (!v.empty() && (v.front() == ' ' || v.front() == '\t' || v.front() == '\r')) v.remove_prefix(1);
+    };
+    const auto consume_keyword = [&skip_hspace](std::string_view& v, std::string_view keyword) {
+        if (!v.starts_with(keyword)) return false;
+        if (v.size() == keyword.size() || (v[keyword.size()] != ' ' && v[keyword.size()] != '\t')) return false;
+        v.remove_prefix(keyword.size());
+        skip_hspace(v);
+        return true;
+    };
+    const auto take_name = [&skip_hspace](std::string_view& rest) {
+        skip_hspace(rest);
+        std::size_t n = 0;
+        while (n < rest.size() &&
+               (std::isalnum(static_cast<unsigned char>(rest[n])) || rest[n] == '_' || rest[n] == '.')) {
+            ++n;
+        }
+        std::string name(rest.substr(0, n));
+        rest.remove_prefix(n);
+        return name;
+    };
+
     std::size_t line_start = 0;
     while (line_start <= code.size()) {
         const std::size_t line_end = code.find('\n', line_start);
@@ -171,37 +193,25 @@ struct module_interface {
 
         // Trim leading space; a declaration is at column zero in practice but
         // nothing forbids indenting it.
-        while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
+        skip_hspace(line);
         if (line.empty()) continue;
 
-        auto take_name = [](std::string_view& rest) {
-            while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) rest.remove_prefix(1);
-            std::size_t n = 0;
-            while (n < rest.size() &&
-                   (std::isalnum(static_cast<unsigned char>(rest[n])) || rest[n] == '_' || rest[n] == '.')) {
-                ++n;
+        std::string_view rest = line;
+        if (consume_keyword(rest, "export")) {
+            if (consume_keyword(rest, "module")) {
+                out.name = take_name(rest);
+            } else if (consume_keyword(rest, "import")) {
+                add_import(take_name(rest));
             }
-            std::string name(rest.substr(0, n));
-            rest.remove_prefix(n);
-            return name;
-        };
-
-        if (line.starts_with("export module ")) {
-            std::string_view rest = line.substr(std::string_view("export module ").size());
-            out.name = take_name(rest);
-        } else if (line.starts_with("export import ")) {
-            std::string_view rest = line.substr(std::string_view("export import ").size());
+        } else if (consume_keyword(rest, "import")) {
             add_import(take_name(rest));
-        } else if (line.starts_with("import ")) {
-            std::string_view rest = line.substr(std::string_view("import ").size());
-            add_import(take_name(rest));
-        } else if (line.starts_with("module ")) {
-            // A module implementation unit (`module foo;`) implicitly imports
-            // its primary module interface; exclude `module;` and `module :private;`.
-            std::string_view rest = line.substr(std::string_view("module ").size());
+        } else if (consume_keyword(rest, "module")) {
+            // Per [module.unit], only a non-partition module implementation unit
+            // (`module foo;`) implicitly imports the primary module interface;
+            // partitions (`module foo:part;`), `module;`, and `module :private;` do not.
             std::string name = take_name(rest);
-            while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) rest.remove_prefix(1);
-            if (!name.empty() && !rest.empty() && (rest.front() == ';' || rest.front() == ':')) {
+            skip_hspace(rest);
+            if (!name.empty() && !rest.empty() && rest.front() == ';') {
                 add_import(std::move(name));
             }
         }

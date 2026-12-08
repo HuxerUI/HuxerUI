@@ -110,8 +110,9 @@ void module_interface_is_read_from_the_source() {
         "// export module ghost;\n/* import phantom; */\nexport module real;\n");
     check(commented.name == "real" && commented.imports.empty(), "a comment is not a declaration");
 
-    // Module implementation units implicitly import their primary interface,
-    // while `module;` and `module :private;` do not add imports.
+    // Non-partition module implementation units (`module app;` or `module\tapp;`)
+    // implicitly import their primary interface, whereas module partitions
+    // (`module app:detail;`), `module;`, and `module :private;` do not.
     const auto impl = scan_module_interface(
         "module;\n"
         "#include <cstdio>\n"
@@ -122,6 +123,20 @@ void module_interface_is_read_from_the_source() {
     check(impl.name.empty(), "a module implementation unit does not provide an interface");
     check(impl.imports == std::vector<std::string>{"app.ssh", "std", "app.common"},
           "implementation module and export import are recorded as imports");
+
+    const auto partition = scan_module_interface(
+        "module app:detail;\n"
+        "import std;\n");
+    check(partition.name.empty(), "a partition implementation unit declares no primary interface");
+    check(partition.imports == std::vector<std::string>{"std"},
+          "a module partition does not implicitly import the primary module");
+
+    const auto tabbed = scan_module_interface(
+        "module\tapp;\n"
+        "import\tstd;\n");
+    check(tabbed.name.empty(), "a tab-separated implementation unit declares no interface");
+    check(tabbed.imports == std::vector<std::string>{"app", "std"},
+          "tab after module or import keyword is still scanned");
 }
 
 bool has(const std::vector<std::string>& names, std::string_view what) {
