@@ -361,12 +361,7 @@ struct NodeExtensionHandle {
   std::size_t extension_index = 0;
   const ModifierDescriptor* descriptor = nullptr;
 
-  // Spelled out rather than `= default` on purpose. A defaulted operator==
-  // makes this type trivially equality comparable, and MSVC STL then routes
-  // `std::ranges::find` on a vector of these through `_Find_vectorized`, whose
-  // static_assert only admits element sizes 1, 2, 4 and 8. This type is 24
-  // bytes on x64, so the build fails on Windows. A user-provided body keeps the
-  // same semantics while leaving the type out of the vectorized path.
+  // An explicit comparison keeps MSVC STL 14.52 from using vectorized find on this 24-byte x64 handle.
   bool operator==(const NodeExtensionHandle& other) const noexcept {
     return node_identity == other.node_identity && extension_index == other.extension_index &&
            descriptor == other.descriptor;
