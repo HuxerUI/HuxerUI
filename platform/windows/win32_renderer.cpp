@@ -3,6 +3,9 @@
 
 #include <d2d1_1.h>
 #include <d2d1_1helper.h>
+#if defined(HUXERUI_WINDOWS_7_COMPAT)
+#include <d2d1_2.h>
+#endif
 #include <d2d1effects.h>
 #include <d3d11.h>
 #include <d3d11_1.h>
@@ -1556,6 +1559,12 @@ struct Win32Renderer::Impl {
         ),
         "HuxerUI could not create a Direct2D factory"
     );
+#if defined(HUXERUI_WINDOWS_7_COMPAT)
+    // On Windows 7, the color-font flag causes EndDraw to fail even for plain text.
+    ComPtr<ID2D1Factory2> factory2;
+    opaque_text_options_ = SUCCEEDED(d2d_factory_.As(&factory2))
+        ? D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT : D2D1_DRAW_TEXT_OPTIONS_NONE;
+#endif
     ThrowIfFailed(
         DWriteCreateFactory(
             DWRITE_FACTORY_TYPE_SHARED,
@@ -2279,6 +2288,10 @@ struct Win32Renderer::Impl {
       HUXERUI_DISCARD(ReleaseD3D11Textures());
       throw;
     }
+#if defined(HUXERUI_WINDOWS_7_COMPAT)
+    // Windows 7 can still read the shadow input at EndDraw when repainting a partial frame.
+    if (shadow_effect_) shadow_effect_->SetInput(0, nullptr);
+#endif
     const HRESULT release_result = ReleaseD3D11Textures();
     if (result == D2DERR_RECREATE_TARGET) {
       DiscardDeviceResources();
@@ -2586,7 +2599,7 @@ struct Win32Renderer::Impl {
         ),
         layout,
         brush_.Get(),
-        opaque_foreground ? D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT : D2D1_DRAW_TEXT_OPTIONS_NONE
+        opaque_foreground ? opaque_text_options_ : D2D1_DRAW_TEXT_OPTIONS_NONE
     );
     device_context_->PopAxisAlignedClip();
   }
@@ -2603,7 +2616,7 @@ struct Win32Renderer::Impl {
           D2D1::Point2F(run.baseline_origin.x, run.baseline_origin.y - cached.baseline),
           cached.layout.Get(),
           brush_.Get(),
-          opaque_foreground ? D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT : D2D1_DRAW_TEXT_OPTIONS_NONE
+          opaque_foreground ? opaque_text_options_ : D2D1_DRAW_TEXT_OPTIONS_NONE
       );
     }
   }
@@ -3265,16 +3278,15 @@ struct Win32Renderer::Impl {
     if (mask == nullptr) {
       return;
     }
-    shadow_effect_->SetInput(0, mask->commands.Get());
     if (FAILED(shadow_effect_->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, resolved.standard_deviation)) ||
         FAILED(shadow_effect_->SetValue(
             D2D1_SHADOW_PROP_COLOR,
             D2D1_VECTOR_4F{command.color.red, command.color.green, command.color.blue, command.color.alpha}
         )) ||
         FAILED(shadow_effect_->SetValue(D2D1_SHADOW_PROP_OPTIMIZATION, kShadowOptimizationBalanced))) {
-      shadow_effect_->SetInput(0, nullptr);
       return;
     }
+    shadow_effect_->SetInput(0, mask->commands.Get());
 
     D2D1_MATRIX_3X2_F previous;
     device_context_->GetTransform(&previous);
@@ -3295,7 +3307,9 @@ struct Win32Renderer::Impl {
     device_context_->DrawImage(shadow_effect_.Get());
     device_context_->PopLayer();
     device_context_->SetTransform(previous);
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
     shadow_effect_->SetInput(0, nullptr);
+#endif
   }
 
   void RenderCommand(const DrawBackdropCommand& command) {
@@ -3426,16 +3440,15 @@ struct Win32Renderer::Impl {
       return;
     }
 
-    shadow_effect_->SetInput(0, commands.Get());
     if (FAILED(shadow_effect_->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, command.blur_radius / 3.0F)) ||
         FAILED(shadow_effect_->SetValue(
             D2D1_SHADOW_PROP_COLOR,
             D2D1_VECTOR_4F{command.color.red, command.color.green, command.color.blue, command.color.alpha}
         )) ||
         FAILED(shadow_effect_->SetValue(D2D1_SHADOW_PROP_OPTIMIZATION, kShadowOptimizationBalanced))) {
-      shadow_effect_->SetInput(0, nullptr);
       return;
     }
+    shadow_effect_->SetInput(0, commands.Get());
 
     device_context_->SetTransform(translation * previous);
     device_context_->PushLayer(
@@ -3453,7 +3466,9 @@ struct Win32Renderer::Impl {
     device_context_->DrawImage(shadow_effect_.Get());
     device_context_->PopLayer();
     device_context_->SetTransform(previous);
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
     shadow_effect_->SetInput(0, nullptr);
+#endif
   }
 
   ShadowMask* ShadowMaskFor(const ResolvedShadow& shadow, float blur_radius) {
@@ -3667,6 +3682,7 @@ struct Win32Renderer::Impl {
   bool transparent_background_ = false;
   bool platform_composition_ = false;
   ComPtr<ID2D1Factory1> d2d_factory_;
+  D2D1_DRAW_TEXT_OPTIONS opaque_text_options_ = D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
   ComPtr<IDWriteFactory> write_factory_;
   std::unordered_map<std::uint64_t, std::shared_ptr<Win32FontCollection>> custom_fonts_;
   ComPtr<IWICImagingFactory> wic_factory_;
