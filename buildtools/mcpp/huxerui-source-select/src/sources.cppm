@@ -356,7 +356,7 @@ namespace detail {
 namespace detail {
 
 // C++14 digit separators sit between digits of a numeric literal (e.g. 10'000,
-// 0xFF'AA, 3.14'15), unlike character-literal prefixes such as u8'a'.
+// 0xFF'AA, 3.14'15, 0x.a'bp+0), unlike character-literal prefixes such as u8'a'.
 [[nodiscard]] inline bool is_digit_separator(std::string_view text, std::size_t index) {
     if (index == 0 || index + 1 >= text.size()) return false;
     const auto prev = static_cast<unsigned char>(text[index - 1]);
@@ -367,8 +367,10 @@ namespace detail {
         const auto ch = static_cast<unsigned char>(text[start - 1]);
         if (std::isalnum(ch) || ch == '_' || ch == '\'') {
             --start;
-        } else if (ch == '.' && start >= 2 &&
-                   std::isxdigit(static_cast<unsigned char>(text[start - 2]))) {
+        } else if (ch == '.' &&
+                   ((start >= 2 && std::isxdigit(static_cast<unsigned char>(text[start - 2]))) ||
+                    (start >= 3 && (text[start - 2] == 'x' || text[start - 2] == 'X') &&
+                     text[start - 3] == '0'))) {
             --start;
         } else {
             break;

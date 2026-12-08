@@ -202,12 +202,14 @@ void strip_noncode_preserves_digit_separators() {
         "unsigned b = 0xFF'AA;\n"
         "double c = 3.14'15;\n"
         "double d = 0x1.a'bp+2;\n"
+        "double g = 0x.a'bp+0;\n"
         "char8_t e = u8'}';\n"
         "char8_t f = u8'a';\n");
     check(out.find("10'000") != std::string::npos, "decimal digit separator survives");
     check(out.find("0xFF'AA") != std::string::npos, "hex digit separator survives");
     check(out.find("3.14'15") != std::string::npos, "floating digit separator survives");
     check(out.find("0x1.a'bp+2") != std::string::npos, "hex float digit separator survives");
+    check(out.find("0x.a'bp+0") != std::string::npos, "leading-dot hex float digit separator survives");
     check(out.find('}') == std::string::npos, "u8 char literal containing brace is still stripped");
     check(out.find("u8'a'") == std::string::npos, "u8 char literal with hex digit char is still stripped");
 
@@ -215,11 +217,14 @@ void strip_noncode_preserves_digit_separators() {
         "namespace huxerui::terminal {\n"
         "struct TerminalOptions {\n"
         "  int scrollback_lines = 10'000;\n"
+        "  double scale = 0x.a'bp+0;\n"
         "};\n"
+        "class NextDeclaration {};\n"
         "class TerminalSession {};\n"
         "}\n",
         "huxerui::terminal");
     check(has(names, "TerminalOptions"), "declaration containing digit separator is found");
+    check(has(names, "NextDeclaration"), "declaration after leading-dot hex float separator is found");
     check(has(names, "TerminalSession"), "declarations after a digit separator are not swallowed");
 }
 
