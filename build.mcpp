@@ -31,18 +31,6 @@ constexpr std::string_view kLinuxPayloads[] = {
     "libXau", "libXdmcp", "libXext", "libXft", "libXrender", "xorgproto",
 };
 
-// True when mcpp resolved the host machine's glibc (`--sysroot path:/`,
-// `--sysroot glibc@system`, or the manifest equivalent). Linking xlings GTK
-// against glibc@system mixes loaders and fails runtime closure validation;
-// conversely, linking host GTK against xim:glibc mixes C libraries and fails
-// compilation on `<bits/time.h>`. Binding GTK provenance to the sysroot keeps
-// the two halves aligned by construction.
-bool use_system_linux_libs() {
-    const std::string_view sysroot = mcpp::toolchain_sysroot();
-    if (sysroot.empty()) return false;
-    return std::filesystem::path(sysroot).lexically_normal() == "/";
-}
-
 // pkg-config searches THESE directories and nothing else in the default xlings
 // mode.
 //
@@ -52,13 +40,14 @@ bool use_system_linux_libs() {
 //
 // --define-prefix recomputes each package's `prefix` from the .pc file's own
 // location, which is what makes a relocatable payload store work at all.
-std::string pkg_config_libdir() {
+std::string pkg_config_libdir(std::set<std::filesystem::path>& payload_libdirs) {
     std::string dirs;
     std::size_t found = 0;
     for (std::string_view name : kLinuxPayloads) {
         const std::string root = mcpp::xpkg_request("xim", std::string(name).c_str());
         if (root.empty()) continue;
         ++found;
+        payload_libdirs.insert(std::filesystem::path(root) / "lib");
         // xorgproto and friends install their .pc under share/, not lib/.
         for (const char* sub : { "/lib/pkgconfig", "/share/pkgconfig", "/lib64/pkgconfig" }) {
             const std::string d = root + sub;
@@ -84,12 +73,11 @@ std::string pkg_config_libdir() {
 // When `libdir` is empty, the host's default pkg-config database is used
 // without `--define-prefix` so distribution `.pc` files keep their authoritative
 // prefixes (including multiarch layouts).
-bool probe(std::string_view module_spec, const std::string& libdir) {
+bool probe(std::string_view module_spec, const std::string& libdir, const std::set<std::filesystem::path>& payload_libdirs) {
     const std::string out = std::string(mcpp::out_dir()) + "/pkg-config.txt";
-    const std::string cmd = libdir.empty()
-        ? "pkg-config --cflags --libs '" + std::string(module_spec) + "' > '" + out + "' 2>&1"
-        : "PKG_CONFIG_LIBDIR='" + libdir + "' "
-          "pkg-config --define-prefix --cflags --libs '" + std::string(module_spec) + "' > '" + out + "' 2>&1";
+    const std::string prefix = libdir.empty() ? "pkg-config" :
+        "env -u PKG_CONFIG_PATH -u PKG_CONFIG_SYSROOT_DIR PKG_CONFIG_LIBDIR='" + libdir + "' pkg-config --define-prefix";
+    const std::string cmd = prefix + " --cflags --libs '" + std::string(module_spec) + "' > '" + out + "' 2>&1";
     const bool ok = std::system(cmd.c_str()) == 0;
 
     std::ifstream in(out);
@@ -103,22 +91,30 @@ bool probe(std::string_view module_spec, const std::string& libdir) {
         }
         return false;
     }
-    std::string token;
-    while (in >> token) {
+    const std::vector<std::string> flags{std::istream_iterator<std::string>(in), std::istream_iterator<std::string>{}};
+    for (const std::string& token : flags) {
         if (token.empty())                     continue;
         else if (token.starts_with("-I"))      mcpp::include_dir(token.substr(2).c_str());
         else if (token.starts_with("-l"))      mcpp::link_lib(token.substr(2).c_str());
         else if (token.starts_with("-L")) {
-            std::string dir = token.substr(2);
-            // Some xlings payloads (e.g. fontconfig, expat) keep a multiarch
-            // `libdir=${prefix}/lib/x86_64-linux-gnu` in their .pc file while
-            // installing shared libraries under `${prefix}/lib`. Fall back to
-            // the parent directory so the linker does not pick up a host copy.
+            std::filesystem::path dir = token.substr(2);
+            // Some payloads declare lib/<target> but install the requested library directly in their own lib/.
             if (!libdir.empty() && !std::filesystem::is_directory(dir)) {
-                const std::filesystem::path parent = std::filesystem::path(dir).parent_path();
-                if (std::filesystem::is_directory(parent)) dir = parent.string();
+                const auto parent = dir.parent_path();
+                const auto installed_here = [&](const std::string& flag) {
+                    if (!flag.starts_with("-l")) return false;
+                    const auto name = "lib" + flag.substr(2);
+                    return std::filesystem::is_regular_file(parent / (name + ".so")) ||
+                           std::filesystem::is_regular_file(parent / (name + ".a"));
+                };
+                if (dir.filename() != mcpp::target() || !payload_libdirs.contains(parent) ||
+                    !std::ranges::any_of(flags, installed_here)) {
+                    std::cerr << "huxerui: missing xlings library directory " << dir << " for " << module_spec << "\n";
+                    return false;
+                }
+                dir = parent;
             }
-            mcpp::link_search(dir.c_str());
+            mcpp::link_search(dir.string().c_str());
         }
         // A linker flag is not a compile flag. Routing -Wl,... to cxxflag would
         // put it on every compile line, where it is at best ignored.
@@ -182,12 +178,17 @@ int main() {
     if (std::string_view(mcpp::target_os()) != "linux") return 0;
 
     std::string libdir;
-    if (use_system_linux_libs()) {
+    std::set<std::filesystem::path> payload_libdirs;
+    if (std::filesystem::path(mcpp::toolchain_sysroot()).lexically_normal() == "/") {
+        if (std::string_view(mcpp::target()) != mcpp::host()) {
+            std::cerr << "huxerui: using the host GTK packages requires a native Linux target\n";
+            return 1;
+        }
         for (const char* var : { "PKG_CONFIG_PATH", "PKG_CONFIG_LIBDIR", "PKG_CONFIG_SYSROOT_DIR" }) {
             mcpp::rerun_if_env_changed(var);
         }
     } else {
-        libdir = pkg_config_libdir();
+        libdir = pkg_config_libdir(payload_libdirs);
         if (mcpp::xpkg_pending()) return 0;
         if (libdir.empty()) {
             std::cerr << "huxerui: no xlings payload resolved for the Linux GTK "
@@ -200,7 +201,7 @@ int main() {
     // Version floors match cmake/platform/Linux.cmake.
     for (std::string_view m : { "gtk4 >= 4.14", "epoxy >= 1.5",
                                 "gio-2.0", "libsoup-3.0 >= 3.0", "pangoft2", "fontconfig" }) {
-        if (!probe(m, libdir)) return 1;
+        if (!probe(m, libdir, payload_libdirs)) return 1;
     }
     return 0;
 }

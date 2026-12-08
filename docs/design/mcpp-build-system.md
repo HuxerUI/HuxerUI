@@ -212,7 +212,7 @@ Conversely, when a build selects the host machine's glibc (`--sysroot path:/`, `
 `build.mcpp` therefore binds GTK provenance directly to the resolved sysroot:
 
 - **Default (`mcpp::toolchain_sysroot() != "/"`):** `build.mcpp` requests the transitive `.pc` closure of `gtk4 + epoxy + libsoup + pangoft2 + fontconfig` from `[target.'cfg(all(os = "linux", not(env = "android")))'.xlings.workspace]` through `mcpp::xpkg_request()` and points `PKG_CONFIG_LIBDIR` (with `--define-prefix`) at those payloads only, keeping the host out entirely.
-- **Host sysroot (`mcpp::toolchain_sysroot() == "/"`):** `build.mcpp` skips `mcpp::xpkg_request()` — so the `provision = "on-request"` xlings payloads are never downloaded — and invokes the host `pkg-config` without overriding `PKG_CONFIG_LIBDIR` or passing `--define-prefix`, letting distribution `.pc` files (including multiarch prefixes) keep their authoritative paths while preserving the same dialect-flag filtering.
+- **Host sysroot (`/`):** A native Linux build uses the host's `pkg-config` environment and the paths in the distribution's `.pc` files. A different target cannot use the host's GTK packages.
 
 The xlings payloads remain declared on the **target** axis (`[target.'cfg(all(os = "linux", not(env = "android")))'.xlings.workspace]`) with `provision = "on-request"` because they are what the produced code is compiled and linked against in the default mode.
 

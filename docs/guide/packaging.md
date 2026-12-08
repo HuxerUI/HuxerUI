@@ -52,8 +52,17 @@ DEB and RPM take their maintainer from the first `[package] authors` entry; set 
 The mcpp packages differ from the CMake packages in these ways:
 
 - The Windows setup uses WiX's standard bootstrapper interface rather than the HuxerUI installer interface.
-- By default, DEB and RPM install the staged application under `/opt/<name>` with the GTK libraries mcpp resolved from xlings payloads; pass `--sysroot path:/ --mode system` (with `.package.depends` set in `huxerui::rules::configure()`) to dynamically link the distribution's GTK packages and omit them from the bundle.
+- By default, DEB and RPM install the staged application under `/opt/<name>` with the GTK libraries mcpp resolved from xlings.
 - Android packages need no Gradle project: the build rules generate the application and activity classes, and the framework's Java host and manifest entries come from its own manifest.
+
+### Linux system packages with mcpp
+
+Build on the target Linux distribution and architecture with the GTK 4, epoxy, libsoup 3, Pango and Fontconfig development packages installed. In the application's `build.mcpp`, set `.package.depends` to the runtime package names for that distribution so its package manager installs them with the application.
+
+| Distribution | Return statement in `build.mcpp` | Command from the application directory |
+|---|---|---|
+| Ubuntu 24.04 | `return huxerui::rules::configure({.package = {.depends = {"libgtk-4-1 (>= 4.14)", "libepoxy0", "libsoup-3.0-0"}}}) ? 0 : 1;` | `mcpp pack --sysroot path:/ --mode system --pkg-format deb` |
+| Fedora | `return huxerui::rules::configure({.package = {.depends = {"gtk4 >= 4.14", "libepoxy", "libsoup3"}}}) ? 0 : 1;` | `mcpp pack --sysroot path:/ --mode system --pkg-format rpm` |
 
 ## Linux package formats
 

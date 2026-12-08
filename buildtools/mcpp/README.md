@@ -10,7 +10,7 @@ three worked applications are in [`examples/`](examples/).
 
 ```bash
 mcpp build                          # the framework
-cd mcpp/examples/01-import && mcpp build  # an application on top of it
+cd buildtools/mcpp/examples/01-import && mcpp build  # an application on top of it
 ```
 
 **Nothing needs to be installed first.** By default the GTK 4 stack comes from the xlings payloads declared in `../mcpp.toml`, which mcpp provisions on demand on the first build.
@@ -18,11 +18,10 @@ cd mcpp/examples/01-import && mcpp build  # an application on top of it
 To build against the distribution's installed GTK 4 development packages instead (for example when building lightweight `.deb` or `.rpm` packages on Linux), select the host sysroot:
 
 ```bash
-mcpp build --sysroot path:/                                               # framework against host GTK 4
-cd buildtools/mcpp/examples/01-import && mcpp pack --sysroot path:/ --mode system --pkg-format rpm
+mcpp build --sysroot path:/
 ```
 
-When `mcpp::toolchain_sysroot()` resolves to `/` (`--sysroot path:/`, `--sysroot glibc@system`, or the manifest equivalent), `build.mcpp` uses the host `pkg-config` search path and leaves the `on-request` xlings GTK payloads uninstalled.
+For native Linux builds, `--sysroot path:/` and `--sysroot glibc@system` select the distribution's GTK packages. See [Linux system packages](../../docs/guide/packaging.md#linux-system-packages-with-mcpp) for DEB and RPM examples.
 
 ## What lives here
 
@@ -91,7 +90,6 @@ one would mean writing into a package root that may be read-only. 44 files /
 ## Packaging
 
 An application is packaged with `mcpp pack --pkg-format <format>`, or `huxerui package <platform>`, which picks the platform's default format; the formats and what `huxerui.rules` supplies to each are in [§7 of the design](../../docs/design/mcpp-build-system.md#7-packaging-an-application).
-For Linux `.deb` and `.rpm` packages that dynamically depend on the distribution's GTK 4 packages instead of bundling xlings libraries, run `mcpp pack --sysroot path:/ --mode system --pkg-format deb` (or `rpm`) on a host with the distribution's GTK 4 development packages installed and declare the runtime package names through `.package.depends` in `huxerui::rules::configure()`.
 
 The framework itself:
 
