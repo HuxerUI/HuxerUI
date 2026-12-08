@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,7 @@
 
 #include "text/text_internal.h"
 #include "font_test_support.h"
+#include "image_test_support.h"
 
 namespace huxerui::test {
 namespace {
@@ -60,6 +62,31 @@ TEST_CASE("LinuxRendererSnapshotsPaintCommandsIntoGskNodes") {
   REQUIRE(pixels[0] == 0U);
   cairo_surface_destroy(surface);
   renderer.Discard();
+}
+
+TEST_CASE("Linux raster image reuse preserves crop, sampling and opacity") {
+  detail::LinuxRenderer renderer;
+  const std::array<std::uint8_t, 8> pixels{255, 0, 0, 255, 0, 0, 255, 128};
+  const auto bitmap = Bitmap::CopyPixels(2, 1, std::as_bytes(std::span(pixels)), 8, Bitmap::PixelFormat::Rgba8888);
+  RenderNode root;
+  PaintContext paint(root.content, {0, 0, 13, 1});
+  paint.DrawImageRect(bitmap, {0, 0, 1, 1}, {0, 0, 4, 1}, ImageSampling::Nearest);
+  paint.DrawImageRect(bitmap, {1, 0, 1, 1}, {4, 0, 4, 1}, ImageSampling::Nearest, 0.5F);
+  paint.DrawImage(bitmap, {8, 0, 4, 1}, ImageSampling::Linear);
+  paint.DrawImage(ImageAsset::FromEncoded(MakeTestPng(1, 1, {128, 64, 32, 128})), {12, 0, 1, 1});
+  paint.Finish();
+  const RenderFrame frame{.scene = {.root = &root}, .damage = {}};
+  for (int replay = 0; replay < 2; ++replay) {
+    cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 13, 1);
+    RenderSnapshot(renderer, frame, surface);
+    const auto* row = reinterpret_cast<const std::uint32_t*>(cairo_image_surface_get_data(surface));
+    CHECK(row[2] == 0xffff0000U);
+    CHECK(row[6] == 0x40000040U);
+    CHECK((row[9] & 0xffU) > 0);
+    CHECK(((row[9] >> 16U) & 0xffU) > 0);
+    CHECK(row[12] == 0x80402010U);
+    cairo_surface_destroy(surface);
+  }
 }
 
 TEST_CASE("LinuxRendererTransformsLinearAndRadialGradientSamplingWithoutTransformingGeometry") {
@@ -560,6 +587,31 @@ TEST_CASE("LinuxShapeRunCacheReturnsIdenticalResults") {
   renderer.Discard();
 }
 
+TEST_CASE("Linux cached text runs use the current paint color") {
+  detail::LinuxRenderer renderer;
+  RenderNode root;
+  PaintContext paint(root.content, {0, 0, 80, 20});
+  const Font font = Font::System(14);
+  paint.DrawTextRun({0, 0, 40, 20}, {0, 15}, "Run", {font, Color::Rgb(255, 0, 0)});
+  paint.DrawTextRun({40, 0, 40, 20}, {40, 15}, "Run", {font, Color::Rgb(0, 0, 255)});
+  paint.Finish();
+  cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 80, 20);
+  RenderSnapshot(renderer, {.scene = {.root = &root}, .damage = {}}, surface);
+  const auto* row = reinterpret_cast<const std::uint32_t*>(cairo_image_surface_get_data(surface));
+  std::uint32_t left = 0, right = 0;
+  for (int y = 0; y < 20; ++y, row += 80) {
+    for (int x = 0; x < 40; ++x) {
+      left |= row[x];
+      right |= row[x + 40];
+    }
+  }
+  cairo_surface_destroy(surface);
+  REQUIRE((left & 0x00ff0000U) > 0);
+  REQUIRE((left & 0x0000ffffU) == 0);
+  REQUIRE((right & 0x000000ffU) > 0);
+  REQUIRE((right & 0x00ffff00U) == 0);
+}
+
 TEST_CASE("LinuxShapeRunCacheSurvivesEvictionChurn") {
   detail::LinuxRenderer renderer;
   renderer.Initialize();
@@ -572,8 +624,7 @@ TEST_CASE("LinuxShapeRunCacheSurvivesEvictionChurn") {
     const TextRunMetrics run = renderer.MeasureRun("Run" + std::to_string(index), style, {});
     REQUIRE(run.advance > 0.0F);
   }
-  // 1050 distinct runs overflow kMaxShapedRuns (1024), evicting the earliest
-  // entries; re-shaping the evicted runs must reproduce their exact advances.
+  // Re-shaping an evicted run must reproduce its original advance.
   REQUIRE(renderer.MeasureRun("Run0", style, {}).advance == original_run0);
   REQUIRE(renderer.MeasureRun("Run1", style, {}).advance == original_run1);
   REQUIRE(renderer.MeasureRun("Run2", style, {}).advance == original_run2);

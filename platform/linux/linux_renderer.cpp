@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <list>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -433,20 +434,23 @@ TextLayoutMetrics LayoutMetrics(PangoLayout* layout) {
   return result;
 }
 
+PangoLayout* CreateTextLayout(PangoContext* context) {
+  // A retained layout owns its direction and resolution independently of later measure or paint calls.
+  PangoContext* layout_context = pango_font_map_create_context(pango_context_get_font_map(context));
+  pango_context_set_language(layout_context, pango_context_get_language(context));
+  pango_cairo_context_set_resolution(layout_context, pango_cairo_context_get_resolution(context));
+  PangoLayout* layout = pango_layout_new(layout_context);
+  g_object_unref(layout_context);
+  return layout;
+}
+
 class PangoTextLayout final : public TextLayoutBackend {
 public:
   PangoTextLayout(PangoContext* context, const AttributedText& text, const TextStyle& style, float max_width,
       const TextLayoutOptions& options)
       : text_(text.PlainText()), retained_text_(text), retained_font_(style.font) {
-    PangoFontMap* font_map = pango_context_get_font_map(context);
-    // Retained interaction geometry must not inherit later direction or locale changes on the renderer's context.
-    PangoContext* layout_context = pango_font_map_create_context(font_map);
-    pango_context_set_language(layout_context, pango_context_get_language(context));
-    pango_cairo_context_set_resolution(layout_context, pango_cairo_context_get_resolution(context));
-    std::unique_ptr<PangoLayout, decltype(&g_object_unref)> owned_layout{
-        pango_layout_new(layout_context), g_object_unref};
+    std::unique_ptr<PangoLayout, decltype(&g_object_unref)> owned_layout(CreateTextLayout(context), g_object_unref);
     layout_ = owned_layout.get();
-    g_object_unref(layout_context);
     ConfigureLayout(layout_, text, style, max_width, options);
     metrics_ = LayoutMetrics(layout_);
     if (options.wrap == TextWrap::NoWrap && std::isfinite(max_width) && metrics_.size.width < max_width) {
@@ -1368,8 +1372,16 @@ struct LinuxRenderer::Impl {
 
   struct CachedImage {
     std::uint64_t identity = 0;
-    GdkPixbuf* pixbuf = nullptr;
+    std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)> surface;
     std::uint64_t bytes = 0;
+  };
+
+  struct CachedTextRun {
+    std::string text;
+    Font font;
+    TextDecoration decoration;
+    TextShapingOptions shaping;
+    std::shared_ptr<PangoLayout> layout;
   };
 
   struct CachedExternalTexture {
@@ -1437,9 +1449,6 @@ struct LinuxRenderer::Impl {
   }
 
   ~Impl() {
-    for (CachedImage& image : images) {
-      g_object_unref(image.pixbuf);
-    }
     for (CachedExternalTexture& texture : external_textures) {
       if (texture.gdk_texture != nullptr) {
         g_object_unref(texture.gdk_texture);
@@ -1463,9 +1472,11 @@ struct LinuxRenderer::Impl {
     }
     text_layouts.clear();
     text_layout_bytes = 0;
+    text_runs.clear();
+    font_metrics.clear();
   }
 
-  GdkPixbuf* ImageFor(const RasterImage& image) {
+  cairo_surface_t* ImageSurfaceFor(const RasterImage& image) {
     const auto identity = RasterImageIdentity(image);
     if (identity == 0) return nullptr;
     const auto existing = std::find_if(images.begin(), images.end(), [identity](const CachedImage& candidate) {
@@ -1473,7 +1484,7 @@ struct LinuxRenderer::Impl {
     });
     if (existing != images.end()) {
       std::rotate(existing, existing + 1, images.end());
-      return images.back().pixbuf;
+      return images.back().surface.get();
     }
     GdkPixbuf* pixbuf = std::visit([](const auto& value) {
       if constexpr (std::same_as<std::decay_t<decltype(value)>, Bitmap>) {
@@ -1482,18 +1493,33 @@ struct LinuxRenderer::Impl {
         return DecodeImage(value);
       }
     }, image);
-    if (pixbuf != nullptr) {
-      const std::uint64_t decoded_bytes = gdk_pixbuf_get_byte_length(pixbuf);
-      while (!images.empty() &&
-             (images.size() >= kMaxImages || image_cache_bytes + decoded_bytes > kImageCacheBudget)) {
-        image_cache_bytes -= images.front().bytes;
-        g_object_unref(images.front().pixbuf);
-        images.erase(images.begin());
-      }
-      images.push_back({identity, pixbuf, decoded_bytes});
-      image_cache_bytes += decoded_bytes;
+    if (!pixbuf) return nullptr;
+    const int width = gdk_pixbuf_get_width(pixbuf);
+    const int height = gdk_pixbuf_get_height(pixbuf);
+    std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)> surface(
+        cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height), cairo_surface_destroy);
+    if (cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) {
+      g_object_unref(pixbuf);
+      return nullptr;
     }
-    return pixbuf;
+    // Convert the decoded CPU pixels once, before the atlas is cropped and sampled by individual draws.
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    ::GdkTexture* texture = gdk_texture_new_for_pixbuf(pixbuf);
+    G_GNUC_END_IGNORE_DEPRECATIONS
+    g_object_unref(pixbuf);
+    const int stride = cairo_image_surface_get_stride(surface.get());
+    gdk_texture_download(texture, cairo_image_surface_get_data(surface.get()), stride);
+    g_object_unref(texture);
+    cairo_surface_mark_dirty(surface.get());
+
+    const auto bytes = static_cast<std::uint64_t>(stride) * height;
+    while (!images.empty() && (images.size() >= kMaxImages || image_cache_bytes + bytes > kImageCacheBudget)) {
+      image_cache_bytes -= images.front().bytes;
+      images.erase(images.begin());
+    }
+    images.push_back({identity, std::move(surface), bytes});
+    image_cache_bytes += bytes;
+    return images.back().surface.get();
   }
 
   SnapshotTexture AcquireSnapshotTexture(const std::shared_ptr<ExternalTexture>& texture) {
@@ -1627,6 +1653,29 @@ struct LinuxRenderer::Impl {
     bool owned_ = false;
   };
 
+  std::shared_ptr<PangoLayout> TextRunFor(std::string_view text, const TextStyle& style,
+                                          const TextShapingOptions& shaping) {
+    const bool cacheable = text.size() <= kMaxTextRunBytes && shaping.locale.size() <= kMaxTextRunBytes;
+    if (cacheable) {
+      const auto hit = std::ranges::find_if(text_runs, [&](const CachedTextRun& run) {
+        return run.text == text && run.font == style.font && run.decoration == style.decoration &&
+               run.shaping == shaping;
+      });
+      if (hit != text_runs.end()) {
+        text_runs.splice(text_runs.begin(), text_runs, hit);
+        return hit->layout;
+      }
+    }
+    std::shared_ptr<PangoLayout> layout(CreateTextLayout(context), g_object_unref);
+    ConfigureLayout(layout.get(), text, style, std::numeric_limits<float>::infinity(),
+                    {.shaping = shaping, .wrap = TextWrap::NoWrap});
+    if (cacheable) {
+      text_runs.push_front({std::string(text), style.font, style.decoration, shaping, layout});
+      if (text_runs.size() > kMaxTextRuns) text_runs.pop_back();
+    }
+    return layout;
+  }
+
   // Returns the shaped layout for these exact measure inputs, creating it once
   // and reusing it across frames; measurement and painting both go through
   // this cache because virtual lists re-run their item factories every frame.
@@ -1643,16 +1692,8 @@ struct LinuxRenderer::Impl {
         return ScopedTextLayout::Cached(text_layouts.back());
       }
     }
-    PangoFontMap* font_map = pango_context_get_font_map(context);
-    // A private context freezes language, direction, and resolution for the
-    // cached layout independently of later renderer-context changes.
-    PangoContext* layout_context = pango_font_map_create_context(font_map);
-    pango_context_set_language(layout_context, pango_context_get_language(context));
-    pango_cairo_context_set_resolution(layout_context, pango_cairo_context_get_resolution(context));
-    std::unique_ptr<PangoLayout, decltype(&g_object_unref)> owned_layout{
-        pango_layout_new(layout_context), g_object_unref};
+    std::unique_ptr<PangoLayout, decltype(&g_object_unref)> owned_layout(CreateTextLayout(context), g_object_unref);
     PangoLayout* layout = owned_layout.get();
-    g_object_unref(layout_context);
     ConfigureLayout(layout, text, style, max_width, options);
 
     // Cost accounting matches the Windows, UIKit, and AppKit paragraph caches:
@@ -1694,6 +1735,9 @@ struct LinuxRenderer::Impl {
   std::vector<PathShadowMaskEntry> path_shadow_masks;
   std::vector<unsigned char> blur_scratch;
   std::vector<TextLayoutCacheEntry> text_layouts;
+  std::list<CachedTextRun> text_runs;
+  std::vector<std::pair<Font, FontMetrics>> font_metrics;
+  guint font_map_serial = 0;
   std::uint64_t shadow_mask_bytes = 0;
   std::uint64_t path_shadow_mask_bytes = 0;
   std::uint64_t image_cache_bytes = 0;
@@ -1705,6 +1749,9 @@ struct LinuxRenderer::Impl {
   static constexpr std::size_t kMaxShadowMasks = 64;
   static constexpr std::size_t kMaxPathShadowMasks = 32;
   static constexpr std::size_t kMaxTextLayouts = 128;
+  static constexpr std::size_t kMaxTextRuns = 128;
+  static constexpr std::size_t kMaxTextRunBytes = 512;
+  static constexpr std::size_t kMaxFontMetrics = 64;
 };
 
 namespace {
@@ -1843,19 +1890,11 @@ private:
       if (run.text.empty() || run.bounds.IsEmpty() || run.style.foreground.alpha <= 0.0F) {
         continue;
       }
-      PangoLayout* layout = pango_layout_new(impl_.context);
-      ConfigureLayout(
-          layout,
-          run.text,
-          run.style,
-          std::numeric_limits<float>::infinity(),
-          {.shaping = run.shaping, .wrap = TextWrap::NoWrap}
-      );
+      const auto layout = impl_.TextRunFor(run.text, run.style, run.shaping);
       SetSourceColor(context_, run.style.foreground);
-      const float baseline = PangoUnits(pango_layout_get_baseline(layout));
+      const float baseline = PangoUnits(pango_layout_get_baseline(layout.get()));
       cairo_move_to(context_, run.baseline_origin.x, run.baseline_origin.y - baseline);
-      pango_cairo_show_layout(context_, layout);
-      g_object_unref(layout);
+      pango_cairo_show_layout(context_, layout.get());
     }
   }
 
@@ -1863,8 +1902,8 @@ private:
     if (command.destination.IsEmpty() || command.source.IsEmpty() || command.opacity <= 0.0F) {
       return;
     }
-    GdkPixbuf* pixbuf = impl_.ImageFor(command.image);
-    if (pixbuf == nullptr) {
+    cairo_surface_t* surface = impl_.ImageSurfaceFor(command.image);
+    if (!surface) {
       return;
     }
     cairo_save(context_);
@@ -1878,11 +1917,7 @@ private:
     const double scale_y = command.destination.height / (command.source.height * image_scale);
     cairo_translate(context_, command.destination.x, command.destination.y);
     cairo_scale(context_, scale_x, scale_y);
-    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-    gdk_cairo_set_source_pixbuf(
-        context_, pixbuf, -command.source.x * image_scale, -command.source.y * image_scale
-    );
-    G_GNUC_END_IGNORE_DEPRECATIONS
+    cairo_set_source_surface(context_, surface, -command.source.x * image_scale, -command.source.y * image_scale);
     cairo_pattern_set_filter(
         cairo_get_source(context_),
         command.sampling == ImageSampling::Nearest ? CAIRO_FILTER_NEAREST : CAIRO_FILTER_BILINEAR
@@ -2783,6 +2818,12 @@ bool LinuxRenderer::UpdateTextDpi(double dpi) {
 }
 
 FontMetrics LinuxRenderer::Metrics(const Font& font) {
+  auto& cache = impl_->font_metrics;
+  // Registering a custom face can change font selection without changing the text DPI.
+  const guint serial = pango_font_map_get_serial(pango_context_get_font_map(impl_->context));
+  if (std::exchange(impl_->font_map_serial, serial) != serial) cache.clear();
+  const auto hit = std::ranges::find(cache, font, &std::pair<Font, FontMetrics>::first);
+  if (hit != cache.end()) return hit->second;
   PangoFontDescription* description = CreateFontDescription(font, impl_->context);
   PangoFontMetrics* metrics = pango_context_get_metrics(impl_->context, description, nullptr);
   pango_font_description_free(description);
@@ -2800,6 +2841,8 @@ FontMetrics LinuxRenderer::Metrics(const Font& font) {
           std::max(1.0F, PangoUnits(pango_font_metrics_get_strikethrough_thickness(metrics))),
   };
   pango_font_metrics_unref(metrics);
+  if (cache.size() == Impl::kMaxFontMetrics) cache.erase(cache.begin());
+  cache.emplace_back(font, result);
   return result;
 }
 
@@ -2809,26 +2852,16 @@ TextRunMetrics LinuxRenderer::MeasureRun(
   if (text.find_first_of("\r\n") != std::string_view::npos) {
     throw std::invalid_argument("HuxerUI text runs must not contain line breaks");
   }
-  PangoLayout* layout = pango_layout_new(impl_->context);
-  ConfigureLayout(
-      layout,
-      text,
-      style,
-      std::numeric_limits<float>::infinity(),
-      {.shaping = options, .wrap = TextWrap::NoWrap}
-  );
+  const auto layout = impl_->TextRunFor(text, style, options);
   PangoRectangle ink{};
   PangoRectangle logical{};
-  pango_layout_get_extents(layout, &ink, &logical);
-  const float baseline = PangoUnits(pango_layout_get_baseline(layout));
-  const FontMetrics font_metrics = Metrics(style.font);
-  const TextRunMetrics result{
+  pango_layout_get_extents(layout.get(), &ink, &logical);
+  const float baseline = PangoUnits(pango_layout_get_baseline(layout.get()));
+  return {
       .advance = PangoUnits(logical.width),
       .visual_bounds = {PangoUnits(ink.x), PangoUnits(ink.y) - baseline, PangoUnits(ink.width), PangoUnits(ink.height)},
-      .font_metrics = font_metrics,
+      .font_metrics = Metrics(style.font),
   };
-  g_object_unref(layout);
-  return result;
 }
 
 TextLayoutMetrics LinuxRenderer::MeasureText(std::string_view text, const TextStyle& style, float max_width,
