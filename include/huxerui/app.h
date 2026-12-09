@@ -189,6 +189,7 @@ class SemanticTree;
 class SystemTrayService;
 class TaskScopeImpl;
 class TextInteraction;
+class WindowService;
 struct ApplicationRuntimeState;
 struct InternalAccess;
 } // namespace detail
@@ -577,9 +578,20 @@ private:
   void RetireWindowsAndTasks() noexcept;
   /// Idempotently closes the ordinary timer queue before its dispatcher or native owner can disappear.
   void CloseTimers() noexcept;
+  void SetRelationship(
+      detail::WindowService& target, const std::shared_ptr<detail::WindowService>& owner, bool modal
+  );
+  [[nodiscard]] UiWindow* RequireLiveWindow(const detail::WindowService& service) const;
+  [[nodiscard]] std::vector<UiWindow*> LiveWindows() const;
+  [[nodiscard]] std::vector<UiWindow*> OwnedSubtree(UiWindow& root) const;
+  void ApplyWindowRelationship(detail::WindowService& target, detail::WindowService* owner, bool modal);
+  [[nodiscard]] UiWindow* RemoveWindowRelations(UiWindow& window);
+  void RebuildWindowBlocking(const std::vector<UiWindow*>& reactivate);
   void ValidateWindowCreation(const ViewFactory& content, const WindowOptions& options);
   WindowHandle OpenWindow(ViewFactory content, WindowOptions options);
+  WindowHandle OpenWindow(ViewFactory content, WindowOptions options, const WindowRelationship& relationship);
   void CloseWindow(UiWindow& window);
+  void OrderWindowRetirement(std::vector<UiWindow*>& windows) const;
   void ScheduleWindowMaintenance();
   void ResumeWindowMaintenance() noexcept;
   void MaintainWindows();
@@ -592,6 +604,7 @@ private:
 
   friend class UiWindow;
   friend class detail::ApplicationService;
+  friend class detail::WindowService;
   friend class detail::ExecutionGuard;
   friend struct detail::InternalAccess;
   friend detail::PlatformChannelEndpoint detail::MakePlatformChannelEndpoint(Runtime& runtime);
@@ -627,6 +640,12 @@ public:
   /// failed native creation throws std::runtime_error. Success does not imply that the first frame has rendered.
   /// Discarding the returned handle leaves the window open. Options do not inherit from the opening window.
   WindowHandle OpenWindow(ViewFactory content, WindowOptions options = {}) const;
+  /// Creates and presents a desktop window with an initial ownership and modality relationship applied on creation.
+  /// Content, options, timing, and lifetime follow OpenWindow(content, options).
+  /// An empty owner with modal set blocks every other live window in the application.
+  /// @throws std::invalid_argument If content or options are invalid.
+  /// @throws std::logic_error If the requested owner has retired or window creation is not permitted.
+  WindowHandle OpenWindow(ViewFactory content, WindowOptions options, const WindowRelationship& relationship) const;
 #if defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_MACCATALYST
   /// Reports whether the iOS host supports requesting another window scene.
   /// Query on the application thread. UIKit can still reject an individual request.
@@ -864,6 +883,12 @@ public:
   /// Changes the native hit testing policy for the entire window on the application thread.
   /// Enabling releases this window's pointer capture. The default implementation returns false.
   virtual bool SetWindowPointerPassThrough(bool) { return false; }
+  /// Applies this window's native ownership on the application thread. Ownership covers ordering, minimization follow,
+  /// and native cascade; modal input blocking is pushed separately through ApplyWindowModalState.
+  virtual void ApplyWindowOwnership(UiWindow*) {}
+  /// Applies the derived modal state of this window on the application thread. A window is modal when its relationship
+  /// requests it and blocked while any live modal window covers it; Runtime computes both and pushes changes only.
+  virtual void ApplyWindowModalState(bool, bool) {}
   /// Updates native system-bar foreground contrast on the application thread.
   /// The first SystemBarContentBrightness argument describes the status bar; the second describes the navigation bar.
   /// The UI paints backgrounds separately. Hosts without these system bars may ignore the request.

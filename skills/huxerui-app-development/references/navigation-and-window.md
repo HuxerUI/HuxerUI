@@ -53,6 +53,8 @@ Invalid options throw `std::invalid_argument`, invalid thread/lifetime throws `s
 
 `AppOptions::quit_on_last_window_closed` defaults to true for framework-owned desktop windows. Hidden windows still count; external attachments and an initially windowless Runtime do not trigger this policy. Set it to false when the application must remain alive after closing its last window, and use `ApplicationHandle::Quit()` for explicit termination. Closing a window cancels its composition tasks and presentation services; application tasks remain until shutdown.
 
+Pass a `WindowRelationship` (`{.owner = handle, .modal = true}`) to `OpenWindow(ViewFactory, WindowOptions, WindowRelationship)` or call `WindowHandle::SetRelationship(WindowRelationship)` to declare top-level ownership and modality without nested event loops. Owned windows retire deepest-first when their owner closes. An owned modal blocks its owner's owned subtree except the modal's own owned chain; an unowned modal blocks every other window of the application. Self-ownership and cycles throw `std::invalid_argument`; retired handles or handles from another Runtime throw `std::logic_error`.
+
 ## Activation
 
 Read the optional `UseApplication().StartupActivation()` once during application installation or derive initial UI from it without side effects. Inspect its `LaunchActivation`, `UrlActivation`, `FileActivation`, or `NotificationActivation` alternative with `std::visit` or `std::get_if`. `UrlActivation::url` is a validated `Uri`, `FileActivation` contains `FileReference` capabilities, and `NotificationActivation` carries an identifier and data. Validate application-level routing and authorization before acting on external input.

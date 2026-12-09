@@ -21,9 +21,12 @@
 
 namespace huxerui {
 
+class Runtime;
 class UiWindow;
+struct WindowRelationship;
 
 namespace detail {
+class WindowService;
 /// Rejects a window service key already owned by the application's service table.
 /// @param type Exact C++ key about to be installed by WindowContext::Provide.
 void ValidateRootServiceType(std::type_index type);
@@ -496,6 +499,13 @@ public:
   /// @return Whether the platform accepted the request. Closed windows and unsupported hosts return false.
   bool SetPointerPassThrough(bool enabled) const;
 
+  /// Changes this window's ownership and modality relationship on the application thread.
+  /// Blocked windows stop receiving user input until every modal window covering them retires, without introducing a
+  /// nested event loop. An empty owner with modal set blocks every other live window in the application.
+  /// @throws std::invalid_argument If the relationship would make the window own itself or create an owner cycle.
+  /// @throws std::logic_error If this window or the requested owner has already retired.
+  void SetRelationship(const WindowRelationship& relationship) const;
+
   /// Requests the platform's minimized state after consulting the active minimize handler.
   void Minimize() const;
 
@@ -589,7 +599,20 @@ private:
 
   std::shared_ptr<detail::WindowService> service_;
 
+  friend class Runtime;
   friend class detail::WindowService;
+};
+
+/// Describes how one top-level window relates to the rest of the application: which window owns it and whether it
+/// blocks user input. A modal window with no owner is application-modal and blocks every other live window.
+struct WindowRelationship {
+  /// The window that owns the target. The owned window stays ordered above its owner and retires with it.
+  std::optional<WindowHandle> owner{};
+
+  /// Whether the window blocks user input to the windows its relationship covers.
+  bool modal = false;
+
+  bool operator==(const WindowRelationship&) const noexcept = default;
 };
 
 /// Returns a handle for the UiWindow in the current composition or captured window callback context.

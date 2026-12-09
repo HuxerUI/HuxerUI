@@ -1379,6 +1379,30 @@ public:
     return true;
   }
 
+  void ApplyWindowOwnership(UiWindow* owner) override {
+    if (window_ == nullptr) return;
+    HWND owner_window = owner != nullptr ? static_cast<WindowsUiWindow*>(owner)->window_ : nullptr;
+    HUXERUI_DISCARD(SetWindowLongPtrW(window_, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner_window)));
+  }
+
+  void ApplyWindowModalState(bool, bool blocked) override {
+    if (window_ == nullptr || blocked == input_blocked_) return;
+    if (blocked) {
+      enabled_before_input_block_ = IsWindowEnabled(window_) != FALSE;
+      if (enabled_before_input_block_) {
+        HUXERUI_DISCARD(EnableWindow(window_, FALSE));
+      }
+      CancelPointer();
+      input_blocked_ = true;
+      return;
+    }
+    if (enabled_before_input_block_) {
+      HUXERUI_DISCARD(EnableWindow(window_, TRUE));
+    }
+    enabled_before_input_block_ = true;
+    input_blocked_ = false;
+  }
+
   void RequestFullscreen(bool fullscreen) override {
     if (window_ != nullptr) PostMessageW(window_, kFullscreenMessage, fullscreen, 0);
   }
@@ -2389,6 +2413,8 @@ private:
   bool transparent_background_ = false;
   bool activatable_ = true;
   bool resizable_ = true;
+  bool input_blocked_ = false;
+  bool enabled_before_input_block_ = true;
   float custom_title_bar_height_ = 0.0F;
   std::optional<Size> minimum_size_;
   bool first_nc_calc_ = true;

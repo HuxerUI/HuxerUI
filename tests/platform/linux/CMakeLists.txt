@@ -17,6 +17,7 @@ target_sources(huxerui_linux_tests PRIVATE
         system_tray.cpp
         text_input.cpp
         window_chrome.cpp
+        window_relationship.cpp
 )
 target_include_directories(huxerui_linux_tests PRIVATE
         "${HUXERUI_PROJECT_DIR}/examples/platform_module"

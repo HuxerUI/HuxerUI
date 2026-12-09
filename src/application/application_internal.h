@@ -198,6 +198,15 @@ struct ApplicationRuntimeState final : std::enable_shared_from_this<ApplicationR
   std::shared_ptr<TaskScopeImpl> tasks;
   std::shared_ptr<SystemTasks> system_tasks;
   std::vector<std::weak_ptr<UiExecutionState>> uis;
+  struct WindowRelationRecord {
+    UiWindow* owner = nullptr;
+    bool modal = false;
+    std::uint64_t sequence = 0;
+  };
+  std::unordered_map<UiWindow*, WindowRelationRecord> window_relations;
+  std::unordered_map<UiWindow*, std::vector<UiWindow*>> owned_window_edges;
+  std::uint64_t next_relationship_sequence = 1;
+  std::unordered_map<UiWindow*, std::pair<bool, bool>> window_blocked_state;
   std::vector<std::function<void()>> handler_cleanups;
   bool event_dispatch_pending = false;
   bool hosted = false;
@@ -350,6 +359,7 @@ public:
   [[nodiscard]] bool SupportsMultipleWindows() const;
   WindowCapabilities WindowSupport() const;
   WindowHandle OpenWindow(ViewFactory content, WindowOptions options) const;
+  WindowHandle OpenWindow(ViewFactory content, WindowOptions options, const WindowRelationship& relationship) const;
 #if defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_MACCATALYST
   bool CanOpenWindow() const;
   Task<WindowHandle> OpenWindowAsync(ViewFactory content, WindowOptions options) const;
