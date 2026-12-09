@@ -351,13 +351,24 @@ public:
     if (!dispatcher || window == nullptr) {
       throw std::logic_error("HuxerUI Windows installer requires an attached UI dispatcher and window");
     }
+    bool run_commanded = false;
+    bool close_window = false;
     {
       std::lock_guard lock(mutex_);
       application_ = &application;
       dispatcher_ = std::move(dispatcher);
       window_ = window;
+      run_commanded = pending_commanded_action_;
+      pending_commanded_action_ = false;
+      close_window = close_pending_;
+      close_pending_ = false;
     }
     SchedulePublish();
+    if (run_commanded) {
+      RunCommandedAction();
+    } else if (close_window) {
+      CloseInstallerWindow();
+    }
   }
 
   void BindHeadless(HuxerUIBootstrapperApplication& application, HWND window) {
@@ -631,6 +642,10 @@ private:
         // must not be messaged anymore.
         return;
       }
+      if (!dispatcher_ || window_ == nullptr) {
+        close_pending_ = true;
+        return;
+      }
       dispatcher = dispatcher_;
       window = window_;
     }
@@ -645,6 +660,14 @@ private:
   void RunCommandedAction() {
     if (!CommandPreemptsInteraction()) {
       return;
+    }
+    {
+      std::lock_guard lock(mutex_);
+      if (!RunsHeadless() && (application_ == nullptr || window_ == nullptr)) {
+        pending_commanded_action_ = true;
+        return;
+      }
+      pending_commanded_action_ = false;
     }
     const std::optional<windows::InstallerAction> action =
         InstallerCommandedAction(command_action_, command_display_, command_relation_);
@@ -740,6 +763,8 @@ private:
   std::optional<windows::InstallerPromptChoice> prompt_response_;
   std::uint64_t next_prompt_id_ = 1;
   bool publish_scheduled_ = false;
+  bool pending_commanded_action_ = false;
+  bool close_pending_ = false;
   bool cancel_requested_ = false;
   bool ui_closed_ = false;
   // Set by the first delivered engine quit so terminal paths racing with the UI exit cannot
@@ -1005,16 +1030,16 @@ private:
     auto& application = *static_cast<HuxerUIBootstrapperApplication*>(context);
     DWORD exit_code = 1;
     try {
+      const HRESULT detect_result = application.Detect(nullptr);
+      if (FAILED(detect_result)) {
+        application.session_->Fail(detect_result);
+      }
       exit_code = static_cast<DWORD>(RunWin32PlatformApplication(
           CurrentApplication(), [&application](UiThreadDispatcher dispatcher, HWND window) {
-            application.session_->Bind(application, std::move(dispatcher), window);
             std::filesystem::path default_destination = application.DefaultDestination();
             const bool default_create_desktop_shortcut = application.DefaultCreateDesktopShortcut();
             application.session_->SetDefaults(std::move(default_destination), default_create_desktop_shortcut);
-            const HRESULT result = application.Detect(window);
-            if (FAILED(result)) {
-              application.session_->Fail(result);
-            }
+            application.session_->Bind(application, std::move(dispatcher), window);
           }));
     } catch (const std::exception& error) {
       application.session_->Fail(E_FAIL, error.what());

@@ -170,6 +170,37 @@ function(huxerui_configure_targets)
         if (NOT TARGET HuxerUI::huxerui)
             add_library(HuxerUI::huxerui ALIAS ${HUXERUI_STATIC_LIB_NAME})
         endif ()
+        if (WIN32 AND HUXERUI_PACKAGE)
+            add_library(huxerui_windows_installer_objects OBJECT
+                    ${HUXERUI_CORE_SOURCE_FILES}
+                    ${HUXERUI_PLATFORM_SOURCE_FILES}
+            )
+            set_target_properties(huxerui_windows_installer_objects PROPERTIES
+                    POSITION_INDEPENDENT_CODE ON
+                    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+            )
+            huxerui_configure_compile_target(huxerui_windows_installer_objects)
+            target_sources(huxerui_windows_installer_objects PRIVATE
+                    "${PROJECT_BINARY_DIR}/huxerui-builtin-resources/include/huxerui_builtin_resources.h"
+            )
+            target_include_directories(huxerui_windows_installer_objects PRIVATE
+                    "${PROJECT_BINARY_DIR}/huxerui-builtin-resources/include"
+            )
+            _huxerui_configure_windows_installer_optimization(huxerui_windows_installer_objects)
+
+            add_library(huxerui_windows_installer_static STATIC
+                    $<TARGET_OBJECTS:huxerui_windows_installer_objects>
+            )
+            set_target_properties(huxerui_windows_installer_static PROPERTIES
+                    DEBUG_POSTFIX "_debug"
+                    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+            )
+            huxerui_configure_public_target(
+                    huxerui_windows_installer_static
+                    "${HUXERUI_BUILTIN_RESOURCE_PACKAGE}"
+            )
+            _huxerui_configure_windows_installer_optimization(huxerui_windows_installer_static)
+        endif ()
     endif ()
 
     set(HUXERUI_BUILTIN_RESOURCE_PACKAGE "${HUXERUI_BUILTIN_RESOURCE_PACKAGE}" PARENT_SCOPE)

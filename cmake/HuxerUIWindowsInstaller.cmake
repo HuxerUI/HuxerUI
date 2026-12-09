@@ -146,6 +146,9 @@ function(huxerui_add_windows_installer target_name)
         set(HUXERUI_WINDOWS_INSTALLER_SOURCE_DIRECTORY "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
     endif ()
 
+    if (TARGET huxerui_windows_installer_static)
+        set(_HUXERUI_APP_FRAMEWORK_TARGET_OVERRIDE huxerui_windows_installer_static)
+    endif ()
     huxerui_add_app(${target_name}
             SOURCES
                 ${HUXERUI_INSTALLER_SOURCES}
@@ -155,6 +158,13 @@ function(huxerui_add_windows_installer target_name)
             RESOURCE_NAMESPACE
                 "${HUXERUI_INSTALLER_RESOURCE_NAMESPACE}"
     )
+    unset(_HUXERUI_APP_FRAMEWORK_TARGET_OVERRIDE)
+    if (TARGET huxerui_windows_installer_static)
+        set_target_properties(${target_name} PROPERTIES
+                MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+        )
+    endif ()
+    _huxerui_configure_windows_installer_optimization(${target_name})
     target_include_directories(${target_name} PRIVATE
             "${HUXERUI_WINDOWS_INSTALLER_SOURCE_DIRECTORY}"
             "${HUXERUI_WIX_BOOTSTRAPPER_INCLUDE}"
