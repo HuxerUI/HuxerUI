@@ -311,6 +311,7 @@ Platform-private paragraph construction applies equivalent text, font ranges, op
 Selection and links share one retained geometry layout on their mounted Text. The bounded window cache for public snapshots is keyed by attributed content, style, width, and shaping options. A font metrics change clears that cache, while previously returned values retain their geometry.
 Ordinary paragraph measurement and drawing share a cache in the platform renderer or host view. Intrinsic and final constraints can produce different layouts. The backend reuses a drawable layout only when its shaping and placement match the draw command, and otherwise reuses compatible inputs.
 Android shares StaticLayout across measurement and drawing. NoWrap uses the natural-width layout and resolves horizontal placement against the draw rectangle. AppKit and UIKit share attributed strings and can reuse a measured CTFrame when the frame dimensions match. DirectWrite shares UTF-16 text and resolved font ranges while keeping device brushes with drawable layouts. Pango already shares its layout cache. Web shares line metrics and computes missing fragment positions at drawing time.
+AppKit retains attributed strings, resolved text direction, and lazily created CTFramesetters across widths. Measurement and drawing share these inputs and construct frames for their exact constraints. A separate two-megabyte preparation budget keeps resizing from displacing drawable frames just to retain the inputs.
 Editable geometry remains outside the ordinary paragraph cache.
 Vertical placement, scrolling translation, and clipping remain presentation inputs where they do not affect shaping or line breaking.
 PaintCommands carry neutral values. Platform font and layout objects remain behind the backend boundary.
@@ -327,7 +328,7 @@ Invalidation compares the projections actually consumed by each stage:
 
 A full attributed-value comparison must not turn every paint-only change into a layout change.
 Caches have bounded memory retention as well as appropriate entry limits, and superseded streaming versions cannot accumulate indefinitely.
-Each renderer bounds the entry count and charges an estimated eight-megabyte retention budget. Oversized entries are used without retention.
+The sized paragraph caches bound the entry count and charge an estimated eight-megabyte retention budget. Oversized entries are used without retention.
 The budget includes source text, attributes, and conservative platform glyph bookkeeping estimates, not a guarantee about the platform allocator's exact resident bytes.
 In caches that admit measurement-only entries alongside drawable entries, measurement-only misses cannot evict drawable entries. Drawing promotes a measured entry only when its layout can be drawn directly, and evicts measurement-only entries first.
 Unifying paragraph services must not put secure TextField source text into ordinary renderer caches.

@@ -44,7 +44,8 @@ std::vector<std::uint8_t> RasterizeAppleText(Renderer& renderer, const Attribute
   }
   CGContextTranslateCTM(context, 0, height);
   CGContextScaleCTM(context, scale, -scale);
-  renderer.DrawSlice(context, CGRectMake(0, 0, viewport.width, viewport.height), &frame, 0, 1, false);
+  const CGRect viewport_rect = CGRectMake(0, 0, viewport.width, viewport.height);
+  renderer.DrawSlice(context, viewport_rect, &frame, 0, 1, false, viewport_rect);
   CGContextRelease(context);
   return pixels;
 }

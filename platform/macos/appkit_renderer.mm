@@ -426,16 +426,15 @@ CFAttributedStringRef CreateAttributedString(
   return attributed;
 }
 
-
-CFAttributedStringRef CreateAttributedString(const AttributedText& text, const TextStyle& style,
-    const TextLayoutOptions& options, CTFontRef supplied_font = nullptr, bool preserve_final_line = false) {
-  CFRef<CFAttributedStringRef> base{CreateAttributedString(text.PlainText(), style, options, supplied_font)};
+CFAttributedStringRef CreateParagraphAttributedString(const AttributedText& text, const TextStyle& style,
+    const TextLayoutOptions& options, CTFontRef font) {
+  CFRef<CFAttributedStringRef> base{CreateAttributedString(text.PlainText(), style, options, font)};
   CFRef<CFMutableAttributedStringRef> owner{CFAttributedStringCreateMutableCopy(kCFAllocatorDefault, 0, base.Get())};
   CFMutableAttributedStringRef attributed = owner.Get();
   // A layout-only sentinel preserves the empty line after a trailing hard break.
   const CFStringRef source = CFAttributedStringGetString(attributed);
   const CFIndex length = CFStringGetLength(source);
-  if (preserve_final_line && length > 0 &&
+  if (length > 0 &&
       [HardLineBreakCharacters() characterIsMember:CFStringGetCharacterAtIndex(source, length - 1)]) {
     CFAttributedStringReplaceString(attributed, CFRangeMake(length, 0), CFSTR("\u200B"));
   }
@@ -449,8 +448,10 @@ CFAttributedStringRef CreateAttributedString(const AttributedText& text, const T
   // CFString ranges use UTF-16 units; the attributed string retains the CTFont and CGColor objects.
   for (const auto& run : ResolveTextRuns(text, style)) {
     const CFRange range = CFRangeMake(static_cast<CFIndex>(run.range.start), static_cast<CFIndex>(run.range.Length()));
-    CFRef<CTFontRef> font{CreateFont(run.style.font)};
-    CFAttributedStringSetAttribute(attributed, range, kCTFontAttributeName, font.Get());
+    if (run.style.font != style.font) {
+      CFRef<CTFontRef> run_font{CreateFont(run.style.font)};
+      CFAttributedStringSetAttribute(attributed, range, kCTFontAttributeName, run_font.Get());
+    }
     const int underline = HasTextDecoration(run.style.decoration, TextDecoration::Underline)
                               ? kCTUnderlineStyleSingle : 0;
     const int strike = HasTextDecoration(run.style.decoration, TextDecoration::StrikeThrough)
@@ -498,6 +499,33 @@ CFAttributedStringRef CreateAttributedString(const AttributedText& text, const T
   }
   return static_cast<CFAttributedStringRef>(CFRetain(attributed));
 }
+
+struct PreparedParagraph {
+  PreparedParagraph(const AttributedText& text, const TextStyle& style, const TextLayoutOptions& options,
+      CTFontRef font)
+      : direction(ResolveTextDirection(text.PlainText(), options.shaping.direction, font)),
+        line_height(static_cast<float>(CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font))) {
+    auto resolved = options;
+    resolved.shaping.direction = direction;
+    attributed = CFRef<CFAttributedStringRef>{CreateParagraphAttributedString(text, style, resolved, font)};
+  }
+
+  CTFramesetterRef Framesetter() {
+    // The single-line measurement path can use the attributed string directly.
+    if (!framesetter.Get()) {
+      framesetter = CFRef<CTFramesetterRef>{CTFramesetterCreateWithAttributedString(attributed.Get())};
+    }
+    return framesetter.Get();
+  }
+
+  TextDirection direction;
+  float line_height;
+  CFRef<CFAttributedStringRef> attributed;
+  std::size_t cost = 0;
+
+private:
+  CFRef<CTFramesetterRef> framesetter;
+};
 
 // Use the shaped glyph runs to paint backgrounds before the glyphs and strikethrough after them.
 // Logical ranges can cross bidi runs, so decoration widths come from visual glyph positions rather than text offsets.
@@ -1158,8 +1186,6 @@ struct AppKitRenderer::Impl {
   struct CachedRun {
     CFRef<CTLineRef> line;
     TextRunMetrics metrics;
-    float text_height = 0.0F;
-    TextDirection direction = TextDirection::LeftToRight;
   };
 
   struct ParagraphKey {
@@ -1231,7 +1257,6 @@ struct AppKitRenderer::Impl {
     float frame_height = 0.0F;
     float content_height = 0.0F;
     std::size_t cost = 0;
-    CFRef<CFAttributedStringRef> attributed{};
     TextLayoutMetrics metrics;
 
     bool CanDrawAtHeight(float height) const noexcept {
@@ -1240,8 +1265,12 @@ struct AppKitRenderer::Impl {
   };
 
   struct ParagraphCache {
+    using Preparations = std::unordered_map<ParagraphKey, std::shared_ptr<PreparedParagraph>,
+                                           ParagraphKeyHash, ParagraphKeyEqual>;
     using Entries = std::unordered_map<ParagraphKey, std::shared_ptr<CachedParagraph>,
                                        ParagraphKeyHash, ParagraphKeyEqual>;
+    Preparations prepared;
+    std::size_t prepared_bytes = 0;
     Entries measured;
     Entries drawn;
     std::size_t bytes = 0;
@@ -1320,13 +1349,10 @@ struct AppKitRenderer::Impl {
     }
 
     CachedFont& cached_font = FontFor(style.font);
-    TextShapingOptions resolved_shaping = shaping;
-    resolved_shaping.direction = ResolveTextDirection(text, shaping.direction, cached_font.ct_font.Get());
-    CFRef<CTLineRef> line{CreateLine(text, style, resolved_shaping, cached_font.ct_font.Get())};
+    CFRef<CTLineRef> line{CreateLine(text, style, shaping, cached_font.ct_font.Get())};
     CGFloat ascent = 0.0;
     CGFloat descent = 0.0;
-    CGFloat leading = 0.0;
-    const float advance = static_cast<float>(CTLineGetTypographicBounds(line.Get(), &ascent, &descent, &leading));
+    const float advance = static_cast<float>(CTLineGetTypographicBounds(line.Get(), &ascent, &descent, nullptr));
     Rect visual_bounds{0.0F, -static_cast<float>(ascent), advance, static_cast<float>(ascent + descent)};
     const CGRect glyph_bounds = CTLineGetBoundsWithOptions(
         line.Get(),
@@ -1372,11 +1398,33 @@ struct AppKitRenderer::Impl {
         CachedRun{
             std::move(line),
             {advance, visual_bounds, cached_font.metrics},
-            static_cast<float>(ascent + descent + leading),
-            resolved_shaping.direction,
         }
     );
     return inserted->second;
+  }
+
+  std::shared_ptr<PreparedParagraph> PrepareParagraph(const AttributedText& text, const TextStyle& style,
+      const TextLayoutOptions& options) {
+    // Preparation has its own budget so new widths can reuse inputs without displacing drawable frames.
+    constexpr std::size_t preparation_budget = paragraph_cache_budget / 4;
+    auto& prepared = paragraphs.prepared;
+    if (const auto cached = prepared.find(ParagraphKeyView{text, style, options, {}}); cached != prepared.end()) {
+      return cached->second;
+    }
+
+    auto entry = std::make_shared<PreparedParagraph>(text, style, options, FontFor(style.font).ct_font.Get());
+    entry->cost = ParagraphCacheCost(text);
+    if (entry->cost <= preparation_budget) {
+      auto& bytes = paragraphs.prepared_bytes;
+      while (bytes + entry->cost > preparation_budget) {
+        const auto discarded = prepared.begin();
+        bytes -= discarded->second->cost;
+        prepared.erase(discarded);
+      }
+      prepared.emplace(ParagraphKey{text, style, options, {}}, entry);
+      bytes += entry->cost;
+    }
+    return entry;
   }
 
   std::shared_ptr<CachedParagraph> ParagraphFor(const DrawTextCommand& command) {
@@ -1387,22 +1435,15 @@ struct AppKitRenderer::Impl {
       return cached;
     }
 
-    auto measured = paragraphs.Find({command.text, command.style, options, {size.width, 0.0F}}, size.height);
-    if (!measured && options.wrap == TextWrap::NoWrap) {
-      measured = paragraphs.Find(
-          {command.text, command.style, options, {std::numeric_limits<float>::infinity(), 0.0F}});
-    }
-    if (measured && measured->CanDrawAtHeight(size.height)) {
+    if (const auto measured = paragraphs.Find({command.text, command.style, options, {size.width, 0.0F}}, size.height);
+        measured && measured->CanDrawAtHeight(size.height)) {
       return measured;
     }
 
-    const auto& font = FontFor(command.style.font);
-    CFRef<CFAttributedStringRef> attributed{measured ? nullptr
-        : CreateAttributedString(command.text, command.style, options, font.ct_font.Get(), true)};
-    CFRef<CTFramesetterRef> framesetter{
-        CTFramesetterCreateWithAttributedString(measured ? measured->attributed.Get() : attributed.Get())};
+    const auto prepared = PrepareParagraph(command.text, command.style, options);
+    const auto framesetter = prepared->Framesetter();
     const CGSize suggested = CTFramesetterSuggestFrameSizeWithConstraints(
-        framesetter.Get(),
+        framesetter,
         CFRangeMake(0, 0),
         nullptr,
         CGSizeMake(size.width, CGFLOAT_MAX),
@@ -1410,14 +1451,13 @@ struct AppKitRenderer::Impl {
     );
     // A paragraph shaped with fallback fonts can be shorter than the base font's line height.
     const float content_height = suggested.height > 0.0
-        ? std::ceil(static_cast<float>(suggested.height)) : font.metrics.LineHeight();
+        ? std::ceil(static_cast<float>(suggested.height)) : FontFor(command.style.font).metrics.LineHeight();
     const float frame_height = options.wrap == TextWrap::NoWrap ? std::max(size.height, content_height) : size.height;
     CFRef<CGPathRef> path{CGPathCreateWithRect(CGRectMake(0.0, 0.0, size.width, frame_height), nullptr)};
-    CFRef<CTFrameRef> frame{CTFramesetterCreateFrame(framesetter.Get(), CFRangeMake(0, 0), path.Get(), nullptr)};
+    CFRef<CTFrameRef> frame{CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0), path.Get(), nullptr)};
 
     auto paragraph = std::make_shared<CachedParagraph>(
-        CachedParagraph{std::move(frame), frame_height, content_height, ParagraphCacheCost(command.text),
-                        CFRef<CFAttributedStringRef>{}, {}});
+        CachedParagraph{std::move(frame), frame_height, content_height, prepared->cost, {}});
     paragraphs.Store({command.text, command.style, std::move(options), size}, paragraph, true);
     return paragraph;
   }
@@ -1556,14 +1596,10 @@ struct AppKitRenderer::Impl {
 
 class MacTextLayout final : public TextLayoutBackend {
 public:
-  MacTextLayout(const AttributedText& paragraph, const TextStyle& style, float max_width,
-      const TextLayoutOptions& options, CFAttributedStringRef prepared = nullptr) {
+  MacTextLayout(const AttributedText& paragraph, float max_width, const TextLayoutOptions& options,
+      PreparedParagraph& prepared) : line_height_(prepared.line_height) {
     const auto& text = paragraph.PlainText();
     string_ = [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding];
-    CTFontRef font = CreateFont(style.font);
-    line_height_ = static_cast<float>(CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font));
-    const TextDirection direction = ResolveTextDirection(text, options.shaping.direction, font);
-    CFRelease(font);
 
     const bool constrained = std::isfinite(max_width);
     if (constrained && max_width <= 0.0F) {
@@ -1572,8 +1608,7 @@ public:
 
     if ((!constrained || options.wrap == TextWrap::NoWrap) &&
         [string_ rangeOfCharacterFromSet:HardLineBreakCharacters()].location == NSNotFound) {
-      CFRef<CFAttributedStringRef> attributed{prepared ? nullptr : CreateAttributedString(paragraph, style, options)};
-      line_ = CTLineCreateWithAttributedString(prepared ? prepared : attributed.Get());
+      line_ = CTLineCreateWithAttributedString(prepared.attributed.Get());
       CGFloat ascent = 0.0;
       CGFloat descent = 0.0;
       CGFloat leading = 0.0;
@@ -1584,7 +1619,7 @@ public:
           std::ceil(static_cast<float>(width)),
           line_height_,
       };
-      horizontal_offset_ = TextAlignmentOffset(options.align, direction, max_width, static_cast<float>(width));
+      horizontal_offset_ = TextAlignmentOffset(options.align, prepared.direction, max_width, static_cast<float>(width));
       metrics_ = {
           size_,
           static_cast<float>(ascent),
@@ -1594,9 +1629,7 @@ public:
       return;
     }
 
-    CFRef<CFAttributedStringRef> attributed{
-        prepared ? nullptr : CreateAttributedString(paragraph, style, options, nullptr, true)};
-    CTFramesetterRef framesetter = CTFramesetterCreateWithAttributedString(prepared ? prepared : attributed.Get());
+    const auto framesetter = prepared.Framesetter();
     const bool soft_wrap = constrained && options.wrap == TextWrap::Word;
     const CGFloat suggested_width = soft_wrap ? static_cast<CGFloat>(std::max(1.0F, max_width)) : CGFLOAT_MAX;
     const CGSize suggested = CTFramesetterSuggestFrameSizeWithConstraints(
@@ -1610,7 +1643,7 @@ public:
     const float height = suggested.height > 0.0
         ? std::ceil(static_cast<float>(suggested.height)) : line_height_;
     // NoWrap measures at natural width; translate explicit lines to match drawing within the available width.
-    horizontal_offset_ = soft_wrap ? 0.0F : TextAlignmentOffset(options.align, direction, max_width, width);
+    horizontal_offset_ = soft_wrap ? 0.0F : TextAlignmentOffset(options.align, prepared.direction, max_width, width);
     CGPathRef path = CGPathCreateWithRect(CGRectMake(0.0, 0.0, width, height), nullptr);
     frame_ = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0), path, nullptr);
     const float measured_width = std::ceil(static_cast<float>(suggested.width));
@@ -1643,7 +1676,7 @@ public:
       });
     }
     if (line_records_.empty()) {
-      line_ = CTLineCreateWithAttributedString(prepared ? prepared : attributed.Get());
+      line_ = CTLineCreateWithAttributedString(prepared.attributed.Get());
     }
     const float first_baseline = line_records_.empty() ? line_height_ : height - line_records_.front().origin.y;
     const float last_baseline = line_records_.empty() ? first_baseline : height - line_records_.back().origin.y;
@@ -1655,7 +1688,6 @@ public:
     };
 
     CGPathRelease(path);
-    CFRelease(framesetter);
   }
 
   ~MacTextLayout() override {
@@ -1974,11 +2006,9 @@ TextLayoutMetrics AppKitRenderer::MeasureText(const AttributedText& text, const 
     return cached->metrics;
   }
 
-  const auto& font = impl_->FontFor(style.font);
+  const auto prepared = impl_->PrepareParagraph(text, style, shaping);
   auto paragraph = std::make_shared<Impl::CachedParagraph>();
-  paragraph->attributed =
-      CFRef<CFAttributedStringRef>{CreateAttributedString(text, style, shaping, font.ct_font.Get(), true)};
-  MacTextLayout layout(text, style, max_width, shaping, paragraph->attributed.Get());
+  MacTextLayout layout(text, max_width, shaping, *prepared);
   paragraph->metrics = layout.MetricsValue();
   if (std::isfinite(max_width)) {
     paragraph->metrics.size.width = std::min(paragraph->metrics.size.width, max_width);
@@ -1989,14 +2019,15 @@ TextLayoutMetrics AppKitRenderer::MeasureText(const AttributedText& text, const 
     paragraph->frame_height = paragraph->metrics.size.height;
     paragraph->content_height = paragraph->metrics.size.height;
   }
-  paragraph->cost = ParagraphCacheCost(text);
+  paragraph->cost = prepared->cost;
   impl_->paragraphs.Store({text, style, std::move(shaping), key_size}, paragraph, false);
   return paragraph->metrics;
 }
 
 std::unique_ptr<TextLayoutBackend> AppKitRenderer::CreatePlatformTextLayout(
     const AttributedText& text, const TextStyle& style, float max_width, const TextLayoutOptions& options) {
-  return std::make_unique<MacTextLayout>(text, style, max_width, options);
+  PreparedParagraph prepared(text, style, options, impl_->FontFor(style.font).ct_font.Get());
+  return std::make_unique<MacTextLayout>(text, max_width, options, prepared);
 }
 
 struct AppKitRenderer::CommandRange {

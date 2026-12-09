@@ -257,26 +257,31 @@ TEST_CASE("MacMixedParagraphGeometryMatchesColdAndWarmDrawing") {
   REQUIRE(CheckAppleParagraphReplay<detail::AppKitRenderer>() == "");
 }
 
-TEST_CASE("MacParagraphMeasurementDoesNotChangeDrawingBaselines") {
+TEST_CASE("MacParagraphMeasurementMatchesDrawingAcrossWidths") {
   @autoreleasepool {
     const auto text = AttributedText::FromRanges(
-        "Ag · 👩‍💻 العربية", {{{0, 2}, {.font_weight = FontWeight::Bold}}});
+        "Ag · 👩‍💻 العربية and English across several lines\n",
+        {{{0, 2}, {.font_weight = FontWeight::Bold}}});
     const TextStyle style{Font::System(15.0F), Color::Black()};
     detail::AppKitRenderer measured;
-    detail::AppKitRenderer direct;
     for (const auto wrap : {TextWrap::Word, TextWrap::NoWrap}) {
       const TextLayoutOptions options{.align = TextAlign::Center, .vertical_align = TextVerticalAlign::Center,
                                       .wrap = wrap};
-      constexpr float width = 160.0F;
-      const float measure_width = wrap == TextWrap::Word ? width : std::numeric_limits<float>::infinity();
-      const auto metrics = measured.MeasureText(text, style, measure_width, options);
-      for (const float height : {metrics.size.height, metrics.size.height + 8.0F}) {
-        const Rect bounds{0.0F, 0.0F, width, height};
-        constexpr Size viewport{width, 48.0F};
-        const auto cold = RasterizeAppleText(direct, text, style, options, bounds, viewport, 1);
-        REQUIRE_FALSE(cold.empty());
-        REQUIRE(RasterizeAppleText(measured, text, style, options, bounds, viewport, 1) == cold);
-        REQUIRE(measured.MeasureText(text, style, measure_width, options) == metrics);
+      for (const float width : {160.0F, 90.0F, 240.0F, 160.0F}) {
+        const float measure_width = wrap == TextWrap::Word ? width : std::numeric_limits<float>::infinity();
+        const auto metrics = measured.MeasureText(text, style, measure_width, options);
+        detail::AppKitRenderer fresh;
+        REQUIRE(fresh.MeasureText(text, style, measure_width, options) == metrics);
+
+        detail::AppKitRenderer direct;
+        for (const float height : {metrics.size.height, metrics.size.height + 8.0F}) {
+          const Rect bounds{0.0F, 0.0F, width, height};
+          const Size viewport{width, height};
+          const auto cold = RasterizeAppleText(direct, text, style, options, bounds, viewport, 1);
+          REQUIRE_FALSE(cold.empty());
+          REQUIRE(RasterizeAppleText(measured, text, style, options, bounds, viewport, 1) == cold);
+          REQUIRE(measured.MeasureText(text, style, measure_width, options) == metrics);
+        }
       }
     }
   }
