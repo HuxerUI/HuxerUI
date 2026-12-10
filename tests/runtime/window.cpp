@@ -1343,6 +1343,141 @@ TEST_CASE("Owned window creation rejects invalid timing and rolls back failed ho
   REQUIRE(window.IsOpen());
 }
 
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
+TEST_CASE("An offscreen text-input endpoint follows the focused editor") {
+  class Input final : public PlatformTextInput {
+  public:
+    void Start(TextInputSessionId id, const TextInputConfiguration&, const TextInputState& state,
+               const TextInputGeometry& geometry) override {
+      started.push_back(id);
+      Update(id, state, geometry);
+    }
+    void Update(TextInputSessionId, const TextInputState& state, const TextInputGeometry& geometry) override {
+      current = state;
+      caret = geometry;
+    }
+    void Restart(TextInputSessionId id, const TextInputConfiguration&, const TextInputState& state,
+                 const TextInputGeometry& geometry) override {
+      Update(id, state, geometry);
+    }
+    void Stop(TextInputSessionId id) override { stopped.push_back(id); }
+
+    std::vector<TextInputSessionId> started;
+    std::vector<TextInputSessionId> stopped;
+    TextInputState current;
+    TextInputGeometry caret;
+  };
+
+  OwnedWindowPlatform platform;
+  Application application(EmptyOwnedWindow, {.show_debug_overlay = false});
+  RuntimeLifetime runtime(application, platform);
+  auto input = std::make_shared<Input>();
+  auto editing = State(TextEditingValue{
+      std::string(4096, 'a') + "🙂甲乙🙂" + std::string(4096, 'z'), {4098, 4098}, std::nullopt,
+  });
+  std::optional<ViewHandle> view;
+  auto session = UseApplication().CreateOffscreenSession([&] {
+    view = UseViewHandle();
+    return TextField(editing).OnChanged([editing](TextEditingValue value) mutable {
+      editing = std::move(value);
+    }).With(*view);
+  }, {300.0F, 50.0F});
+  session.WithFrame([](const RenderFrame&) {});
+  REQUIRE(view->RequestFocus());
+  session.SetPlatformTextInput(input);
+  REQUIRE(input->started.size() == 1);
+  const auto id = input->started.front();
+  CHECK(input->caret.result_code == TextInputResultCode::Ok);
+  CHECK(input->current.selection == TextSelection{4098, 4098});
+
+  SECTION("Queries bound text while retaining absolute offsets and complete scalars") {
+    const auto context = session.QueryTextInputContext(id, 4097, 4);
+    REQUIRE(context.result_code == TextInputResultCode::Ok);
+    CHECK(context.slice_start == 4096);
+    CHECK(context.total_length == 8198);
+    CHECK(context.text == "🙂甲乙🙂");
+    CHECK(context.selection == TextSelection{4098, 4098});
+    CHECK(session.QueryTextInputContext(id, 4097, 0).text.empty());
+    CHECK(session.QueryTextInputContext(id, 4098, std::numeric_limits<TextOffset>::max()).slice_start == 4098);
+    CHECK(session.QueryTextInputContext(id, -1, 1).result_code == TextInputResultCode::Rejected);
+    CHECK(session.QueryTextInputContext(id, 8199, 8).text.empty());
+
+    REQUIRE(session.SendTextInputCommands({
+        id, {{.kind = TextInputCommandKind::UpdateComposition, .target = TextRange{4098, 4100}, .text = "ni"}},
+    }).result_code == TextInputResultCode::Ok);
+    CHECK(input->current.composition == TextRange{4098, 4100});
+    REQUIRE(session.SendTextInputCommands({
+        id, {{.kind = TextInputCommandKind::CommitText, .text = "你好"}},
+    }).result_code == TextInputResultCode::Ok);
+    session.WithFrame([](const RenderFrame&) {});
+    const auto committed = session.QueryTextInputContext(id, 4096, 6);
+    CHECK(committed.text == "🙂你好🙂");
+    CHECK(committed.selection == TextSelection{4100, 4100});
+    CHECK_FALSE(committed.composition);
+  }
+
+  SECTION("Endpoint changes stop the old connection and reject its commands") {
+    session.SetPlatformTextInput(input);
+    CHECK(input->stopped.empty());
+    auto other = std::make_shared<Input>();
+    session.SetPlatformTextInput(other);
+    CHECK(input->stopped == std::vector<TextInputSessionId>{id});
+    REQUIRE(other->started.size() == 1);
+    const auto next = other->started.front();
+    CHECK(next != id);
+    CHECK(session.SendTextInputCommands({id, {{.kind = TextInputCommandKind::CommitText, .text = "late"}}})
+              .result_code == TextInputResultCode::SessionMismatch);
+    CHECK(session.QueryTextInputContext(id, 0, 4).result_code == TextInputResultCode::SessionMismatch);
+    session.SetPlatformTextInput(nullptr);
+    CHECK(other->stopped == std::vector<TextInputSessionId>{next});
+    CHECK(session.QueryTextInputContext(next, 0, 4).result_code == TextInputResultCode::SessionMismatch);
+    session.SetPlatformTextInput(other);
+    CHECK(other->started.size() == 2);
+    CHECK(other->started.back() != next);
+  }
+
+  SECTION("Destroying the offscreen session stops its connection") {
+    { auto closing = std::move(session); }
+    CHECK(input->stopped == std::vector<TextInputSessionId>{id});
+  }
+  CHECK(platform.creations == 0);
+}
+
+TEST_CASE("An offscreen session routes scroll input and keyboard focus") {
+  OwnedWindowPlatform platform;
+  Application application(EmptyOwnedWindow, {.show_debug_overlay = false});
+  RuntimeLifetime runtime(application, platform);
+  ScrollController scroll;
+  int activations = 0;
+  auto session = UseApplication().CreateOffscreenSession([&] {
+    return ScrollView {
+      Column {
+        Button("Activate").OnClick([&] { ++activations; }).With(Frame{.height = 30.0F}),
+        Spacer().With(Frame{.height = 100.0F}),
+      }.With(CrossAlign(CrossAxisAlignment::Stretch)),
+    }.Controller(scroll);
+  }, {100.0F, 60.0F});
+
+  SECTION("Wheel input reports the consumed delta") {
+    const Point position{30.0F, 30.0F};
+    CHECK(session.SendScrollInput({.position = position, .delta_x = 20.0F, .delta_y = 30.0F}) == Point{0.0F, 30.0F});
+    CHECK(scroll.Offset() == 30.0F);
+    const float remaining = scroll.MaxOffset() - scroll.Offset();
+    REQUIRE(remaining > 0.0F);
+    CHECK(session.SendScrollInput({.position = position, .delta_y = 1000.0F}) == Point{0.0F, remaining});
+    CHECK(scroll.Offset() == scroll.MaxOffset());
+  }
+
+  SECTION("Keyboard input traverses focus and activates the focused button") {
+    CHECK_FALSE(session.SendKeyEvent({KeyEventType::Down, Key::F8}));
+    REQUIRE(session.SendKeyEvent({KeyEventType::Down, Key::Tab}));
+    REQUIRE(session.SendKeyEvent({KeyEventType::Down, Key::Enter}));
+    CHECK(activations == 1);
+  }
+  CHECK(platform.creations == 0);
+}
+#endif
+
 #if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 TEST_CASE("An offscreen session preserves state, accepts pointer input, and produces frames on demand") {
   OwnedWindowPlatform platform;

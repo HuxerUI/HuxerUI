@@ -349,7 +349,9 @@ Create a temporary offscreen session to render a component into a bitmap without
 auto image = application.CreateOffscreenSession([] { return Text("Preview"); }, {320.0F, 200.0F}).RenderBitmap(2.0F);
 ```
 
-For an interactive preview, retain the `OffscreenSession` returned by `CreateOffscreenSession()`. Use `SetFrameCallback()` to know when to request another image and `SendPointerEvent()` to deliver input in the session's logical viewport. Use `WithFrame()` to consume the borrowed render frame synchronously.
+For an interactive preview, retain the `OffscreenSession` returned by `CreateOffscreenSession()`. Use `SetFrameCallback()` to know when to request another image. Send input through `SendPointerEvent()`, `SendScrollInput()`, and `SendKeyEvent()`. Pointer and scroll positions use logical viewport coordinates. `SendScrollInput()` returns the consumed delta, and `SendKeyEvent()` reports whether the session handled the key. Use `WithFrame()` to consume the borrowed render frame synchronously.
+
+For IME integration, call `SetPlatformTextInput()` on the application thread with a `PlatformTextInput` implementation. The endpoint receives the focused editor's session ID, state, and geometry in logical viewport coordinates. Use that ID with `SendTextInputCommands()` and `QueryTextInputContext()`. A successful command batch reports acceptance, and a subsequent context query reads the editor's current value. When a controlled editor recomposes in response to an edit, consume the due frame before reading back its authoritative value. Pass `nullptr` to disconnect the endpoint while retaining view focus.
 
 For custom drawing, record with `PaintContext`, finish the recording, then call `sequence.RenderBitmap(size, scale)`. To lay out text without a window, create a `TextMeasurer` with `TextMeasurer::Create()` and pass its `TextLayout` to `paint.DrawText(origin, layout)`. The same recording can produce bitmaps at different scales.
 

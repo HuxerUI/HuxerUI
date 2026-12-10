@@ -456,6 +456,34 @@ public:
   /// Delivers an ordered pointer event using logical viewport coordinates.
   void SendPointerEvent(const PointerEvent& event);
 
+  /// Delivers wheel or trackpad input at a position in logical viewport coordinates.
+  /// @return The scroll delta consumed by the session, in logical units.
+  Point SendScrollInput(const ScrollInputEvent& event);
+
+  /// Routes a key event through the session's focus and keyboard handling.
+  /// @return True if the session consumed the event.
+  bool SendKeyEvent(const KeyEvent& event);
+
+  /// Installs a retained text-input endpoint for the session's focused editor.
+  /// @param text_input Endpoint to install, or nullptr to disconnect it.
+  /// Replacing the endpoint stops its current input session and starts a new one for an eligible focused editor.
+  /// The focused view stays focused. Call outside frame visitors, input dispatch, and endpoint callbacks.
+  void SetPlatformTextInput(std::shared_ptr<PlatformTextInput> text_input);
+
+  /// Delivers an ordered text-input batch to the active session of the installed endpoint.
+  /// @param batch Commands with the session ID supplied to the endpoint and absolute UTF-16 offsets.
+  /// @return The client's apply result, or SessionMismatch if the endpoint or session is no longer active.
+  TextInputApplyResult SendTextInputCommands(const TextInputCommandBatch& batch);
+
+  /// Reads available text context for the installed endpoint without building a frame.
+  /// @param session_id Active text-input session ID supplied to the endpoint.
+  /// @param start First requested UTF-16 code-unit offset in the document.
+  /// @param length Number of UTF-16 code units requested. Zero returns an empty slice.
+  /// @return Owning context with absolute selection and composition, or an explicit mismatch or rejection.
+  /// A partial client result is allowed. A nonempty slice may include one extra unit at either edge to preserve
+  /// a surrogate pair. Treat the result as trusted input context and honor the editor's secure-input policy.
+  TextInputContext QueryTextInputContext(TextInputSessionId session_id, TextOffset start, TextOffset length) const;
+
   /// Visits the current scene synchronously, building a frame if one is due.
   /// Scene pointers and their contents are borrowed for the duration of the callback.
   /// The callback must finish replay or retain its own output before returning.
@@ -1189,6 +1217,7 @@ private:
   std::unique_ptr<State> state_;
 
   friend class Runtime;
+  friend class OffscreenSession;
   friend class LayerController;
   friend class ViewHandle;
   friend class WindowHandle;

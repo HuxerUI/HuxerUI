@@ -1351,6 +1351,71 @@ public:
     HandlePointerEvent(event);
   }
 
+  Point SendScrollInput(const ScrollInputEvent& event) {
+    WithFrame([](const RenderFrame&) {});
+    return HandleScrollInput(event);
+  }
+
+  bool SendKeyEvent(const KeyEvent& event) {
+    WithFrame([](const RenderFrame&) {});
+    return HandleKeyEvent(event);
+  }
+
+  void SetPlatformTextInput(std::shared_ptr<PlatformTextInput> text_input) {
+    RequireAvailable();
+    if (visiting_ || state_->text_->IsDispatchingKeyboardRequests()) {
+      throw std::logic_error("HuxerUI cannot change offscreen text input during frame or input dispatch");
+    }
+    if (text_input_ == text_input) return;
+    detail::ExecutionGuard execution(state_->execution_);
+    detail::TextInteraction::KeyboardDispatch keyboard_dispatch(*state_->text_);
+    state_->text_->StopTextInputSession(TextInputEndReason::FocusLost);
+    text_input_ = std::move(text_input);
+    keyboard_dispatch.Finish();
+  }
+
+  TextInputApplyResult SendTextInputCommands(const TextInputCommandBatch& batch) {
+    RequireAvailable();
+    if (!text_input_) return {TextInputResultCode::SessionMismatch};
+    WithFrame([](const RenderFrame&) {});
+    return HandleTextInputCommands(batch);
+  }
+
+  TextInputContext QueryTextInputContext(TextInputSessionId session_id, TextOffset start, TextOffset length) const {
+    RequireAvailable();
+    if (!text_input_) {
+      TextInputContext mismatch;
+      mismatch.result_code = TextInputResultCode::SessionMismatch;
+      mismatch.session_id = session_id;
+      return mismatch;
+    }
+    auto context = UiWindow::QueryTextInputContext(session_id, start, length);
+    if (context.result_code != TextInputResultCode::Ok || context.text.empty()) return context;
+
+    start = std::min(start, context.total_length);
+    const TextOffset end = start + std::min(length, context.total_length - start);
+    TextOffset offset = context.slice_start;
+    std::size_t first_byte = 0;
+    std::size_t last_byte = 0;
+    // Clients may return more surrounding text than requested. Keep the intersecting scalars and absolute metadata.
+    while (last_byte < context.text.size() && offset < end) {
+      detail::Utf8CodePoint code_point;
+      if (!detail::DecodeCodePoint(context.text, last_byte, code_point)) {
+        throw std::logic_error("HuxerUI text input client returned invalid UTF-8 context");
+      }
+      offset += code_point.value > 0xFFFFU ? 2 : 1;
+      last_byte += code_point.byte_length;
+      if (offset <= start) {
+        first_byte = last_byte;
+        context.slice_start = offset;
+      }
+    }
+    if (first_byte != 0 || last_byte != context.text.size() || length == 0) {
+      context.text = context.text.substr(first_byte, length == 0 ? 0 : last_byte - first_byte);
+    }
+    return context;
+  }
+
   void WithFrame(const std::function<void(const RenderFrame&)>& visitor) {
     RequireAvailable();
     if (visiting_) throw std::logic_error("HuxerUI offscreen frame consumption cannot be nested");
@@ -1405,8 +1470,10 @@ public:
     return renderer_->CreatePlatformTextLayout(text, style, width, options);
   }
 
+  PlatformTextInput* TextInput() noexcept override { return text_input_.get(); }
+
 private:
-  void RequireAvailable() {
+  void RequireAvailable() const {
     renderer_->RequireThread();
     if (!IsInitialized() || detail::Composer::Current()) {
       throw std::logic_error("HuxerUI offscreen session requires a live application outside composition");
@@ -1429,6 +1496,7 @@ private:
   }
 
   std::unique_ptr<detail::OffscreenRenderer> renderer_;
+  std::shared_ptr<PlatformTextInput> text_input_;
   Size viewport_;
   const RenderFrame* frame_ = nullptr;
   std::optional<double> deadline_;
@@ -1467,6 +1535,37 @@ void OffscreenSession::SendPointerEvent(const PointerEvent& event) {
   if (!impl_) throw std::logic_error("HuxerUI offscreen session has been moved");
   auto window = impl_;
   window->SendPointerEvent(event);
+}
+
+Point OffscreenSession::SendScrollInput(const ScrollInputEvent& event) {
+  if (!impl_) throw std::logic_error("HuxerUI offscreen session has been moved");
+  auto window = impl_;
+  return window->SendScrollInput(event);
+}
+
+bool OffscreenSession::SendKeyEvent(const KeyEvent& event) {
+  if (!impl_) throw std::logic_error("HuxerUI offscreen session has been moved");
+  auto window = impl_;
+  return window->SendKeyEvent(event);
+}
+
+void OffscreenSession::SetPlatformTextInput(std::shared_ptr<PlatformTextInput> text_input) {
+  if (!impl_) throw std::logic_error("HuxerUI offscreen session has been moved");
+  auto window = impl_;
+  window->SetPlatformTextInput(std::move(text_input));
+}
+
+TextInputApplyResult OffscreenSession::SendTextInputCommands(const TextInputCommandBatch& batch) {
+  if (!impl_) throw std::logic_error("HuxerUI offscreen session has been moved");
+  auto window = impl_;
+  return window->SendTextInputCommands(batch);
+}
+
+TextInputContext
+OffscreenSession::QueryTextInputContext(TextInputSessionId session_id, TextOffset start, TextOffset length) const {
+  if (!impl_) throw std::logic_error("HuxerUI offscreen session has been moved");
+  auto window = impl_;
+  return window->QueryTextInputContext(session_id, start, length);
 }
 
 void OffscreenSession::WithFrame(const std::function<void(const RenderFrame&)>& visitor) {
