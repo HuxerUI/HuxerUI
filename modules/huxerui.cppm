@@ -201,6 +201,8 @@ export namespace huxerui {
     using huxerui::HttpMethod;
     using huxerui::HttpProgress;
     using huxerui::HttpProgressKind;
+    using huxerui::HttpProxyMode;
+    using huxerui::HttpRedirectPolicy;
     using huxerui::HttpRequest;
     using huxerui::HttpResponse;
     using huxerui::HttpResponseStream;

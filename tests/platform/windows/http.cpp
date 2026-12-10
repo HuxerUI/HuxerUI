@@ -93,6 +93,10 @@ public:
     return "http://127.0.0.1:" + std::to_string(port_) + std::string(path);
   }
 
+  [[nodiscard]] unsigned short Port() const noexcept {
+    return port_;
+  }
+
   [[nodiscard]] std::string WaitForRequest() {
     std::unique_lock lock(mutex_);
     if (!condition_.wait_for(lock, std::chrono::seconds{5}, [this] { return request_ready_; })) {
@@ -474,6 +478,205 @@ TEST_CASE("WindowsHttpTransportRejectsInvalidUtf8BeforeStartingNativeIO") {
   operation->Cancel();
 
   REQUIRE(completion.Error()->code == HttpErrorCode::Transport);
+}
+
+TEST_CASE("WindowsHttpTransportSupportsCustomWebDavMethods") {
+  const std::string propfind_body =
+      R"(<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:allprop/></D:propfind>)";
+  const std::string multistatus = R"(<?xml version="1.0"?><D:multistatus xmlns:D="DAV:"/>)";
+  const std::string propfind_response = "HTTP/1.1 207 Multi-Status\r\nContent-Length: " +
+                                        std::to_string(multistatus.size()) + "\r\nConnection: close\r\n\r\n" +
+                                        multistatus;
+  LoopbackHttpServer propfind_server(propfind_response, propfind_body.size());
+  LoopbackHttpServer mkcol_server("HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", 0);
+  const std::shared_ptr<detail::HttpTransport> transport = detail::CreateWin32HttpTransport();
+
+  HttpCompletion propfind_completion;
+  const std::shared_ptr<detail::HttpTransportOperation> propfind_op = transport->Start(
+      {
+          .url = propfind_server.Url("/dav/"),
+          .headers = {{"Depth", "1"}, {"Content-Type", "application/xml"}},
+          .body = BytesFromString(propfind_body),
+          .timeout = std::chrono::seconds{5},
+          .custom_method = "PROPFIND",
+      },
+      true,
+      propfind_completion.Callbacks()
+  );
+  const std::string propfind_wire = propfind_server.WaitForRequest();
+  DrainResponse(propfind_op, propfind_completion);
+  REQUIRE_FALSE(propfind_completion.Error().has_value());
+  REQUIRE(propfind_completion.Response().status_code == 207);
+  REQUIRE(propfind_completion.Body() == BytesFromString(multistatus));
+  REQUIRE(propfind_wire.starts_with("PROPFIND /dav/ HTTP/1.1\r\n"));
+  REQUIRE(propfind_wire.find("Depth: 1\r\n") != std::string::npos);
+  REQUIRE(propfind_wire.ends_with(propfind_body));
+
+  HttpCompletion mkcol_completion;
+  const std::shared_ptr<detail::HttpTransportOperation> mkcol_op = transport->Start(
+      {
+          .url = mkcol_server.Url("/dav/folder"),
+          .timeout = std::chrono::seconds{5},
+          .custom_method = "MKCOL",
+      },
+      true,
+      mkcol_completion.Callbacks()
+  );
+  const std::string mkcol_wire = mkcol_server.WaitForRequest();
+  DrainResponse(mkcol_op, mkcol_completion);
+  REQUIRE_FALSE(mkcol_completion.Error().has_value());
+  REQUIRE(mkcol_completion.Response().status_code == 201);
+  REQUIRE(mkcol_wire.starts_with("MKCOL /dav/folder HTTP/1.1\r\n"));
+}
+
+TEST_CASE("WindowsHttpTransportReturns3xxWhenRedirectPolicyIsManual") {
+  const std::string redirect_response =
+      "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 6\r\nConnection: close\r\n\r\nmanual";
+  LoopbackHttpServer server(redirect_response, 0);
+  const std::shared_ptr<detail::HttpTransport> transport = detail::CreateWin32HttpTransport();
+  HttpCompletion completion;
+
+  const std::shared_ptr<detail::HttpTransportOperation> operation = transport->Start(
+      {
+          .url = server.Url("/manual"),
+          .timeout = std::chrono::seconds{5},
+          .redirect_policy = HttpRedirectPolicy::Manual,
+      },
+      true,
+      completion.Callbacks()
+  );
+  (void)server.WaitForRequest();
+  DrainResponse(operation, completion);
+
+  REQUIRE_FALSE(completion.Error().has_value());
+  const detail::HttpTransportResponse response = completion.Response();
+  REQUIRE(response.status_code == 302);
+  REQUIRE(std::count(response.headers.begin(), response.headers.end(), HttpHeader{"Location", "/next"}) == 1);
+  REQUIRE(completion.Body() == BytesFromString("manual"));
+}
+
+TEST_CASE("WindowsHttpTransportStripsAuthorizationAndBlocksBodiesOnCrossOriginRedirects") {
+  LoopbackHttpServer final_server(ResponseWithBody("final"), 0);
+  const std::string redirect_response = "HTTP/1.1 302 Found\r\nLocation: " + final_server.Url("/final") +
+                                        "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+  LoopbackHttpServer redirect_server(redirect_response, 0);
+  const std::shared_ptr<detail::HttpTransport> transport = detail::CreateWin32HttpTransport();
+
+  HttpCompletion completion;
+  const std::shared_ptr<detail::HttpTransportOperation> operation = transport->Start(
+      {
+          .url = redirect_server.Url("/auth-redirect"),
+          .headers = {{"Authorization", "Bearer win-secret"}, {"Cookie", "sid=1"}, {"X-Keep", "yes"}},
+          .timeout = std::chrono::seconds{5},
+          .redirect_policy = HttpRedirectPolicy::Follow,
+      },
+      true,
+      completion.Callbacks()
+  );
+  const std::string origin_wire = redirect_server.WaitForRequest();
+  const std::string target_wire = final_server.WaitForRequest();
+  DrainResponse(operation, completion);
+
+  REQUIRE_FALSE(completion.Error().has_value());
+  REQUIRE(completion.Response().status_code == 201);
+  REQUIRE(origin_wire.find("Authorization: Bearer win-secret") != std::string::npos);
+  REQUIRE(target_wire.find("Authorization") == std::string::npos);
+  REQUIRE(target_wire.find("win-secret") == std::string::npos);
+  REQUIRE(target_wire.find("Cookie") == std::string::npos);
+  REQUIRE(target_wire.find("X-Keep: yes") != std::string::npos);
+
+  const std::string body_redirect_response = "HTTP/1.1 307 Temporary Redirect\r\nLocation: " +
+                                             final_server.Url("/upload") +
+                                             "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+  LoopbackHttpServer body_redirect_server(body_redirect_response, 13);
+  HttpCompletion body_completion;
+  const std::shared_ptr<detail::HttpTransportOperation> body_op = transport->Start(
+      {
+          .url = body_redirect_server.Url("/propfind-redirect"),
+          .body = BytesFromString("<D:propfind/>"),
+          .timeout = std::chrono::seconds{5},
+          .custom_method = "PROPFIND",
+          .redirect_policy = HttpRedirectPolicy::Follow,
+      },
+      true,
+      body_completion.Callbacks()
+  );
+  (void)body_redirect_server.WaitForRequest();
+  body_completion.WaitForTerminal();
+  body_op->Cancel();
+  REQUIRE(body_completion.Error().has_value());
+  REQUIRE(body_completion.Error()->code == HttpErrorCode::Transport);
+
+  LoopbackHttpServer blocked_redirect_server(redirect_response, 0);
+  HttpCompletion blocked_completion;
+  const std::shared_ptr<detail::HttpTransportOperation> blocked_op = transport->Start(
+      {
+          .url = blocked_redirect_server.Url("/same-origin-only"),
+          .timeout = std::chrono::seconds{5},
+          .redirect_policy = HttpRedirectPolicy::FollowSameOriginOnly,
+      },
+      true,
+      blocked_completion.Callbacks()
+  );
+  (void)blocked_redirect_server.WaitForRequest();
+  blocked_completion.WaitForTerminal();
+  blocked_op->Cancel();
+  REQUIRE(blocked_completion.Error().has_value());
+  REQUIRE(blocked_completion.Error()->code == HttpErrorCode::Transport);
+}
+
+TEST_CASE("WindowsHttpTransportSupportsDirectAndHttpProxyAndRejectsSocks") {
+  LoopbackHttpServer direct_server(ResponseWithBody("direct"), 0);
+  LoopbackHttpServer proxy_server(ResponseWithBody("proxied"), 0);
+  const std::shared_ptr<detail::HttpTransport> transport = detail::CreateWin32HttpTransport();
+
+  HttpCompletion direct_completion;
+  const std::shared_ptr<detail::HttpTransportOperation> direct_op = transport->Start(
+      {
+          .url = direct_server.Url("/direct"),
+          .timeout = std::chrono::seconds{5},
+          .proxy_mode = HttpProxyMode::Direct,
+      },
+      true,
+      direct_completion.Callbacks()
+  );
+  (void)direct_server.WaitForRequest();
+  DrainResponse(direct_op, direct_completion);
+  REQUIRE_FALSE(direct_completion.Error().has_value());
+  REQUIRE(direct_completion.Body() == BytesFromString("direct"));
+
+  HttpCompletion proxy_completion;
+  const std::shared_ptr<detail::HttpTransportOperation> proxy_op = transport->Start(
+      {
+          .url = "http://example.invalid/via-proxy",
+          .timeout = std::chrono::seconds{5},
+          .proxy_mode = HttpProxyMode::Custom,
+          .proxy_url = "http://127.0.0.1:" + std::to_string(proxy_server.Port()),
+      },
+      true,
+      proxy_completion.Callbacks()
+  );
+  const std::string proxy_wire = proxy_server.WaitForRequest();
+  DrainResponse(proxy_op, proxy_completion);
+  REQUIRE_FALSE(proxy_completion.Error().has_value());
+  REQUIRE(proxy_completion.Body() == BytesFromString("proxied"));
+  REQUIRE(proxy_wire.starts_with("GET http://example.invalid/via-proxy HTTP/1.1\r\n"));
+
+  HttpCompletion socks_completion;
+  const std::shared_ptr<detail::HttpTransportOperation> socks_op = transport->Start(
+      {
+          .url = direct_server.Url("/socks"),
+          .timeout = std::chrono::seconds{5},
+          .proxy_mode = HttpProxyMode::Custom,
+          .proxy_url = "socks5://127.0.0.1:1080",
+      },
+      true,
+      socks_completion.Callbacks()
+  );
+  socks_completion.WaitForTerminal();
+  socks_op->Cancel();
+  REQUIRE(socks_completion.Error().has_value());
+  REQUIRE(socks_completion.Error()->code == HttpErrorCode::Unsupported);
 }
 
 } // namespace huxerui::test

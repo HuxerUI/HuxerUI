@@ -725,7 +725,188 @@ TEST_CASE("HttpClientValidatesPortableRequestConfigurationBeforeLaunch") {
           .headers = {{"X-Test", "first\r\nsecond"}},
       }),
       std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({.url = "https://example.test", .custom_method = ""}),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({.url = "https://example.test", .custom_method = "PROP FIND"}),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({.url = "https://example.test", .custom_method = "PROPFIND\r\n"}),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({.url = "https://example.test", .custom_method = "PROP:FIND"}),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({
+          .url = "https://example.test",
+          .method = HttpMethod::Post,
+          .body = BytesFromString("body"),
+          .custom_method = "GET",
+      }),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({
+          .url = "https://example.test",
+          .method = HttpMethod::Post,
+          .body = BytesFromString("body"),
+          .custom_method = "head",
+      }),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({
+          .url = "https://example.test",
+          .proxy_mode = HttpProxyMode::System,
+          .proxy_url = "http://127.0.0.1:8080",
+      }),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({
+          .url = "https://example.test",
+          .proxy_mode = HttpProxyMode::Direct,
+          .proxy_url = "http://127.0.0.1:8080",
+      }),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({
+          .url = "https://example.test",
+          .proxy_mode = HttpProxyMode::Custom,
+          .proxy_url = "",
+      }),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({
+          .url = "https://example.test",
+          .proxy_mode = HttpProxyMode::Custom,
+          .proxy_url = "ftp://127.0.0.1:8080",
+      }),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({
+          .url = "https://example.test",
+          .proxy_mode = HttpProxyMode::Custom,
+          .proxy_url = "http://127.0.0.1",
+      }),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({
+          .url = "https://example.test",
+          .proxy_mode = HttpProxyMode::Custom,
+          .proxy_url = "http://127.0.0.1:0",
+      }),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({
+          .url = "https://example.test",
+          .proxy_mode = HttpProxyMode::Custom,
+          .proxy_url = "http://127.0.0.1:70000",
+      }),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({
+          .url = "https://example.test",
+          .proxy_mode = HttpProxyMode::Custom,
+          .proxy_url = "http://user:pass@127.0.0.1:8080",
+      }),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({
+          .url = "https://example.test",
+          .proxy_mode = HttpProxyMode::Custom,
+          .proxy_url = "socks5://127.0.0.1:1080/path",
+      }),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      http_client->SendAsync({
+          .url = "https://example.test",
+          .proxy_mode = HttpProxyMode::Custom,
+          .proxy_url = "http://127.0.0.1:8080\r\n",
+      }),
+      std::invalid_argument);
+  REQUIRE_NOTHROW(http_client->SendAsync({
+      .url = "https://example.test/dav/",
+      .body = BytesFromString("<D:propfind xmlns:D=\"DAV:\"/>"),
+      .custom_method = "PROPFIND",
+      .proxy_mode = HttpProxyMode::Custom,
+      .proxy_url = "socks5://127.0.0.1:1080",
+      .redirect_policy = HttpRedirectPolicy::Manual,
+  }));
+  REQUIRE_NOTHROW(http_client->SendAsync({
+      .url = "https://example.test/dav/dir",
+      .custom_method = "MKCOL",
+      .proxy_mode = HttpProxyMode::Custom,
+      .proxy_url = "http://[::1]:8080/",
+      .redirect_policy = HttpRedirectPolicy::FollowSameOriginOnly,
+  }));
+  REQUIRE_NOTHROW(http_client->SendAsync({
+      .url = "https://example.test/direct",
+      .proxy_mode = HttpProxyMode::Direct,
+  }));
   REQUIRE(platform.transport->CallCount() == 0);
+}
+
+TEST_CASE("HttpClientAllowsCustomMethodBodiesAndPropagatesUnsupportedCapabilities") {
+  ResetHttpState();
+  HttpTestPlatform platform;
+  UiWindow runtime(HttpApp, platform);
+  runtime.BuildFrame();
+
+  const Bytes xml = BytesFromString(R"(<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:allprop/></D:propfind>)");
+  http_tasks.Launch(CaptureHttpResult(
+      http_client,
+      {
+          .url = "https://dav.example.test/files/",
+          .headers = {{"Depth", "1"}, {"Content-Type", "application/xml"}},
+          .body = xml,
+          .custom_method = "PROPFIND",
+          .proxy_mode = HttpProxyMode::Direct,
+          .redirect_policy = HttpRedirectPolicy::Manual,
+      }));
+  platform.RunPlatformModuleTasks();
+  REQUIRE(platform.transport->CallCount() == 1);
+  const HttpRequest sent = platform.transport->Request(0);
+  REQUIRE(sent.custom_method == std::optional<std::string>("PROPFIND"));
+  REQUIRE(detail::ResolveHttpMethod(sent) == "PROPFIND");
+  REQUIRE(sent.body == xml);
+  REQUIRE(sent.proxy_mode == HttpProxyMode::Direct);
+  REQUIRE(sent.redirect_policy == HttpRedirectPolicy::Manual);
+  platform.transport->Respond(0, {.url = sent.url, .status_code = 207});
+  platform.transport->Body(0, BytesFromString("<D:multistatus/>"));
+  platform.transport->Complete(0);
+  platform.RunPlatformModuleTasks();
+  REQUIRE(http_response.has_value());
+  REQUIRE(http_response->status_code == 207);
+
+  http_response.reset();
+  http_error.reset();
+  platform.transport->FailNextStart({HttpErrorCode::Unsupported, "HuxerUI HTTP proxy mode unsupported"});
+  http_tasks.Launch(CaptureHttpResult(
+      http_client,
+      {
+          .url = "https://example.test/socks",
+          .proxy_mode = HttpProxyMode::Custom,
+          .proxy_url = "socks5://127.0.0.1:1080",
+      }));
+  platform.RunPlatformModuleTasks();
+  REQUIRE(http_error == HttpErrorCode::Unsupported);
+
+  http_error.reset();
+  platform.transport->FailNextStart({HttpErrorCode::Unsupported, "HuxerUI HTTP proxy mode unsupported"});
+  http_tasks.Launch(CaptureHttpStream(
+      http_client,
+      {
+          .url = "https://example.test/socks-stream",
+          .proxy_mode = HttpProxyMode::Custom,
+          .proxy_url = "socks://127.0.0.1:1080",
+      }));
+  platform.RunPlatformModuleTasks();
+  REQUIRE(http_error == HttpErrorCode::Unsupported);
+
+  REQUIRE(detail::SameHttpOrigin("http://EXAMPLE.test:80/a", "http://example.test/b"));
+  REQUIRE(detail::SameHttpOrigin("https://example.test:443/a", "https://example.test/b"));
+  REQUIRE_FALSE(detail::SameHttpOrigin("http://example.test/a", "https://example.test/a"));
+  REQUIRE_FALSE(detail::SameHttpOrigin("http://127.0.0.1:8080/a", "http://127.0.0.1:8081/a"));
+  REQUIRE_FALSE(detail::SameHttpOrigin("http://localhost:8080/a", "http://127.0.0.1:8080/a"));
 }
 
 TEST_CASE("HttpClientReportsUnsupportedAdaptersThroughBothTaskShapes") {

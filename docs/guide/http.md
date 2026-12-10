@@ -31,6 +31,46 @@ HTTP bodies use `Bytes` because their content is binary regardless of `Content-T
 The HTTP layer preserves empty bodies, embedded null bytes, and byte sequences that are not valid UTF-8.
 It does not infer an encoding, parse JSON, or decode application response formats.
 
+## Custom HTTP methods
+
+Standard methods use `HttpRequest::method` (`HttpMethod`).
+For protocol extensions such as WebDAV (`PROPFIND`, `MKCOL`, `COPY`, `MOVE`, `LOCK`, `UNLOCK`), set `HttpRequest::custom_method` to a non-empty RFC 9110 HTTP token:
+
+```cpp
+Task<HttpResult<HttpResponse>> ListWebDavCollection(const std::shared_ptr<HttpClient>& http) {
+  co_return co_await http->SendAsync({
+      .url = "https://dav.example.com/files/",
+      .headers = {{"Depth", "1"}, {"Content-Type", "application/xml; charset=utf-8"}},
+      .body = Utf8Bytes(R"(<?xml version="1.0" encoding="utf-8"?><D:propfind xmlns:D="DAV:"><D:allprop/></D:propfind>)"),
+      .custom_method = "PROPFIND",
+  });
+}
+```
+
+When `custom_method` is set, it overrides `method` and is normalized to uppercase ASCII by each platform transport.
+Non-empty request bodies are allowed for all effective methods except `GET` and `HEAD`.
+Invalid tokens (empty strings, whitespace, control characters, or non-token delimiters) throw `std::invalid_argument` synchronously before a Task is returned.
+On Web, Fetch-forbidden methods (`CONNECT`, `TRACE`, `TRACK`) fail with `HttpErrorCode::Unsupported`; other valid custom methods are forwarded to Fetch subject to browser CORS rules.
+
+## Proxy control
+
+`HttpRequest::proxy_mode` controls proxy routing per request without mutating global client or process settings:
+
+- `HttpProxyMode::System` (default): follows the platform's system or environment proxy settings.
+- `HttpProxyMode::Direct`: forces a direct connection bypassing system and environment proxies.
+- `HttpProxyMode::Custom`: routes the request through `HttpRequest::proxy_url`.
+
+`HttpRequest::proxy_url` must be empty when `proxy_mode` is `System` or `Direct`.
+When `proxy_mode` is `Custom`, `proxy_url` is validated synchronously and must use `<scheme>://<host>:<port>` (with bracketed IPv6 literals such as `http://[::1]:8080`) using `http://`, `socks://`, `socks5://`, or `socks5h://`, with a port in `1..65535` and no embedded credentials, path, query, or fragment.
+
+Platform proxy boundaries are strict: when a backend cannot honor a requested proxy mode or scheme, it returns `HttpErrorCode::Unsupported` before connecting instead of falling back to a direct connection:
+
+- Windows (WinHTTP): supports `System`, `Direct`, and `http://` custom proxies; SOCKS custom proxies return `HttpErrorCode::Unsupported`.
+- Linux (libsoup 3): supports `System`, `Direct`, `http://`, and `socks://` / `socks5://` custom proxies (returning `HttpErrorCode::Unsupported` if GIO has no SOCKS proxy provider).
+- macOS and iOS (`NSURLSession`): support `System`, `Direct`, `http://`, and `socks://` / `socks5://` custom proxies via per-request ephemeral session proxy dictionaries.
+- Android (`HttpURLConnection` and HTTP/1.1 `Socket`/`SSLSocket`): supports `System`, `Direct`, `http://` (including HTTPS `CONNECT` tunneling), and `socks://` / `socks5://` custom proxies.
+- Web (Fetch): supports `System` only; `Direct` and `Custom` return `HttpErrorCode::Unsupported`.
+
 ## Streaming responses
 
 `SendStreamAsync()` returns after the final response headers are available and before the response body reaches EOF.
@@ -105,9 +145,17 @@ Throwing from a progress callback cancels the operation and rethrows from the cu
 
 ## Redirects, decoding, and lifetime
 
-HuxerUI allows each platform networking stack to perform its normal automatic redirects.
-Only the final response URL, status, headers, and body are exposed; intermediate redirect bodies do not contribute download progress.
-Platform redirect limits and security rules still apply.
+`HttpRequest::redirect_policy` controls redirect behavior per request:
+
+- `HttpRedirectPolicy::Follow` (default): follows 301, 302, 303, 307, and 308 redirects automatically, exposing only the final response URL, status, headers, and body (intermediate redirect bodies do not contribute download progress).
+- `HttpRedirectPolicy::FollowSameOriginOnly`: follows only same-origin redirects (matching scheme, host, and effective port) and fails cross-origin redirects with `HttpErrorCode::Transport`. Not supported on Web (`HttpErrorCode::Unsupported`).
+- `HttpRedirectPolicy::Manual`: returns 3xx responses directly as normal `HttpResponse` or `HttpResponseStream` values with their `Location` header so the application can decide whether to follow. On Web, browser Fetch `redirect: "manual"` may produce an opaque redirect response (`status_code == 0`, empty headers and body).
+
+When redirects are followed across origins (any change in scheme, host, or effective port):
+
+- Sensitive credential headers (`Authorization`, `Proxy-Authorization`, `Cookie`) are automatically stripped on the cross-origin hop and all subsequent hops.
+- Cross-origin redirects that would forward a non-empty request body (such as 307/308 or non-POST 301/302) are refused with `HttpErrorCode::Transport` instead of leaking request payloads to another origin.
+- Platform redirect hop limits and browser security rules still apply.
 
 Compression remains platform-managed.
 HuxerUI does not add a second gzip pipeline, and a download total is omitted when an encoded content length cannot describe the delivered bytes reliably.
@@ -121,8 +169,8 @@ Ordinary Android and iOS requests do not acquire background-execution time; appl
 macOS requests follow the application's normal process lifetime and system scheduling rather than the mobile suspension contract.
 
 URLs must be absolute HTTP or HTTPS URLs.
-GET and HEAD reject nonempty bodies; header names and values reject invalid protocol characters; specified timeouts must be positive.
+Effective GET and HEAD requests reject nonempty bodies; custom methods must be valid RFC 9110 tokens; custom proxy URLs must be valid `http://`, `socks://`, `socks5://`, or `socks5h://` `host:port` URLs (and `proxy_url` must be empty for `System` and `Direct`); header names and values reject invalid protocol characters; specified timeouts must be positive.
 Invalid request configuration throws `std::invalid_argument` synchronously from `SendAsync()` or `SendStreamAsync()`.
 
-Retries, resumable or streaming uploads, implicit file transfers, WebSocket, certificate pinning, and a framework-owned cookie jar remain outside this API.
+Retries, resumable or streaming uploads, implicit file transfers, WebSocket, certificate pinning, proxy authentication credentials, and a framework-owned cookie jar remain outside this API.
 See [HTTP Client Design](../design/http.md) for transport ownership and concurrency contracts.

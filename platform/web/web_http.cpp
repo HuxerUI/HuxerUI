@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <emscripten.h>
@@ -26,30 +27,15 @@ constexpr int web_http_timeout = 2;
 constexpr int web_http_canceled = 3;
 constexpr int web_http_unsupported = 4;
 
-const char* HttpMethodName(HttpMethod method) {
-  switch (method) {
-  case HttpMethod::Get:
-    return "GET";
-  case HttpMethod::Head:
-    return "HEAD";
-  case HttpMethod::Post:
-    return "POST";
-  case HttpMethod::Put:
-    return "PUT";
-  case HttpMethod::Patch:
-    return "PATCH";
-  case HttpMethod::Delete:
-    return "DELETE";
-  case HttpMethod::Options:
-    return "OPTIONS";
-  }
-  return "GET";
+bool IsForbiddenWebMethod(std::string_view method) noexcept {
+  return method == "CONNECT" || method == "TRACE" || method == "TRACK";
 }
 
-val MakeWebRequest(const HttpRequest& request) {
+val MakeWebRequest(const HttpRequest& request, const std::string& method) {
   val result = val::object();
   result.set("url", request.url);
-  result.set("method", std::string(HttpMethodName(request.method)));
+  result.set("method", method);
+  result.set("redirect", std::string(request.redirect_policy == HttpRedirectPolicy::Manual ? "manual" : "follow"));
 
   val headers = val::array();
   for (const HttpHeader& header : request.headers) {
@@ -137,6 +123,7 @@ EM_JS(void, StartWebHttpOperation, (emscripten::EM_VAL operation_handle, std::ui
     const options = {
       method: request.method,
       headers,
+      redirect: request.redirect || "follow",
       signal: operation.controller.signal,
     };
     if (request.body.byteLength !== 0) {
@@ -182,16 +169,23 @@ EM_JS(void, StartWebHttpOperation, (emscripten::EM_VAL operation_handle, std::ui
               bodySize = parsed;
             }
           }
-          if (request.method === "HEAD" || (response.status >= 100 && response.status < 200) ||
+          const isOpaqueRedirect = response.type === "opaqueredirect";
+          if (isOpaqueRedirect || request.method === "HEAD" || (response.status >= 100 && response.status < 200) ||
               response.status === 204 || response.status === 304) {
             bodySize = 0;
           }
           const metadata = {
-            url: response.url,
+            url: response.url || request.url,
             statusCode: response.status,
             headers,
             bodySize,
           };
+
+          if (isOpaqueRedirect) {
+            Module._huxerui_web_http_response(operation.nativeHandle, Emval.toHandle(metadata));
+            operation.finish(0, "");
+            return;
+          }
 
           if (response.body && typeof response.body.getReader === "function") {
             operation.reader = response.body.getReader();
@@ -287,8 +281,31 @@ public:
         callbacks_(std::move(callbacks)) {}
 
   void Start() {
+    if (request_.proxy_mode != HttpProxyMode::System) {
+      FailImmediately(HttpError{
+          HttpErrorCode::Unsupported,
+          "HuxerUI Web HTTP does not support Direct or Custom proxy modes in browser Fetch",
+      });
+      return;
+    }
+    if (request_.redirect_policy == HttpRedirectPolicy::FollowSameOriginOnly) {
+      FailImmediately(HttpError{
+          HttpErrorCode::Unsupported,
+          "HuxerUI Web HTTP does not support FollowSameOriginOnly redirect policy in browser Fetch",
+      });
+      return;
+    }
+    const std::string method = ResolveHttpMethod(request_);
+    if (IsForbiddenWebMethod(method)) {
+      FailImmediately(HttpError{
+          HttpErrorCode::Unsupported,
+          "HuxerUI Web HTTP method is forbidden by the browser Fetch API",
+      });
+      return;
+    }
+
     const double timeout_ms = request_.timeout.has_value() ? static_cast<double>(request_.timeout->count()) : -1.0;
-    val request = MakeWebRequest(request_);
+    val request = MakeWebRequest(request_, method);
     request_ = {};
     operation_ = val::take_ownership(
         CreateWebHttpOperation(request.as_handle(), timeout_ms, require_incremental_response_)
@@ -397,6 +414,15 @@ public:
   }
 
 private:
+  void FailImmediately(HttpError error) {
+    finished_ = true;
+    request_ = {};
+    HttpTransportCallbacks callbacks = std::move(callbacks_);
+    if (callbacks.error) {
+      callbacks.error(std::move(error));
+    }
+  }
+
   HttpRequest request_;
   bool require_incremental_response_ = false;
   HttpTransportCallbacks callbacks_;

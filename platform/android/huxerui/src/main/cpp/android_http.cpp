@@ -25,30 +25,35 @@ namespace huxerui::detail {
 namespace {
 
 enum class AndroidHttpTerminal : jint {
-  Complete,
-  TransportError,
-  Timeout,
-  Canceled,
+  Complete = 0,
+  TransportError = 1,
+  Timeout = 2,
+  Canceled = 3,
+  Unsupported = 4,
 };
 
-const char* HttpMethodName(HttpMethod method) noexcept {
-  switch (method) {
-  case HttpMethod::Get:
-    return "GET";
-  case HttpMethod::Head:
-    return "HEAD";
-  case HttpMethod::Post:
-    return "POST";
-  case HttpMethod::Put:
-    return "PUT";
-  case HttpMethod::Patch:
-    return "PATCH";
-  case HttpMethod::Delete:
-    return "DELETE";
-  case HttpMethod::Options:
-    return "OPTIONS";
+jint ProxyModeCode(HttpProxyMode mode) noexcept {
+  switch (mode) {
+  case HttpProxyMode::System:
+    return 0;
+  case HttpProxyMode::Direct:
+    return 1;
+  case HttpProxyMode::Custom:
+    return 2;
   }
-  return "GET";
+  return 0;
+}
+
+jint RedirectPolicyCode(HttpRedirectPolicy policy) noexcept {
+  switch (policy) {
+  case HttpRedirectPolicy::Follow:
+    return 0;
+  case HttpRedirectPolicy::FollowSameOriginOnly:
+    return 1;
+  case HttpRedirectPolicy::Manual:
+    return 2;
+  }
+  return 0;
 }
 
 class JniEnvironment final {
@@ -234,6 +239,14 @@ public:
       return;
     case AndroidHttpTerminal::Canceled:
       return;
+    case AndroidHttpTerminal::Unsupported:
+      if (callbacks.error) {
+        callbacks.error(HttpError{
+            HttpErrorCode::Unsupported,
+            message.empty() ? "HuxerUI Android HTTP capability is unsupported" : std::move(message),
+        });
+      }
+      return;
     }
     if (callbacks.error) {
       callbacks.error(HttpError{
@@ -404,7 +417,7 @@ public:
     constructor_ = environment->GetMethodID(
         request_class_,
         "<init>",
-        "(JLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[BJ)V"
+        "(JLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[BJILjava/lang/String;I)V"
     );
     start_ = environment->GetMethodID(request_class_, "start", "()V");
     read_ = environment->GetMethodID(request_class_, "read", "()V");
@@ -443,18 +456,21 @@ public:
         throw std::runtime_error("HuxerUI Android HTTP Java String class is unavailable");
       }
       android::LocalRef<jstring> url = android::Utf8ToJavaString(environment, request.url);
-      android::LocalRef<jstring> method = android::Utf8ToJavaString(environment, HttpMethodName(request.method));
+      android::LocalRef<jstring> method = android::Utf8ToJavaString(environment, ResolveHttpMethod(request));
       android::LocalRef<jobjectArray> header_names =
           MakeStringArray(environment, string_class.Get(), request.headers, true);
       android::LocalRef<jobjectArray> header_values =
           MakeStringArray(environment, string_class.Get(), request.headers, false);
       android::LocalRef<jbyteArray> java_body =
           android::BytesToJavaByteArray(environment, std::span<const std::byte>(request.body));
-      if (!url || !method || !java_body) {
+      android::LocalRef<jstring> proxy_url = android::Utf8ToJavaString(environment, request.proxy_url);
+      if (!url || !method || !java_body || !proxy_url) {
         throw std::runtime_error("HuxerUI Android HTTP request values could not be allocated");
       }
 
       const jlong timeout = request.timeout.has_value() ? static_cast<jlong>(request.timeout->count()) : -1;
+      const jint proxy_mode = ProxyModeCode(request.proxy_mode);
+      const jint redirect_policy = RedirectPolicyCode(request.redirect_policy);
       auto native_handle = std::make_unique<AndroidHttpControlHandle>(control);
       android::LocalRef<jobject> java_request(
           environment,
@@ -467,7 +483,10 @@ public:
               header_names.Get(),
               header_values.Get(),
               java_body.Get(),
-              timeout
+              timeout,
+              proxy_mode,
+              proxy_url.Get(),
+              redirect_policy
           )
       );
       if (environment->ExceptionCheck() || !java_request) {

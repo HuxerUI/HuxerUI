@@ -27,26 +27,6 @@ namespace {
 
 constexpr std::size_t kReadBufferSize = 64U * 1024U;
 
-const wchar_t* HttpMethodName(HttpMethod method) noexcept {
-  switch (method) {
-  case HttpMethod::Get:
-    return L"GET";
-  case HttpMethod::Head:
-    return L"HEAD";
-  case HttpMethod::Post:
-    return L"POST";
-  case HttpMethod::Put:
-    return L"PUT";
-  case HttpMethod::Patch:
-    return L"PATCH";
-  case HttpMethod::Delete:
-    return L"DELETE";
-  case HttpMethod::Options:
-    return L"OPTIONS";
-  }
-  return L"GET";
-}
-
 bool EqualsAsciiCaseInsensitive(std::string_view first, std::string_view second) noexcept {
   if (first.size() != second.size()) {
     return false;
@@ -77,14 +57,15 @@ HttpErrorCode WinHttpErrorCode(DWORD error) noexcept {
 
 class Win32HttpSession final {
 public:
-  Win32HttpSession() {
+  Win32HttpSession()
 #if defined(HUXERUI_WINDOWS_7_COMPAT)
-    constexpr DWORD access_type = WINHTTP_ACCESS_TYPE_DEFAULT_PROXY;
+      : Win32HttpSession(WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, nullptr) {}
 #else
-    constexpr DWORD access_type = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
+      : Win32HttpSession(WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr) {}
 #endif
-    handle_ =
-        WinHttpOpen(L"HuxerUI/1.0", access_type, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
+
+  explicit Win32HttpSession(DWORD access_type, const wchar_t* proxy_name = nullptr) {
+    handle_ = WinHttpOpen(L"HuxerUI/1.0", access_type, proxy_name, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
     if (handle_ == nullptr) {
       error_ = GetLastError();
     }
@@ -204,6 +185,35 @@ public:
 
   void Start() noexcept {
     try {
+      if (request_.proxy_mode == HttpProxyMode::Direct) {
+        session_ = std::make_shared<Win32HttpSession>(DWORD{WINHTTP_ACCESS_TYPE_NO_PROXY});
+      } else if (request_.proxy_mode == HttpProxyMode::Custom) {
+        const std::optional<ParsedHttpProxy> parsed = ParseHttpProxyUrl(request_.proxy_url);
+        if (!parsed.has_value()) {
+          FinishUnattached(HttpError{
+              HttpErrorCode::Transport,
+              "HuxerUI Windows HTTP proxy URL is invalid",
+          });
+          return;
+        }
+        if (parsed->scheme != HttpProxyScheme::Http) {
+          FinishUnattached(HttpError{
+              HttpErrorCode::Unsupported,
+              "HuxerUI Windows HTTP does not support SOCKS proxies through WinHTTP",
+          });
+          return;
+        }
+        const std::optional<std::wstring> proxy_wide = StrictUtf8ToWide(parsed->Authority());
+        if (!proxy_wide.has_value()) {
+          FinishUnattached(HttpError{
+              HttpErrorCode::Transport,
+              "HuxerUI Windows HTTP proxy URL is not valid UTF-8",
+          });
+          return;
+        }
+        session_ = std::make_shared<Win32HttpSession>(DWORD{WINHTTP_ACCESS_TYPE_NAMED_PROXY}, proxy_wide->c_str());
+      }
+
       if (session_->Handle() == nullptr) {
         FinishUnattached(HttpError{
             HttpErrorCode::Transport,
@@ -215,6 +225,18 @@ public:
         FinishUnattached(HttpError{
             HttpErrorCode::Transport,
             "HuxerUI Windows HTTP request body exceeds the WinHTTP size range",
+        });
+        return;
+      }
+
+      current_url_ = request_.url;
+      current_method_ = ResolveHttpMethod(request_);
+      has_body_ = !request_.body.empty();
+      const std::optional<std::wstring> method_wide = StrictUtf8ToWide(current_method_);
+      if (!method_wide.has_value()) {
+        FinishUnattached(HttpError{
+            HttpErrorCode::Transport,
+            "HuxerUI Windows HTTP method is not valid UTF-8",
         });
         return;
       }
@@ -266,7 +288,7 @@ public:
       const DWORD flags = components.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
       request_handle_ = WinHttpOpenRequest(
           connection_handle_,
-          HttpMethodName(request_.method),
+          method_wide->c_str(),
           object_name.c_str(),
           nullptr,
           WINHTTP_NO_REFERER,
@@ -385,7 +407,8 @@ private:
     }
     constexpr DWORD callbacks = WINHTTP_CALLBACK_FLAG_SENDREQUEST_COMPLETE | WINHTTP_CALLBACK_FLAG_HEADERS_AVAILABLE |
                                 WINHTTP_CALLBACK_FLAG_DATA_AVAILABLE | WINHTTP_CALLBACK_FLAG_READ_COMPLETE |
-                                WINHTTP_CALLBACK_FLAG_REQUEST_ERROR | WINHTTP_CALLBACK_FLAG_HANDLES;
+                                WINHTTP_CALLBACK_FLAG_REQUEST_ERROR | WINHTTP_CALLBACK_FLAG_REDIRECT |
+                                WINHTTP_CALLBACK_FLAG_HANDLES;
     if (WinHttpSetStatusCallback(request_handle_, StatusCallback, callbacks, 0) == WINHTTP_INVALID_STATUS_CALLBACK) {
       FinishUnattached(WinHttpError(GetLastError()));
       return false;
@@ -413,6 +436,18 @@ private:
               sizeof(disabled_features)
           ) == FALSE) {
         return GetLastError();
+      }
+
+      if (request_.redirect_policy == HttpRedirectPolicy::Manual) {
+        DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        if (WinHttpSetOption(
+                request_handle,
+                WINHTTP_OPTION_REDIRECT_POLICY,
+                &redirect_policy,
+                sizeof(redirect_policy)
+            ) == FALSE) {
+          return GetLastError();
+        }
       }
 
       bool accepts_encoded_response = false;
@@ -494,6 +529,9 @@ private:
 
   void HandleStatus(DWORD status, void* status_information, DWORD status_information_length) {
     switch (status) {
+    case WINHTTP_CALLBACK_STATUS_REDIRECT:
+      HandleRedirect(status_information, status_information_length);
+      break;
     case WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE:
       PublishUploadProgress();
       ReceiveResponse();
@@ -529,6 +567,117 @@ private:
     }
   }
 
+  void HandleRedirect(void* status_information, DWORD status_information_length) {
+    if (status_information == nullptr || status_information_length == 0) {
+      Finish(HttpError{
+          HttpErrorCode::Transport,
+          "HuxerUI Windows HTTP redirect target is invalid",
+      });
+      return;
+    }
+    const auto* wide_url = static_cast<const wchar_t*>(status_information);
+    std::size_t length = 0;
+    const std::size_t max_chars = static_cast<std::size_t>(status_information_length);
+    while (length < max_chars && wide_url[length] != L'\0') {
+      ++length;
+    }
+    const std::string target_url = WideToUtf8(std::wstring_view(wide_url, length));
+    if (target_url.empty()) {
+      Finish(HttpError{
+          HttpErrorCode::Transport,
+          "HuxerUI Windows HTTP redirect target could not be decoded",
+      });
+      return;
+    }
+
+    std::string previous_url;
+    std::string previous_method;
+    bool had_body = false;
+    {
+      std::scoped_lock lock(mutex_);
+      if (finished_) {
+        return;
+      }
+      previous_url = current_url_;
+      previous_method = current_method_;
+      had_body = has_body_;
+    }
+
+    const bool cross_origin = !SameHttpOrigin(previous_url, target_url);
+    if (cross_origin && request_.redirect_policy == HttpRedirectPolicy::FollowSameOriginOnly) {
+      Finish(HttpError{
+          HttpErrorCode::Transport,
+          "HuxerUI HTTP blocked cross-origin redirect",
+      });
+      return;
+    }
+
+    DWORD status_code = 0;
+    DWORD status_size = sizeof(status_code);
+    const DWORD query_error = WithRequestHandle([&](HINTERNET request_handle) {
+      if (WinHttpQueryHeaders(
+              request_handle,
+              WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+              WINHTTP_HEADER_NAME_BY_INDEX,
+              &status_code,
+              &status_size,
+              WINHTTP_NO_HEADER_INDEX
+          ) == FALSE) {
+        return GetLastError();
+      }
+      return static_cast<DWORD>(ERROR_SUCCESS);
+    });
+    const int redirect_status = query_error == ERROR_SUCCESS ? static_cast<int>(status_code) : 307;
+    const bool preserves_body = RedirectPreservesBody(redirect_status, previous_method);
+    const std::string next_method = RedirectMethod(redirect_status, previous_method);
+    if (cross_origin && preserves_body && had_body) {
+      Finish(HttpError{
+          HttpErrorCode::Transport,
+          "HuxerUI HTTP refuses to forward a request body across origins during redirect",
+      });
+      return;
+    }
+
+    if (cross_origin) {
+      const std::size_t max_removals = request_.headers.size() + 1U;
+      const DWORD strip_error = WithRequestHandle([max_removals](HINTERNET request_handle) {
+        constexpr std::array<const wchar_t*, 3> sensitive_headers = {
+            L"Authorization:",
+            L"Proxy-Authorization:",
+            L"Cookie:",
+        };
+        for (const wchar_t* header : sensitive_headers) {
+          for (std::size_t attempt = 0; attempt < max_removals; ++attempt) {
+            if (WinHttpAddRequestHeaders(
+                    request_handle,
+                    header,
+                    static_cast<DWORD>(-1L),
+                    WINHTTP_ADDREQ_FLAG_REPLACE
+                ) == FALSE) {
+              const DWORD error = GetLastError();
+              if (error == ERROR_WINHTTP_HEADER_NOT_FOUND) {
+                break;
+              }
+              return error;
+            }
+          }
+        }
+        return static_cast<DWORD>(ERROR_SUCCESS);
+      });
+      if (strip_error != ERROR_SUCCESS) {
+        Finish(WinHttpError(strip_error));
+        return;
+      }
+    }
+
+    {
+      std::scoped_lock lock(mutex_);
+      current_url_ = target_url;
+      current_method_ = next_method;
+      has_body_ = preserves_body && had_body;
+    }
+  }
+
   void PublishUploadProgress() {
     std::function<void(std::uint64_t)> callback;
     std::uint64_t body_size = 0;
@@ -546,7 +695,12 @@ private:
   }
 
   [[nodiscard]] std::optional<std::uint64_t> ResponseBodySize(const HttpTransportResponse& response) const noexcept {
-    if (request_.method == HttpMethod::Head || (response.status_code >= 100 && response.status_code < 200) ||
+    bool is_head = false;
+    {
+      std::scoped_lock lock(mutex_);
+      is_head = current_method_ == "HEAD";
+    }
+    if (is_head || (response.status_code >= 100 && response.status_code < 200) ||
         response.status_code == 204 || response.status_code == 304) {
       return 0;
     }
@@ -811,7 +965,10 @@ private:
   HttpRequest request_;
   const bool require_incremental_response_;
   HttpTransportCallbacks callbacks_;
-  std::mutex mutex_;
+  mutable std::mutex mutex_;
+  std::string current_url_;
+  std::string current_method_;
+  bool has_body_ = false;
   HINTERNET connection_handle_ = nullptr;
   HINTERNET request_handle_ = nullptr;
   std::shared_ptr<Win32HttpRequest>* request_owner_ = nullptr;

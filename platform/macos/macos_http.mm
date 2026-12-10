@@ -34,26 +34,6 @@ namespace huxerui::detail {
 
 namespace {
 
-NSString* HttpMethodName(HttpMethod method) {
-  switch (method) {
-  case HttpMethod::Get:
-    return @"GET";
-  case HttpMethod::Head:
-    return @"HEAD";
-  case HttpMethod::Post:
-    return @"POST";
-  case HttpMethod::Put:
-    return @"PUT";
-  case HttpMethod::Patch:
-    return @"PATCH";
-  case HttpMethod::Delete:
-    return @"DELETE";
-  case HttpMethod::Options:
-    return @"OPTIONS";
-  }
-  return @"GET";
-}
-
 NSString* MakeString(std::string_view value) {
   return [[NSString alloc] initWithBytes:value.data() length:value.size() encoding:NSUTF8StringEncoding];
 }
@@ -115,6 +95,19 @@ public:
           return;
         }
 
+        const std::string resolved_method = ResolveHttpMethod(request_);
+        NSString* method_name = MakeString(resolved_method);
+        if (method_name == nil) {
+          FinishError(HttpError{HttpErrorCode::Transport, "HuxerUI HTTP method is not valid UTF-8"}, false);
+          return;
+        }
+        {
+          std::scoped_lock lock(mutex_);
+          current_url_ = request_.url;
+          current_method_ = resolved_method;
+          has_body_ = !request_.body.empty();
+        }
+
         const NSTimeInterval native_timeout = request_.timeout.has_value()
                                                     ? std::chrono::duration<double>(*request_.timeout).count()
                                                     : std::numeric_limits<NSTimeInterval>::max();
@@ -122,7 +115,7 @@ public:
                 initWithURL:url
                 cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
             timeoutInterval:native_timeout];
-        native_request.HTTPMethod = HttpMethodName(request_.method);
+        native_request.HTTPMethod = method_name;
         for (const HttpHeader& header : request_.headers) {
           NSString* name = MakeString(header.name);
           NSString* value = MakeString(header.value);
@@ -143,6 +136,50 @@ public:
         configuration.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
         configuration.timeoutIntervalForRequest = native_timeout;
         configuration.timeoutIntervalForResource = native_timeout;
+        if (request_.proxy_mode == HttpProxyMode::Direct) {
+          configuration.connectionProxyDictionary = @{
+            @"HTTPEnable" : @0,
+            @"HTTPSEnable" : @0,
+            @"SOCKSEnable" : @0,
+            @"ProxyAutoConfigEnable" : @0,
+            @"ProxyAutoDiscoveryEnable" : @0,
+          };
+        } else if (request_.proxy_mode == HttpProxyMode::Custom) {
+          const std::optional<ParsedHttpProxy> parsed = ParseHttpProxyUrl(request_.proxy_url);
+          if (!parsed.has_value()) {
+            FinishError(HttpError{HttpErrorCode::Transport, "HuxerUI macOS HTTP proxy URL is invalid"}, false);
+            return;
+          }
+          NSString* proxy_host = MakeString(parsed->host);
+          if (proxy_host == nil) {
+            FinishError(HttpError{HttpErrorCode::Transport, "HuxerUI macOS HTTP proxy host is not valid UTF-8"}, false);
+            return;
+          }
+          NSNumber* proxy_port = @(parsed->port);
+          if (parsed->scheme == HttpProxyScheme::Http) {
+            configuration.connectionProxyDictionary = @{
+              @"HTTPEnable" : @1,
+              @"HTTPProxy" : proxy_host,
+              @"HTTPPort" : proxy_port,
+              @"HTTPSEnable" : @1,
+              @"HTTPSProxy" : proxy_host,
+              @"HTTPSPort" : proxy_port,
+              @"SOCKSEnable" : @0,
+              @"ProxyAutoConfigEnable" : @0,
+              @"ProxyAutoDiscoveryEnable" : @0,
+            };
+          } else {
+            configuration.connectionProxyDictionary = @{
+              @"HTTPEnable" : @0,
+              @"HTTPSEnable" : @0,
+              @"SOCKSEnable" : @1,
+              @"SOCKSProxy" : proxy_host,
+              @"SOCKSPort" : proxy_port,
+              @"ProxyAutoConfigEnable" : @0,
+              @"ProxyAutoDiscoveryEnable" : @0,
+            };
+          }
+        }
 
         std::weak_ptr<MacHttpRequest> weak = shared_from_this();
         HuxerUIMacHttpDelegate* delegate = [[HuxerUIMacHttpDelegate alloc] initWithRequest:weak];
@@ -230,6 +267,108 @@ public:
     [session invalidateAndCancel];
   }
 
+  NSURLRequest* HandleRedirect(NSHTTPURLResponse* response, NSURLRequest* new_request) noexcept {
+    @autoreleasepool {
+      if (request_.redirect_policy == HttpRedirectPolicy::Manual) {
+        return nil;
+      }
+
+      std::string previous_url;
+      std::string previous_method;
+      bool had_body = false;
+      bool already_stripped = false;
+      {
+        std::scoped_lock lock(mutex_);
+        if (finished_) {
+          return nil;
+        }
+        previous_url = current_url_;
+        previous_method = current_method_;
+        had_body = has_body_;
+        already_stripped = credentials_stripped_;
+      }
+
+      if (response.URL != nil) {
+        const std::string response_url = MakeString(response.URL.absoluteString);
+        if (!response_url.empty()) {
+          previous_url = response_url;
+        }
+      }
+      const std::string target_url = new_request.URL != nil ? MakeString(new_request.URL.absoluteString) : "";
+      if (!ParseHttpOrigin(target_url).has_value()) {
+        FinishError(
+            HttpError{HttpErrorCode::Transport, "HuxerUI macOS HTTP redirect target must use an HTTP or HTTPS URL"},
+            true
+        );
+        return nil;
+      }
+
+      const bool cross_origin = !SameHttpOrigin(previous_url, target_url);
+      if (cross_origin && request_.redirect_policy == HttpRedirectPolicy::FollowSameOriginOnly) {
+        FinishError(HttpError{HttpErrorCode::Transport, "HuxerUI HTTP blocked cross-origin redirect"}, true);
+        return nil;
+      }
+
+      const int status_code = static_cast<int>(response.statusCode);
+      const bool preserves_body = RedirectPreservesBody(status_code, previous_method);
+      const bool next_has_body =
+          (preserves_body && had_body) || new_request.HTTPBody.length > 0 || new_request.HTTPBodyStream != nil;
+      if (cross_origin && next_has_body) {
+        FinishError(
+            HttpError{
+                HttpErrorCode::Transport,
+                "HuxerUI HTTP refuses to forward a request body across origins during redirect",
+            },
+            true
+        );
+        return nil;
+      }
+
+      const std::string next_method = RedirectMethod(status_code, previous_method);
+      NSMutableURLRequest* mutable_request = [new_request mutableCopy];
+      if (NSString* next_method_name = MakeString(next_method); next_method_name != nil) {
+        mutable_request.HTTPMethod = next_method_name;
+      }
+
+      const bool strip_credentials = cross_origin || already_stripped;
+      if (strip_credentials) {
+        NSArray<NSString*>* header_keys = mutable_request.allHTTPHeaderFields.allKeys;
+        for (NSString* key in header_keys) {
+          if (IsSensitiveRedirectHeader(MakeString(key))) {
+            [mutable_request setValue:nil forHTTPHeaderField:key];
+          }
+        }
+      }
+
+      if (!preserves_body && had_body) {
+        mutable_request.HTTPBody = nil;
+        mutable_request.HTTPBodyStream = nil;
+        NSArray<NSString*>* header_keys = mutable_request.allHTTPHeaderFields.allKeys;
+        for (NSString* key in header_keys) {
+          if (IsRedirectBodyHeader(MakeString(key))) {
+            [mutable_request setValue:nil forHTTPHeaderField:key];
+          }
+        }
+      } else if (preserves_body && had_body && !cross_origin && mutable_request.HTTPBody == nil &&
+                 mutable_request.HTTPBodyStream == nil) {
+        mutable_request.HTTPBody =
+            [NSData dataWithBytes:request_.body.data() length:request_.body.size()];
+      }
+
+      {
+        std::scoped_lock lock(mutex_);
+        if (finished_) {
+          return nil;
+        }
+        current_url_ = target_url;
+        current_method_ = next_method;
+        has_body_ = preserves_body && had_body;
+        credentials_stripped_ = strip_credentials;
+      }
+      return mutable_request;
+    }
+  }
+
   bool ReceiveResponse(NSURLSessionDataTask* task, NSURLResponse* response) noexcept {
     @autoreleasepool {
       if (![response isKindOfClass:[NSHTTPURLResponse class]]) {
@@ -258,7 +397,12 @@ public:
         }
         result.headers.push_back({name, header_value});
       }
-      if (request_.method == HttpMethod::Head || (result.status_code >= 100 && result.status_code < 200) ||
+      bool is_head = false;
+      {
+        std::scoped_lock lock(mutex_);
+        is_head = current_method_ == "HEAD";
+      }
+      if (is_head || (result.status_code >= 100 && result.status_code < 200) ||
           result.status_code == 204 || result.status_code == 304) {
         result.body_size = 0;
       } else if (!encoded && !transfer_encoded && response.expectedContentLength >= 0) {
@@ -402,6 +546,10 @@ private:
   __strong NSURLSession* session_ = nil;
   __strong NSURLSessionDataTask* task_ = nil;
   __strong dispatch_source_t timeout_ = nil;
+  std::string current_url_;
+  std::string current_method_;
+  bool has_body_ = false;
+  bool credentials_stripped_ = false;
   bool response_published_ = false;
   bool paused_for_read_ = false;
   bool finished_ = false;
@@ -435,6 +583,20 @@ std::shared_ptr<HttpTransport> CreateMacHttpTransport() {
     request_ = std::move(request);
   }
   return self;
+}
+
+- (void)URLSession:(NSURLSession*)session
+                          task:(NSURLSessionTask*)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse*)response
+                    newRequest:(NSURLRequest*)request
+             completionHandler:(void (^)(NSURLRequest*))completionHandler {
+  (void)session;
+  (void)task;
+  if (auto operation = request_.lock()) {
+    completionHandler(operation->HandleRedirect(response, request));
+  } else {
+    completionHandler(nil);
+  }
 }
 
 - (void)URLSession:(NSURLSession*)session

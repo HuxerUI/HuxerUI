@@ -12,6 +12,8 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <functional>
 #include <future>
@@ -169,6 +171,15 @@ public:
 
   [[nodiscard]] std::string Url(std::string_view path) const {
     return "http://127.0.0.1:" + std::to_string(port_) + std::string(path);
+  }
+
+  [[nodiscard]] std::uint16_t Port() const noexcept {
+    return port_;
+  }
+
+  [[nodiscard]] std::size_t RequestCount() const {
+    std::scoped_lock lock(mutex_);
+    return requests_.size();
   }
 
   [[nodiscard]] bool WaitForRequests(std::size_t count, std::chrono::milliseconds timeout = 2s) {
@@ -547,6 +558,452 @@ TEST_CASE("Destroying Linux HTTP transport cancels active requests and joins its
   REQUIRE(elapsed < 2s);
   REQUIRE(completions->load() == 0);
   HUXERUI_UNUSED(operation);
+}
+
+namespace {
+
+class ScopedEnvVar final {
+public:
+  ScopedEnvVar(std::string name, std::string value) : name_(std::move(name)) {
+    if (const char* existing = std::getenv(name_.c_str()); existing != nullptr) {
+      had_previous_ = true;
+      previous_ = existing;
+    }
+    setenv(name_.c_str(), value.c_str(), 1);
+  }
+
+  ~ScopedEnvVar() {
+    if (had_previous_) {
+      setenv(name_.c_str(), previous_.c_str(), 1);
+    } else {
+      unsetenv(name_.c_str());
+    }
+  }
+
+  ScopedEnvVar(const ScopedEnvVar&) = delete;
+  ScopedEnvVar& operator=(const ScopedEnvVar&) = delete;
+
+private:
+  std::string name_;
+  std::string previous_;
+  bool had_previous_ = false;
+};
+
+class LoopbackSocks5Server final {
+public:
+  LoopbackSocks5Server() {
+    listen_socket_ = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (listen_socket_ < 0) {
+      throw std::system_error(errno, std::generic_category(), "could not create SOCKS5 loopback socket");
+    }
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = 0;
+    if (bind(listen_socket_, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+      const int error = errno;
+      CloseSocket(std::exchange(listen_socket_, -1));
+      throw std::system_error(error, std::generic_category(), "could not bind SOCKS5 loopback socket");
+    }
+    socklen_t address_size = sizeof(address);
+    if (getsockname(listen_socket_, reinterpret_cast<sockaddr*>(&address), &address_size) != 0 ||
+        listen(listen_socket_, 4) != 0) {
+      const int error = errno;
+      CloseSocket(std::exchange(listen_socket_, -1));
+      throw std::system_error(error, std::generic_category(), "could not listen on SOCKS5 loopback socket");
+    }
+    port_ = ntohs(address.sin_port);
+    thread_ = std::thread([this] { Run(); });
+  }
+
+  ~LoopbackSocks5Server() {
+    stopping_ = true;
+    if (listen_socket_ >= 0) {
+      shutdown(listen_socket_, SHUT_RDWR);
+    }
+    if (thread_.joinable()) {
+      thread_.join();
+    }
+    CloseSocket(std::exchange(listen_socket_, -1));
+  }
+
+  LoopbackSocks5Server(const LoopbackSocks5Server&) = delete;
+  LoopbackSocks5Server& operator=(const LoopbackSocks5Server&) = delete;
+
+  [[nodiscard]] std::string ProxyUrl() const {
+    return "socks5://127.0.0.1:" + std::to_string(port_);
+  }
+
+  [[nodiscard]] int HandshakeCount() const noexcept {
+    return handshakes_.load();
+  }
+
+private:
+  static bool RecvExact(int socket, std::uint8_t* buffer, std::size_t length) noexcept {
+    while (length != 0) {
+      const ssize_t received = recv(socket, buffer, length, 0);
+      if (received <= 0) {
+        return false;
+      }
+      buffer += received;
+      length -= static_cast<std::size_t>(received);
+    }
+    return true;
+  }
+
+  static bool SendExact(int socket, const std::uint8_t* buffer, std::size_t length) noexcept {
+    while (length != 0) {
+      const ssize_t sent = send(socket, buffer, length, MSG_NOSIGNAL);
+      if (sent <= 0) {
+        return false;
+      }
+      buffer += sent;
+      length -= static_cast<std::size_t>(sent);
+    }
+    return true;
+  }
+
+  void Run() noexcept {
+    int client = -1;
+    do {
+      client = accept4(listen_socket_, nullptr, nullptr, SOCK_CLOEXEC);
+    } while (client < 0 && errno == EINTR);
+    if (client < 0) {
+      return;
+    }
+
+    std::uint8_t greeting[2]{};
+    if (!RecvExact(client, greeting, 2) || greeting[0] != 0x05) {
+      CloseSocket(client);
+      return;
+    }
+    std::vector<std::uint8_t> methods(greeting[1]);
+    if (!methods.empty() && !RecvExact(client, methods.data(), methods.size())) {
+      CloseSocket(client);
+      return;
+    }
+    const std::uint8_t auth_reply[2]{0x05, 0x00};
+    if (!SendExact(client, auth_reply, 2)) {
+      CloseSocket(client);
+      return;
+    }
+
+    std::uint8_t header[4]{};
+    if (!RecvExact(client, header, 4) || header[0] != 0x05 || header[1] != 0x01) {
+      CloseSocket(client);
+      return;
+    }
+    sockaddr_in target{};
+    target.sin_family = AF_INET;
+    if (header[3] == 0x01) {
+      std::uint8_t ipv4[4]{};
+      if (!RecvExact(client, ipv4, 4)) {
+        CloseSocket(client);
+        return;
+      }
+      std::memcpy(&target.sin_addr.s_addr, ipv4, 4);
+    } else if (header[3] == 0x03) {
+      std::uint8_t len = 0;
+      if (!RecvExact(client, &len, 1)) {
+        CloseSocket(client);
+        return;
+      }
+      std::vector<std::uint8_t> host(len);
+      if (!RecvExact(client, host.data(), host.size())) {
+        CloseSocket(client);
+        return;
+      }
+      target.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    } else {
+      CloseSocket(client);
+      return;
+    }
+    std::uint8_t port_bytes[2]{};
+    if (!RecvExact(client, port_bytes, 2)) {
+      CloseSocket(client);
+      return;
+    }
+    target.sin_port = htons(static_cast<std::uint16_t>((port_bytes[0] << 8) | port_bytes[1]));
+
+    int upstream = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (upstream < 0 || connect(upstream, reinterpret_cast<const sockaddr*>(&target), sizeof(target)) != 0) {
+      CloseSocket(upstream);
+      CloseSocket(client);
+      return;
+    }
+    ++handshakes_;
+    const std::uint8_t reply[10]{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, port_bytes[0], port_bytes[1]};
+    if (!SendExact(client, reply, sizeof(reply))) {
+      CloseSocket(upstream);
+      CloseSocket(client);
+      return;
+    }
+
+    std::thread client_to_upstream([client, upstream] {
+      std::uint8_t buffer[4096];
+      while (true) {
+        const ssize_t received = recv(client, buffer, sizeof(buffer), 0);
+        if (received <= 0) {
+          shutdown(upstream, SHUT_WR);
+          return;
+        }
+        if (!SendExact(upstream, buffer, static_cast<std::size_t>(received))) {
+          return;
+        }
+      }
+    });
+    std::uint8_t buffer[4096];
+    while (true) {
+      const ssize_t received = recv(upstream, buffer, sizeof(buffer), 0);
+      if (received <= 0) {
+        shutdown(client, SHUT_WR);
+        break;
+      }
+      if (!SendExact(client, buffer, static_cast<std::size_t>(received))) {
+        break;
+      }
+    }
+    client_to_upstream.join();
+    CloseSocket(upstream);
+    CloseSocket(client);
+  }
+
+  int listen_socket_ = -1;
+  std::uint16_t port_ = 0;
+  std::thread thread_;
+  std::atomic<bool> stopping_ = false;
+  std::atomic<int> handshakes_ = 0;
+};
+
+} // namespace
+
+TEST_CASE("Linux HTTP transport supports custom WebDAV methods with XML bodies") {
+  const std::string propfind_body =
+      R"(<?xml version="1.0" encoding="utf-8"?><D:propfind xmlns:D="DAV:"><D:allprop/></D:propfind>)";
+  const std::string multistatus_body =
+      R"(<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:"/>)";
+  LoopbackHttpServer server({
+      [&multistatus_body](int socket, const std::string&) {
+        SendResponse(socket, 207, "Multi-Status", {{"Content-Type", "application/xml"}}, multistatus_body);
+      },
+      [](int socket, const std::string&) { SendResponse(socket, 201, "Created", {}, {}); },
+  });
+  const std::shared_ptr<detail::HttpTransport> transport = detail::CreateLinuxHttpTransport();
+
+  PendingRequest propfind = StartRequest(
+      transport,
+      {
+          .url = server.Url("/dav/"),
+          .headers = {{"Depth", "1"}, {"Content-Type", "application/xml"}},
+          .body = BytesFromString(propfind_body),
+          .timeout = 2s,
+          .custom_method = "PROPFIND",
+      });
+  REQUIRE(propfind.result.wait_for(2s) == std::future_status::ready);
+  const HttpResult<HttpResponse> propfind_result = propfind.result.get();
+  REQUIRE(propfind_result.Succeeded());
+  REQUIRE(propfind_result.Value().status_code == 207);
+  REQUIRE(propfind_result.Value().body == BytesFromString(multistatus_body));
+
+  PendingRequest mkcol = StartRequest(
+      transport,
+      {
+          .url = server.Url("/dav/new-folder"),
+          .timeout = 2s,
+          .custom_method = "MKCOL",
+      });
+  REQUIRE(mkcol.result.wait_for(2s) == std::future_status::ready);
+  const HttpResult<HttpResponse> mkcol_result = mkcol.result.get();
+  REQUIRE(mkcol_result.Succeeded());
+  REQUIRE(mkcol_result.Value().status_code == 201);
+
+  REQUIRE(server.WaitForRequests(2));
+  REQUIRE(server.Request(0).starts_with("PROPFIND /dav/ HTTP/1.1\r\n"));
+  REQUIRE(server.Request(0).find("Depth: 1\r\n") != std::string::npos);
+  REQUIRE(server.Request(0).ends_with(propfind_body));
+  REQUIRE(server.Request(1).starts_with("MKCOL /dav/new-folder HTTP/1.1\r\n"));
+}
+
+TEST_CASE("Linux HTTP transport returns 3xx responses directly when redirects are Manual") {
+  LoopbackHttpServer server({
+      [](int socket, const std::string&) {
+        SendResponse(socket, 302, "Found", {{"Location", "/next"}}, "redirect-body");
+      },
+  });
+  const std::shared_ptr<detail::HttpTransport> transport = detail::CreateLinuxHttpTransport();
+  PendingRequest pending = StartRequest(
+      transport,
+      {
+          .url = server.Url("/manual"),
+          .timeout = 2s,
+          .redirect_policy = HttpRedirectPolicy::Manual,
+      });
+
+  REQUIRE(pending.result.wait_for(2s) == std::future_status::ready);
+  const HttpResult<HttpResponse> result = pending.result.get();
+  REQUIRE(result.Succeeded());
+  REQUIRE(result.Value().status_code == 302);
+  REQUIRE(result.Value().url == server.Url("/manual"));
+  REQUIRE(JoinedHeaderValues(result.Value(), "Location") == "/next");
+  REQUIRE(result.Value().body == BytesFromString("redirect-body"));
+  REQUIRE(server.WaitForRequests(1));
+  REQUIRE(server.RequestCount() == 1);
+}
+
+TEST_CASE("Linux HTTP transport strips credentials and blocks bodies on cross-origin redirects") {
+  LoopbackHttpServer target_server({
+      [](int socket, const std::string&) { SendResponse(socket, 200, "OK", {}, "cross-origin-ok"); },
+  });
+  LoopbackHttpServer origin_server({
+      [&target_server](int socket, const std::string&) {
+        SendResponse(socket, 302, "Found", {{"Location", target_server.Url("/dest")}}, {});
+      },
+      [&target_server](int socket, const std::string&) {
+        SendResponse(socket, 307, "Temporary Redirect", {{"Location", target_server.Url("/upload")}}, {});
+      },
+      [&target_server](int socket, const std::string&) {
+        SendResponse(socket, 302, "Found", {{"Location", target_server.Url("/blocked")}}, {});
+      },
+  });
+  const std::shared_ptr<detail::HttpTransport> transport = detail::CreateLinuxHttpTransport();
+
+  PendingRequest follow = StartRequest(
+      transport,
+      {
+          .url = origin_server.Url("/start"),
+          .headers = {{"Authorization", "Bearer top-secret"}, {"Cookie", "sid=123"}, {"X-Keep", "yes"}},
+          .timeout = 2s,
+          .redirect_policy = HttpRedirectPolicy::Follow,
+      });
+  REQUIRE(follow.result.wait_for(2s) == std::future_status::ready);
+  const HttpResult<HttpResponse> follow_result = follow.result.get();
+  REQUIRE(follow_result.Succeeded());
+  REQUIRE(follow_result.Value().status_code == 200);
+  REQUIRE(follow_result.Value().url == target_server.Url("/dest"));
+  REQUIRE(origin_server.WaitForRequests(1));
+  REQUIRE(target_server.WaitForRequests(1));
+  REQUIRE(origin_server.Request(0).find("Authorization: Bearer top-secret") != std::string::npos);
+  REQUIRE(origin_server.Request(0).find("Cookie: sid=123") != std::string::npos);
+  REQUIRE(target_server.Request(0).find("Authorization") == std::string::npos);
+  REQUIRE(target_server.Request(0).find("top-secret") == std::string::npos);
+  REQUIRE(target_server.Request(0).find("Cookie") == std::string::npos);
+  REQUIRE(target_server.Request(0).find("X-Keep: yes") != std::string::npos);
+
+  PendingRequest cross_body = StartRequest(
+      transport,
+      {
+          .url = origin_server.Url("/upload-redirect"),
+          .headers = {{"Authorization", "Bearer top-secret"}},
+          .body = BytesFromString("<D:propfind/>"),
+          .timeout = 2s,
+          .custom_method = "PROPFIND",
+          .redirect_policy = HttpRedirectPolicy::Follow,
+      });
+  REQUIRE(cross_body.result.wait_for(2s) == std::future_status::ready);
+  const HttpResult<HttpResponse> cross_body_result = cross_body.result.get();
+  REQUIRE_FALSE(cross_body_result.Succeeded());
+  REQUIRE(cross_body_result.Error().code == HttpErrorCode::Transport);
+
+  PendingRequest same_origin_only = StartRequest(
+      transport,
+      {
+          .url = origin_server.Url("/same-origin-only"),
+          .timeout = 2s,
+          .redirect_policy = HttpRedirectPolicy::FollowSameOriginOnly,
+      });
+  REQUIRE(same_origin_only.result.wait_for(2s) == std::future_status::ready);
+  const HttpResult<HttpResponse> same_origin_result = same_origin_only.result.get();
+  REQUIRE_FALSE(same_origin_result.Succeeded());
+  REQUIRE(same_origin_result.Error().code == HttpErrorCode::Transport);
+  REQUIRE(target_server.RequestCount() == 1);
+}
+
+TEST_CASE("Linux HTTP transport preserves method, body, and credentials on same-origin redirects") {
+  const std::string xml = R"(<D:propfind xmlns:D="DAV:"/>)";
+  LoopbackHttpServer server({
+      [](int socket, const std::string&) { SendResponse(socket, 301, "Moved Permanently", {{"Location", "/dav/"}}, {}); },
+      [](int socket, const std::string&) { SendResponse(socket, 207, "Multi-Status", {}, "<D:multistatus/>"); },
+  });
+  const std::shared_ptr<detail::HttpTransport> transport = detail::CreateLinuxHttpTransport();
+  PendingRequest pending = StartRequest(
+      transport,
+      {
+          .url = server.Url("/dav"),
+          .headers = {{"Authorization", "Bearer same-origin-token"}, {"Depth", "1"}},
+          .body = BytesFromString(xml),
+          .timeout = 2s,
+          .custom_method = "PROPFIND",
+          .redirect_policy = HttpRedirectPolicy::FollowSameOriginOnly,
+      });
+
+  REQUIRE(pending.result.wait_for(2s) == std::future_status::ready);
+  const HttpResult<HttpResponse> result = pending.result.get();
+  REQUIRE(result.Succeeded());
+  REQUIRE(result.Value().status_code == 207);
+  REQUIRE(result.Value().url == server.Url("/dav/"));
+  REQUIRE(server.WaitForRequests(2));
+  REQUIRE(server.Request(0).starts_with("PROPFIND /dav HTTP/1.1\r\n"));
+  REQUIRE(server.Request(1).starts_with("PROPFIND /dav/ HTTP/1.1\r\n"));
+  REQUIRE(server.Request(1).find("Authorization: Bearer same-origin-token") != std::string::npos);
+  REQUIRE(server.Request(1).ends_with(xml));
+}
+
+TEST_CASE("Linux HTTP transport honors Direct, HTTP proxy, and SOCKS5 proxy modes") {
+  LoopbackHttpServer target_server({
+      [](int socket, const std::string&) { SendResponse(socket, 200, "OK", {}, "direct-ok"); },
+      [](int socket, const std::string&) { SendResponse(socket, 200, "OK", {}, "socks5-ok"); },
+  });
+  LoopbackHttpServer http_proxy_server({
+      [](int socket, const std::string&) { SendResponse(socket, 200, "OK", {}, "proxied-http-ok"); },
+  });
+  LoopbackSocks5Server socks5_server;
+
+  const std::string dead_proxy = "http://127.0.0.1:" + std::to_string(ClosedLoopbackPort());
+  ScopedEnvVar env_lower("http_proxy", dead_proxy);
+  ScopedEnvVar env_upper("HTTP_PROXY", dead_proxy);
+
+  const std::shared_ptr<detail::HttpTransport> transport = detail::CreateLinuxHttpTransport();
+
+  PendingRequest direct = StartRequest(
+      transport,
+      {
+          .url = target_server.Url("/direct"),
+          .timeout = 2s,
+          .proxy_mode = HttpProxyMode::Direct,
+      });
+  REQUIRE(direct.result.wait_for(2s) == std::future_status::ready);
+  const HttpResult<HttpResponse> direct_result = direct.result.get();
+  REQUIRE(direct_result.Succeeded());
+  REQUIRE(direct_result.Value().body == BytesFromString("direct-ok"));
+
+  PendingRequest via_http_proxy = StartRequest(
+      transport,
+      {
+          .url = "http://example.invalid/proxied",
+          .timeout = 2s,
+          .proxy_mode = HttpProxyMode::Custom,
+          .proxy_url = "http://127.0.0.1:" + std::to_string(http_proxy_server.Port()),
+      });
+  REQUIRE(via_http_proxy.result.wait_for(2s) == std::future_status::ready);
+  const HttpResult<HttpResponse> http_proxy_result = via_http_proxy.result.get();
+  REQUIRE(http_proxy_result.Succeeded());
+  REQUIRE(http_proxy_result.Value().body == BytesFromString("proxied-http-ok"));
+  REQUIRE(http_proxy_server.WaitForRequests(1));
+  REQUIRE(http_proxy_server.Request(0).starts_with("GET http://example.invalid/proxied HTTP/1.1\r\n"));
+
+  PendingRequest via_socks5 = StartRequest(
+      transport,
+      {
+          .url = target_server.Url("/via-socks5"),
+          .timeout = 2s,
+          .proxy_mode = HttpProxyMode::Custom,
+          .proxy_url = socks5_server.ProxyUrl(),
+      });
+  REQUIRE(via_socks5.result.wait_for(2s) == std::future_status::ready);
+  const HttpResult<HttpResponse> socks5_result = via_socks5.result.get();
+  REQUIRE(socks5_result.Succeeded());
+  REQUIRE(socks5_result.Value().body == BytesFromString("socks5-ok"));
+  REQUIRE(socks5_server.HandshakeCount() == 1);
 }
 
 } // namespace huxerui::test

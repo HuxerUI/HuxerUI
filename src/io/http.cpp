@@ -34,7 +34,7 @@ std::shared_ptr<ApplicationRuntimeState> RequireHttpApplication(
   return application;
 }
 
-bool IsHeaderNameCharacter(unsigned char value) noexcept {
+bool IsHttpTokenCharacter(unsigned char value) noexcept {
   if ((value >= '0' && value <= '9') || (value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z')) {
     return true;
   }
@@ -63,6 +63,100 @@ bool IsHeaderNameCharacter(unsigned char value) noexcept {
 bool ContainsInvalidLineCharacter(std::string_view value) noexcept {
   return value.find('\0') != std::string_view::npos || value.find('\r') != std::string_view::npos ||
          value.find('\n') != std::string_view::npos;
+}
+
+bool EqualsAsciiCaseInsensitive(std::string_view first, std::string_view second) noexcept {
+  if (first.size() != second.size()) {
+    return false;
+  }
+  for (std::size_t index = 0; index < first.size(); ++index) {
+    unsigned char left = static_cast<unsigned char>(first[index]);
+    unsigned char right = static_cast<unsigned char>(second[index]);
+    if (left >= 'A' && left <= 'Z') {
+      left = static_cast<unsigned char>(left + ('a' - 'A'));
+    }
+    if (right >= 'A' && right <= 'Z') {
+      right = static_cast<unsigned char>(right + ('a' - 'A'));
+    }
+    if (left != right) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::string UppercaseAscii(std::string_view value) {
+  std::string result;
+  result.reserve(value.size());
+  for (char character : value) {
+    if (character >= 'a' && character <= 'z') {
+      character = static_cast<char>(character - ('a' - 'A'));
+    }
+    result.push_back(character);
+  }
+  return result;
+}
+
+std::string LowercaseAscii(std::string_view value) {
+  std::string result;
+  result.reserve(value.size());
+  for (char character : value) {
+    if (character >= 'A' && character <= 'Z') {
+      character = static_cast<char>(character + ('a' - 'A'));
+    }
+    result.push_back(character);
+  }
+  return result;
+}
+
+std::optional<std::uint16_t> ParsePort(std::string_view value) noexcept {
+  if (value.empty()) {
+    return std::nullopt;
+  }
+  std::uint32_t port = 0;
+  for (const unsigned char character : value) {
+    if (character < '0' || character > '9') {
+      return std::nullopt;
+    }
+    port = port * 10U + static_cast<std::uint32_t>(character - '0');
+    if (port > 65535U) {
+      return std::nullopt;
+    }
+  }
+  if (port == 0U) {
+    return std::nullopt;
+  }
+  return static_cast<std::uint16_t>(port);
+}
+
+bool IsValidProxyHostCharacter(unsigned char value) noexcept {
+  return (value >= '0' && value <= '9') || (value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z') ||
+         value == '.' || value == '-' || value == '_';
+}
+
+bool IsValidIpv6Character(unsigned char value) noexcept {
+  return (value >= '0' && value <= '9') || (value >= 'A' && value <= 'F') || (value >= 'a' && value <= 'f') ||
+         value == ':' || value == '.';
+}
+
+const char* StandardMethodName(HttpMethod method) noexcept {
+  switch (method) {
+  case HttpMethod::Get:
+    return "GET";
+  case HttpMethod::Head:
+    return "HEAD";
+  case HttpMethod::Post:
+    return "POST";
+  case HttpMethod::Put:
+    return "PUT";
+  case HttpMethod::Patch:
+    return "PATCH";
+  case HttpMethod::Delete:
+    return "DELETE";
+  case HttpMethod::Options:
+    return "OPTIONS";
+  }
+  return "GET";
 }
 
 bool StartsWithAsciiCaseInsensitive(std::string_view value, std::string_view prefix) noexcept {
@@ -95,14 +189,56 @@ void ValidateHttpMethod(HttpMethod method) {
   throw std::invalid_argument("HuxerUI HTTP method is invalid");
 }
 
+void ValidateHttpProxyMode(HttpProxyMode mode) {
+  switch (mode) {
+  case HttpProxyMode::System:
+  case HttpProxyMode::Direct:
+  case HttpProxyMode::Custom:
+    return;
+  }
+  throw std::invalid_argument("HuxerUI HTTP proxy mode is invalid");
+}
+
+void ValidateHttpRedirectPolicy(HttpRedirectPolicy policy) {
+  switch (policy) {
+  case HttpRedirectPolicy::Follow:
+  case HttpRedirectPolicy::FollowSameOriginOnly:
+  case HttpRedirectPolicy::Manual:
+    return;
+  }
+  throw std::invalid_argument("HuxerUI HTTP redirect policy is invalid");
+}
+
 void ValidateHttpRequest(const HttpRequest& request) {
   ValidateHttpMethod(request.method);
+  ValidateHttpProxyMode(request.proxy_mode);
+  ValidateHttpRedirectPolicy(request.redirect_policy);
+  if (request.custom_method.has_value()) {
+    if (request.custom_method->empty()) {
+      throw std::invalid_argument("HuxerUI HTTP custom method must not be empty");
+    }
+    for (const unsigned char value : *request.custom_method) {
+      if (!IsHttpTokenCharacter(value)) {
+        throw std::invalid_argument("HuxerUI HTTP custom method contains an invalid character");
+      }
+    }
+  }
+  if (request.proxy_mode == HttpProxyMode::Custom) {
+    if (!ParseHttpProxyUrl(request.proxy_url).has_value()) {
+      throw std::invalid_argument(
+          "HuxerUI HTTP custom proxy URL must be a valid http://, socks://, or socks5:// host:port URL"
+      );
+    }
+  } else if (!request.proxy_url.empty()) {
+    throw std::invalid_argument("HuxerUI HTTP proxy URL must be empty unless proxy_mode is Custom");
+  }
   if ((!StartsWithAsciiCaseInsensitive(request.url, "http://") &&
        !StartsWithAsciiCaseInsensitive(request.url, "https://")) ||
       ContainsInvalidLineCharacter(request.url)) {
     throw std::invalid_argument("HuxerUI HTTP URL must be an absolute HTTP or HTTPS URL");
   }
-  if ((request.method == HttpMethod::Get || request.method == HttpMethod::Head) && !request.body.empty()) {
+  const std::string effective_method = ResolveHttpMethod(request);
+  if ((effective_method == "GET" || effective_method == "HEAD") && !request.body.empty()) {
     throw std::invalid_argument("HuxerUI HTTP GET and HEAD requests must not contain a body");
   }
   if (request.timeout.has_value() && *request.timeout <= std::chrono::milliseconds::zero()) {
@@ -113,7 +249,7 @@ void ValidateHttpRequest(const HttpRequest& request) {
       throw std::invalid_argument("HuxerUI HTTP header name must not be empty");
     }
     for (unsigned char value : header.name) {
-      if (!IsHeaderNameCharacter(value)) {
+      if (!IsHttpTokenCharacter(value)) {
         throw std::invalid_argument("HuxerUI HTTP header name contains an invalid character");
       }
     }
@@ -686,6 +822,255 @@ Task<HttpResult<HttpResponse>> SendHttpRequest(std::weak_ptr<ApplicationRuntimeS
 Task<IoResult<Bytes>> HttpOperation::ReadAsync(std::size_t maximum_bytes) {
   RequireReadable();
   return ReadHttpStream(HttpReadCancellation(shared_from_this()), maximum_bytes);
+}
+
+std::string ParsedHttpProxy::Authority() const {
+  if (ipv6) {
+    return "[" + host + "]:" + std::to_string(port);
+  }
+  return host + ":" + std::to_string(port);
+}
+
+std::string ParsedHttpProxy::CanonicalUri() const {
+  switch (scheme) {
+  case HttpProxyScheme::Http:
+    return "http://" + Authority();
+  case HttpProxyScheme::Socks:
+    return "socks://" + Authority();
+  case HttpProxyScheme::Socks5:
+    return "socks5://" + Authority();
+  }
+  return "http://" + Authority();
+}
+
+std::string ResolveHttpMethod(const HttpRequest& request) {
+  if (request.custom_method.has_value()) {
+    return UppercaseAscii(*request.custom_method);
+  }
+  return StandardMethodName(request.method);
+}
+
+bool IsHttpMethodHead(const HttpRequest& request) noexcept {
+  if (request.custom_method.has_value()) {
+    return EqualsAsciiCaseInsensitive(*request.custom_method, "HEAD");
+  }
+  return request.method == HttpMethod::Head;
+}
+
+std::optional<ParsedHttpProxy> ParseHttpProxyUrl(std::string_view proxy_url) {
+  if (proxy_url.empty()) {
+    return std::nullopt;
+  }
+  for (const unsigned char character : proxy_url) {
+    if (character <= 0x20U || character >= 0x7FU) {
+      return std::nullopt;
+    }
+  }
+  const std::size_t scheme_separator = proxy_url.find("://");
+  if (scheme_separator == std::string_view::npos || scheme_separator == 0) {
+    return std::nullopt;
+  }
+  const std::string scheme_text = LowercaseAscii(proxy_url.substr(0, scheme_separator));
+  HttpProxyScheme scheme = HttpProxyScheme::Http;
+  if (scheme_text == "http") {
+    scheme = HttpProxyScheme::Http;
+  } else if (scheme_text == "socks") {
+    scheme = HttpProxyScheme::Socks;
+  } else if (scheme_text == "socks5" || scheme_text == "socks5h") {
+    scheme = HttpProxyScheme::Socks5;
+  } else {
+    return std::nullopt;
+  }
+
+  std::string_view authority = proxy_url.substr(scheme_separator + 3U);
+  if (!authority.empty() && authority.back() == '/') {
+    authority.remove_suffix(1U);
+  }
+  if (authority.empty() || authority.find('/') != std::string_view::npos ||
+      authority.find('?') != std::string_view::npos || authority.find('#') != std::string_view::npos ||
+      authority.find('@') != std::string_view::npos || authority.find('\\') != std::string_view::npos) {
+    return std::nullopt;
+  }
+
+  std::string_view host_part;
+  std::string_view port_part;
+  bool ipv6 = false;
+  if (authority.front() == '[') {
+    const std::size_t close_bracket = authority.find(']');
+    if (close_bracket == std::string_view::npos || close_bracket <= 1U || close_bracket + 2U >= authority.size() ||
+        authority[close_bracket + 1U] != ':') {
+      return std::nullopt;
+    }
+    host_part = authority.substr(1U, close_bracket - 1U);
+    if (host_part.find(':') == std::string_view::npos) {
+      return std::nullopt;
+    }
+    for (const unsigned char character : host_part) {
+      if (!IsValidIpv6Character(character)) {
+        return std::nullopt;
+      }
+    }
+    port_part = authority.substr(close_bracket + 2U);
+    ipv6 = true;
+  } else {
+    const std::size_t colon = authority.find(':');
+    if (colon == std::string_view::npos || colon == 0U || authority.find(':', colon + 1U) != std::string_view::npos) {
+      return std::nullopt;
+    }
+    host_part = authority.substr(0U, colon);
+    for (const unsigned char character : host_part) {
+      if (!IsValidProxyHostCharacter(character)) {
+        return std::nullopt;
+      }
+    }
+    port_part = authority.substr(colon + 1U);
+  }
+
+  const std::optional<std::uint16_t> port = ParsePort(port_part);
+  if (!port.has_value()) {
+    return std::nullopt;
+  }
+  return ParsedHttpProxy{
+      .scheme = scheme,
+      .host = LowercaseAscii(host_part),
+      .ipv6 = ipv6,
+      .port = *port,
+  };
+}
+
+std::optional<HttpOrigin> ParseHttpOrigin(std::string_view url) {
+  if (url.empty() || ContainsInvalidLineCharacter(url)) {
+    return std::nullopt;
+  }
+  const std::size_t scheme_separator = url.find("://");
+  if (scheme_separator == std::string_view::npos || scheme_separator == 0U) {
+    return std::nullopt;
+  }
+  const std::string scheme = LowercaseAscii(url.substr(0U, scheme_separator));
+  if (scheme != "http" && scheme != "https") {
+    return std::nullopt;
+  }
+  const std::uint16_t default_port = scheme == "https" ? 443U : 80U;
+  std::string_view rest = url.substr(scheme_separator + 3U);
+  const std::size_t authority_end = rest.find_first_of("/?#");
+  std::string_view authority = authority_end == std::string_view::npos ? rest : rest.substr(0U, authority_end);
+  if (const std::size_t at = authority.rfind('@'); at != std::string_view::npos) {
+    authority.remove_prefix(at + 1U);
+  }
+  if (authority.empty()) {
+    return std::nullopt;
+  }
+
+  std::string host;
+  std::uint16_t port = default_port;
+  if (authority.front() == '[') {
+    const std::size_t close_bracket = authority.find(']');
+    if (close_bracket == std::string_view::npos || close_bracket <= 1U) {
+      return std::nullopt;
+    }
+    const std::string_view interior = authority.substr(1U, close_bracket - 1U);
+    if (interior.find(':') == std::string_view::npos) {
+      return std::nullopt;
+    }
+    for (const unsigned char character : interior) {
+      if (!IsValidIpv6Character(character)) {
+        return std::nullopt;
+      }
+    }
+    host = "[" + LowercaseAscii(interior) + "]";
+    const std::string_view trailing = authority.substr(close_bracket + 1U);
+    if (!trailing.empty()) {
+      if (trailing.front() != ':') {
+        return std::nullopt;
+      }
+      const std::string_view port_part = trailing.substr(1U);
+      if (!port_part.empty()) {
+        const std::optional<std::uint16_t> parsed_port = ParsePort(port_part);
+        if (!parsed_port.has_value()) {
+          return std::nullopt;
+        }
+        port = *parsed_port;
+      }
+    }
+  } else {
+    std::string_view host_part = authority;
+    if (const std::size_t colon = authority.find(':'); colon != std::string_view::npos) {
+      if (authority.find(':', colon + 1U) != std::string_view::npos) {
+        return std::nullopt;
+      }
+      host_part = authority.substr(0U, colon);
+      const std::string_view port_part = authority.substr(colon + 1U);
+      if (!port_part.empty()) {
+        const std::optional<std::uint16_t> parsed_port = ParsePort(port_part);
+        if (!parsed_port.has_value()) {
+          return std::nullopt;
+        }
+        port = *parsed_port;
+      }
+    }
+    if (host_part.empty()) {
+      return std::nullopt;
+    }
+    for (const unsigned char character : host_part) {
+      if (character <= 0x20U || character == 0x7FU || character == '[' || character == ']' || character == '\\') {
+        return std::nullopt;
+      }
+    }
+    host = LowercaseAscii(host_part);
+  }
+
+  return HttpOrigin{
+      .scheme = scheme,
+      .host = std::move(host),
+      .port = port,
+  };
+}
+
+bool SameHttpOrigin(std::string_view first_url, std::string_view second_url) {
+  const std::optional<HttpOrigin> first = ParseHttpOrigin(first_url);
+  const std::optional<HttpOrigin> second = ParseHttpOrigin(second_url);
+  return first.has_value() && second.has_value() && *first == *second;
+}
+
+bool IsSensitiveRedirectHeader(std::string_view name) noexcept {
+  return EqualsAsciiCaseInsensitive(name, "Authorization") ||
+         EqualsAsciiCaseInsensitive(name, "Proxy-Authorization") || EqualsAsciiCaseInsensitive(name, "Cookie");
+}
+
+bool IsRedirectBodyHeader(std::string_view name) noexcept {
+  return EqualsAsciiCaseInsensitive(name, "Content-Length") || EqualsAsciiCaseInsensitive(name, "Content-Type") ||
+         EqualsAsciiCaseInsensitive(name, "Content-Encoding") || EqualsAsciiCaseInsensitive(name, "Content-Language") ||
+         EqualsAsciiCaseInsensitive(name, "Content-Location") || EqualsAsciiCaseInsensitive(name, "Transfer-Encoding");
+}
+
+bool IsRedirectStatusCode(int status_code) noexcept {
+  return status_code == 301 || status_code == 302 || status_code == 303 || status_code == 307 || status_code == 308;
+}
+
+bool RedirectPreservesBody(int status_code, std::string_view method) noexcept {
+  switch (status_code) {
+  case 303:
+    return false;
+  case 301:
+  case 302:
+    return !EqualsAsciiCaseInsensitive(method, "POST");
+  case 307:
+  case 308:
+    return true;
+  default:
+    return false;
+  }
+}
+
+std::string RedirectMethod(int status_code, std::string_view method) {
+  std::string upper = UppercaseAscii(method);
+  if (status_code == 303) {
+    return upper == "HEAD" ? "HEAD" : "GET";
+  }
+  if ((status_code == 301 || status_code == 302) && upper == "POST") {
+    return "GET";
+  }
+  return upper;
 }
 
 void DisconnectHttpOperations(ApplicationRuntimeState& application) noexcept {

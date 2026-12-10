@@ -27,26 +27,7 @@ namespace huxerui::detail {
 namespace {
 
 constexpr gsize read_buffer_size = 64U * 1024U;
-
-const char* HttpMethodName(HttpMethod method) noexcept {
-  switch (method) {
-  case HttpMethod::Get:
-    return SOUP_METHOD_GET;
-  case HttpMethod::Head:
-    return SOUP_METHOD_HEAD;
-  case HttpMethod::Post:
-    return SOUP_METHOD_POST;
-  case HttpMethod::Put:
-    return SOUP_METHOD_PUT;
-  case HttpMethod::Patch:
-    return "PATCH";
-  case HttpMethod::Delete:
-    return SOUP_METHOD_DELETE;
-  case HttpMethod::Options:
-    return SOUP_METHOD_OPTIONS;
-  }
-  return SOUP_METHOD_GET;
-}
+constexpr int max_redirects = 20;
 
 std::string ErrorMessage(const GError* error) {
   if (error == nullptr || error->message == nullptr || error->message[0] == '\0') {
@@ -234,27 +215,46 @@ public:
 
   void Start(SoupSession* session) noexcept {
     try {
-      message_ = soup_message_new(HttpMethodName(request_.method), request_.url.c_str());
-      if (message_ == nullptr) {
-        FinishWithoutNative(HttpError{HttpErrorCode::Transport, "HuxerUI Linux HTTP URL could not be parsed"});
-        return;
+      active_session_ = session;
+      if (request_.proxy_mode == HttpProxyMode::Direct) {
+        owned_session_ = soup_session_new();
+        soup_session_set_timeout(owned_session_, 0);
+        GProxyResolver* resolver = g_simple_proxy_resolver_new("direct://", nullptr);
+        soup_session_set_proxy_resolver(owned_session_, resolver);
+        g_object_unref(resolver);
+        active_session_ = owned_session_;
+      } else if (request_.proxy_mode == HttpProxyMode::Custom) {
+        const std::optional<ParsedHttpProxy> parsed = ParseHttpProxyUrl(request_.proxy_url);
+        if (!parsed.has_value()) {
+          FinishWithoutNative(HttpError{HttpErrorCode::Transport, "HuxerUI Linux HTTP proxy URL is invalid"});
+          return;
+        }
+        if (parsed->scheme != HttpProxyScheme::Http) {
+          const char* protocol = parsed->scheme == HttpProxyScheme::Socks5 ? "socks5" : "socks";
+          GProxy* proxy = g_proxy_get_default_for_protocol(protocol);
+          if (proxy == nullptr) {
+            FinishWithoutNative(HttpError{
+                HttpErrorCode::Unsupported,
+                "HuxerUI Linux HTTP proxy scheme is not supported by the installed GLib/GIO networking backend",
+            });
+            return;
+          }
+          g_object_unref(proxy);
+        }
+        owned_session_ = soup_session_new();
+        soup_session_set_timeout(owned_session_, 0);
+        const std::string proxy_uri = parsed->CanonicalUri();
+        GProxyResolver* resolver = g_simple_proxy_resolver_new(proxy_uri.c_str(), nullptr);
+        soup_session_set_proxy_resolver(owned_session_, resolver);
+        g_object_unref(resolver);
+        active_session_ = owned_session_;
       }
 
-      SoupMessageHeaders* request_headers = soup_message_get_request_headers(message_);
-      for (const HttpHeader& header : request_.headers) {
-        soup_message_headers_append(request_headers, header.name.c_str(), header.value.c_str());
-      }
-      if (!request_.body.empty()) {
-        g_signal_connect(
-            message_,
-            "restarted",
-            G_CALLBACK(+[](SoupMessage* message, gpointer data) {
-              static_cast<LinuxHttpRequest*>(data)->SetRequestBody(message);
-            }),
-            this
-        );
-        SetRequestBody(message_);
-      }
+      current_url_ = request_.url;
+      current_method_ = ResolveHttpMethod(request_);
+      current_headers_ = request_.headers;
+      has_body_ = !request_.body.empty();
+      redirect_count_ = 0;
 
       if (request_.timeout.has_value()) {
         const std::chrono::milliseconds::rep count = request_.timeout->count();
@@ -273,31 +273,7 @@ public:
         g_source_attach(timeout_source_, g_main_context_get_thread_default());
       }
 
-      std::function<void(std::uint64_t)> upload_progress;
-      {
-        std::scoped_lock lock(mutex_);
-        if (!finished_) {
-          upload_progress = callbacks_.upload_progress;
-        }
-      }
-      if (!request_.body.empty() && upload_progress) {
-        upload_progress(static_cast<std::uint64_t>(request_.body.size()));
-      }
-      native_pending_ = true;
-      auto* callback_request = new std::shared_ptr<LinuxHttpRequest>(shared_from_this());
-      soup_session_send_async(
-          session,
-          message_,
-          G_PRIORITY_DEFAULT,
-          cancellable_,
-          [](GObject* source, GAsyncResult* result, gpointer data) {
-            std::unique_ptr<std::shared_ptr<LinuxHttpRequest>> request(
-                static_cast<std::shared_ptr<LinuxHttpRequest>*>(data)
-            );
-            (*request)->ReceiveHeaders(SOUP_SESSION(source), result);
-          },
-          callback_request
-      );
+      SendHop();
     } catch (const std::exception& error) {
       FinishWithoutNative(HttpError{
           HttpErrorCode::Transport,
@@ -348,13 +324,135 @@ private:
     return true;
   }
 
-  void SetRequestBody(SoupMessage* message) noexcept {
-    if (g_strcmp0(soup_message_get_method(message), HttpMethodName(request_.method)) != 0) {
+  void SendHop() {
+    g_clear_object(&message_);
+    message_ = soup_message_new(current_method_.c_str(), current_url_.c_str());
+    if (message_ == nullptr) {
+      FinishWithoutNative(HttpError{HttpErrorCode::Transport, "HuxerUI Linux HTTP URL could not be parsed"});
       return;
     }
-    GBytes* body = g_bytes_new_static(request_.body.data(), request_.body.size());
-    soup_message_set_request_body_from_bytes(message, nullptr, body);
-    g_bytes_unref(body);
+    soup_message_add_flags(message_, SOUP_MESSAGE_NO_REDIRECT);
+
+    SoupMessageHeaders* request_headers = soup_message_get_request_headers(message_);
+    for (const HttpHeader& header : current_headers_) {
+      soup_message_headers_append(request_headers, header.name.c_str(), header.value.c_str());
+    }
+    if (has_body_) {
+      GBytes* body = g_bytes_new_static(request_.body.data(), request_.body.size());
+      soup_message_set_request_body_from_bytes(message_, nullptr, body);
+      g_bytes_unref(body);
+    }
+
+    if (has_body_ && !upload_reported_) {
+      upload_reported_ = true;
+      std::function<void(std::uint64_t)> upload_progress;
+      {
+        std::scoped_lock lock(mutex_);
+        if (!finished_) {
+          upload_progress = callbacks_.upload_progress;
+        }
+      }
+      if (upload_progress) {
+        upload_progress(static_cast<std::uint64_t>(request_.body.size()));
+      }
+    }
+
+    native_pending_ = true;
+    auto* callback_request = new std::shared_ptr<LinuxHttpRequest>(shared_from_this());
+    soup_session_send_async(
+        active_session_,
+        message_,
+        G_PRIORITY_DEFAULT,
+        cancellable_,
+        [](GObject* source, GAsyncResult* result, gpointer data) {
+          std::unique_ptr<std::shared_ptr<LinuxHttpRequest>> request(
+              static_cast<std::shared_ptr<LinuxHttpRequest>*>(data)
+          );
+          (*request)->ReceiveHeaders(SOUP_SESSION(source), result);
+        },
+        callback_request
+    );
+  }
+
+  void HandleRedirect(GInputStream* stream, int status_code, const char* location) noexcept {
+    g_input_stream_close(stream, nullptr, nullptr);
+    g_object_unref(stream);
+
+    if (redirect_count_ >= max_redirects) {
+      FinishTerminal(HttpError{HttpErrorCode::Transport, "HuxerUI Linux HTTP exceeded maximum redirects"});
+      return;
+    }
+
+    GUri* base_uri = soup_message_get_uri(message_);
+    GError* uri_error = nullptr;
+    GUri* resolved = g_uri_parse_relative(
+        base_uri, location, static_cast<GUriFlags>(SOUP_HTTP_URI_FLAGS | G_URI_FLAGS_PARSE_RELAXED), &uri_error
+    );
+    if (resolved == nullptr) {
+      HttpError error{HttpErrorCode::Transport, ErrorMessage(uri_error)};
+      if (uri_error != nullptr) {
+        g_error_free(uri_error);
+      }
+      FinishTerminal(std::move(error));
+      return;
+    }
+
+    const char* scheme = g_uri_get_scheme(resolved);
+    std::string next_url;
+    if (scheme != nullptr &&
+        (EqualsAsciiCaseInsensitive(scheme, "http") || EqualsAsciiCaseInsensitive(scheme, "https"))) {
+      const std::unique_ptr<char, decltype(&g_free)> text(
+          g_uri_to_string_partial(resolved, G_URI_HIDE_FRAGMENT), g_free
+      );
+      if (text) {
+        next_url = text.get();
+      }
+    }
+    g_uri_unref(resolved);
+    if (next_url.empty()) {
+      FinishTerminal(HttpError{
+          HttpErrorCode::Transport,
+          "HuxerUI Linux HTTP redirect target must use an HTTP or HTTPS URL",
+      });
+      return;
+    }
+
+    const bool cross_origin = !SameHttpOrigin(current_url_, next_url);
+    if (cross_origin && request_.redirect_policy == HttpRedirectPolicy::FollowSameOriginOnly) {
+      FinishTerminal(HttpError{HttpErrorCode::Transport, "HuxerUI HTTP blocked cross-origin redirect"});
+      return;
+    }
+
+    const bool keep_body = RedirectPreservesBody(status_code, current_method_) && has_body_;
+    if (cross_origin && keep_body) {
+      FinishTerminal(HttpError{
+          HttpErrorCode::Transport,
+          "HuxerUI HTTP refuses to forward a request body across origins during redirect",
+      });
+      return;
+    }
+
+    if (cross_origin) {
+      std::erase_if(current_headers_, [](const HttpHeader& header) { return IsSensitiveRedirectHeader(header.name); });
+    }
+    if (!keep_body && has_body_) {
+      has_body_ = false;
+      std::erase_if(current_headers_, [](const HttpHeader& header) { return IsRedirectBodyHeader(header.name); });
+    }
+
+    current_method_ = RedirectMethod(status_code, current_method_);
+    current_url_ = std::move(next_url);
+    ++redirect_count_;
+    try {
+      SendHop();
+    } catch (const std::exception& error) {
+      FinishWithoutNative(HttpError{
+          HttpErrorCode::Transport,
+          "HuxerUI Linux HTTP redirect failed: " + std::string(error.what()),
+      });
+    } catch (...) {
+      FinishWithoutNative(HttpError{HttpErrorCode::Transport, "HuxerUI Linux HTTP redirect failed"});
+    }
   }
 
   void Timeout() noexcept {
@@ -395,18 +493,30 @@ private:
       FinishTerminal(request_error);
       return;
     }
-    input_stream_ = stream;
-
     if (Finished()) {
+      g_input_stream_close(stream, nullptr, nullptr);
+      g_object_unref(stream);
       CleanupNative();
       RemoveFromTransport();
       return;
     }
 
+    const int status_code = static_cast<int>(soup_message_get_status(message_));
+    if (request_.redirect_policy != HttpRedirectPolicy::Manual && IsRedirectStatusCode(status_code)) {
+      const char* location =
+          soup_message_headers_get_one(soup_message_get_response_headers(message_), "Location");
+      if (location != nullptr && location[0] != '\0') {
+        HandleRedirect(stream, status_code, location);
+        return;
+      }
+    }
+
+    input_stream_ = stream;
+
     try {
       HttpTransportResponse response{
           .url = {},
-          .status_code = static_cast<int>(soup_message_get_status(message_)),
+          .status_code = status_code,
           .headers = {},
           .body_size = std::nullopt,
       };
@@ -423,7 +533,7 @@ private:
       while (soup_message_headers_iter_next(&iterator, &name, &value)) {
         response.headers.push_back({name != nullptr ? name : "", value != nullptr ? value : ""});
       }
-      if (request_.method == HttpMethod::Head || (response.status_code >= 100 && response.status_code < 200) ||
+      if (current_method_ == "HEAD" || (response.status_code >= 100 && response.status_code < 200) ||
           response.status_code == 204 || response.status_code == 304) {
         response.body_size = 0;
       } else {
@@ -574,6 +684,11 @@ private:
     }
     g_clear_object(&input_stream_);
     g_clear_object(&message_);
+    if (owned_session_ != nullptr) {
+      soup_session_abort(owned_session_);
+      g_clear_object(&owned_session_);
+    }
+    active_session_ = nullptr;
   }
 
   std::weak_ptr<LinuxHttpWorker> worker_;
@@ -581,9 +696,17 @@ private:
   mutable std::mutex mutex_;
   HttpTransportCallbacks callbacks_;
   GCancellable* cancellable_ = nullptr;
+  SoupSession* active_session_ = nullptr;
+  SoupSession* owned_session_ = nullptr;
   SoupMessage* message_ = nullptr;
   GInputStream* input_stream_ = nullptr;
   GSource* timeout_source_ = nullptr;
+  std::string current_url_;
+  std::string current_method_;
+  std::vector<HttpHeader> current_headers_;
+  int redirect_count_ = 0;
+  bool has_body_ = false;
+  bool upload_reported_ = false;
   bool native_pending_ = false;
   bool removed_ = false;
   bool finished_ = false;
