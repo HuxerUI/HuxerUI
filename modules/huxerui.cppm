@@ -194,6 +194,7 @@ export namespace huxerui {
     using huxerui::HorizontalAlignment;
     using huxerui::HoverEvent;
     using huxerui::HoverEventType;
+    using huxerui::HttpBody;
     using huxerui::HttpClient;
     using huxerui::HttpError;
     using huxerui::HttpErrorCode;
@@ -201,9 +202,11 @@ export namespace huxerui {
     using huxerui::HttpMethod;
     using huxerui::HttpProgress;
     using huxerui::HttpProgressKind;
+    using huxerui::HttpProxy;
+    using huxerui::HttpProxyMode;
+    using huxerui::HttpRedirectPolicy;
     using huxerui::HttpRequest;
     using huxerui::HttpResponse;
-    using huxerui::HttpResponseStream;
     using huxerui::HttpResult;
     using huxerui::IconButton;
     using huxerui::IconButtonStyle;

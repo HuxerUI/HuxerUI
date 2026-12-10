@@ -32,6 +32,8 @@ static_assert(std::is_same_v<decltype(std::declval<TextResult&>().Value()), std:
 static_assert(std::is_same_v<decltype(std::declval<const TextResult&>().Value()), const std::string&>);
 static_assert(std::is_same_v<decltype(std::declval<TextResult&&>().Value()), std::string&&>);
 static_assert(std::is_same_v<decltype(std::declval<const TextResult&&>().Value()), const std::string&&>);
+static_assert(std::is_same_v<decltype(std::declval<TextResult&>().operator->()), std::string*>);
+static_assert(std::is_same_v<decltype(std::declval<const TextResult&>().operator->()), const std::string*>);
 static_assert(std::is_same_v<decltype(std::declval<TextResult&>().Error()), int&>);
 static_assert(std::is_same_v<decltype(std::declval<const TextResult&>().Error()), const int&>);
 static_assert(std::is_same_v<decltype(std::declval<TextResult&&>().Error()), int&&>);
@@ -91,8 +93,9 @@ TEST_CASE("BufferReferenceValidatesRangesWithoutOverflow") {
 
 TEST_CASE("ResultPreservesValuesAndRejectsWrongBranchAccess") {
   TextResult value("value");
-  value.Value() += "!";
+  value->push_back('!');
   REQUIRE(value.Succeeded());
+  REQUIRE(std::as_const(value)->size() == 6);
   REQUIRE(std::as_const(value).Value() == "value!");
   REQUIRE_THROWS_AS(value.Error(), std::logic_error);
   REQUIRE_THROWS_AS(std::as_const(value).Error(), std::logic_error);
@@ -105,6 +108,8 @@ TEST_CASE("ResultPreservesValuesAndRejectsWrongBranchAccess") {
   REQUIRE_THROWS_AS(error.Value(), std::logic_error);
   REQUIRE_THROWS_AS(std::as_const(error).Value(), std::logic_error);
   REQUIRE_THROWS_AS(std::move(error).Value(), std::logic_error);
+  REQUIRE_THROWS_AS(error->empty(), std::logic_error);
+  REQUIRE_THROWS_AS(std::as_const(error)->empty(), std::logic_error);
 }
 
 TEST_CASE("ResultFactoriesDisambiguateIdenticalValueAndErrorTypes") {

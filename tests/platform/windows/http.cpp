@@ -101,6 +101,11 @@ public:
     return request_;
   }
 
+  bool ReceivedRequestWithin(std::chrono::milliseconds timeout) {
+    std::unique_lock lock(mutex_);
+    return condition_.wait_for(lock, timeout, [this] { return request_ready_; }) && !request_.empty();
+  }
+
   void Release() {
     {
       std::scoped_lock lock(mutex_);
@@ -134,6 +139,8 @@ private:
     if (client == INVALID_SOCKET) {
       return;
     }
+    const DWORD timeout = 5000;
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
 
     std::string request;
     std::size_t expected_size = std::string::npos;
@@ -314,8 +321,12 @@ std::string ResponseWithBody(std::string body) {
 } // namespace
 
 TEST_CASE("WindowsHttpTransportPreservesRequestAndResponseData") {
+  const bool large_body = GENERATE(false, true);
   const std::string request_body("A\0B", 3);
-  const std::string response_body("C\0D\n", 4);
+  std::string response_body("C\0D\n", 4);
+  if (large_body) {
+    response_body.resize(4U * 1024U * 1024U, 'x');
+  }
   LoopbackHttpServer server(ResponseWithBody(response_body), request_body.size());
   const std::shared_ptr<detail::HttpTransport> transport = detail::CreateWin32HttpTransport();
   HttpCompletion completion;
@@ -328,7 +339,6 @@ TEST_CASE("WindowsHttpTransportPreservesRequestAndResponseData") {
           .body = BytesFromString(request_body),
           .timeout = std::chrono::seconds{5},
       },
-      true,
       completion.Callbacks()
   );
 
@@ -362,7 +372,6 @@ TEST_CASE("WindowsHttpTransportReturnsOnlyTheFinalRedirectResponse") {
 
   const std::shared_ptr<detail::HttpTransportOperation> operation = transport->Start(
       {.url = redirect_server.Url("/redirect"), .timeout = std::chrono::seconds{5}},
-      true,
       completion.Callbacks()
   );
   (void)redirect_server.WaitForRequest();
@@ -373,6 +382,102 @@ TEST_CASE("WindowsHttpTransportReturnsOnlyTheFinalRedirectResponse") {
   REQUIRE(completion.Response().status_code == 201);
   REQUIRE(completion.Response().url == final_server.Url("/final"));
   REQUIRE(completion.Body() == BytesFromString("final"));
+}
+
+TEST_CASE("WinHTTP strips credentials while replaying a buffered cross-origin redirect") {
+  LoopbackHttpServer final_server(ResponseWithBody("final"), 3);
+  LoopbackHttpServer redirect_server("HTTP/1.1 307 Temporary Redirect\r\nLocation: " + final_server.Url("/final") +
+                                        "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                                    3);
+  const auto transport = detail::CreateWin32HttpTransport();
+  HttpCompletion completion;
+  auto operation = transport->Start({
+      .url = redirect_server.Url("/redirect"),
+      .method = HttpMethod::Post,
+      .headers = {{"Authorization", "Bearer origin"}, {"Cookie", "session=origin"}, {"X-Trace", "kept"}},
+      .body = "abc",
+      .timeout = std::chrono::seconds{5},
+  }, completion.Callbacks());
+
+  DrainResponse(operation, completion);
+  REQUIRE_FALSE(completion.Error().has_value());
+  REQUIRE(redirect_server.WaitForRequest().find("Authorization: Bearer origin\r\n") != std::string::npos);
+  const auto forwarded = final_server.WaitForRequest();
+  REQUIRE(forwarded.starts_with("POST /final "));
+  REQUIRE(forwarded.find("Authorization:") == std::string::npos);
+  REQUIRE(forwarded.find("Cookie:") == std::string::npos);
+  REQUIRE(forwarded.find("X-Trace: kept\r\n") != std::string::npos);
+  REQUIRE(forwarded.ends_with("abc"));
+}
+
+TEST_CASE("WinHTTP returns manual redirects and blocks cross-origin redirects when requested") {
+  const auto policy = GENERATE(HttpRedirectPolicy::Manual, HttpRedirectPolicy::FollowSameOriginOnly);
+  LoopbackHttpServer target(ResponseWithBody("unexpected"), 0);
+  const std::string location = target.Url("/target");
+  LoopbackHttpServer server("HTTP/1.1 302 Found\r\nLocation: " + location +
+                               "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                           0);
+  const auto transport = detail::CreateWin32HttpTransport();
+  HttpCompletion completion;
+  auto operation = transport->Start({
+      .url = server.Url("/redirect"),
+      .timeout = std::chrono::seconds{5},
+      .redirect_policy = policy,
+  }, completion.Callbacks());
+  DrainResponse(operation, completion);
+  if (policy == HttpRedirectPolicy::Manual) {
+    REQUIRE_FALSE(completion.Error().has_value());
+    const auto response = completion.Response();
+    REQUIRE(response.status_code == 302);
+    REQUIRE(std::count(response.headers.begin(), response.headers.end(), HttpHeader{"Location", location}) == 1);
+  } else {
+    REQUIRE(completion.Error().has_value());
+    REQUIRE(completion.Error()->code == HttpErrorCode::Transport);
+    REQUIRE_FALSE(target.ReceivedRequestWithin(std::chrono::milliseconds{200}));
+  }
+}
+
+TEST_CASE("WinHTTP sends exact custom methods through an explicit HTTP proxy") {
+  LoopbackHttpServer proxy(ResponseWithBody("proxied"), 0);
+  const auto transport = detail::CreateWin32HttpTransport();
+  HttpCompletion completion;
+  auto operation = transport->Start({
+      .url = "http://huxerui-test.invalid/items",
+      .custom_method = "pRoPfInD",
+      .timeout = std::chrono::seconds{5},
+      .proxy = {.mode = HttpProxyMode::Custom, .url = proxy.Url("")},
+  }, completion.Callbacks());
+  DrainResponse(operation, completion);
+  INFO((completion.Error() ? completion.Error()->message : ""));
+  REQUIRE_FALSE(completion.Error().has_value());
+  REQUIRE(proxy.WaitForRequest().starts_with("pRoPfInD http://huxerui-test.invalid/items "));
+}
+
+TEST_CASE("WinHTTP writes streamed uploads with known or unknown length") {
+  const bool chunked = GENERATE(false, true);
+  const std::string wire_body = chunked ? "2\r\nab\r\n1\r\nc\r\n0\r\n\r\n" : "abc";
+  LoopbackHttpServer server(ResponseWithBody("accepted"), wire_body.size());
+  const auto transport = detail::CreateWin32HttpTransport();
+  HttpCompletion completion;
+  auto callbacks = completion.Callbacks();
+  std::size_t reads = 0;
+  callbacks.read_upload = [&](std::size_t maximum, auto reply) {
+    const std::string_view part = reads == 0 ? "ab" : reads == 1 ? "c" : "";
+    ++reads;
+    reply(IoResult<Bytes>::Success(BytesFromString(part.substr(0, maximum))));
+  };
+  const auto length = chunked ? std::nullopt : std::optional<std::uint64_t>(3);
+  auto operation = transport->Start({
+      .url = server.Url("/upload"),
+      .method = HttpMethod::Post,
+      .body = HttpBody::FromStream([] { return Task<IoResult<AsyncInputStream>>{}; }, length),
+      .timeout = std::chrono::seconds{5},
+  }, std::move(callbacks));
+  DrainResponse(operation, completion);
+  INFO((completion.Error() ? completion.Error()->message : ""));
+  REQUIRE_FALSE(completion.Error().has_value());
+  REQUIRE(server.WaitForRequest().ends_with(wire_body));
+  REQUIRE(reads == 3);
 }
 
 TEST_CASE("WindowsHttpTransportUsesPlatformResponseDecompression") {
@@ -389,7 +494,7 @@ TEST_CASE("WindowsHttpTransportUsesPlatformResponseDecompression") {
   HttpCompletion completion;
 
   const std::shared_ptr<detail::HttpTransportOperation> operation =
-      transport->Start({.url = server.Url("/compressed")}, true, completion.Callbacks());
+      transport->Start({.url = server.Url("/compressed")}, completion.Callbacks());
   (void)server.WaitForRequest();
   DrainResponse(operation, completion);
 
@@ -403,7 +508,7 @@ TEST_CASE("WindowsHttpTransportPublishesSseBeforeTheResponseCloses") {
       0, LoopbackHttpServer::Hold::BeforeClose);
   const auto transport = detail::CreateWin32HttpTransport();
   HttpCompletion completion;
-  const auto operation = transport->Start({.url = server.Url("/events")}, true, completion.Callbacks());
+  const auto operation = transport->Start({.url = server.Url("/events")}, completion.Callbacks());
 
   completion.WaitForResponse();
   operation->RequestRead();
@@ -431,7 +536,6 @@ TEST_CASE("WindowsHttpTransportAppliesOneDeadlineToTheWholeRequest") {
           .url = server.Url("/slow"),
           .timeout = std::chrono::milliseconds{250},
       },
-      true,
       completion.Callbacks()
   );
   (void)server.WaitForRequest();
@@ -452,7 +556,6 @@ TEST_CASE("WindowsHttpTransportCancellationSuppressesLateCompletion") {
           .url = server.Url("/cancel"),
           .timeout = std::nullopt,
       },
-      true,
       completion.Callbacks()
   );
   (void)server.WaitForRequest();
@@ -469,7 +572,7 @@ TEST_CASE("WindowsHttpTransportRejectsInvalidUtf8BeforeStartingNativeIO") {
   invalid_url.push_back(static_cast<char>(0xFF));
 
   const std::shared_ptr<detail::HttpTransportOperation> operation =
-      transport->Start({.url = std::move(invalid_url)}, true, completion.Callbacks());
+      transport->Start({.url = std::move(invalid_url)}, completion.Callbacks());
   completion.WaitForTerminal();
   operation->Cancel();
 

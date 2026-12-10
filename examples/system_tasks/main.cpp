@@ -168,7 +168,7 @@ Task<void> Receive(OngoingTask::Context context) {
   std::exception_ptr failure;
   try {
     model->stream_result = "Connecting";
-    auto opened = co_await model->http.SendStreamAsync({.url = model->stream_url->text, .timeout = std::nullopt});
+    auto opened = co_await model->http.SendAsync({.url = model->stream_url->text, .timeout = std::nullopt});
     Check(opened);
     auto response = std::move(opened).Value();
     if (response.StatusCode() < 200 || response.StatusCode() >= 300) {

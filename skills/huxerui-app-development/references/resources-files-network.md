@@ -114,9 +114,9 @@ For external file reception, use the separate [file-drop contract](gestures-and-
 
 `HttpClient` may be constructed directly on the active application thread after Runtime initialization begins, including in an `ApplicationHook`. It can be a business client's member or be created through `std::make_unique` / `std::make_shared`; no manual registration is required. `UseService<HttpClient>()` returns the framework's shared client. Each client remains bound to its original Runtime and neither extends its lifetime nor rebinds after shutdown.
 
-Create requests with `HttpRequest`, `HttpMethod`, and headers during the owning application flow. `HttpRequest::body` and `HttpResponse::body` are owned `Bytes`; HuxerUI does not implicitly encode request text or decode response bytes.
+Create requests with `HttpRequest`, `HttpMethod`, and headers during the owning application flow. Assign bytes or text to `HttpRequest::body`, or set it with `HttpBody::FromStream()` to supply an asynchronous request body.
 
-Use `HttpClient::SendAsync()` for a buffered `HttpResult<HttpResponse>`, or `SendStreamAsync()` for a `HttpResult<HttpResponseStream>` whose body is consumed incrementally. `HttpResult<T>` aliases `Result<T, HttpError>`; check `Succeeded()` before accessing `Value()` or `Error()`. Read the move-only response's `Body()` with `ReadAsync(maximum_bytes)` until a successful empty `Bytes` reports EOF. Only one body read or copy may be pending. An error before response headers is carried by `HttpResult<HttpResponseStream>`, while a later body error is carried by the operation's `IoResult`.
+`HttpClient::SendAsync()` returns a move-only `HttpResponse` once the final headers arrive. Check `HttpResult<HttpResponse>::Succeeded()` before using the response. Consume the remaining body with `ReadBytesAsync()`, `ReadStringAsync()` for UTF-8 text, or `Body()` for incremental reads and copies. Await each body operation before starting another. Failures after final headers are reported by the body operation's `IoResult`.
 
 Both request forms accept an optional progress callback receiving `HttpProgress`; the callback runs on the application thread. Upload and download totals are optional, and HTTP status codes remain responses rather than transport errors. Keep retry, decoding, persistence, and user-visible error policy in application code.
 
@@ -126,7 +126,7 @@ For downloads, check the response status according to application policy, copy `
 
 Use `UseTaskScope()` for work canceled with a component, or `UseApplicationTaskScope()` for work that must survive window retirement. Keep shared results in an application-owned model and let UI state reads subscribe to it. Application tasks have no implicit window Environment; do not launch pickers or presentation through them. See [task lifetimes](fundamentals.md#lifecycle-and-tasks) for launch timing, cancellation, and external callback delivery.
 
-Call File asynchronous methods, `HttpClient::SendAsync()`, `HttpClient::SendStreamAsync()`, and the response body's `ReadAsync()` directly from the owning Task. File Async already owns its platform-appropriate worker or event completion path, while HTTP keeps its platform asynchronous transport; do not wrap these APIs in `RunWorker()`.
+Call File asynchronous methods, `HttpClient::SendAsync()`, and HTTP body reads directly from the owning Task. File operations schedule their own platform work, and HTTP uses asynchronous transport.
 
 After `co_await` on these operations, the continuation is already back on the application thread and may update captured `State` directly while the task scope remains alive. Composition-bound hooks remain unavailable inside task continuations. Do not use `TaskScope::Post()` for that continuation; `Post()` is only for an external thread or callback outside a running HuxerUI Task.
 

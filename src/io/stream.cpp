@@ -8,9 +8,11 @@
 #include <stdexcept>
 #include <stop_token>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include "stream_internal.h"
+#include "data_internal.h"
 #include "macros_internal.h"
 
 namespace huxerui::detail {
@@ -285,8 +287,8 @@ OutputOperation ReserveOutput(const std::shared_ptr<AsyncOutputStreamBackend>& b
   return OutputOperation(backend);
 }
 
-Task<IoResult<Bytes>>
-ReadOperation(std::shared_ptr<AsyncInputStreamBackend> backend, std::size_t maximum_bytes, InputOperation operation) {
+Task<IoResult<Bytes>> ReadOperation(std::shared_ptr<AsyncInputStreamBackend> backend, std::size_t maximum_bytes,
+                                    InputOperation operation = InputOperation(nullptr)) {
   HUXERUI_UNUSED(operation);
   try {
     auto result = co_await backend->ReadAsync(maximum_bytes);
@@ -310,6 +312,46 @@ ReadOperation(std::shared_ptr<AsyncInputStreamBackend> backend, std::size_t maxi
 
 Task<IoResult<Bytes>> CompleteRead() {
   co_return IoResult<Bytes>(Bytes{});
+}
+
+template <class Buffer>
+Task<IoResult<Buffer>> ReadAllOperation(std::shared_ptr<AsyncInputStreamBackend> backend, InputOperation operation) {
+  HUXERUI_UNUSED(operation);
+  Buffer value;
+  // The outer operation holds the input slot while the individual chunk reads run.
+  while (!backend->IsComplete()) {
+    auto chunk = co_await ReadOperation(backend, 64U * 1024U);
+    if (!chunk.Succeeded()) {
+      co_return std::move(chunk).Error();
+    }
+    if (chunk->empty()) {
+      break;
+    }
+    if (chunk->size() > value.max_size() - value.size()) {
+      backend->MarkFailed();
+      backend->Cancel();
+      co_return IoError{IoErrorCode::TooLarge, "HuxerUI stream contents exceed the buffer size limit"};
+    }
+    if constexpr (std::is_same_v<Buffer, std::string>) {
+      value.append(reinterpret_cast<const char*>(chunk->data()), chunk->size());
+    } else {
+      value.insert(value.end(), chunk->begin(), chunk->end());
+    }
+  }
+  if constexpr (std::is_same_v<Buffer, std::string>) {
+    if (!IsValidUtf8(value)) {
+      co_return IoError{IoErrorCode::InvalidEncoding, "HuxerUI stream text is not valid UTF-8"};
+    }
+  }
+  co_return value;
+}
+
+template <class Buffer>
+Task<IoResult<Buffer>> ReadAll(const std::shared_ptr<AsyncInputStreamBackend>& backend) {
+  if (!backend) {
+    throw std::logic_error("HuxerUI cannot read from a moved-from async input stream");
+  }
+  return ReadAllOperation<Buffer>(backend, ReserveInput(backend, "async input stream read"));
 }
 
 Task<IoResult<void>> WriteOperation(std::shared_ptr<AsyncOutputStreamBackend> backend, Bytes data,
@@ -549,6 +591,14 @@ AsyncInputStream StreamAccess::MakeAsyncInputStream(std::shared_ptr<AsyncInputSt
 
 AsyncOutputStream StreamAccess::MakeAsyncOutputStream(std::shared_ptr<AsyncOutputStreamBackend> backend) {
   return AsyncOutputStream(std::move(backend));
+}
+
+Task<IoResult<Bytes>> StreamAccess::ReadBytesAsync(AsyncInputStream& input) {
+  return ReadAll<Bytes>(input.backend_);
+}
+
+Task<IoResult<std::string>> StreamAccess::ReadStringAsync(AsyncInputStream& input) {
+  return ReadAll<std::string>(input.backend_);
 }
 
 } // namespace huxerui::detail

@@ -1,3 +1,4 @@
+#import <CoreFoundation/CoreFoundation.h>
 #import <Foundation/Foundation.h>
 #import <dispatch/dispatch.h>
 
@@ -22,6 +23,24 @@ namespace huxerui::detail {
 class IosHttpRequest;
 }
 
+// URLSession drains the input stream on its own queue. The output end requests one application chunk at a time.
+@interface HuxerUIIosHttpUpload : NSObject <NSStreamDelegate> {
+  huxerui::detail::HttpUploadRead read_;
+  std::function<void(huxerui::IoError)> fail_;
+  NSOutputStream* output_;
+  huxerui::Bytes bytes_;
+  std::size_t offset_;
+  BOOL pending_;
+  BOOL closed_;
+}
+
+- (instancetype)initWithReader:(huxerui::detail::HttpUploadRead)reader
+                         error:(std::function<void(huxerui::IoError)>)error;
+- (NSInputStream*)openInput;
+- (void)stop;
+
+@end
+
 @interface HuxerUIIosHttpDelegate : NSObject <NSURLSessionDataDelegate> {
   std::weak_ptr<huxerui::detail::IosHttpRequest> request_;
 }
@@ -33,26 +52,6 @@ class IosHttpRequest;
 namespace huxerui::detail {
 
 namespace {
-
-NSString* HttpMethodName(HttpMethod method) {
-  switch (method) {
-  case HttpMethod::Get:
-    return @"GET";
-  case HttpMethod::Head:
-    return @"HEAD";
-  case HttpMethod::Post:
-    return @"POST";
-  case HttpMethod::Put:
-    return @"PUT";
-  case HttpMethod::Patch:
-    return @"PATCH";
-  case HttpMethod::Delete:
-    return @"DELETE";
-  case HttpMethod::Options:
-    return @"OPTIONS";
-  }
-  return @"GET";
-}
 
 NSString* MakeString(std::string_view value) {
   return [[NSString alloc] initWithBytes:value.data() length:value.size() encoding:NSUTF8StringEncoding];
@@ -115,6 +114,21 @@ public:
           return;
         }
 
+        const std::string resolved_method = ResolveHttpMethod(request_);
+        NSString* method_name = MakeString(resolved_method);
+        if (method_name == nil) {
+          FinishError(HttpError{HttpErrorCode::Transport, "HuxerUI HTTP method is not valid UTF-8"}, false);
+          return;
+        }
+        const auto buffered = HttpBodyAccess::BufferedBytes(request_.body);
+        const auto* source = HttpBodyAccess::Stream(request_.body);
+        {
+          std::scoped_lock lock(mutex_);
+          current_url_ = request_.url;
+          current_method_ = resolved_method;
+          has_body_ = !buffered.empty() || source;
+        }
+
         const NSTimeInterval native_timeout = request_.timeout.has_value()
                                                     ? std::chrono::duration<double>(*request_.timeout).count()
                                                     : std::numeric_limits<NSTimeInterval>::max();
@@ -122,7 +136,7 @@ public:
                 initWithURL:url
                 cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
             timeoutInterval:native_timeout];
-        native_request.HTTPMethod = HttpMethodName(request_.method);
+        native_request.HTTPMethod = method_name;
         for (const HttpHeader& header : request_.headers) {
           NSString* name = MakeString(header.name);
           NSString* value = MakeString(header.value);
@@ -132,8 +146,8 @@ public:
           }
           [native_request addValue:value forHTTPHeaderField:name];
         }
-        if (!request_.body.empty()) {
-          native_request.HTTPBody = [NSData dataWithBytes:request_.body.data() length:request_.body.size()];
+        if (!buffered.empty()) {
+          native_request.HTTPBody = [NSData dataWithBytes:buffered.data() length:buffered.size()];
         }
 
         NSURLSessionConfiguration* configuration = [NSURLSessionConfiguration ephemeralSessionConfiguration];
@@ -143,12 +157,58 @@ public:
         configuration.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
         configuration.timeoutIntervalForRequest = native_timeout;
         configuration.timeoutIntervalForResource = native_timeout;
+        if (request_.proxy.mode == HttpProxyMode::Direct) {
+          configuration.connectionProxyDictionary = @{
+            @"HTTPEnable" : @0,
+            @"HTTPSEnable" : @0,
+            @"SOCKSEnable" : @0,
+            @"ProxyAutoConfigEnable" : @0,
+            @"ProxyAutoDiscoveryEnable" : @0,
+          };
+        } else if (request_.proxy.mode == HttpProxyMode::Custom) {
+          const std::optional<ParsedHttpProxy> parsed = ParseHttpProxyUrl(request_.proxy.url);
+          if (!parsed.has_value()) {
+            FinishError(HttpError{HttpErrorCode::Transport, "HuxerUI iOS HTTP proxy URL is invalid"}, false);
+            return;
+          }
+          NSString* proxy_host = MakeString(parsed->host);
+          if (proxy_host == nil) {
+            FinishError(HttpError{HttpErrorCode::Transport, "HuxerUI iOS HTTP proxy host is not valid UTF-8"}, false);
+            return;
+          }
+          configuration.connectionProxyDictionary = @{
+            @"HTTPEnable" : @1,
+            @"HTTPProxy" : proxy_host,
+            @"HTTPPort" : @(parsed->port),
+            @"HTTPSEnable" : @1,
+            @"HTTPSProxy" : proxy_host,
+            @"HTTPSPort" : @(parsed->port),
+            @"SOCKSEnable" : @0,
+            @"ProxyAutoConfigEnable" : @0,
+            @"ProxyAutoDiscoveryEnable" : @0,
+          };
+        }
 
         std::weak_ptr<IosHttpRequest> weak = shared_from_this();
         HuxerUIIosHttpDelegate* delegate = [[HuxerUIIosHttpDelegate alloc] initWithRequest:weak];
         NSURLSession* session =
             [NSURLSession sessionWithConfiguration:configuration delegate:delegate delegateQueue:nil];
-        NSURLSessionDataTask* task = [session dataTaskWithRequest:native_request];
+        HuxerUIIosHttpUpload* upload = nil;
+        NSURLSessionDataTask* task;
+        if (source) {
+          if (const auto length = source->content_length; length && *length != 0) {
+            [native_request setValue:MakeString(std::to_string(*length)) forHTTPHeaderField:@"Content-Length"];
+          }
+          upload = [[HuxerUIIosHttpUpload alloc] initWithReader:callbacks_.read_upload error:[weak](IoError error) {
+            if (const auto request = weak.lock()) {
+              const auto code = error.code == IoErrorCode::Timeout ? HttpErrorCode::Timeout : HttpErrorCode::Transport;
+              request->FinishError({code, std::move(error.message)}, true);
+            }
+          }];
+          task = [session uploadTaskWithStreamedRequest:native_request];
+        } else {
+          task = [session dataTaskWithRequest:native_request];
+        }
 
         __strong dispatch_source_t timeout = nil;
         if (request_.timeout.has_value()) {
@@ -175,6 +235,7 @@ public:
             cancel = true;
           } else {
             delegate_ = delegate;
+            upload_ = upload;
             session_ = session;
             task_ = task;
             timeout_ = timeout;
@@ -211,6 +272,7 @@ public:
   void Cancel() noexcept override {
     __strong NSURLSession* session = nil;
     __strong dispatch_source_t timeout = nil;
+    HuxerUIIosHttpUpload* upload = nil;
     {
       std::scoped_lock lock(mutex_);
       if (finished_) {
@@ -222,12 +284,132 @@ public:
       session = std::exchange(session_, nil);
       task_ = nil;
       delegate_ = nil;
+      upload = std::exchange(upload_, nil);
       timeout = std::exchange(timeout_, nil);
     }
+    [upload stop];
     if (timeout != nil) {
       dispatch_source_cancel(timeout);
     }
     [session invalidateAndCancel];
+  }
+
+  NSURLRequest* HandleRedirect(NSHTTPURLResponse* response, NSURLRequest* new_request) noexcept {
+    @autoreleasepool {
+      if (request_.redirect_policy == HttpRedirectPolicy::Manual) {
+        return nil;
+      }
+
+      std::string previous_url;
+      std::string previous_method;
+      bool had_body = false;
+      bool already_stripped = false;
+      {
+        std::scoped_lock lock(mutex_);
+        if (finished_) {
+          return nil;
+        }
+        previous_url = current_url_;
+        previous_method = current_method_;
+        had_body = has_body_;
+        already_stripped = credentials_stripped_;
+      }
+
+      if (response.URL != nil) {
+        const std::string response_url = MakeString(response.URL.absoluteString);
+        if (!response_url.empty()) {
+          previous_url = response_url;
+        }
+      }
+      const std::string target_url = new_request.URL != nil ? MakeString(new_request.URL.absoluteString) : "";
+      if (!ParseHttpOrigin(target_url).has_value()) {
+        FinishError(
+            HttpError{HttpErrorCode::Transport, "HuxerUI iOS HTTP redirect target must use an HTTP or HTTPS URL"},
+            true
+        );
+        return nil;
+      }
+
+      const bool cross_origin = !SameHttpOrigin(previous_url, target_url);
+      if (cross_origin && request_.redirect_policy == HttpRedirectPolicy::FollowSameOriginOnly) {
+        FinishError(HttpError{HttpErrorCode::Transport, "HuxerUI HTTP blocked cross-origin redirect"}, true);
+        return nil;
+      }
+
+      const int status_code = static_cast<int>(response.statusCode);
+      const bool preserves_body = RedirectPreservesBody(status_code, previous_method);
+      if (HttpBodyAccess::Stream(request_.body) && preserves_body && had_body) {
+        FinishError(HttpError{HttpErrorCode::Transport, "HuxerUI HTTP redirect requires replaying the upload"}, true);
+        return nil;
+      }
+
+      const std::string next_method = RedirectMethod(status_code, previous_method);
+      NSMutableURLRequest* mutable_request = [new_request mutableCopy];
+      if (NSString* next_method_name = MakeString(next_method); next_method_name != nil) {
+        mutable_request.HTTPMethod = next_method_name;
+      }
+
+      const bool strip_credentials = cross_origin || already_stripped;
+      if (strip_credentials) {
+        NSArray<NSString*>* header_keys = mutable_request.allHTTPHeaderFields.allKeys;
+        for (NSString* key in header_keys) {
+          if (IsSensitiveRedirectHeader(MakeString(key))) {
+            [mutable_request setValue:nil forHTTPHeaderField:key];
+          }
+        }
+      }
+
+      if (!preserves_body && had_body) {
+        mutable_request.HTTPBody = nil;
+        mutable_request.HTTPBodyStream = nil;
+        NSArray<NSString*>* header_keys = mutable_request.allHTTPHeaderFields.allKeys;
+        for (NSString* key in header_keys) {
+          if (IsRedirectBodyHeader(MakeString(key))) {
+            [mutable_request setValue:nil forHTTPHeaderField:key];
+          }
+        }
+      } else if (preserves_body && had_body && mutable_request.HTTPBody == nil &&
+                 mutable_request.HTTPBodyStream == nil) {
+        const auto buffered = HttpBodyAccess::BufferedBytes(request_.body);
+        mutable_request.HTTPBody = [NSData dataWithBytes:buffered.data() length:buffered.size()];
+      }
+
+      {
+        std::scoped_lock lock(mutex_);
+        if (finished_) {
+          return nil;
+        }
+        current_url_ = target_url;
+        current_method_ = next_method;
+        has_body_ = preserves_body && had_body;
+        credentials_stripped_ = strip_credentials;
+      }
+      return mutable_request;
+    }
+  }
+
+  NSInputStream* OpenUploadStream() {
+    HuxerUIIosHttpUpload* upload = nil;
+    {
+      std::scoped_lock lock(mutex_);
+      if (finished_ || !has_body_ || !upload_) {
+        return nil;
+      }
+      if (!upload_opened_) {
+        upload_opened_ = true;
+        upload = upload_;
+      }
+    }
+    if (!upload) {
+      FinishError({HttpErrorCode::Transport, "HuxerUI HTTP authentication or redirect requires replaying the upload"},
+                  true);
+      return nil;
+    }
+    NSInputStream* stream = [upload openInput];
+    if (!stream) {
+      FinishError({HttpErrorCode::Transport, "HuxerUI HTTP upload stream could not be opened"}, true);
+    }
+    return stream;
   }
 
   bool ReceiveResponse(NSURLSessionDataTask* task, NSURLResponse* response) noexcept {
@@ -258,7 +440,12 @@ public:
         }
         result.headers.push_back({name, header_value});
       }
-      if (request_.method == HttpMethod::Head || (result.status_code >= 100 && result.status_code < 200) ||
+      bool is_head = false;
+      {
+        std::scoped_lock lock(mutex_);
+        is_head = current_method_ == "HEAD";
+      }
+      if (is_head || (result.status_code >= 100 && result.status_code < 200) ||
           result.status_code == 204 || result.status_code == 304) {
         result.body_size = 0;
       } else if (!encoded && !transfer_encoded && response.expectedContentLength >= 0) {
@@ -342,6 +529,7 @@ private:
   void FinishComplete() noexcept {
     __strong NSURLSession* session = nil;
     __strong dispatch_source_t timeout = nil;
+    HuxerUIIosHttpUpload* upload = nil;
     HttpTransportCallbacks callbacks;
     {
       std::scoped_lock lock(mutex_);
@@ -354,8 +542,10 @@ private:
       session = std::exchange(session_, nil);
       task_ = nil;
       delegate_ = nil;
+      upload = std::exchange(upload_, nil);
       timeout = std::exchange(timeout_, nil);
     }
+    [upload stop];
     if (timeout != nil) {
       dispatch_source_cancel(timeout);
     }
@@ -368,6 +558,7 @@ private:
   void FinishError(HttpError error, bool cancel_task) noexcept {
     __strong NSURLSession* session = nil;
     __strong dispatch_source_t timeout = nil;
+    HuxerUIIosHttpUpload* upload = nil;
     HttpTransportCallbacks callbacks;
     {
       std::scoped_lock lock(mutex_);
@@ -380,8 +571,10 @@ private:
       session = std::exchange(session_, nil);
       task_ = nil;
       delegate_ = nil;
+      upload = std::exchange(upload_, nil);
       timeout = std::exchange(timeout_, nil);
     }
+    [upload stop];
     if (timeout != nil) {
       dispatch_source_cancel(timeout);
     }
@@ -400,8 +593,14 @@ private:
   HttpTransportCallbacks callbacks_;
   __strong HuxerUIIosHttpDelegate* delegate_ = nil;
   __strong NSURLSession* session_ = nil;
+  HuxerUIIosHttpUpload* upload_ = nil;
   __strong NSURLSessionDataTask* task_ = nil;
   __strong dispatch_source_t timeout_ = nil;
+  std::string current_url_;
+  std::string current_method_;
+  bool has_body_ = false;
+  bool upload_opened_ = false;
+  bool credentials_stripped_ = false;
   bool response_published_ = false;
   bool paused_for_read_ = false;
   bool finished_ = false;
@@ -411,8 +610,7 @@ namespace {
 
 class IosHttpTransport final : public HttpTransport {
 public:
-  std::shared_ptr<HttpTransportOperation>
-  Start(HttpRequest request, bool, HttpTransportCallbacks callbacks) override {
+  std::shared_ptr<HttpTransportOperation> Start(HttpRequest request, HttpTransportCallbacks callbacks) override {
     auto operation = std::make_shared<IosHttpRequest>(std::move(request), std::move(callbacks));
     operation->Start();
     return operation;
@@ -427,6 +625,117 @@ std::shared_ptr<HttpTransport> CreateIosHttpTransport() {
 
 } // namespace huxerui::detail
 
+@implementation HuxerUIIosHttpUpload
+
+- (instancetype)initWithReader:(huxerui::detail::HttpUploadRead)reader
+                         error:(std::function<void(huxerui::IoError)>)error {
+  self = [super init];
+  if (self) {
+    read_ = std::move(reader);
+    fail_ = std::move(error);
+  }
+  return self;
+}
+
+- (NSInputStream*)openInput {
+  CFReadStreamRef input = nullptr;
+  CFWriteStreamRef output = nullptr;
+  CFStreamCreateBoundPair(kCFAllocatorDefault, &input, &output, 64U * 1024U);
+  NSInputStream* input_stream = CFBridgingRelease(input);
+  NSOutputStream* output_stream = CFBridgingRelease(output);
+  if (!input_stream || !output_stream) {
+    return nil;
+  }
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (!self->closed_) {
+      self->output_ = output_stream;
+      output_stream.delegate = self;
+      [output_stream scheduleInRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+      [output_stream open];
+    } else {
+      [output_stream close];
+    }
+  });
+  return input_stream;
+}
+
+- (void)closeOutput {
+  closed_ = YES;
+  output_.delegate = nil;
+  [output_ removeFromRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+  [output_ close];
+  output_ = nil;
+  bytes_.clear();
+}
+
+- (void)stop {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [self closeOutput];
+  });
+}
+
+- (void)finishRead:(huxerui::IoResult<huxerui::Bytes>)result {
+  pending_ = NO;
+  if (closed_) {
+    return;
+  }
+  if (!result.Succeeded()) {
+    [self closeOutput];
+    fail_(std::move(result).Error());
+  } else if (result->empty()) {
+    [self closeOutput];
+  } else {
+    bytes_ = std::move(result).Value();
+    offset_ = 0;
+    [self writeAvailable];
+  }
+}
+
+- (void)writeAvailable {
+  if (closed_ || pending_ || !output_.hasSpaceAvailable) {
+    return;
+  }
+  if (offset_ < bytes_.size()) {
+    const NSInteger written = [output_ write:reinterpret_cast<const uint8_t*>(bytes_.data() + offset_)
+                                     maxLength:bytes_.size() - offset_];
+    if (written < 0) {
+      [self closeOutput];
+      fail_({huxerui::IoErrorCode::Io, "HuxerUI HTTP upload stream could not be written"});
+    } else {
+      offset_ += static_cast<std::size_t>(written);
+    }
+    if (closed_ || offset_ < bytes_.size() || !output_.hasSpaceAvailable) {
+      return;
+    }
+  }
+  pending_ = YES;
+  __weak HuxerUIIosHttpUpload* weak = self;
+  read_(64U * 1024U, [weak](huxerui::IoResult<huxerui::Bytes> result) {
+    if (NSThread.isMainThread) {
+      [weak finishRead:std::move(result)];
+    } else {
+      auto retained = std::make_shared<huxerui::IoResult<huxerui::Bytes>>(std::move(result));
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [weak finishRead:std::move(*retained)];
+      });
+    }
+  });
+}
+
+- (void)stream:(NSStream*)stream handleEvent:(NSStreamEvent)event {
+  if (closed_ || stream != output_) {
+    return;
+  }
+  if (event == NSStreamEventHasSpaceAvailable) {
+    [self writeAvailable];
+  } else if (event == NSStreamEventErrorOccurred) {
+    [self closeOutput];
+    fail_({huxerui::IoErrorCode::Io, "HuxerUI HTTP upload stream failed"});
+  }
+}
+
+@end
+
 @implementation HuxerUIIosHttpDelegate
 
 - (instancetype)initWithRequest:(std::weak_ptr<huxerui::detail::IosHttpRequest>)request {
@@ -435,6 +744,29 @@ std::shared_ptr<HttpTransport> CreateIosHttpTransport() {
     request_ = std::move(request);
   }
   return self;
+}
+
+- (void)URLSession:(NSURLSession*)session
+                  task:(NSURLSessionTask*)task
+     needNewBodyStream:(void (^)(NSInputStream*))completionHandler {
+  (void)session;
+  (void)task;
+  const auto request = request_.lock();
+  completionHandler(request ? request->OpenUploadStream() : nil);
+}
+
+- (void)URLSession:(NSURLSession*)session
+                          task:(NSURLSessionTask*)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse*)response
+                    newRequest:(NSURLRequest*)request
+             completionHandler:(void (^)(NSURLRequest*))completionHandler {
+  (void)session;
+  (void)task;
+  if (auto operation = request_.lock()) {
+    completionHandler(operation->HandleRedirect(response, request));
+  } else {
+    completionHandler(nil);
+  }
 }
 
 - (void)URLSession:(NSURLSession*)session

@@ -183,7 +183,7 @@ TEST_CASE("Mac HTTP preserves bytes when the consumer coalesces in-flight callba
   HttpServer server;
   auto capture = std::make_shared<HttpCapture>();
   auto transport = detail::CreateMacHttpTransport();
-  auto operation = transport->Start({.url = server.url, .timeout = 3s}, true, capture->Callbacks(capture));
+  auto operation = transport->Start({.url = server.url, .timeout = 3s}, capture->Callbacks(capture));
   const auto deadline = std::chrono::steady_clock::now() + 4s;
   for (;;) {
     std::unique_lock lock(capture->mutex);
@@ -216,7 +216,7 @@ TEST_CASE("Mac HTTP terminates an idle or pending response", "[http]") {
   HttpServer server(true);
   auto capture = std::make_shared<HttpCapture>();
   auto operation = detail::CreateMacHttpTransport()->Start(
-      {.url = server.url, .timeout = timeout ? 500ms : 3s}, true, capture->Callbacks(capture));
+      {.url = server.url, .timeout = timeout ? 500ms : 3s}, capture->Callbacks(capture));
   {
     std::unique_lock lock(capture->mutex);
     REQUIRE(capture->condition.wait_for(lock, 2s, [&] { return capture->headers; }));

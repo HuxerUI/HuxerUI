@@ -156,8 +156,12 @@ private:
 ///
 /// @code
 /// Task<int> LoadCount() {
-///   HttpResponse response = co_await client.GetAsync("https://example.com/count");
-///   co_return ParseCount(response.body);
+///   auto opened = co_await client.SendAsync({.url = "https://example.com/count"});
+///   if (!opened.Succeeded()) {
+///     co_return 0;
+///   }
+///   auto text = co_await opened->ReadStringAsync();
+///   co_return text.Succeeded() ? ParseCount(text.Value()) : 0;
 /// }
 ///
 /// tasks.Launch([=]() -> Task<void> {

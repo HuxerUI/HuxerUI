@@ -64,9 +64,10 @@ private:
 /// @tparam T Owned success type; use void when success carries no payload.
 /// @tparam ErrorT Owned, non-void error type chosen by the operation's domain.
 ///
-/// Check Succeeded() before accessing Value() or Error(); accessing an unavailable branch throws std::logic_error.
+/// Check Succeeded() to choose the branch. Use operator->() for success members, Value() for the whole
+/// success payload, and Error() for a failure. Accessing an unavailable branch throws std::logic_error.
 /// Success() and Failure() select a branch explicitly, including when T and ErrorT are the same type.
-/// References returned by accessors borrow this result and must not outlive its current stored alternative.
+/// Pointers and references returned by accessors must not outlive the current stored alternative.
 /// Exceptions from the stored types are not converted into ErrorT.
 ///
 /// @code{.cpp}
@@ -139,6 +140,20 @@ public:
   /// @throws std::logic_error If the success alternative is unavailable.
   [[nodiscard]] const T&& Value() const&& {
     return std::move(static_cast<const Result&>(*this).Value());
+  }
+
+  /// Accesses members of the mutable success payload.
+  /// @return A pointer to the value stored in this result.
+  /// @throws std::logic_error If the success alternative is unavailable.
+  T* operator->() {
+    return std::addressof(Value());
+  }
+
+  /// Accesses members of the const success payload.
+  /// @return A pointer to the stored value for read-only access.
+  /// @throws std::logic_error If the success alternative is unavailable.
+  const T* operator->() const {
+    return std::addressof(Value());
   }
 
   /// Borrows the failure payload for inspection or modification.

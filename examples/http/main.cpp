@@ -1,19 +1,13 @@
 #include <huxerui/huxerui.h>
 
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <utility>
 
 using namespace huxerui;
-
-std::string Utf8Text(std::span<const std::byte> bytes) {
-  return bytes.empty() ? std::string{} : std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-}
 
 constexpr auto download_url = "https://httpbingo.org/bytes/262144";
 
@@ -66,7 +60,7 @@ Task<void> DownloadFile(std::shared_ptr<HttpClient> http, File output, State<Dow
       .url = download_url,
       .headers = {{"Accept", "application/octet-stream"}},
   };
-  HttpResult<HttpResponseStream> opened = co_await http->SendStreamAsync(
+  HttpResult<HttpResponse> opened = co_await http->SendAsync(
       std::move(stream_request),
       [download](HttpProgress progress) {
         if (progress.kind != HttpProgressKind::Download) {
@@ -86,8 +80,7 @@ Task<void> DownloadFile(std::shared_ptr<HttpClient> http, File output, State<Dow
     co_return;
   }
 
-  HttpResponseStream stream = std::move(opened).Value();
-  const int status_code = stream.StatusCode();
+  const int status_code = opened->StatusCode();
   if (status_code < 200 || status_code >= 300) {
     download.Update([status_code](DownloadState& state) {
       state.downloading = false;
@@ -115,7 +108,7 @@ Task<void> DownloadFile(std::shared_ptr<HttpClient> http, File output, State<Dow
     });
   };
   AsyncOutputStream output_stream = std::move(opened_output).Value();
-  auto copied = co_await stream.Body().CopyToAsync(output_stream, 64U * 1024U);
+  auto copied = co_await opened->Body().CopyToAsync(output_stream, 64U * 1024U);
   if (!copied.Succeeded()) {
     report_failure(copied.Error());
     co_return;
@@ -160,14 +153,16 @@ View HttpContent() {
               .headers = {{"Accept", "application/json"}},
           };
           HttpResult<HttpResponse> result = co_await http->SendAsync(std::move(buffered_request));
-          if (result.Succeeded()) {
-            HttpResponse& response = result.Value();
-            request = {
-              false, "HTTP " + std::to_string(response.status_code) + " · " + response.url,
-              response.body.empty() ? "(empty response body)" : Utf8Text(response.body)
-            };
-          } else {
+          if (!result.Succeeded()) {
             request = {false, "Request failed", result.Error().message};
+            co_return;
+          }
+          auto body = co_await result->ReadStringAsync();
+          const std::string status = "HTTP " + std::to_string(result->StatusCode()) + " · " + result->Url();
+          if (body.Succeeded()) {
+            request = {false, status, body->empty() ? "(empty response body)" : std::move(body).Value()};
+          } else {
+            request = {false, status + " · Read failed", body.Error().message};
           }
         });
       }),
@@ -180,7 +175,7 @@ View HttpContent() {
           CornerRadius(theme.shapes.medium)
       ),
       Text("Streaming download", TextRole::Title),
-      Text("SendStreamAsync copies a binary response into an asynchronous file stream."),
+      Text("The response body is copied into an asynchronous file stream."),
       Text(download_url, TextRole::Label).With(Foreground(theme.colors.primary)),
       Button(download->downloading ? "Downloading..." : "Download")
           .With(Enabled(!download->downloading))

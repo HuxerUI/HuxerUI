@@ -97,7 +97,7 @@ Equal serialized values delivered at different times remain distinct FIFO activa
 Android `content:` values and platform file-open inputs continue becoming `FileReference` capabilities when they carry platform access.
 They are not projected into `UrlActivation` or local `File` values merely because their serialized syntax can be represented by `Uri`.
 
-`HttpRequest::url` and `HttpResponse::url` remain `std::string`.
+`HttpRequest::url` stores a `std::string`, and `HttpResponse::Url()` exposes the final URL as a string reference.
 Platform HTTP transports remain authoritative for redirects, proxy behavior, TLS, signed request values, and platform URL compatibility.
 HuxerUI does not reconstruct an HTTP URL through `Uri` before transport.
 

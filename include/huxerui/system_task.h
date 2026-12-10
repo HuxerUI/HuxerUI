@@ -291,7 +291,7 @@ private:
 ///   auto selected = export_task.WaitAsync("report");
 ///   tasks.Launch([selected = std::move(selected), status]() mutable -> Task<void> {
 ///     auto result = co_await std::move(selected);
-///     if (result.Succeeded()) status = result.Value().Status();
+///     if (result.Succeeded()) status = result->Status();
 ///   });
 /// }
 /// @endcode

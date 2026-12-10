@@ -6,6 +6,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
 #include <system_error>
 
 #include <huxerui/stream.h>
@@ -92,6 +93,8 @@ struct StreamAccess {
   [[nodiscard]] static OutputStream MakeOutputStream(std::shared_ptr<OutputStreamBackend> backend);
   [[nodiscard]] static AsyncInputStream MakeAsyncInputStream(std::shared_ptr<AsyncInputStreamBackend> backend);
   [[nodiscard]] static AsyncOutputStream MakeAsyncOutputStream(std::shared_ptr<AsyncOutputStreamBackend> backend);
+  static Task<IoResult<Bytes>> ReadBytesAsync(AsyncInputStream& input);
+  static Task<IoResult<std::string>> ReadStringAsync(AsyncInputStream& input);
 };
 
 } // namespace huxerui::detail

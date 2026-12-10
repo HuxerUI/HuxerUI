@@ -54,7 +54,7 @@ Do not reconstruct a path from a display name, Android content URI, or browser h
 
 Use `ReadBytes()` for arbitrary data and `ReadString()` for UTF-8. Text reads remove one leading BOM and preserve line endings. Both read the whole file. Asynchronous writes take ownership of the bytes or string across suspension.
 
-`IoResult<T>` holds either a value or an `IoError`. Check `Succeeded()` before calling `Value()` or `Error()`. Use `std::move(result).Value()` to take a move-only value, such as a stream. An empty successful value can represent an empty file or directory. Convenience mutations such as `WriteString()` and `Delete()` return `bool`.
+`IoResult<T>` holds either a value or an `IoError`. Use `Succeeded()` to select the branch and `->` to access members of a success value. Use `std::move(result).Value()` to take a move-only value, such as a stream. An empty successful value can represent an empty file or directory. Convenience mutations such as `WriteString()` and `Delete()` return `bool`.
 
 The asynchronous forms run in a `Task` and resume on the owning Runtime thread. Prefer them for potentially slow storage operations. On Web, local work runs on the browser event loop. Canceling a task suppresses delivery, and a mutation already under way can still finish.
 

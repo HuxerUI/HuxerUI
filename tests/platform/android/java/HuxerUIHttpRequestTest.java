@@ -53,7 +53,7 @@ public final class HuxerUIHttpRequestTest {
             for (int i = 0; i < expected.length; ++i) expected[i] = (byte) ((i / 4) >>> ((i % 4) * 8));
             fixtures.put(handle, this);
             request = new HuxerUIHttpRequest(handle, "http://fixture/" + handle, "GET", new String[0],
-                    new String[0], new byte[0], timeout);
+                    new String[0], new byte[0], timeout, 0, "", 0, -2L);
         }
 
         final InputStream input = new InputStream() {

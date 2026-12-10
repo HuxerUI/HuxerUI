@@ -79,50 +79,6 @@ private:
 };
 #endif
 
-bool IsValidUtf8(std::string_view text) noexcept {
-  for (std::size_t index = 0; index < text.size();) {
-    const auto first = static_cast<std::uint8_t>(text[index]);
-    if (first <= 0x7FU) {
-      ++index;
-      continue;
-    }
-
-    std::size_t length = 0;
-    std::uint32_t value = 0;
-    std::uint32_t minimum = 0;
-    if ((first & 0xE0U) == 0xC0U) {
-      length = 2;
-      value = first & 0x1FU;
-      minimum = 0x80U;
-    } else if ((first & 0xF0U) == 0xE0U) {
-      length = 3;
-      value = first & 0x0FU;
-      minimum = 0x800U;
-    } else if ((first & 0xF8U) == 0xF0U) {
-      length = 4;
-      value = first & 0x07U;
-      minimum = 0x10000U;
-    } else {
-      return false;
-    }
-    if (index + length > text.size()) {
-      return false;
-    }
-    for (std::size_t offset = 1; offset < length; ++offset) {
-      const auto continuation = static_cast<std::uint8_t>(text[index + offset]);
-      if ((continuation & 0xC0U) != 0x80U) {
-        return false;
-      }
-      value = (value << 6U) | (continuation & 0x3FU);
-    }
-    if (value < minimum || value > 0x10FFFFU || (value >= 0xD800U && value <= 0xDFFFU)) {
-      return false;
-    }
-    index += length;
-  }
-  return true;
-}
-
 void ValidateUtf8(std::string_view value, std::string_view description) {
   if (!IsValidUtf8(value)) {
     throw std::invalid_argument("HuxerUI " + std::string(description) + " must contain valid UTF-8");

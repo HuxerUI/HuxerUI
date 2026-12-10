@@ -4,6 +4,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.ProtocolException;
+import java.net.Proxy;
 import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.util.ArrayList;
@@ -24,6 +27,14 @@ final class HuxerUIHttpRequest implements Runnable {
     private static final int RESULT_TRANSPORT_ERROR = 1;
     private static final int RESULT_TIMEOUT = 2;
     private static final int RESULT_CANCELED = 3;
+    private static final int RESULT_UNSUPPORTED = 4;
+    private static final int PROXY_DIRECT = 1;
+    private static final int PROXY_CUSTOM = 2;
+    private static final int REDIRECT_FOLLOW = 0;
+    private static final int REDIRECT_SAME_ORIGIN = 1;
+    private static final int REDIRECT_MANUAL = 2;
+    private static final int MAX_REDIRECTS = 20;
+    private static final long NO_UPLOAD = -2L;
     private static final int WORKER_COUNT = 4;
     private static final int QUEUE_CAPACITY = 64;
     private static final int BUFFER_SIZE = 64 * 1024;
@@ -46,6 +57,10 @@ final class HuxerUIHttpRequest implements Runnable {
     private final String[] headerValues;
     private final byte[] body;
     private final long timeoutMillis;
+    private final int proxyMode;
+    private final String proxyUrl;
+    private final int redirectPolicy;
+    private final long uploadLength;
     private final AtomicBoolean finished = new AtomicBoolean();
     private final Object workLock = new Object();
     private final Object callbackLock = new Object();
@@ -57,7 +72,7 @@ final class HuxerUIHttpRequest implements Runnable {
     private ScheduledFuture<?> timeout;
 
     HuxerUIHttpRequest(long nativeHandle, String url, String method, String[] headerNames, String[] headerValues,
-            byte[] body, long timeoutMillis) {
+            byte[] body, long timeoutMillis, int proxyMode, String proxyUrl, int redirectPolicy, long uploadLength) {
         this.nativeHandle = nativeHandle;
         this.url = url;
         this.method = method;
@@ -65,6 +80,10 @@ final class HuxerUIHttpRequest implements Runnable {
         this.headerValues = headerValues;
         this.body = body;
         this.timeoutMillis = timeoutMillis;
+        this.proxyMode = proxyMode;
+        this.proxyUrl = proxyUrl;
+        this.redirectPolicy = redirectPolicy;
+        this.uploadLength = uploadLength;
     }
 
     void start() {
@@ -87,35 +106,85 @@ final class HuxerUIHttpRequest implements Runnable {
     public void run() {
         HttpURLConnection activeConnection = null;
         try {
-            activeConnection = (HttpURLConnection) new URL(url).openConnection();
-            synchronized (workLock) {
-                if (!finished.get()) {
-                    connection = activeConnection;
-                }
+            URL currentUrl = new URL(url);
+            String currentMethod = method;
+            boolean streaming = uploadLength != NO_UPLOAD;
+            boolean hasBody = streaming || body.length != 0;
+            boolean manageRedirects = redirectPolicy != REDIRECT_FOLLOW || streaming;
+            for (String name : headerNames) {
+                manageRedirects |= isCredentialHeader(name);
             }
-            if (finished.get()) {
-                return;
+            boolean stripCredentials = false;
+            boolean dropBodyHeaders = false;
+            int statusCode;
+            for (int redirects = 0; ; ++redirects) {
+                activeConnection = openConnection(currentUrl);
+                synchronized (workLock) {
+                    if (!finished.get()) {
+                        connection = activeConnection;
+                    }
+                }
+                if (finished.get()) {
+                    return;
+                }
+                try {
+                    activeConnection.setRequestMethod(currentMethod);
+                } catch (ProtocolException exception) {
+                    finish(RESULT_UNSUPPORTED, "HuxerUI Android HTTP method is unsupported: " + currentMethod, false);
+                    return;
+                }
+                activeConnection.setInstanceFollowRedirects(!manageRedirects);
+                if (timeoutMillis > 0L) {
+                    int nativeTimeout = (int) Math.min(timeoutMillis, Integer.MAX_VALUE);
+                    activeConnection.setConnectTimeout(nativeTimeout);
+                    activeConnection.setReadTimeout(nativeTimeout);
+                }
+                for (int index = 0; index < headerNames.length; ++index) {
+                    String name = headerNames[index];
+                    if ((!stripCredentials || !isCredentialHeader(name)) &&
+                            (!dropBodyHeaders || !isBodyHeader(name))) {
+                        activeConnection.addRequestProperty(name, headerValues[index]);
+                    }
+                }
+                if (hasBody) {
+                    writeBody(activeConnection, streaming);
+                }
+                statusCode = activeConnection.getResponseCode();
+                String location = activeConnection.getHeaderField("Location");
+                if (!manageRedirects || redirectPolicy == REDIRECT_MANUAL || !isRedirect(statusCode) ||
+                        location == null) {
+                    break;
+                }
+                if (redirects >= MAX_REDIRECTS) {
+                    throw new IOException("HuxerUI HTTP exceeded maximum redirects");
+                }
+                URL next = new URL(currentUrl, location);
+                if (!next.getProtocol().equals("http") && !next.getProtocol().equals("https")) {
+                    throw new IOException("HuxerUI HTTP redirect target must use HTTP or HTTPS");
+                }
+                boolean crossOrigin = !sameOrigin(currentUrl, next);
+                if (crossOrigin && redirectPolicy == REDIRECT_SAME_ORIGIN) {
+                    throw new IOException("HuxerUI HTTP blocked cross-origin redirect");
+                }
+                if (currentUrl.getProtocol().equals("https") && next.getProtocol().equals("http")) {
+                    throw new IOException("HuxerUI HTTP blocked redirect from HTTPS to HTTP");
+                }
+                boolean toGet = (statusCode == 303 && !currentMethod.equals("HEAD")) ||
+                        ((statusCode == 301 || statusCode == 302) && currentMethod.equals("POST"));
+                if (streaming && !toGet) {
+                    throw new IOException("HuxerUI HTTP redirect requires replaying the upload");
+                }
+                if (toGet) {
+                    currentMethod = "GET";
+                    dropBodyHeaders = true;
+                    hasBody = false;
+                    streaming = false;
+                }
+                stripCredentials |= crossOrigin;
+                activeConnection.disconnect();
+                currentUrl = next;
             }
 
-            activeConnection.setRequestMethod(method);
-            activeConnection.setInstanceFollowRedirects(true);
-            if (timeoutMillis > 0L) {
-                int nativeTimeout = (int) Math.min(timeoutMillis, Integer.MAX_VALUE);
-                activeConnection.setConnectTimeout(nativeTimeout);
-                activeConnection.setReadTimeout(nativeTimeout);
-            }
-            for (int index = 0; index < headerNames.length; ++index) {
-                activeConnection.addRequestProperty(headerNames[index], headerValues[index]);
-            }
-            if (body.length != 0) {
-                activeConnection.setDoOutput(true);
-                try (OutputStream output = activeConnection.getOutputStream()) {
-                    output.write(body);
-                }
-                publishUpload(body.length);
-            }
-
-            int statusCode = activeConnection.getResponseCode();
             List<String> responseHeaderNames = new ArrayList<>();
             List<String> responseHeaderValues = new ArrayList<>();
             for (Map.Entry<String, List<String>> header : activeConnection.getHeaderFields().entrySet()) {
@@ -143,7 +212,7 @@ final class HuxerUIHttpRequest implements Runnable {
                 closeInput(activeInput);
                 return;
             }
-            long bodySize = reliableBodySize(activeConnection, statusCode);
+            long bodySize = reliableBodySize(activeConnection, currentMethod, statusCode);
             publishResponse(activeConnection.getURL().toString(), statusCode,
                     responseHeaderNames.toArray(new String[0]), responseHeaderValues.toArray(new String[0]), bodySize);
         } catch (SocketTimeoutException ignored) {
@@ -155,6 +224,79 @@ final class HuxerUIHttpRequest implements Runnable {
                 activeConnection.disconnect();
             }
         }
+    }
+
+    private HttpURLConnection openConnection(URL target) throws IOException {
+        if (proxyMode == PROXY_DIRECT) {
+            return (HttpURLConnection) target.openConnection(Proxy.NO_PROXY);
+        }
+        if (proxyMode == PROXY_CUSTOM) {
+            URL proxy = new URL(proxyUrl);
+            InetSocketAddress address = InetSocketAddress.createUnresolved(proxy.getHost(), proxy.getPort());
+            return (HttpURLConnection) target.openConnection(new Proxy(Proxy.Type.HTTP, address));
+        }
+        return (HttpURLConnection) target.openConnection();
+    }
+
+    private void writeBody(HttpURLConnection activeConnection, boolean streaming) throws IOException {
+        activeConnection.setDoOutput(true);
+        if (streaming) {
+            if (uploadLength >= 0L) {
+                activeConnection.setFixedLengthStreamingMode(uploadLength);
+            } else {
+                activeConnection.setChunkedStreamingMode(BUFFER_SIZE);
+            }
+        }
+        try (OutputStream output = activeConnection.getOutputStream()) {
+            if (!streaming) {
+                output.write(body);
+                publishUpload(body.length);
+                return;
+            }
+            long sent = 0L;
+            while (!finished.get()) {
+                long reader;
+                synchronized (callbackLock) {
+                    if (finished.get()) {
+                        return;
+                    }
+                    reader = nativeRetainUpload(nativeHandle);
+                }
+                // The worker holds its own reference while waiting for application-thread input.
+                byte[] bytes = nativeReadUpload(reader, BUFFER_SIZE);
+                if (bytes == null) {
+                    throw new IOException("HuxerUI HTTP upload source failed");
+                }
+                if (bytes.length == 0) {
+                    return;
+                }
+                output.write(bytes);
+                sent += bytes.length;
+                publishUpload(sent);
+            }
+        }
+    }
+
+    private static boolean sameOrigin(URL first, URL second) {
+        int firstPort = first.getPort() < 0 ? first.getDefaultPort() : first.getPort();
+        int secondPort = second.getPort() < 0 ? second.getDefaultPort() : second.getPort();
+        return first.getProtocol().equals(second.getProtocol()) &&
+                first.getHost().equalsIgnoreCase(second.getHost()) && firstPort == secondPort;
+    }
+
+    private static boolean isRedirect(int status) {
+        return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+    }
+
+    private static boolean isCredentialHeader(String name) {
+        return name.equalsIgnoreCase("Authorization") || name.equalsIgnoreCase("Proxy-Authorization") ||
+                name.equalsIgnoreCase("Cookie");
+    }
+
+    private static boolean isBodyHeader(String name) {
+        return name.equalsIgnoreCase("Content-Length") || name.equalsIgnoreCase("Transfer-Encoding") ||
+                name.equalsIgnoreCase("Content-Type") || name.equalsIgnoreCase("Content-Encoding") ||
+                name.equalsIgnoreCase("Content-Language") || name.equalsIgnoreCase("Content-Location");
     }
 
     void read() {
@@ -319,10 +461,21 @@ final class HuxerUIHttpRequest implements Runnable {
         if (activeTimeout != null) {
             activeTimeout.cancel(false);
         }
+        boolean uploading = uploadLength != NO_UPLOAD && activeInput == null;
+        if (uploading) {
+            // Release a pending source read before disconnecting a connection that may still be writing the body.
+            publishTerminal(result, message);
+        }
         closeInput(activeInput);
         if (activeConnection != null) {
             activeConnection.disconnect();
         }
+        if (!uploading) {
+            publishTerminal(result, message);
+        }
+    }
+
+    private void publishTerminal(int result, String message) {
         synchronized (callbackLock) {
             nativeTerminal(nativeHandle, result, message);
         }
@@ -337,7 +490,7 @@ final class HuxerUIHttpRequest implements Runnable {
         }
     }
 
-    private long reliableBodySize(HttpURLConnection activeConnection, int statusCode) {
+    private static long reliableBodySize(HttpURLConnection activeConnection, String method, int statusCode) {
         if (method.equals("HEAD") || (statusCode >= 100 && statusCode < 200) || statusCode == 204 ||
                 statusCode == 304) {
             return 0L;
@@ -359,6 +512,10 @@ final class HuxerUIHttpRequest implements Runnable {
     }
 
     private static native void nativeUpload(long nativeHandle, long transferredBytes);
+
+    private static native long nativeRetainUpload(long nativeHandle);
+
+    private static native byte[] nativeReadUpload(long reader, int maximumBytes);
 
     private static native void nativeResponse(long nativeHandle, String url, int statusCode, String[] headerNames,
             String[] headerValues, long bodySize);

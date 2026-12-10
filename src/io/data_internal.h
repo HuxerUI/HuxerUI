@@ -1,6 +1,10 @@
 #pragma once
 
+#include <string_view>
+
 namespace huxerui::detail {
+
+bool IsValidUtf8(std::string_view text) noexcept;
 
 constexpr bool IsAsciiAlpha(char value) noexcept {
   return (value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z');

@@ -235,7 +235,7 @@ Task<void> DownloadRelease(std::shared_ptr<HttpClient> http, LocalNotificationHa
       .headers = {{"Accept", "application/octet-stream"}},
       .timeout = std::chrono::minutes(10),
   };
-  auto opened = co_await http->SendStreamAsync(std::move(request), [state](HttpProgress progress) {
+  auto opened = co_await http->SendAsync(std::move(request), [state](HttpProgress progress) {
     if (progress.kind == HttpProgressKind::Download) {
       state.Update([progress](DownloadState& value) { value.total_bytes = progress.total_bytes; });
     }

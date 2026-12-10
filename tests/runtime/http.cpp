@@ -10,6 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <type_traits>
@@ -50,13 +51,13 @@ public:
 class ManualHttpTransport final : public detail::HttpTransport {
 public:
   std::shared_ptr<detail::HttpTransportOperation>
-  Start(HttpRequest request, bool require_incremental_response, detail::HttpTransportCallbacks callbacks) override {
+  Start(HttpRequest request, detail::HttpTransportCallbacks callbacks) override {
     auto operation = std::make_shared<ManualHttpOperation>();
     std::optional<HttpError> immediate_error;
     std::function<void(HttpError)> error_callback;
     {
       std::scoped_lock lock(mutex_);
-      calls_.push_back({std::move(request), require_incremental_response, std::move(callbacks), operation});
+      calls_.push_back({std::move(request), std::move(callbacks), operation});
       if (immediate_error_.has_value()) {
         immediate_error = std::exchange(immediate_error_, std::nullopt);
         error_callback = calls_.back().callbacks.error;
@@ -83,11 +84,6 @@ public:
     return calls_.at(index).request;
   }
 
-  [[nodiscard]] bool RequiresIncrementalResponse(std::size_t index) const {
-    std::scoped_lock lock(mutex_);
-    return calls_.at(index).require_incremental_response;
-  }
-
   [[nodiscard]] bool Canceled(std::size_t index) const {
     std::scoped_lock lock(mutex_);
     return calls_.at(index).operation->canceled;
@@ -100,6 +96,10 @@ public:
 
   void Upload(std::size_t index, std::uint64_t transferred_bytes) {
     Callbacks(index).upload_progress(transferred_bytes);
+  }
+
+  void ReadUpload(std::size_t index, std::size_t maximum, std::function<void(IoResult<Bytes>)> reply) {
+    Callbacks(index).read_upload(maximum, std::move(reply));
   }
 
   void Respond(std::size_t index, detail::HttpTransportResponse response) {
@@ -121,7 +121,6 @@ public:
 private:
   struct Call {
     HttpRequest request;
-    bool require_incremental_response = false;
     detail::HttpTransportCallbacks callbacks;
     std::shared_ptr<ManualHttpOperation> operation;
   };
@@ -165,7 +164,6 @@ std::shared_ptr<HttpClient> http_client;
 TaskScope http_tasks;
 std::optional<HttpResponse> http_response;
 std::optional<HttpErrorCode> http_error;
-std::optional<HttpResponseStream> http_stream;
 std::optional<Bytes> http_read;
 std::optional<IoErrorCode> http_read_error;
 std::vector<HttpProgress> http_progress;
@@ -185,7 +183,6 @@ void ResetHttpState() {
   http_tasks = {};
   http_response.reset();
   http_error.reset();
-  http_stream.reset();
   http_read.reset();
   http_read_error.reset();
   http_progress.clear();
@@ -195,7 +192,7 @@ void ResetHttpState() {
   http_progress_exception = false;
 }
 
-Task<void> CaptureHttpResult(std::shared_ptr<HttpClient> client, HttpRequest request,
+Task<void> CaptureHttpResponse(std::shared_ptr<HttpClient> client, HttpRequest request,
                              std::function<void(HttpProgress)> progress = {}) {
   HttpResult<HttpResponse> result = co_await client->SendAsync(std::move(request), std::move(progress));
   if (result.Succeeded()) {
@@ -207,24 +204,18 @@ Task<void> CaptureHttpResult(std::shared_ptr<HttpClient> client, HttpRequest req
   ++http_completions;
 }
 
-Task<void> CaptureHttpStream(std::shared_ptr<HttpClient> client, HttpRequest request) {
-  HttpResult<HttpResponseStream> result = co_await client->SendStreamAsync(std::move(request));
-  if (result.Succeeded()) {
-    http_stream.emplace(std::move(result).Value());
-  } else {
-    http_error = result.Error().code;
-  }
-  ++http_completions;
-}
-
-Task<void> CaptureHttpRead(std::size_t maximum_bytes = 16U * 1024U) {
-  auto result = co_await http_stream->Body().ReadAsync(maximum_bytes);
+Task<void> CaptureHttpBytes(Task<IoResult<Bytes>> read) {
+  auto result = co_await std::move(read);
   if (result.Succeeded()) {
     http_read = std::move(result).Value();
   } else {
     http_read_error = result.Error().code;
   }
   ++http_completions;
+}
+
+Task<void> CaptureHttpRead(std::size_t maximum_bytes = 16U * 1024U) {
+  return CaptureHttpBytes(http_response->Body().ReadAsync(maximum_bytes));
 }
 
 Task<void> CaptureHttpProgressException(std::shared_ptr<HttpClient> client) {
@@ -238,7 +229,7 @@ Task<void> CaptureHttpProgressException(std::shared_ptr<HttpClient> client) {
 }
 
 Task<void> CaptureHttpDownloadProgressException(std::shared_ptr<HttpClient> client) {
-  HttpResult<HttpResponseStream> opened = co_await client->SendStreamAsync(
+  HttpResult<HttpResponse> opened = co_await client->SendAsync(
       {.url = "https://example.test/download-progress-error"},
       [](HttpProgress progress) {
         if (progress.kind == HttpProgressKind::Download) {
@@ -248,9 +239,8 @@ Task<void> CaptureHttpDownloadProgressException(std::shared_ptr<HttpClient> clie
   if (!opened.Succeeded()) {
     co_return;
   }
-  HttpResponseStream response = std::move(opened).Value();
   try {
-    HUXERUI_DISCARD(co_await response.Body().ReadAsync(16));
+    HUXERUI_DISCARD(co_await opened->Body().ReadAsync(16));
   } catch (const std::runtime_error& error) {
     http_progress_exception = std::string_view(error.what()) == "progress failed";
   }
@@ -259,14 +249,11 @@ Task<void> CaptureHttpDownloadProgressException(std::shared_ptr<HttpClient> clie
 } // namespace
 
 static_assert((std::is_same_v<HttpResult<HttpResponse>, Result<HttpResponse, HttpError>>));
-static_assert((std::is_same_v<HttpResult<HttpResponseStream>, Result<HttpResponseStream, HttpError>>));
 static_assert((std::is_same_v<decltype(std::declval<const HttpClient&>().SendAsync(HttpRequest{})),
                               Task<HttpResult<HttpResponse>>>));
-static_assert((std::is_same_v<decltype(std::declval<const HttpClient&>().SendStreamAsync(HttpRequest{})),
-                              Task<HttpResult<HttpResponseStream>>>));
-static_assert(std::is_copy_constructible_v<HttpResult<HttpResponse>>);
-static_assert(!std::is_copy_constructible_v<HttpResult<HttpResponseStream>>);
-static_assert(std::is_nothrow_move_constructible_v<HttpResult<HttpResponseStream>>);
+static_assert(!std::is_copy_constructible_v<HttpResult<HttpResponse>>);
+static_assert(std::is_nothrow_move_constructible_v<HttpResult<HttpResponse>>);
+static_assert(std::is_copy_constructible_v<HttpRequest>);
 
 TEST_CASE("HttpClientSendsOneTypedOperationAndAggregatesItsPullReads") {
   ResetHttpState();
@@ -276,7 +263,7 @@ TEST_CASE("HttpClientSendsOneTypedOperationAndAggregatesItsPullReads") {
   const std::thread::id ui_thread = std::this_thread::get_id();
   const Bytes request_body{std::byte{'{'}, std::byte{0}, std::byte{0xFF}, std::byte{'}'}};
 
-  http_tasks.Launch(CaptureHttpResult(
+  http_tasks.Launch(CaptureHttpResponse(
       http_client,
       {
           .url = "https://example.test/items",
@@ -288,11 +275,10 @@ TEST_CASE("HttpClientSendsOneTypedOperationAndAggregatesItsPullReads") {
   platform.RunPlatformModuleTasks();
 
   REQUIRE(platform.transport->CallCount() == 1);
-  REQUIRE_FALSE(platform.transport->RequiresIncrementalResponse(0));
   const HttpRequest request = platform.transport->Request(0);
   REQUIRE(request.url == "https://example.test/items");
   REQUIRE(request.method == HttpMethod::Post);
-  REQUIRE(request.body == request_body);
+  REQUIRE(std::ranges::equal(detail::HttpBodyAccess::BufferedBytes(request.body), request_body));
 
   const auto respond = [&platform] {
     platform.transport->Respond(
@@ -311,19 +297,48 @@ TEST_CASE("HttpClientSendsOneTypedOperationAndAggregatesItsPullReads") {
   response.join();
 #endif
   platform.RunPlatformModuleTasks();
+  REQUIRE(http_response.has_value());
+  REQUIRE(http_response->StatusCode() == 201);
+  REQUIRE(platform.transport->ReadRequests(0) == 0);
+  http_tasks.Launch(CaptureHttpBytes(http_response->ReadBytesAsync()));
+  platform.RunPlatformModuleTasks();
   REQUIRE(platform.transport->ReadRequests(0) == 1);
 
-  platform.transport->Body(0, Bytes{std::byte{'{'}, std::byte{0}, std::byte{0xFF}, std::byte{'}'}});
+  platform.transport->Body(0, Bytes{std::byte{'{'}, std::byte{0}});
   platform.RunPlatformModuleTasks();
   REQUIRE(platform.transport->ReadRequests(0) == 2);
+  platform.transport->Body(0, Bytes{std::byte{0xFF}, std::byte{'}'}});
+  platform.RunPlatformModuleTasks();
   platform.transport->Complete(0);
   platform.RunPlatformModuleTasks();
 
-  REQUIRE(http_response.has_value());
-  REQUIRE(http_response->status_code == 201);
-  REQUIRE((http_response->body == Bytes{std::byte{'{'}, std::byte{0}, std::byte{0xFF}, std::byte{'}'}}));
+  REQUIRE((http_read == Bytes{std::byte{'{'}, std::byte{0}, std::byte{0xFF}, std::byte{'}'}}));
   REQUIRE(http_resume_thread == ui_thread);
   REQUIRE_FALSE(platform.transport->Canceled(0));
+}
+
+TEST_CASE("HTTP request bodies own bytes copied from text") {
+  const bool use_view = GENERATE(false, true);
+  ResetHttpState();
+  HttpTestPlatform platform;
+  UiWindow runtime(HttpApp, platform);
+  runtime.BuildFrame();
+
+  std::string text("a\0b", 3);
+  HttpRequest request{.url = "https://example.test/text", .method = HttpMethod::Post};
+  if (use_view) {
+    request.body = std::string_view(text);
+  } else {
+    request.body = text;
+  }
+  text[0] = 'x';
+  const auto task = http_tasks.Launch(CaptureHttpResponse(http_client, std::move(request)));
+  platform.RunPlatformModuleTasks();
+
+  const HttpRequest sent = platform.transport->Request(0);
+  const Bytes expected = BytesFromString(std::string_view("a\0b", 3));
+  REQUIRE(std::ranges::equal(detail::HttpBodyAccess::BufferedBytes(sent.body), expected));
+  task.Cancel();
 }
 
 TEST_CASE("HttpClientHandlesTransportCompletionDuringStart") {
@@ -333,7 +348,7 @@ TEST_CASE("HttpClientHandlesTransportCompletionDuringStart") {
   UiWindow runtime(HttpApp, platform);
   runtime.BuildFrame();
 
-  http_tasks.Launch(CaptureHttpResult(http_client, {.url = "https://example.test/immediate"}));
+  http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test/immediate"}));
   platform.RunPlatformModuleTasks();
 
   REQUIRE(http_error == HttpErrorCode::Transport);
@@ -347,7 +362,7 @@ TEST_CASE("HttpClientRejectsBodyBeforeResponseMetadata") {
   UiWindow runtime(HttpApp, platform);
   runtime.BuildFrame();
 
-  http_tasks.Launch(CaptureHttpStream(http_client, {.url = "https://example.test/body-before-response"}));
+  http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test/body-before-response"}));
   platform.RunPlatformModuleTasks();
   platform.transport->Body(0, BytesFromString("invalid"));
   platform.RunPlatformModuleTasks();
@@ -368,7 +383,7 @@ TEST_CASE("HttpClientRejectsCompletionBeforeResponseMetadata") {
   UiWindow runtime(HttpApp, platform);
   runtime.BuildFrame();
 
-  http_tasks.Launch(CaptureHttpStream(http_client, {.url = "https://example.test/complete-before-response"}));
+  http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test/complete-before-response"}));
   platform.RunPlatformModuleTasks();
   platform.transport->Complete(0);
   platform.RunPlatformModuleTasks();
@@ -388,9 +403,8 @@ TEST_CASE("HttpClientReturnsStreamingHeadersBeforeRequestingBodyData") {
   UiWindow runtime(HttpApp, platform);
   runtime.BuildFrame();
 
-  http_tasks.Launch(CaptureHttpStream(http_client, {.url = "https://example.test/stream"}));
+  http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test/stream"}));
   platform.RunPlatformModuleTasks();
-  REQUIRE(platform.transport->RequiresIncrementalResponse(0));
 
   platform.transport->Respond(
       0,
@@ -401,9 +415,9 @@ TEST_CASE("HttpClientReturnsStreamingHeadersBeforeRequestingBodyData") {
       });
   platform.RunPlatformModuleTasks();
 
-  REQUIRE(http_stream.has_value());
-  REQUIRE(http_stream->Url() == "https://example.test/final");
-  REQUIRE(http_stream->StatusCode() == 206);
+  REQUIRE(http_response.has_value());
+  REQUIRE(http_response->Url() == "https://example.test/final");
+  REQUIRE(http_response->StatusCode() == 206);
   REQUIRE(platform.transport->ReadRequests(0) == 0);
 
   http_tasks.Launch(CaptureHttpRead());
@@ -417,13 +431,50 @@ TEST_CASE("HttpClientReturnsStreamingHeadersBeforeRequestingBodyData") {
   REQUIRE(*http_read == BytesFromString("first"));
 }
 
-TEST_CASE("HttpResponseStreamHonorsRequestedReadSizesWithoutExtraPlatformReads") {
+TEST_CASE("HTTP reads and validates UTF-8 from the current response body position") {
+  const bool valid = GENERATE(false, true);
+  ResetHttpState();
+  HttpTestPlatform platform;
+  UiWindow runtime(HttpApp, platform);
+  runtime.BuildFrame();
+  http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test/text"}));
+  platform.RunPlatformModuleTasks();
+  platform.transport->Respond(0, {.url = "https://example.test/text", .status_code = 200});
+  platform.RunPlatformModuleTasks();
+  http_tasks.Launch(CaptureHttpRead(1));
+  platform.RunPlatformModuleTasks();
+  platform.transport->Body(0, BytesFromString("x\xE4"));
+  platform.RunPlatformModuleTasks();
+  REQUIRE(http_read == BytesFromString("x"));
+
+  std::optional<IoResult<std::string>> text;
+  http_tasks.Launch([&]() -> Task<void> { text.emplace(co_await http_response->ReadStringAsync()); });
+  platform.RunPlatformModuleTasks();
+  REQUIRE_THROWS_AS(http_response->ReadBytesAsync(), std::logic_error);
+  platform.transport->Body(0, BytesFromString(valid ? "\xB8\xAD" : "!"));
+  platform.RunPlatformModuleTasks();
+  REQUIRE_FALSE(text.has_value());
+  platform.transport->Complete(0);
+  platform.RunPlatformModuleTasks();
+
+  REQUIRE(text.has_value());
+  if (valid) {
+    REQUIRE(text->Succeeded());
+    REQUIRE(text->Value() == "\xE4\xB8\xAD");
+  } else {
+    REQUIRE_FALSE(text->Succeeded());
+    REQUIRE(text->Error().code == IoErrorCode::InvalidEncoding);
+  }
+  REQUIRE(http_response->StatusCode() == 200);
+}
+
+TEST_CASE("HttpResponseHonorsRequestedReadSizesWithoutExtraPlatformReads") {
   ResetHttpState();
   HttpTestPlatform platform;
   UiWindow runtime(HttpApp, platform);
   runtime.BuildFrame();
 
-  http_tasks.Launch(CaptureHttpStream(http_client, {.url = "https://example.test/large"}));
+  http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test/large"}));
   platform.RunPlatformModuleTasks();
   platform.transport->Respond(0, {.url = "https://example.test/large", .status_code = 200});
   platform.RunPlatformModuleTasks();
@@ -456,20 +507,21 @@ TEST_CASE("HttpResponseStreamHonorsRequestedReadSizesWithoutExtraPlatformReads")
   REQUIRE(platform.transport->ReadRequests(0) == 2);
 }
 
-TEST_CASE("HttpResponseStreamAllowsOnePendingReadTaskBeforeItStarts") {
+TEST_CASE("HttpResponseAllowsOnePendingReadTaskBeforeItStarts") {
   ResetHttpState();
   HttpTestPlatform platform;
   UiWindow runtime(HttpApp, platform);
   runtime.BuildFrame();
 
-  http_tasks.Launch(CaptureHttpStream(http_client, {.url = "https://example.test/abandoned"}));
+  http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test/abandoned"}));
   platform.RunPlatformModuleTasks();
   platform.transport->Respond(0, {.url = "https://example.test/abandoned", .status_code = 200});
   platform.RunPlatformModuleTasks();
 
   {
-    Task<IoResult<Bytes>> read = http_stream->Body().ReadAsync(32);
-    REQUIRE_THROWS_AS(http_stream->Body().ReadAsync(32), std::logic_error);
+    auto read = http_response->ReadBytesAsync();
+    REQUIRE_THROWS_AS(http_response->Body().ReadAsync(32), std::logic_error);
+    REQUIRE_THROWS_AS(http_response->ReadStringAsync(), std::logic_error);
   }
   REQUIRE_FALSE(platform.transport->Canceled(0));
   REQUIRE(platform.transport->ReadRequests(0) == 0);
@@ -480,7 +532,7 @@ TEST_CASE("HttpSuspendedBodyReadCancellationStopsTransportAndDropsLateData") {
   HttpTestPlatform platform;
   UiWindow runtime(HttpApp, platform);
   runtime.BuildFrame();
-  http_tasks.Launch(CaptureHttpStream(http_client, {.url = "https://example.test/canceled-read"}));
+  http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test/canceled-read"}));
   platform.RunPlatformModuleTasks();
   platform.transport->Respond(0, {.url = "https://example.test/canceled-read", .status_code = 200});
   platform.RunPlatformModuleTasks();
@@ -503,7 +555,7 @@ TEST_CASE("HttpCopyCancellationStopsTransportDuringEitherEndpointOperation") {
   HttpTestPlatform platform;
   UiWindow runtime(HttpApp, platform);
   runtime.BuildFrame();
-  http_tasks.Launch(CaptureHttpStream(http_client, {.url = "https://example.test/canceled-copy"}));
+  http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test/canceled-copy"}));
   platform.RunPlatformModuleTasks();
   platform.transport->Respond(0, {.url = "https://example.test/canceled-copy", .status_code = 200});
   platform.RunPlatformModuleTasks();
@@ -511,7 +563,7 @@ TEST_CASE("HttpCopyCancellationStopsTransportDuringEitherEndpointOperation") {
   auto output = detail::StreamAccess::MakeAsyncOutputStream(output_backend);
   bool completed = false;
   const auto copy = http_tasks.Launch([&]() -> Task<void> {
-    HUXERUI_DISCARD(co_await http_stream->Body().CopyToAsync(output, 1));
+    HUXERUI_DISCARD(co_await http_response->Body().CopyToAsync(output, 1));
     completed = true;
   });
   platform.RunPlatformModuleTasks();
@@ -526,7 +578,6 @@ TEST_CASE("HttpCopyCancellationStopsTransportDuringEitherEndpointOperation") {
   platform.transport->Body(0, BytesFromString("late"));
   platform.RunPlatformModuleTasks();
   REQUIRE_FALSE(completed);
-  http_stream.reset();
 }
 
 TEST_CASE("HttpUnstartedCopyReleasesBothEndpointsWithoutCancelingThem") {
@@ -534,40 +585,39 @@ TEST_CASE("HttpUnstartedCopyReleasesBothEndpointsWithoutCancelingThem") {
   HttpTestPlatform platform;
   UiWindow runtime(HttpApp, platform);
   runtime.BuildFrame();
-  http_tasks.Launch(CaptureHttpStream(http_client, {.url = "https://example.test/unstarted-copy"}));
+  http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test/unstarted-copy"}));
   platform.RunPlatformModuleTasks();
   platform.transport->Respond(0, {.url = "https://example.test/unstarted-copy", .status_code = 200});
   platform.RunPlatformModuleTasks();
   auto output_backend = std::make_shared<PausedHttpCopyOutput>();
   auto output = detail::StreamAccess::MakeAsyncOutputStream(output_backend);
   {
-    auto pending = http_stream->Body().CopyToAsync(output, 1);
-    REQUIRE_THROWS_AS(http_stream->Body().ReadAsync(1), std::logic_error);
+    auto pending = http_response->Body().CopyToAsync(output, 1);
+    REQUIRE_THROWS_AS(http_response->Body().ReadAsync(1), std::logic_error);
     REQUIRE_THROWS_AS(output.CloseAsync(), std::logic_error);
   }
   REQUIRE_FALSE(platform.transport->Canceled(0));
   REQUIRE_FALSE(output_backend->aborted);
   REQUIRE_FALSE(output_backend->started);
   REQUIRE(platform.transport->ReadRequests(0) == 0);
-  REQUIRE_NOTHROW(http_stream->Body().ReadAsync(1));
+  REQUIRE_NOTHROW(http_response->Body().ReadAsync(1));
   REQUIRE_NOTHROW(output.CloseAsync());
-  http_stream.reset();
 }
 
-TEST_CASE("HttpResponseStreamCancelsOnDestructionAndRejectsMovedFromAccess") {
+TEST_CASE("HttpResponseCancelsOnDestructionAndRejectsMovedFromAccess") {
   ResetHttpState();
   HttpTestPlatform platform;
   UiWindow runtime(HttpApp, platform);
   runtime.BuildFrame();
 
-  http_tasks.Launch(CaptureHttpStream(http_client, {.url = "https://example.test/moved"}));
+  http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test/moved"}));
   platform.RunPlatformModuleTasks();
   platform.transport->Respond(0, {.url = "https://example.test/moved", .status_code = 200});
   platform.RunPlatformModuleTasks();
 
   {
-    HttpResponseStream stream = std::move(*http_stream);
-    REQUIRE_THROWS_AS(http_stream->Url(), std::logic_error);
+    HttpResponse stream = std::move(*http_response);
+    REQUIRE_THROWS_AS(http_response->Url(), std::logic_error);
     REQUIRE_FALSE(platform.transport->Canceled(0));
   }
   REQUIRE(platform.transport->Canceled(0));
@@ -580,7 +630,7 @@ TEST_CASE("HttpProgressIsMonotonicAndRunsOnTheRuntimeUIThread") {
   runtime.BuildFrame();
   const std::thread::id ui_thread = std::this_thread::get_id();
 
-  http_tasks.Launch(CaptureHttpResult(
+  http_tasks.Launch(CaptureHttpResponse(
       http_client,
       {.url = "https://example.test/progress", .method = HttpMethod::Post, .body = BytesFromString("body")},
       [](HttpProgress progress) {
@@ -601,6 +651,8 @@ TEST_CASE("HttpProgressIsMonotonicAndRunsOnTheRuntimeUIThread") {
   std::thread transport(report_progress);
   transport.join();
 #endif
+  platform.RunPlatformModuleTasks();
+  http_tasks.Launch(CaptureHttpBytes(http_response->ReadBytesAsync()));
   platform.RunPlatformModuleTasks();
   platform.transport->Body(0, BytesFromString("abc"));
   platform.RunPlatformModuleTasks();
@@ -656,18 +708,18 @@ TEST_CASE("HttpErrorsRemainOnTheSideOfTheResponseBoundaryWhereTheyOccur") {
   UiWindow runtime(HttpApp, platform);
   runtime.BuildFrame();
 
-  http_tasks.Launch(CaptureHttpStream(http_client, {.url = "https://example.test/pre-head"}));
+  http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test/pre-head"}));
   platform.RunPlatformModuleTasks();
   platform.transport->Error(0, {HttpErrorCode::Timeout, "HuxerUI HTTP request timed out"});
   platform.RunPlatformModuleTasks();
   REQUIRE(http_error == HttpErrorCode::Timeout);
 
   http_error.reset();
-  http_tasks.Launch(CaptureHttpStream(http_client, {.url = "https://example.test/post-head"}));
+  http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test/post-head"}));
   platform.RunPlatformModuleTasks();
   platform.transport->Respond(1, {.url = "https://example.test/post-head", .status_code = 503});
   platform.RunPlatformModuleTasks();
-  REQUIRE(http_stream->StatusCode() == 503);
+  REQUIRE(http_response->StatusCode() == 503);
 
   http_tasks.Launch(CaptureHttpRead());
   platform.RunPlatformModuleTasks();
@@ -675,7 +727,7 @@ TEST_CASE("HttpErrorsRemainOnTheSideOfTheResponseBoundaryWhereTheyOccur") {
   platform.RunPlatformModuleTasks();
   REQUIRE_FALSE(http_read.has_value());
   REQUIRE(http_read_error == expected);
-  REQUIRE_THROWS_AS(http_stream->Body().ReadAsync(1), std::logic_error);
+  REQUIRE_THROWS_AS(http_response->Body().ReadAsync(1), std::logic_error);
 }
 
 TEST_CASE("HttpClientCancellationStopsTheSinglePlatformOperationAndDropsLateEvents") {
@@ -684,7 +736,7 @@ TEST_CASE("HttpClientCancellationStopsTheSinglePlatformOperationAndDropsLateEven
   UiWindow runtime(HttpApp, platform);
   runtime.BuildFrame();
 
-  TaskHandle request = http_tasks.Launch(CaptureHttpResult(http_client, {.url = "https://example.test/slow"}));
+  TaskHandle request = http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test/slow"}));
   platform.RunPlatformModuleTasks();
   REQUIRE_FALSE(platform.transport->Canceled(0));
 
@@ -705,8 +757,9 @@ TEST_CASE("HttpClientValidatesPortableRequestConfigurationBeforeLaunch") {
   REQUIRE_NOTHROW(http_client->SendAsync({.url = "HTTPS://example.test"}));
   REQUIRE_THROWS_AS(http_client->SendAsync({.url = "file:///tmp/value"}), std::invalid_argument);
   REQUIRE_THROWS_AS(
-      http_client->SendAsync({.url = "https://example.test", .body = BytesFromString("body")}),
+      http_client->SendAsync({.url = "https://example.test", .body = "body"}),
       std::invalid_argument);
+  REQUIRE_THROWS_AS(HttpBody::FromStream({}), std::invalid_argument);
   REQUIRE_THROWS_AS(
       http_client->SendAsync({
           .url = "https://example.test",
@@ -720,7 +773,7 @@ TEST_CASE("HttpClientValidatesPortableRequestConfigurationBeforeLaunch") {
       }),
       std::invalid_argument);
   REQUIRE_THROWS_AS(
-      http_client->SendStreamAsync({
+      http_client->SendAsync({
           .url = "https://example.test",
           .headers = {{"X-Test", "first\r\nsecond"}},
       }),
@@ -728,18 +781,175 @@ TEST_CASE("HttpClientValidatesPortableRequestConfigurationBeforeLaunch") {
   REQUIRE(platform.transport->CallCount() == 0);
 }
 
-TEST_CASE("HttpClientReportsUnsupportedAdaptersThroughBothTaskShapes") {
+TEST_CASE("HTTP upload opens on demand and verifies its declared size") {
+  const auto declared_size = GENERATE(2U, 3U, 4U);
+  ResetHttpState();
+  HttpTestPlatform platform;
+  UiWindow runtime(HttpApp, platform);
+  runtime.BuildFrame();
+
+  const auto ui_thread = std::this_thread::get_id();
+  std::string_view remaining = "abc";
+  int opens = 0;
+  auto request = http_tasks.Launch(CaptureHttpResponse(http_client, {
+      .url = "https://example.test/upload",
+      .method = HttpMethod::Post,
+      .body = HttpBody::FromStream(
+          [&]() -> Task<IoResult<AsyncInputStream>> {
+            REQUIRE(std::this_thread::get_id() == ui_thread);
+            ++opens;
+            co_return AsyncInputStream::FromReader([&](std::stop_token, std::size_t maximum) -> Task<IoResult<Bytes>> {
+              REQUIRE(std::this_thread::get_id() == ui_thread);
+              const auto count = std::min(maximum, remaining.size());
+              auto bytes = BytesFromString(remaining.substr(0, count));
+              remaining.remove_prefix(count);
+              co_return bytes;
+            });
+          },
+          declared_size),
+  }));
+  platform.RunPlatformModuleTasks();
+  REQUIRE(opens == 0);
+  std::optional<IoResult<Bytes>> chunk;
+  platform.transport->ReadUpload(0, 1, [&](auto result) { chunk.emplace(std::move(result)); });
+  platform.RunPlatformModuleTasks();
+  REQUIRE(opens == 1);
+  REQUIRE(chunk->Value() == BytesFromString("a"));
+
+  chunk.reset();
+  platform.transport->ReadUpload(0, 8, [&](auto result) { chunk.emplace(std::move(result)); });
+  platform.RunPlatformModuleTasks();
+  if (declared_size == 4) {
+    REQUIRE(chunk->Value() == BytesFromString("bc"));
+    platform.transport->ReadUpload(0, 8, [&](auto result) { chunk.emplace(std::move(result)); });
+    platform.RunPlatformModuleTasks();
+  }
+  REQUIRE(chunk.has_value());
+  if (declared_size == 3) {
+    REQUIRE(chunk->Value() == BytesFromString("bc"));
+    platform.transport->ReadUpload(0, 8, [&](auto result) { chunk.emplace(std::move(result)); });
+    platform.RunPlatformModuleTasks();
+    REQUIRE(chunk->Value().empty());
+  } else {
+    REQUIRE_FALSE(chunk->Succeeded());
+  }
+  REQUIRE(opens == 1);
+  request.Cancel();
+}
+
+TEST_CASE("Canceling an HTTP request releases its pending upload read") {
+  ResetHttpState();
+  HttpTestPlatform platform;
+  UiWindow runtime(HttpApp, platform);
+  runtime.BuildFrame();
+
+  bool started = false;
+  bool stopped = false;
+  int replies = 0;
+  auto request = http_tasks.Launch(CaptureHttpResponse(http_client, {
+      .url = "https://example.test/upload",
+      .method = HttpMethod::Post,
+      .body = HttpBody::FromStream([&]() -> Task<IoResult<AsyncInputStream>> {
+        co_return AsyncInputStream::FromReader([&](std::stop_token stop, std::size_t) -> Task<IoResult<Bytes>> {
+          const std::stop_callback on_stop(stop, [&] { stopped = true; });
+          started = true;
+          co_await Delay(std::chrono::hours{1});
+          co_return Bytes{};
+        });
+      }),
+  }));
+  platform.RunPlatformModuleTasks();
+  platform.transport->ReadUpload(0, 32, [&](auto result) {
+    REQUIRE_FALSE(result.Succeeded());
+    ++replies;
+  });
+  platform.RunPlatformModuleTasks();
+  REQUIRE(started);
+  REQUIRE(replies == 0);
+
+  request.Cancel();
+  platform.AdvanceTime(3601);
+  platform.RunPlatformModuleTasks();
+  REQUIRE(stopped);
+  REQUIRE(replies == 1);
+  REQUIRE(platform.transport->Canceled(0));
+  REQUIRE(http_completions == 0);
+}
+
+TEST_CASE("HTTP response limit cancels the transport and preserves streamed response headers") {
+  const bool buffered = GENERATE(false, true);
+  ResetHttpState();
+  HttpTestPlatform platform;
+  UiWindow runtime(HttpApp, platform);
+  runtime.BuildFrame();
+  HttpRequest request{.url = "https://example.test/size", .max_response_bytes = 3};
+  http_tasks.Launch(CaptureHttpResponse(http_client, request));
+  platform.RunPlatformModuleTasks();
+  platform.transport->Respond(0, {.url = request.url, .status_code = 200});
+  platform.RunPlatformModuleTasks();
+  if (buffered) {
+    http_tasks.Launch(CaptureHttpBytes(http_response->ReadBytesAsync()));
+    platform.RunPlatformModuleTasks();
+  }
+  platform.transport->Body(0, BytesFromString("abc"));
+  platform.RunPlatformModuleTasks();
+  platform.transport->Body(0, BytesFromString("d"));
+  platform.RunPlatformModuleTasks();
+  REQUIRE(platform.transport->Canceled(0));
+  if (!buffered) {
+    http_tasks.Launch(CaptureHttpRead());
+    platform.RunPlatformModuleTasks();
+    REQUIRE(http_read == BytesFromString("abc"));
+    http_tasks.Launch(CaptureHttpRead());
+    platform.RunPlatformModuleTasks();
+  } else {
+    REQUIRE_FALSE(http_read.has_value());
+  }
+  REQUIRE(http_read_error == IoErrorCode::TooLarge);
+  REQUIRE(http_response->StatusCode() == 200);
+}
+
+TEST_CASE("HTTP idle timeout runs only while an empty response read is pending") {
+  ResetHttpState();
+  HttpTestPlatform platform;
+  UiWindow runtime(HttpApp, platform);
+  runtime.BuildFrame();
+  http_tasks.Launch(CaptureHttpResponse(http_client, {
+      .url = "https://example.test/idle",
+      .timeout = std::nullopt,
+      .read_idle_timeout = std::chrono::milliseconds{100},
+  }));
+  platform.RunPlatformModuleTasks();
+  platform.AdvanceTime(1);
+  platform.transport->Respond(0, {.url = "https://example.test/idle", .status_code = 200});
+  platform.RunPlatformModuleTasks();
+  platform.AdvanceTime(1);
+  REQUIRE_FALSE(platform.transport->Canceled(0));
+
+  http_tasks.Launch(CaptureHttpRead());
+  platform.RunPlatformModuleTasks();
+  platform.AdvanceTime(0.05);
+  platform.transport->Body(0, BytesFromString("a"));
+  platform.RunPlatformModuleTasks();
+  platform.AdvanceTime(1);
+  REQUIRE(http_read == BytesFromString("a"));
+  REQUIRE_FALSE(platform.transport->Canceled(0));
+
+  http_tasks.Launch(CaptureHttpRead());
+  platform.RunPlatformModuleTasks();
+  platform.AdvanceTime(0.11);
+  platform.RunPlatformModuleTasks();
+  REQUIRE(http_read_error == IoErrorCode::Timeout);
+  REQUIRE(platform.transport->Canceled(0));
+}
+
+TEST_CASE("HttpClientReportsUnsupportedAdapters") {
   ResetHttpState();
   TestPlatform platform;
   UiWindow runtime(HttpApp, platform);
   runtime.BuildFrame();
 
-  http_tasks.Launch(CaptureHttpResult(http_client, {.url = "https://example.test"}));
-  platform.RunPlatformModuleTasks();
-  REQUIRE(http_error == HttpErrorCode::Unsupported);
-
-  http_error.reset();
-  http_tasks.Launch(CaptureHttpStream(http_client, {.url = "https://example.test"}));
+  http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test"}));
   platform.RunPlatformModuleTasks();
   REQUIRE(http_error == HttpErrorCode::Unsupported);
 }
@@ -750,16 +960,16 @@ TEST_CASE("HTTP handles and idle response streams retain their original applicat
   {
     UiWindow runtime(HttpApp, platform);
     runtime.BuildFrame();
-    http_tasks.Launch(CaptureHttpStream(http_client, {.url = "https://example.test/idle"}));
+    http_tasks.Launch(CaptureHttpResponse(http_client, {.url = "https://example.test/idle"}));
     platform.RunPlatformModuleTasks();
     platform.transport->Respond(0, {.url = "https://example.test/idle", .status_code = 200});
     platform.RunPlatformModuleTasks();
-    REQUIRE(http_stream.has_value());
+    REQUIRE(http_response.has_value());
     REQUIRE_FALSE(platform.transport->Canceled(0));
   }
   REQUIRE(platform.transport->Canceled(0));
-  REQUIRE(http_stream->StatusCode() == 200);
-  REQUIRE_THROWS_AS(http_stream->Body().ReadAsync(1), std::logic_error);
+  REQUIRE(http_response->StatusCode() == 200);
+  REQUIRE_THROWS_AS(http_response->Body().ReadAsync(1), std::logic_error);
   const auto original = http_client;
   HttpTestPlatform replacement_platform;
   UiWindow replacement(HttpApp, replacement_platform);

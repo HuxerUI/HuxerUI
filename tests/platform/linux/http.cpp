@@ -233,14 +233,19 @@ private:
   std::exception_ptr failure_;
 };
 
+struct ReceivedResponse {
+  detail::HttpTransportResponse metadata;
+  Bytes body;
+};
+
 struct PendingRequest {
-  std::future<HttpResult<HttpResponse>> result;
+  std::future<HttpResult<ReceivedResponse>> result;
   std::shared_ptr<detail::HttpTransportOperation> operation;
 };
 
 PendingRequest StartRequest(
     const std::shared_ptr<detail::HttpTransport>& transport, HttpRequest request,
-    std::function<void()> terminal_observer = {}
+    std::function<void()> terminal_observer = {}, detail::HttpUploadRead read_upload = {}
 ) {
   struct State {
     void RequestRead() {
@@ -270,7 +275,7 @@ PendingRequest StartRequest(
       }
     }
 
-    void Complete(HttpResult<HttpResponse> result) {
+    void Complete(HttpResult<ReceivedResponse> result) {
       if (terminal_observer) {
         terminal_observer();
       }
@@ -289,7 +294,7 @@ PendingRequest StartRequest(
 
     std::function<void()> terminal_observer;
     std::mutex mutex;
-    std::promise<HttpResult<HttpResponse>> promise;
+    std::promise<HttpResult<ReceivedResponse>> promise;
     std::shared_ptr<detail::HttpTransportOperation> operation;
     std::optional<detail::HttpTransportResponse> response;
     Bytes body;
@@ -299,7 +304,7 @@ PendingRequest StartRequest(
 
   auto state = std::make_shared<State>();
   state->terminal_observer = std::move(terminal_observer);
-  std::future<HttpResult<HttpResponse>> future = state->promise.get_future();
+  std::future<HttpResult<ReceivedResponse>> future = state->promise.get_future();
   detail::HttpTransportCallbacks callbacks{
       .response = [state](detail::HttpTransportResponse response) {
         {
@@ -323,16 +328,12 @@ PendingRequest StartRequest(
           metadata = std::move(*state->response);
           body = std::move(state->body);
         }
-        state->Complete(HttpResult<HttpResponse>(HttpResponse{
-            .url = std::move(metadata.url),
-            .status_code = metadata.status_code,
-            .headers = std::move(metadata.headers),
-            .body = std::move(body),
-        }));
+        state->Complete(HttpResult<ReceivedResponse>(ReceivedResponse{std::move(metadata), std::move(body)}));
       },
-      .error = [state](HttpError error) { state->Complete(HttpResult<HttpResponse>(std::move(error))); },
+      .error = [state](HttpError error) { state->Complete(HttpResult<ReceivedResponse>(std::move(error))); },
+      .read_upload = std::move(read_upload),
   };
-  auto operation = transport->Start(std::move(request), false, std::move(callbacks));
+  auto operation = transport->Start(std::move(request), std::move(callbacks));
   state->SetOperation(operation);
   return {std::move(future), std::move(operation)};
 }
@@ -361,7 +362,7 @@ std::uint16_t ClosedLoopbackPort() {
   return ntohs(address.sin_port);
 }
 
-std::string JoinedHeaderValues(const HttpResponse& response, std::string_view requested_name) {
+std::string JoinedHeaderValues(const detail::HttpTransportResponse& response, std::string_view requested_name) {
   std::string result;
   for (const HttpHeader& header : response.headers) {
     if (LowerAscii(header.name) == LowerAscii(std::string(requested_name))) {
@@ -386,18 +387,18 @@ TEST_CASE("Linux HTTP transport preserves buffered requests and responses") {
           .url = server.Url("/items"),
           .method = HttpMethod::Post,
           .headers = {{"Content-Type", "application/octet-stream"}, {"X-Trace", "first"}, {"X-Trace", "second"}},
-          .body = BytesFromString(request_body),
+          .body = std::string_view(request_body),
           .timeout = 2s,
       });
 
   REQUIRE(pending.result.wait_for(2s) == std::future_status::ready);
-  HttpResult<HttpResponse> result = pending.result.get();
+  HttpResult<ReceivedResponse> result = pending.result.get();
   REQUIRE(result.Succeeded());
-  const HttpResponse& response = result.Value();
-  REQUIRE(response.status_code == 201);
-  REQUIRE(response.url == server.Url("/items"));
+  const ReceivedResponse& response = result.Value();
+  REQUIRE(response.metadata.status_code == 201);
+  REQUIRE(response.metadata.url == server.Url("/items"));
   REQUIRE(response.body == BytesFromString(response_body));
-  const std::string repeated_values = JoinedHeaderValues(response, "X-Repeat");
+  const std::string repeated_values = JoinedHeaderValues(response.metadata, "X-Repeat");
   REQUIRE(repeated_values.find("first") != std::string::npos);
   REQUIRE(repeated_values.find("second") != std::string::npos);
 
@@ -418,14 +419,80 @@ TEST_CASE("Linux HTTP transport follows redirects and returns HTTP error statuse
   PendingRequest pending = StartRequest(transport, {.url = server.Url("/redirect"), .timeout = 2s});
 
   REQUIRE(pending.result.wait_for(2s) == std::future_status::ready);
-  HttpResult<HttpResponse> result = pending.result.get();
+  HttpResult<ReceivedResponse> result = pending.result.get();
   REQUIRE(result.Succeeded());
-  REQUIRE(result.Value().status_code == 404);
-  REQUIRE(result.Value().url == server.Url("/missing"));
-  REQUIRE(result.Value().body == BytesFromString("missing"));
+  REQUIRE(result->metadata.status_code == 404);
+  REQUIRE(result->metadata.url == server.Url("/missing"));
+  REQUIRE(result->body == BytesFromString("missing"));
   REQUIRE(server.WaitForRequests(2));
   REQUIRE(server.Request(0).starts_with("GET /redirect HTTP/1.1\r\n"));
   REQUIRE(server.Request(1).starts_with("GET /missing HTTP/1.1\r\n"));
+}
+
+TEST_CASE("Linux HTTP transport replays a buffered body after a same-origin 307 redirect") {
+  constexpr std::string_view request_body = "payload";
+  LoopbackHttpServer server({
+      [](int socket, const std::string&) {
+        SendResponse(socket, 307, "Temporary Redirect", {{"Location", "/final"}}, {});
+      },
+      [](int socket, const std::string&) { SendResponse(socket, 200, "OK", {}, {}); },
+  });
+  const auto transport = detail::CreateLinuxHttpTransport();
+  auto pending = StartRequest(transport, {
+      .url = server.Url("/redirect"),
+      .method = HttpMethod::Options,
+      .headers = {{"Content-Type", "text/plain"}},
+      .body = request_body,
+      .timeout = 2s,
+  });
+
+  REQUIRE(pending.result.wait_for(3s) == std::future_status::ready);
+  const auto result = pending.result.get();
+  INFO((result.Succeeded() ? "" : result.Error().message));
+  REQUIRE(result.Succeeded());
+  REQUIRE(result->metadata.status_code == 200);
+  REQUIRE(server.WaitForRequests(2));
+  REQUIRE(server.Request(0).ends_with(request_body));
+  const auto final_request = server.Request(1);
+  REQUIRE(final_request.starts_with("OPTIONS /final "));
+  REQUIRE(final_request.ends_with(request_body));
+}
+
+TEST_CASE("Linux HTTP transport streams a request body via libsoup") {
+  LoopbackHttpServer server({[](int socket, const std::string&) { SendResponse(socket, 200, "OK", {}, {}); }});
+  LoopbackHttpServer other({[](int socket, const std::string&) { SendResponse(socket, 200, "OK", {}, {}); }});
+  const auto transport = detail::CreateLinuxHttpTransport();
+  std::string_view remaining = "abcdef";
+  std::promise<std::function<void(IoResult<Bytes>)>> first_read;
+  auto first = first_read.get_future();
+  auto pending = StartRequest(transport, {
+      .url = server.Url("/upload"),
+      .method = HttpMethod::Post,
+      .body = HttpBody::FromStream([] { return Task<IoResult<AsyncInputStream>>{}; }, 6),
+      .timeout = 2s,
+  }, {}, [&](std::size_t maximum, auto reply) {
+    if (remaining == "abcdef") {
+      remaining.remove_prefix(2);
+      first_read.set_value(std::move(reply));
+      return;
+    }
+    const auto count = std::min({maximum, remaining.size(), std::size_t{2}});
+    auto bytes = BytesFromString(remaining.substr(0, count));
+    remaining.remove_prefix(count);
+    reply(IoResult<Bytes>::Success(std::move(bytes)));
+  });
+  REQUIRE(first.wait_for(2s) == std::future_status::ready);
+  auto concurrent = StartRequest(transport, {.url = other.Url("/concurrent"), .timeout = 2s});
+  const auto concurrent_status = concurrent.result.wait_for(1s);
+  first.get()(IoResult<Bytes>::Success(BytesFromString("ab")));
+  REQUIRE(concurrent_status == std::future_status::ready);
+  REQUIRE(concurrent.result.get().Succeeded());
+  REQUIRE(pending.result.wait_for(3s) == std::future_status::ready);
+  auto result = pending.result.get();
+  INFO((result.Succeeded() ? "" : result.Error().message));
+  REQUIRE(result.Succeeded());
+  REQUIRE(server.WaitForRequests(1));
+  REQUIRE(server.Request(0).ends_with("abcdef"));
 }
 
 TEST_CASE("Linux HTTP transport maps connection failures") {
@@ -438,7 +505,7 @@ TEST_CASE("Linux HTTP transport maps connection failures") {
       });
 
   REQUIRE(pending.result.wait_for(2s) == std::future_status::ready);
-  HttpResult<HttpResponse> result = pending.result.get();
+  HttpResult<ReceivedResponse> result = pending.result.get();
   REQUIRE_FALSE(result.Succeeded());
   REQUIRE(result.Error().code == HttpErrorCode::Transport);
 }
@@ -452,7 +519,7 @@ TEST_CASE("Linux HTTP transport enforces the complete request timeout") {
   PendingRequest pending = StartRequest(transport, {.url = server.Url("/slow"), .timeout = 20ms});
 
   REQUIRE(pending.result.wait_for(2s) == std::future_status::ready);
-  HttpResult<HttpResponse> result = pending.result.get();
+  HttpResult<ReceivedResponse> result = pending.result.get();
   REQUIRE_FALSE(result.Succeeded());
   REQUIRE(result.Error().code == HttpErrorCode::Timeout);
 }
@@ -533,7 +600,6 @@ TEST_CASE("Destroying Linux HTTP transport cancels active requests and joins its
   auto completions = std::make_shared<std::atomic<int>>(0);
   const std::shared_ptr<detail::HttpTransportOperation> operation = transport->Start(
       {.url = server.Url("/shutdown"), .timeout = 2s},
-      true,
       {
           .complete = [completions] { ++*completions; },
           .error = [completions](HttpError) { ++*completions; },

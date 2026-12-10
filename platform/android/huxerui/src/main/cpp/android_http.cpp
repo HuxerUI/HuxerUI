@@ -8,6 +8,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -25,30 +26,35 @@ namespace huxerui::detail {
 namespace {
 
 enum class AndroidHttpTerminal : jint {
-  Complete,
-  TransportError,
-  Timeout,
-  Canceled,
+  Complete = 0,
+  TransportError = 1,
+  Timeout = 2,
+  Canceled = 3,
+  Unsupported = 4,
 };
 
-const char* HttpMethodName(HttpMethod method) noexcept {
-  switch (method) {
-  case HttpMethod::Get:
-    return "GET";
-  case HttpMethod::Head:
-    return "HEAD";
-  case HttpMethod::Post:
-    return "POST";
-  case HttpMethod::Put:
-    return "PUT";
-  case HttpMethod::Patch:
-    return "PATCH";
-  case HttpMethod::Delete:
-    return "DELETE";
-  case HttpMethod::Options:
-    return "OPTIONS";
+jint ProxyModeCode(HttpProxyMode mode) noexcept {
+  switch (mode) {
+  case HttpProxyMode::System:
+    return 0;
+  case HttpProxyMode::Direct:
+    return 1;
+  case HttpProxyMode::Custom:
+    return 2;
   }
-  return "GET";
+  return 0;
+}
+
+jint RedirectPolicyCode(HttpRedirectPolicy policy) noexcept {
+  switch (policy) {
+  case HttpRedirectPolicy::Follow:
+    return 0;
+  case HttpRedirectPolicy::FollowSameOriginOnly:
+    return 1;
+  case HttpRedirectPolicy::Manual:
+    return 2;
+  }
+  return 0;
 }
 
 class JniEnvironment final {
@@ -142,6 +148,18 @@ public:
     InvokeJava(read_);
   }
 
+  IoResult<Bytes> ReadUpload(std::size_t maximum_bytes) {
+    HttpUploadRead read;
+    {
+      std::scoped_lock lock(mutex_);
+      read = callbacks_.read_upload;
+    }
+    if (!read) {
+      return IoResult<Bytes>::Failure({IoErrorCode::Io, "HuxerUI HTTP upload is no longer available"});
+    }
+    return ReadHttpUploadBlocking(read, maximum_bytes);
+  }
+
   void Cancel() noexcept override {
     {
       std::scoped_lock lock(mutex_);
@@ -233,6 +251,14 @@ public:
       }
       return;
     case AndroidHttpTerminal::Canceled:
+      return;
+    case AndroidHttpTerminal::Unsupported:
+      if (callbacks.error) {
+        callbacks.error(HttpError{
+            HttpErrorCode::Unsupported,
+            message.empty() ? "HuxerUI Android HTTP capability is unsupported" : std::move(message),
+        });
+      }
       return;
     }
     if (callbacks.error) {
@@ -404,7 +430,7 @@ public:
     constructor_ = environment->GetMethodID(
         request_class_,
         "<init>",
-        "(JLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[BJ)V"
+        "(JLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[BJILjava/lang/String;IJ)V"
     );
     start_ = environment->GetMethodID(request_class_, "start", "()V");
     read_ = environment->GetMethodID(request_class_, "read", "()V");
@@ -426,9 +452,15 @@ public:
     }
   }
 
-  std::shared_ptr<HttpTransportOperation>
-  Start(HttpRequest request, bool, HttpTransportCallbacks callbacks) override {
+  std::shared_ptr<HttpTransportOperation> Start(HttpRequest request, HttpTransportCallbacks callbacks) override {
     auto control = std::make_shared<AndroidHttpRequestControl>(virtual_machine_, read_, cancel_, std::move(callbacks));
+    const auto* source = HttpBodyAccess::Stream(request.body);
+    const auto length = source ? source->content_length : std::nullopt;
+    if (length && *length > static_cast<std::uint64_t>(std::numeric_limits<jlong>::max())) {
+      control->Fail({HttpErrorCode::Unsupported, "HuxerUI Android HTTP upload length is out of range"}, false);
+      return control;
+    }
+    const jlong upload_length = length ? static_cast<jlong>(*length) : source ? -1 : -2;
     JniEnvironment attached(virtual_machine_);
     JNIEnv* environment = attached.Get();
     if (environment == nullptr) {
@@ -443,18 +475,24 @@ public:
         throw std::runtime_error("HuxerUI Android HTTP Java String class is unavailable");
       }
       android::LocalRef<jstring> url = android::Utf8ToJavaString(environment, request.url);
-      android::LocalRef<jstring> method = android::Utf8ToJavaString(environment, HttpMethodName(request.method));
+      android::LocalRef<jstring> method = android::Utf8ToJavaString(environment, ResolveHttpMethod(request));
       android::LocalRef<jobjectArray> header_names =
           MakeStringArray(environment, string_class.Get(), request.headers, true);
       android::LocalRef<jobjectArray> header_values =
           MakeStringArray(environment, string_class.Get(), request.headers, false);
       android::LocalRef<jbyteArray> java_body =
-          android::BytesToJavaByteArray(environment, std::span<const std::byte>(request.body));
-      if (!url || !method || !java_body) {
+          android::BytesToJavaByteArray(environment, HttpBodyAccess::BufferedBytes(request.body));
+      const std::string proxy = request.proxy.mode == HttpProxyMode::Custom
+                                    ? ParseHttpProxyUrl(request.proxy.url)->CanonicalUri()
+                                    : std::string{};
+      android::LocalRef<jstring> proxy_url = android::Utf8ToJavaString(environment, proxy);
+      if (!url || !method || !java_body || !proxy_url) {
         throw std::runtime_error("HuxerUI Android HTTP request values could not be allocated");
       }
 
       const jlong timeout = request.timeout.has_value() ? static_cast<jlong>(request.timeout->count()) : -1;
+      const jint proxy_mode = ProxyModeCode(request.proxy.mode);
+      const jint redirect_policy = RedirectPolicyCode(request.redirect_policy);
       auto native_handle = std::make_unique<AndroidHttpControlHandle>(control);
       android::LocalRef<jobject> java_request(
           environment,
@@ -467,7 +505,11 @@ public:
               header_names.Get(),
               header_values.Get(),
               java_body.Get(),
-              timeout
+              timeout,
+              proxy_mode,
+              proxy_url.Get(),
+              redirect_policy,
+              upload_length
           )
       );
       if (environment->ExceptionCheck() || !java_request) {
@@ -511,6 +553,28 @@ std::shared_ptr<HttpTransport> CreateAndroidHttpTransport(JavaVM* virtual_machin
 }
 
 } // namespace huxerui::detail
+
+extern "C" JNIEXPORT jlong JNICALL Java_org_huxerui_HuxerUIHttpRequest_nativeRetainUpload(
+    JNIEnv*, jclass, jlong native_handle) {
+  using Handle = std::shared_ptr<huxerui::detail::AndroidHttpRequestControl>;
+  auto* owner = reinterpret_cast<Handle*>(static_cast<std::uintptr_t>(native_handle));
+  return owner ? static_cast<jlong>(reinterpret_cast<std::uintptr_t>(new (std::nothrow) Handle(*owner))) : 0;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL Java_org_huxerui_HuxerUIHttpRequest_nativeReadUpload(
+    JNIEnv* environment, jclass, jlong reader, jint maximum_bytes) {
+  using Handle = std::shared_ptr<huxerui::detail::AndroidHttpRequestControl>;
+  std::unique_ptr<Handle> owner(reinterpret_cast<Handle*>(static_cast<std::uintptr_t>(reader)));
+  if (!owner || !*owner || maximum_bytes <= 0) {
+    return nullptr;
+  }
+  try {
+    auto bytes = (*owner)->ReadUpload(static_cast<std::size_t>(maximum_bytes));
+    return bytes.Succeeded() ? huxerui::android::BytesToJavaByteArray(environment, bytes.Value()).Release() : nullptr;
+  } catch (...) {
+    return nullptr;
+  }
+}
 
 extern "C" JNIEXPORT void JNICALL Java_org_huxerui_HuxerUIHttpRequest_nativeUpload(
     JNIEnv*, jclass, jlong native_handle, jlong transferred_bytes

@@ -376,7 +376,7 @@ struct DirectoryCopySummary {
 ///   if (!folder.Succeeded()) {
 ///     co_return false;
 ///   }
-///   auto copied = co_await folder.Value().CopyFileFromAsync(report, "latest.txt", true);
+///   auto copied = co_await folder->CopyFileFromAsync(report, "latest.txt", true);
 ///   co_return copied.Succeeded();
 /// }
 /// @endcode

@@ -10,12 +10,12 @@
 #include <huxerui/app.h>
 #include <huxerui/platform_registry.h>
 
+#include "io/data_internal.h"
+
 namespace huxerui::detail {
 
 class PlatformChannelImpl;
 struct ExecutionContext;
-
-[[nodiscard]] bool IsValidUtf8(std::string_view text) noexcept;
 
 struct PlatformChannelTransport {
   std::function<std::function<void()>(std::string, PlatformPayload,

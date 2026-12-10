@@ -6,28 +6,25 @@ The platform-neutral API, shared operation state, Task integration, and Windows,
 
 HTTP is a built-in Runtime capability rather than a PlatformModule.
 Runtime installs one `HttpClient` root service backed by the adapter's private `HttpTransport`.
-The shared layer owns request validation, result types, stream state, progress semantics, buffering for `SendAsync()`, Task resumption, and cancellation races.
+The shared layer owns request validation, result types, stream state, progress semantics, Task resumption, and cancellation races.
 Platform transports own URL loading, TLS, proxies, redirects, native decoding, headers, body delivery, and native cancellation.
 
-Both public request forms use `HttpOperation`.
-`SendStreamAsync()` returns the response stream after final headers, while `SendAsync()` reads that same stream into `HttpResponse::body`.
-There is no buffered transport completion path beside the streaming path and no second registry, callback model, or data channel.
+`HttpOperation` publishes the response after final headers and backs its body stream. Whole-body reads use the same stream and accumulate directly into their requested result type.
 
 ## Public contract
 
-`HttpClient::SendAsync()` returns `Task<HttpResult<HttpResponse>>` and retains the complete final response body.
-`HttpClient::SendStreamAsync()` returns `Task<HttpResult<HttpResponseStream>>` after final headers and before body EOF.
-Both accept `std::function<void(HttpProgress)>`.
-`HttpResult<T>` is an alias for `Result<T, HttpError>`; callers use `Succeeded()`, `Value()`, and `Error()`.
+`HttpClient::SendAsync()` returns `Task<HttpResult<HttpResponse>>` after final headers and accepts an optional `std::function<void(HttpProgress)>`.
+`HttpResult<T>` is an alias for `Result<T, HttpError>`. After checking `Succeeded()`, callers can access response members with `->`, take the response with `std::move(result).Value()`, or inspect a failure with `Error()`.
 
-`HttpResponseStream` is move-only and exposes immutable final URL, status, and headers plus an `AsyncInputStream` body.
-Only one read or copy operation may be outstanding on that body.
+`HttpRequest::body` holds one `HttpBody`. Buffered bodies own their bytes and can be replayed by the transport. `HttpBody::FromStream()` stores an asynchronous stream opener and an optional exact byte count. The shared operation takes the opener when it starts transport and supplies data through the upload callback.
+
+`HttpResponse` is move-only and exposes immutable final URL, status, and headers plus an `AsyncInputStream` body.
+`ReadBytesAsync()` and `ReadStringAsync()` consume the same stream through EOF. Only one body operation may be outstanding at a time. String reads validate UTF-8.
 `ReadAsync(maximum_bytes)` returns at most the caller-selected maximum and uses empty `Bytes` for EOF.
 The shared state splits larger platform deliveries at that maximum without requesting another native read until the buffered remainder has been consumed.
 
 HTTP status codes, including 4xx and 5xx, remain responses.
-Errors before final headers use `HttpResult<HttpResponseStream>::Error()`; errors after headers return `IoResult<Bytes>` from the body operation, mapping transport errors to `Io`, timeouts to `Timeout`, and unsupported capabilities to `Unsupported`.
-`SendAsync()` maps either transport phase to `HttpResult<HttpResponse>::Error()` because its buffered result is not published until EOF.
+Errors before final headers use `HttpResult<HttpResponse>::Error()`. Errors after headers return `IoError` from the body operation, mapping transport errors to `Io`, timeouts to `Timeout`, unsupported capabilities to `Unsupported`, and an exceeded response limit to `TooLarge`.
 
 Request validation happens synchronously before the lazy Task is returned.
 URLs must be absolute HTTP or HTTPS URLs, GET and HEAD reject nonempty bodies, header syntax is validated, and a specified timeout must be positive.
@@ -36,11 +33,10 @@ URLs must be absolute HTTP or HTTPS URLs, GET and HEAD reject nonempty bodies, h
 
 `HttpProgress::transferred_bytes` is monotonic for each direction.
 Upload progress is the logical request body accepted or handed to the platform, not server acknowledgement.
-The shared state clamps redirect replays and native over-reporting to the request body size.
+The shared state clamps native over-reporting to the buffered or declared body size where available.
 An early server response is allowed before the logical upload reaches its total.
 
-Download progress advances immediately before a chunk is returned to `ReadAsync()`.
-The buffered `SendAsync()` path uses those same reads, so its progress counts the exact bytes appended to `HttpResponse::body`.
+Download progress advances before each chunk is returned to the consuming body operation.
 The bytes are post-platform-delivery bytes: a backend that performs automatic content decoding reports the decoded bytes, while a backend that exposes encoded bytes reports encoded bytes.
 
 `total_bytes` is optional.
@@ -71,6 +67,7 @@ struct HttpTransportCallbacks {
   std::function<void(Bytes)> body;
   std::function<void()> complete;
   std::function<void(HttpError)> error;
+  HttpUploadRead read_upload;
 };
 
 class HttpTransportOperation {
@@ -81,8 +78,7 @@ public:
 
 class HttpTransport {
 public:
-  virtual std::shared_ptr<HttpTransportOperation>
-  Start(HttpRequest request, bool require_incremental_response, HttpTransportCallbacks callbacks) = 0;
+  virtual std::shared_ptr<HttpTransportOperation> Start(HttpRequest request, HttpTransportCallbacks callbacks) = 0;
 };
 ```
 
@@ -106,41 +102,47 @@ Transport callbacks hold a weak reference to `HttpOperation`.
 Body data or completion received before final response metadata terminates the operation with a transport error.
 Late and duplicate callbacks are ignored.
 
-Calling `ReadAsync()` reserves the single stream-operation slot synchronously before returning its lazy Task.
+Calling `ReadAsync()`, `ReadBytesAsync()`, or `ReadStringAsync()` reserves the single stream-operation slot synchronously before returning its lazy Task.
 Destroying an unstarted read Task releases that reservation without canceling the response; canceling a suspended body read cancels the complete HTTP operation.
 The asynchronous stream backend owns the single-operation reservation. The HTTP read guard handles transport cancellation while a read is in flight.
 During CopyToAsync(), the input reservation also requests source cancellation if the task is destroyed while waiting for output. Discarding an unstarted copy releases both reservations without canceling either endpoint.
 EOF is cached and subsequent reads return empty `Bytes`; a failed stream cannot be reused.
-Destroying an unfinished `HttpResponseStream` reaches the same idempotent platform cancellation path.
+Destroying an unfinished `HttpResponse` that owns its body reaches the same idempotent platform cancellation path.
 
 The optional HuxerUI deadline covers request start through stream EOF, including redirects and idle time between reads.
 A timeout received after headers is retained until the next `ReadAsync()`.
 Task cancellation remains distinct from `HttpError`: it detaches the continuation and does not resume application code.
 
+The shared operation measures read idle time from the start of an empty pending read to the next delivery or terminal event. It counts response data as it arrives from the transport and cancels immediately if the limit is exceeded. Data already accepted and final response metadata remain available.
+
+The upload callback accepts one bounded read at a time. The shared operation dispatches source opening and reads to its original Runtime, verifies declared length, and completes the pending transfer callback when canceled. Native cancellation therefore releases a worker even when the source's coroutine is suspended.
+
 ## Platform transports
 
 Windows uses one asynchronous WinHTTP session per Runtime.
-It publishes final metadata from `HEADERS_AVAILABLE`, performs one `WinHttpReadData` per requested native read, and keeps callback context alive until `HANDLE_CLOSING`.
+It publishes final metadata from `HEADERS_AVAILABLE`. Reads use `WinHttpReadDataEx` without waiting to fill the buffer when available, or `WinHttpQueryDataAvailable` followed by `WinHttpReadData` on older systems. Both paths deliver short events while the connection remains open. The callback context stays alive until `HANDLE_CLOSING`.
 Its thread-pool deadline covers the whole stream.
 WinHTTP handles redirects and optional gzip or deflate decoding, and download totals are omitted when decoding makes content length unreliable.
+Upload demand follows WinHTTP write completion and the in-flight write buffer stays valid through completion or handle closure.
 
 `LinuxHttpWorker` owns one libsoup 3 session on its private GLib network thread.
 It opens responses with `soup_session_send_async` and performs one `GInputStream` read per demand.
 The GLib deadline and `GCancellable` remain active while a stream is idle.
 The distribution-provided libsoup and GLib dependencies remain system packages.
+Streamed uploads supply a pollable `GInputStream` so waiting for the application source does not stall the network context.
 
 Android uses `HttpURLConnection` on a bounded Java executor.
 Connection setup and each requested body read occupy workers only while work is active; an idle stream does not reserve a worker thread.
 Each request retains worker ownership through callback publication, then atomically hands off pending demand or becomes idle.
 Worker handles are registered before executor submission, and resource registration shares the terminal-state lock so cancellation also retires resources acquired late.
-The in-memory request body uses Java's buffered upload path so automatic redirects and authentication are not disabled by fixed-length streaming mode.
+The in-memory request body uses Java's buffered upload path. Streamed bodies use fixed-length or chunked streaming mode and pull bytes from the application source through JNI on the same bounded executor.
 JNI publishes headers, body chunks, progress, and one terminal event through the same native operation handle.
 
-Web uses Fetch and `ReadableStreamDefaultReader` when available.
-`SendStreamAsync()` returns `Unsupported` before headers when the browser cannot expose a readable body stream.
-The internal buffered `SendAsync()` path may fall back to `Response.arrayBuffer()` on such a browser without creating another public result path.
+Web uses Fetch and `ReadableStreamDefaultReader`.
+`SendAsync()` returns `Unsupported` when the browser cannot expose a readable stream for a response with a body.
 `AbortController` and a separate timer remain active through EOF.
 Browser CORS, forbidden-header, credential, redirect, and visible-response-header rules are preserved.
+Streamed uploads use a Fetch request body with `duplex: "half"` where supported.
 
 iOS and macOS each own a Foundation transport in their platform directory.
 Each operation uses an ephemeral `NSURLSession` with a serial delegate queue and publishes body data directly in delegate order.
@@ -148,6 +150,7 @@ It holds at most one backpressure suspension after headers or body delivery, and
 Already in-flight callbacks remain deliverable without adding another suspension; native suspend and resume calls are ordered with their state changes under the operation mutex.
 A dispatch deadline remains active while the native task is suspended.
 The configuration disables persistent cookies and URL caching without weakening App Transport Security or sandbox policy.
+Streamed upload tasks read from a bound stream pair. The producer fills the output end on the application thread when space is available.
 
 No transport uses `RunWorker` as a general networking scheduler.
 Windows, iOS, macOS, Web, and libsoup use their native asynchronous facilities; Android retains its bounded Java network executor.
@@ -157,10 +160,9 @@ On macOS, ordinary requests follow the application's process lifetime and system
 
 ## Redirects and content decoding
 
-The public API intentionally has no redirect policy object.
-Each platform follows redirects permitted by its networking stack and exposes only the final URL, status, headers, and body.
-The request timeout includes redirect handling, and upload progress remains a logical-body count even when a platform replays the body.
-Platform redirect limits, cross-scheme restrictions, and browser security rules remain authoritative.
+The default policy follows redirects permitted by the transport. Native transports strip caller-supplied credentials on cross-origin hops and preserve that decision through the redirect chain. `FollowSameOriginOnly` refuses the hop before issuing it. `Manual` returns the redirect response directly. Web supports the default Fetch redirect policy.
+
+Followed redirects keep intermediate responses out of download progress. Buffered bodies can be replayed under the platform's redirect rules. Streamed bodies are single-use, and any hop that requires a replay fails.
 
 Content decoding also remains platform-managed.
 The shared layer does not implement gzip, deflate, Brotli, or another parallel decoder.
@@ -168,8 +170,8 @@ This preserves the platform's header and byte-delivery contract and prevents a s
 
 ## Deliberate limits
 
-Request bodies remain owned in-memory `Bytes`; streaming and resumable uploads are not part of this contract.
-`SendAsync()` remains intended for ordinary API responses that fit in memory, while `SendStreamAsync()` allows bounded consumption without implying a file destination.
+Authentication replay of streamed bodies and resumable uploads require application policy.
+Whole-body reads retain their complete result in memory. For bounded consumption, read or copy the body stream in chunks.
 Implicit file transfers, background transfer, retry policy, interceptors, WebSocket, certificate pinning, a framework cookie jar, and persistent HTTP caching remain separate capabilities.
 
 ## Validation

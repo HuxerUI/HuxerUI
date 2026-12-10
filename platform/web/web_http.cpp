@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <emscripten.h>
@@ -26,30 +27,11 @@ constexpr int web_http_timeout = 2;
 constexpr int web_http_canceled = 3;
 constexpr int web_http_unsupported = 4;
 
-const char* HttpMethodName(HttpMethod method) {
-  switch (method) {
-  case HttpMethod::Get:
-    return "GET";
-  case HttpMethod::Head:
-    return "HEAD";
-  case HttpMethod::Post:
-    return "POST";
-  case HttpMethod::Put:
-    return "PUT";
-  case HttpMethod::Patch:
-    return "PATCH";
-  case HttpMethod::Delete:
-    return "DELETE";
-  case HttpMethod::Options:
-    return "OPTIONS";
-  }
-  return "GET";
-}
-
-val MakeWebRequest(const HttpRequest& request) {
+val MakeWebRequest(const HttpRequest& request, const std::string& method) {
   val result = val::object();
   result.set("url", request.url);
-  result.set("method", std::string(HttpMethodName(request.method)));
+  result.set("method", method);
+  result.set("streamUpload", HttpBodyAccess::Stream(request.body) != nullptr);
 
   val headers = val::array();
   for (const HttpHeader& header : request.headers) {
@@ -60,13 +42,14 @@ val MakeWebRequest(const HttpRequest& request) {
   }
   result.set("headers", headers);
 
-  val body = val::global("Uint8Array").new_(request.body.size());
-  if (!request.body.empty()) {
+  const auto bytes = HttpBodyAccess::BufferedBytes(request.body);
+  val body = val::global("Uint8Array").new_(bytes.size());
+  if (!bytes.empty()) {
     body.call<void>(
         "set",
         val(emscripten::typed_memory_view(
-            request.body.size(),
-            reinterpret_cast<const unsigned char*>(request.body.data())
+            bytes.size(),
+            reinterpret_cast<const unsigned char*>(bytes.data())
         ))
     );
   }
@@ -75,22 +58,44 @@ val MakeWebRequest(const HttpRequest& request) {
 }
 
 // clang-format off
-EM_JS(emscripten::EM_VAL, CreateWebHttpOperation,
-      (emscripten::EM_VAL request_handle, double timeout_ms, bool require_incremental_response), {
+EM_JS(emscripten::EM_VAL, CreateWebHttpOperation, (emscripten::EM_VAL request_handle, double timeout_ms), {
   return Emval.toHandle({
     request: Emval.toValue(request_handle),
     timeoutMs: timeout_ms,
-    requireIncrementalResponse: require_incremental_response,
     nativeHandle: 0,
     controller: null,
     reader: null,
     read: null,
-    fallbackBody: null,
-    fallbackDelivered: false,
     timer: 0,
     finished: false,
     started: false,
   });
+});
+
+EM_JS(bool, WebHttpSupportsUploadStreams, (), {
+  try {
+    let observesDuplex = false;
+    const request = new Request(globalThis.location.href, {
+      method: "POST",
+      body: new ReadableStream(),
+      get duplex() {
+        observesDuplex = true;
+        return "half";
+      },
+    });
+    return observesDuplex && !request.headers.has("Content-Type");
+  } catch {
+    return false;
+  }
+});
+
+EM_JS(bool, WebHttpSupportsMethod, (const char* method), {
+  try {
+    const name = UTF8ToString(method);
+    return new Request(globalThis.location.href, {method: name}).method === name;
+  } catch {
+    return false;
+  }
 });
 
 EM_JS(void, StartWebHttpOperation, (emscripten::EM_VAL operation_handle, std::uintptr_t native_handle), {
@@ -115,7 +120,6 @@ EM_JS(void, StartWebHttpOperation, (emscripten::EM_VAL operation_handle, std::ui
     operation.request = null;
     operation.reader = null;
     operation.read = null;
-    operation.fallbackBody = null;
     Module._huxerui_web_http_terminal(callbackHandle, kind, Emval.toHandle(message || ""));
   };
 
@@ -142,6 +146,32 @@ EM_JS(void, StartWebHttpOperation, (emscripten::EM_VAL operation_handle, std::ui
     if (request.body.byteLength !== 0) {
       options.body = request.body;
     }
+    if (request.streamUpload) {
+      options.duplex = "half";
+      options.body = new ReadableStream({
+        pull(controller) {
+          return new Promise((resolve, reject) => {
+            if (operation.finished) {
+              controller.close();
+              resolve();
+              return;
+            }
+            Module._huxerui_web_http_read_upload(operation.nativeHandle, Emval.toHandle((bytes, error) => {
+              if (error) {
+                reject(new Error(error));
+                return;
+              }
+              if (bytes.byteLength === 0) {
+                controller.close();
+              } else {
+                controller.enqueue(bytes);
+              }
+              resolve();
+            }));
+          });
+        },
+      }, {highWaterMark: 0});
+    }
 
     if (operation.timeoutMs >= 0) {
       const deadline = performance.now() + operation.timeoutMs;
@@ -165,7 +195,7 @@ EM_JS(void, StartWebHttpOperation, (emscripten::EM_VAL operation_handle, std::ui
       Module._huxerui_web_http_upload(operation.nativeHandle, BigInt(request.body.byteLength));
     }
     fetchPromise
-        .then(async (response) => {
+        .then((response) => {
           if (operation.finished) {
             return;
           }
@@ -187,7 +217,7 @@ EM_JS(void, StartWebHttpOperation, (emscripten::EM_VAL operation_handle, std::ui
             bodySize = 0;
           }
           const metadata = {
-            url: response.url,
+            url: response.url || request.url,
             statusCode: response.status,
             headers,
             bodySize,
@@ -220,17 +250,8 @@ EM_JS(void, StartWebHttpOperation, (emscripten::EM_VAL operation_handle, std::ui
             operation.finish(0, "");
             return;
           }
-          if (operation.requireIncrementalResponse) {
-            operation.controller.abort();
-            operation.finish(4, "HuxerUI Web HTTP streaming requires ReadableStream support");
-            return;
-          }
-          const fallbackBody = new Uint8Array(await response.arrayBuffer());
-          if (operation.finished) {
-            return;
-          }
-          operation.fallbackBody = fallbackBody;
-          Module._huxerui_web_http_response(operation.nativeHandle, Emval.toHandle(metadata));
+          operation.controller.abort();
+          operation.finish(4, "HuxerUI Web HTTP responses with a body require ReadableStream support");
         })
         .catch(operation.fail);
   } catch (error) {
@@ -245,15 +266,6 @@ EM_JS(void, ReadWebHttpOperation, (emscripten::EM_VAL operation_handle), {
   }
   if (operation.read) {
     operation.read();
-    return;
-  }
-  if (operation.fallbackBody && !operation.fallbackDelivered) {
-    operation.fallbackDelivered = true;
-    if (operation.fallbackBody.byteLength !== 0) {
-      Module._huxerui_web_http_body(operation.nativeHandle, Emval.toHandle(operation.fallbackBody));
-    } else {
-      operation.finish(0, "");
-    }
     return;
   }
   operation.finish(0, "");
@@ -282,17 +294,41 @@ EM_JS(void, FailWebHttpOperation, (emscripten::EM_VAL operation_handle, const ch
 
 class WebHttpRequest final : public HttpTransportOperation, public std::enable_shared_from_this<WebHttpRequest> {
 public:
-  WebHttpRequest(HttpRequest request, bool require_incremental_response, HttpTransportCallbacks callbacks)
-      : request_(std::move(request)), require_incremental_response_(require_incremental_response),
-        callbacks_(std::move(callbacks)) {}
+  WebHttpRequest(HttpRequest request, HttpTransportCallbacks callbacks)
+      : request_(std::move(request)), callbacks_(std::move(callbacks)) {}
 
   void Start() {
+    if (request_.proxy.mode != HttpProxyMode::System) {
+      FailImmediately(HttpError{
+          HttpErrorCode::Unsupported,
+          "HuxerUI Web HTTP does not support Direct or Custom proxy modes in browser Fetch",
+      });
+      return;
+    }
+    if (request_.redirect_policy != HttpRedirectPolicy::Follow) {
+      FailImmediately(HttpError{
+          HttpErrorCode::Unsupported,
+          "HuxerUI Web HTTP supports only Follow redirect policy in browser Fetch",
+      });
+      return;
+    }
+    const std::string method = ResolveHttpMethod(request_);
+    if (request_.custom_method && !WebHttpSupportsMethod(method.c_str())) {
+      FailImmediately(HttpError{
+          HttpErrorCode::Unsupported,
+          "HuxerUI Web HTTP cannot send the requested method with its specified case",
+      });
+      return;
+    }
+    if (HttpBodyAccess::Stream(request_.body) && !WebHttpSupportsUploadStreams()) {
+      FailImmediately({HttpErrorCode::Unsupported, "HuxerUI Web HTTP upload streams are unavailable in this browser"});
+      return;
+    }
+
     const double timeout_ms = request_.timeout.has_value() ? static_cast<double>(request_.timeout->count()) : -1.0;
-    val request = MakeWebRequest(request_);
+    val request = MakeWebRequest(request_, method);
     request_ = {};
-    operation_ = val::take_ownership(
-        CreateWebHttpOperation(request.as_handle(), timeout_ms, require_incremental_response_)
-    );
+    operation_ = val::take_ownership(CreateWebHttpOperation(request.as_handle(), timeout_ms));
 
     auto callback = std::make_unique<std::shared_ptr<WebHttpRequest>>(shared_from_this());
     const std::uintptr_t callback_handle = reinterpret_cast<std::uintptr_t>(callback.get());
@@ -318,6 +354,30 @@ public:
     if (!finished_ && callbacks_.upload_progress) {
       callbacks_.upload_progress(transferred_bytes);
     }
+  }
+
+  void ReadUpload(val reply) {
+    auto read = callbacks_.read_upload;
+    if (!read) {
+      reply(val::undefined(), std::string("HuxerUI HTTP upload is no longer available"));
+      return;
+    }
+    read(64U * 1024U, [weak = weak_from_this(), reply = std::move(reply)](IoResult<Bytes> bytes) {
+      if (!bytes.Succeeded()) {
+        reply(val::undefined(), bytes.Error().message);
+        return;
+      }
+      val buffer = val::global("Uint8Array").new_(bytes->size());
+      if (!bytes->empty()) {
+        buffer.call<void>("set", val(emscripten::typed_memory_view(
+            bytes->size(), reinterpret_cast<const unsigned char*>(bytes->data()))));
+      }
+      reply(buffer, val::undefined());
+      if (const auto self = weak.lock(); self && !bytes->empty()) {
+        self->uploaded_ += bytes->size();
+        self->Upload(self->uploaded_);
+      }
+    });
   }
 
   void Response(val result) {
@@ -359,7 +419,8 @@ public:
         val(emscripten::typed_memory_view(size, reinterpret_cast<unsigned char*>(body.data())))
             .call<void>("set", value);
       }
-      callbacks_.body(std::move(body));
+      const auto publish = callbacks_.body;
+      publish(std::move(body));
     } catch (...) {
       FailWebHttpOperation(operation_.as_handle(), "HuxerUI HTTP response body is invalid");
     }
@@ -397,20 +458,26 @@ public:
   }
 
 private:
+  void FailImmediately(HttpError error) {
+    finished_ = true;
+    request_ = {};
+    HttpTransportCallbacks callbacks = std::move(callbacks_);
+    if (callbacks.error) {
+      callbacks.error(std::move(error));
+    }
+  }
+
   HttpRequest request_;
-  bool require_incremental_response_ = false;
   HttpTransportCallbacks callbacks_;
   val operation_ = val::undefined();
+  std::uint64_t uploaded_ = 0;
   bool finished_ = false;
 };
 
 class WebHttpTransport final : public HttpTransport {
 public:
-  std::shared_ptr<HttpTransportOperation>
-  Start(HttpRequest request, bool require_incremental_response, HttpTransportCallbacks callbacks) override {
-    auto operation = std::make_shared<WebHttpRequest>(
-        std::move(request), require_incremental_response, std::move(callbacks)
-    );
+  std::shared_ptr<HttpTransportOperation> Start(HttpRequest request, HttpTransportCallbacks callbacks) override {
+    auto operation = std::make_shared<WebHttpRequest>(std::move(request), std::move(callbacks));
     operation->Start();
     return operation;
   }
@@ -423,6 +490,16 @@ huxerui_web_http_upload(std::uintptr_t native_handle, std::uint64_t transferred_
   auto* owner = reinterpret_cast<std::shared_ptr<WebHttpRequest>*>(native_handle);
   if (owner != nullptr && *owner) {
     (*owner)->Upload(transferred_bytes);
+  }
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void
+huxerui_web_http_read_upload(std::uintptr_t native_handle, emscripten::EM_VAL reply_handle) {
+  val reply = val::take_ownership(reply_handle);
+  auto* owner = reinterpret_cast<std::shared_ptr<WebHttpRequest>*>(native_handle);
+  if (owner != nullptr && *owner) {
+    const auto request = *owner;
+    request->ReadUpload(std::move(reply));
   }
 }
 

@@ -44,7 +44,8 @@ struct IoError {
 
 /// Success-or-error result used by file and stream operations.
 /// @tparam T Owned success payload, or void for operations whose success carries no value.
-/// Check Succeeded() before Value() or Error(). Successful empty reads indicate EOF, not an error.
+/// Check Succeeded() before accessing the payload or Error(). Use -> to access members of a success value.
+/// A successful empty read indicates EOF.
 /// @code{.cpp}
 /// IoResult<void> complete = IoResult<void>::Success();
 /// IoResult<Bytes> failed = IoResult<Bytes>::Failure({IoErrorCode::NotFound, "HuxerUI input is missing"});
