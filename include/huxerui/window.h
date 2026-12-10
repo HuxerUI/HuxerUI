@@ -16,7 +16,9 @@
 #include <huxerui/geometry.h>
 #include <huxerui/layer.h>
 #include <huxerui/lifecycle.h>
+#include <huxerui/paint.h>
 #include <huxerui/resource.h>
+#include <huxerui/task.h>
 #include <huxerui/view.h>
 
 namespace huxerui {
@@ -444,6 +446,23 @@ public:
   /// The returned value describes only this window, not the aggregate ApplicationHandle lifecycle.
   [[nodiscard]] WindowLifecycleState LifecycleState() const;
 
+  /// Captures the latest committed client frame at its display density when the task runs on the application thread.
+  /// Its pixels must match that frame. A missing or stale drawing target returns SnapshotError::Unavailable.
+  Task<Result<Bitmap, SnapshotError>> SnapshotAsync() const;
+
+  /// Crops the selected client frame using a rectangle in its logical window coordinates.
+  Task<Result<Bitmap, SnapshotError>> SnapshotAsync(Rect region) const;
+
+  /// Crops the client frame to a mounted view belonging to this window, including overlapping content.
+  Task<Result<Bitmap, SnapshotError>> SnapshotAsync(ViewHandle view) const;
+
+  /// Renders a mounted view belonging to this window and its descendants against transparency.
+  /// Call on the owning application thread outside composition. Uses committed layout and paint;
+  /// scale changes pixel density. A missing or foreign view returns SnapshotError::Unavailable.
+  /// @throws std::invalid_argument If the output size or scale is invalid.
+  /// @throws std::logic_error If called during frame construction, on another thread, or from another application.
+  Result<Bitmap, SnapshotError> RenderViewBitmap(const ViewHandle& view, float scale = 1.0F) const;
+
   /// Observes distinct window transitions while the declaring composition Lifecycle is mounted.
   /// @tparam Dependencies Values compared by Lifecycle when deciding whether to reconnect the handler.
   /// @param handler Nonempty callback receiving queued states on the application thread without initial-state replay.
@@ -584,6 +603,9 @@ private:
   [[nodiscard]] std::function<void()> ConnectLifecycle(std::function<void(WindowLifecycleState)> handler) const;
 
   std::function<void()> ConnectShortcut(Key key, KeyModifiers modifiers, std::function<bool()> handler) const;
+
+  static Task<Result<Bitmap, SnapshotError>> CaptureClient(WindowHandle window, std::optional<Rect> region,
+                                                          std::optional<ViewHandle> view);
 
   explicit WindowHandle(std::shared_ptr<detail::WindowService> service) : service_(std::move(service)) {}
 

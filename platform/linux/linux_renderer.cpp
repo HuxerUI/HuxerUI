@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
@@ -2891,6 +2892,28 @@ std::unique_ptr<TextLayoutBackend> LinuxRenderer::CreatePlatformTextLayout(
   return std::make_unique<PangoTextLayout>(impl_->context, text, style, max_width, options);
 }
 
+Bitmap LinuxRenderer::Rasterize(const RenderFrame& frame, Rect bounds, float scale) {
+  const Size pixels = BitmapDimensions(bounds, scale);
+  const auto width = static_cast<int>(pixels.width);
+  const auto height = static_cast<int>(pixels.height);
+  CairoSurfaceHandle surface{cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height)};
+  const std::unique_ptr<cairo_t, decltype(&cairo_destroy)> context(cairo_create(surface.surface), cairo_destroy);
+  cairo_scale(context.get(), scale, scale);
+  if (frame.scene.root) {
+    const auto batches = PlanBackdropBatches(*frame.scene.root, 0, std::numeric_limits<std::size_t>::max(),
+                                             1.0F / scale);
+    BackdropScenePainter(*impl_, context.get(), {0, std::numeric_limits<std::size_t>::max()}, scale, batches)
+        .DrawNode(*frame.scene.root);
+  }
+  cairo_surface_flush(surface.surface);
+  if (cairo_status(context.get()) != CAIRO_STATUS_SUCCESS ||
+      cairo_surface_status(surface.surface) != CAIRO_STATUS_SUCCESS) return {};
+  constexpr auto format = std::endian::native == std::endian::little ? Bitmap::PixelFormat::Bgra8888
+                                                                    : Bitmap::PixelFormat::Argb8888;
+  return CopyBitmapRows(width, height, reinterpret_cast<const std::byte*>(cairo_image_surface_get_data(surface.surface)),
+                        cairo_image_surface_get_stride(surface.surface), format, PixelAlpha::Premultiplied, scale);
+}
+
 void LinuxRenderer::Snapshot(GtkSnapshot* snapshot, const RenderFrame& frame, const LinuxPlatformViews* platform_views,
                              Size viewport, float scale) {
   if (snapshot == nullptr) {
@@ -2965,6 +2988,10 @@ void LinuxRenderer::Snapshot(GtkSnapshot* snapshot, const RenderFrame& frame, co
       painter.Draw(frame.scene, RasterRange{snapshot_start, end});
     }
   }
+}
+
+std::unique_ptr<OffscreenRenderer> OffscreenRenderer::Create() {
+  return std::make_unique<OffscreenRendererImpl<LinuxRenderer>>();
 }
 
 } // namespace huxerui::detail

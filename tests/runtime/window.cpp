@@ -5,6 +5,7 @@
 #include <thread>
 
 #include "application/window_internal.h"
+#include "graphics/paint_internal.h"
 
 namespace huxerui::test {
 
@@ -928,8 +929,14 @@ public:
   }
   void Frame() { huxerui::UiWindow::BuildFrame(); }
 
+  Result<Bitmap, SnapshotError> CaptureClientFrame(const RenderFrame& frame, Size viewport, float scale) override {
+    return capture_client_frame ? capture_client_frame(frame, viewport, scale)
+                                : huxerui::UiWindow::CaptureClientFrame(frame, viewport, scale);
+  }
+
   std::vector<bool> always_on_top_requests;
   std::vector<bool> pass_through_requests;
+  std::function<Result<Bitmap, SnapshotError>(const RenderFrame&, Size, float)> capture_client_frame;
 
 private:
   int& destroyed_;
@@ -1335,6 +1342,130 @@ TEST_CASE("Owned window creation rejects invalid timing and rolls back failed ho
 #endif
   REQUIRE(window.IsOpen());
 }
+
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+TEST_CASE("An offscreen session preserves state, accepts pointer input, and produces frames on demand") {
+  OwnedWindowPlatform platform;
+  Application application(EmptyOwnedWindow, {.show_debug_overlay = false});
+  RuntimeLifetime runtime(application, platform);
+  int clicks = 0;
+  auto session = UseApplication().CreateOffscreenSession([&] {
+    return Button("Count").OnClick([&] { ++clicks; });
+  }, {100, 40});
+
+  std::uint64_t first_revision = 0;
+  session.WithFrame([&](const RenderFrame& frame) {
+    REQUIRE(frame.scene.root != nullptr);
+    first_revision = frame.revision;
+  });
+  session.WithFrame([&](const RenderFrame& frame) { REQUIRE(frame.revision == first_revision); });
+
+  session.SendPointerEvent({PointerEventType::Down, 7, {20, 20}, PointerDeviceKind::Touch,
+                            PointerButton::Primary, PointerButton::Primary});
+  session.SendPointerEvent({PointerEventType::Up, 7, {20, 20}, PointerDeviceKind::Touch, PointerButton::Primary});
+  REQUIRE(clicks == 1);
+  session.SendPointerEvent({PointerEventType::Down, 8, {20, 20}, PointerDeviceKind::Touch,
+                            PointerButton::Primary, PointerButton::Primary});
+  session.SendPointerEvent({PointerEventType::Cancel, 8, {20, 20}, PointerDeviceKind::Touch});
+  REQUIRE(clicks == 1);
+
+  session.Resize({120, 48});
+  const auto bitmap = session.RenderBitmap(2.0F);
+  REQUIRE(bitmap.Succeeded());
+  REQUIRE(bitmap.Value().PixelWidth() == 240);
+  REQUIRE(bitmap.Value().PixelHeight() == 96);
+  REQUIRE(platform.creations == 0);
+}
+
+TEST_CASE("Window view export uses the committed subtree and checks its owner") {
+  OwnedWindowPlatform platform;
+  Application application(EmptyOwnedWindow, {.show_debug_overlay = false});
+  RuntimeLifetime runtime(application, platform);
+  auto app = UseApplication();
+  std::optional<ViewHandle> view;
+  auto first = app.OpenWindow([&] {
+    view = UseViewHandle();
+    return Column {
+      Canvas([](PaintContext& paint, Size) {
+        paint.DrawRect({0.0F, 0.0F, 5.0F, 4.0F}, Color::Rgb(255, 0, 0));
+      }).With(huxerui::Frame{20.0F, 10.0F}, *view),
+    };
+  }, {.initial_size = {100, 60}});
+  auto second = app.OpenWindow([] { return Text("Other window"); });
+  platform.windows[0]->Frame();
+  platform.windows[1]->Frame();
+  REQUIRE(view.has_value());
+
+  const auto bitmap = first.RenderViewBitmap(*view, 2.0F);
+  REQUIRE(bitmap.Succeeded());
+  CHECK(bitmap.Value().PixelWidth() == 40);
+  CHECK(bitmap.Value().PixelHeight() == 20);
+  CHECK(bitmap.Value().Pixels()[0] == std::byte{255});
+  CHECK(bitmap.Value().Pixels()[3] == std::byte{255});
+  CHECK(bitmap.Value().Pixels().back() == std::byte{0});
+
+  const auto foreign = second.RenderViewBitmap(*view);
+  REQUIRE_FALSE(foreign.Succeeded());
+  CHECK(foreign.Error() == SnapshotError::Unavailable);
+}
+
+TEST_CASE("Window snapshot crops the frame selected when its task runs") {
+  OwnedWindowPlatform platform;
+  Application application(EmptyOwnedWindow, {.show_debug_overlay = false});
+  RuntimeLifetime runtime(application, platform);
+  State<float> chart_width{20.0F};
+  std::optional<ViewHandle> view;
+  const auto window = UseApplication().OpenWindow([&] {
+    view = UseViewHandle();
+    const float width = chart_width;
+    return Column {
+      Canvas([](PaintContext& paint, Size size) {
+        paint.DrawRect({0.0F, 0.0F, size.width, size.height}, Color::Rgb(255, 0, 0));
+      }).With(huxerui::Frame{width, 10.0F}, *view),
+    };
+  }, {.initial_size = {100, 60}});
+  auto& host = *platform.windows.front();
+  host.capture_client_frame = [](const RenderFrame& frame, Size viewport, float scale) {
+    return detail::OffscreenRenderer::Create()->RenderBitmap(frame, {0, 0, viewport.width, viewport.height}, scale,
+                                                            Color::White());
+  };
+  const auto capture = [&](Task<Result<Bitmap, SnapshotError>> request) {
+    std::optional<Result<Bitmap, SnapshotError>> result;
+    UseApplicationTaskScope().Launch([&]() -> Task<void> { result = co_await std::move(request); });
+    platform.RunPlatformModuleTasks();
+    REQUIRE(result.has_value());
+    return std::move(*result);
+  };
+
+  const auto initial = capture(window.SnapshotAsync());
+  REQUIRE_FALSE(initial.Succeeded());
+  CHECK(initial.Error() == SnapshotError::Unavailable);
+  host.Frame();
+  REQUIRE(view.has_value());
+  auto requested = window.SnapshotAsync(*view);
+  chart_width = 30.0F;
+  host.Frame();
+
+  const auto crop = capture(std::move(requested));
+  REQUIRE(crop.Succeeded());
+  CHECK(crop.Value().PixelWidth() == 60);
+  CHECK(crop.Value().PixelHeight() == 20);
+  CHECK(crop.Value().Pixels()[0] == std::byte{255});
+  CHECK(crop.Value().Pixels()[1] == std::byte{0});
+
+  host.SetWindowMetrics({.viewport = {120, 80}});
+  static_cast<huxerui::UiWindow&>(host).UpdateResourceConfiguration({Locale::FromLanguageTag("fr-FR"), 1.0F});
+  const auto pending = capture(window.SnapshotAsync());
+  REQUIRE_FALSE(pending.Succeeded());
+  CHECK(pending.Error() == SnapshotError::Unavailable);
+  host.Frame();
+  const auto resized = capture(window.SnapshotAsync());
+  REQUIRE(resized.Succeeded());
+  CHECK(resized.Value().PixelWidth() == 120);
+  CHECK(resized.Value().PixelHeight() == 80);
+  CHECK(resized.Value().Pixels().back() == std::byte{255});
+}
+#endif
 
 TEST_CASE("Quit bypasses per-window interception and waits for active UI execution") {
   OwnedWindowPlatform platform;

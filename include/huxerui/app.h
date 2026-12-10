@@ -26,6 +26,7 @@
 #include <huxerui/file_drop.h>
 #include <huxerui/layer.h>
 #include <huxerui/lifecycle.h>
+#include <huxerui/paint.h>
 #include <huxerui/platform_registry.h>
 #include <huxerui/presentation.h>
 #include <huxerui/render_scene.h>
@@ -437,6 +438,40 @@ public:
   const AppOptions options;
 };
 
+/// Owns a mounted component that can be rendered and interacted with without a system window.
+/// Use and destroy the session on its application's thread. The Runtime retires outstanding sessions at shutdown.
+class OffscreenSession final {
+public:
+  OffscreenSession(OffscreenSession&&) noexcept;
+  OffscreenSession& operator=(OffscreenSession&&) noexcept;
+  ~OffscreenSession();
+
+  /// Changes the logical layout area. The next frame reflects the new viewport.
+  void Resize(Size viewport);
+
+  /// Installs a callback for due frames on the application thread. Passing an empty callback removes it.
+  /// The callback can consume a frame through WithFrame() or RenderBitmap().
+  void SetFrameCallback(std::function<void()> callback);
+
+  /// Delivers an ordered pointer event using logical viewport coordinates.
+  void SendPointerEvent(const PointerEvent& event);
+
+  /// Visits the current scene synchronously, building a frame if one is due.
+  /// Scene pointers and their contents are borrowed for the duration of the callback.
+  /// The callback must finish replay or retain its own output before returning.
+  void WithFrame(const std::function<void(const RenderFrame&)>& visitor);
+
+  /// Renders the current frame to a transparent bitmap. Scale affects output pixels only.
+  Result<Bitmap, SnapshotError> RenderBitmap(float scale = 1.0F);
+
+private:
+  class Impl;
+  explicit OffscreenSession(std::shared_ptr<Impl> impl);
+  std::shared_ptr<Impl> impl_;
+
+  friend class Runtime;
+};
+
 /// Owns one application execution lifetime, including operation without a mounted UiWindow.
 /// The native subclass supplies services and queued dispatch, calls InitializeApplication after native facilities are
 /// ready, and calls Retire before destroying them. Application declarations must outlive their Runtime.
@@ -579,6 +614,7 @@ private:
   void CloseTimers() noexcept;
   void ValidateWindowCreation(const ViewFactory& content, const WindowOptions& options);
   WindowHandle OpenWindow(ViewFactory content, WindowOptions options);
+  OffscreenSession CreateOffscreenSession(ViewFactory content, Size viewport, std::optional<ResourceConfiguration> resources);
   void CloseWindow(UiWindow& window);
   void ScheduleWindowMaintenance();
   void ResumeWindowMaintenance() noexcept;
@@ -627,6 +663,12 @@ public:
   /// failed native creation throws std::runtime_error. Success does not imply that the first frame has rendered.
   /// Discarding the returned handle leaves the window open. Options do not inherit from the opening window.
   WindowHandle OpenWindow(ViewFactory content, WindowOptions options = {}) const;
+
+  /// Mounts a component in an independent logical viewport without opening a system window.
+  /// Call on the application thread outside composition. Omitted resources use the application's configuration.
+  OffscreenSession CreateOffscreenSession(ViewFactory content, Size viewport,
+                                         std::optional<ResourceConfiguration> resources = {}) const;
+
 #if defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_MACCATALYST
   /// Reports whether the iOS host supports requesting another window scene.
   /// Query on the application thread. UIKit can still reject an individual request.
@@ -892,6 +934,7 @@ public:
   /// Call after successful shared initialization on the application thread, then consume the commit in the native
   /// renderer. Exceptions propagate to the caller.
   const FrameCommit& BuildFrame();
+
   /// Delivers normalized pointer input to the shared interaction tree.
   /// @param event Pointer identity, phase, and position in logical window-local coordinates.
   /// The native host preserves ordered input and cancellation on the application thread.
@@ -1048,6 +1091,10 @@ protected:
   /// Creates the file-picker transport anchored to this native attachment during window installation.
   /// @return A transport retaining its native operations safely, or null when this host does not support picking.
   virtual std::shared_ptr<detail::FilePickerTransport> CreateFilePickerTransport();
+  /// Captures the supplied client commit on the application thread at its logical viewport and pixel density.
+  /// Return SnapshotError::Unavailable for a stale drawing target and SnapshotError::UnsupportedContent for content
+  /// the host cannot reproduce.
+  virtual Result<Bitmap, SnapshotError> CaptureClientFrame(const RenderFrame& frame, Size viewport, float scale);
   /// Borrows the associated application's frozen platform factory catalog.
   /// @return The same catalog used by every attachment of that Runtime; this window does not own a separate registry.
   detail::PlatformRegistry& PlatformRegistry();
@@ -1095,6 +1142,8 @@ private:
   );
   void BindExtensions(detail::MountedNode& node);
   void BuildSemantics();
+  Result<Bitmap, SnapshotError> RenderViewBitmap(const ViewHandle& view, float scale);
+  Result<Bitmap, SnapshotError> SnapshotClient(std::optional<Rect> region, const ViewHandle* view);
   const FrameCommit& BuildFrame(bool present_composition_errors);
   const FrameCommit& BuildFrame(FrameInfo frame);
   void RetireContent() noexcept;
@@ -1142,6 +1191,7 @@ private:
   friend class Runtime;
   friend class LayerController;
   friend class ViewHandle;
+  friend class WindowHandle;
   friend class detail::ApplicationService;
   friend class detail::FileDropReceiver;
   friend class detail::PointerInteraction;

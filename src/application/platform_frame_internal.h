@@ -82,6 +82,10 @@ public:
     return paint_pending_;
   }
 
+  [[nodiscard]] bool CanReadPaintedFrame() const noexcept {
+    return !commit_in_progress_ && !paint_pending_ && !paint_in_progress_;
+  }
+
 private:
   [[nodiscard]] static double NormalizeDeadline(double deadline, double now) noexcept {
     if (std::isnan(deadline) || deadline <= now) {

@@ -350,6 +350,8 @@ public:
   [[nodiscard]] bool SupportsMultipleWindows() const;
   WindowCapabilities WindowSupport() const;
   WindowHandle OpenWindow(ViewFactory content, WindowOptions options) const;
+  OffscreenSession CreateOffscreenSession(ViewFactory content, Size viewport,
+                                         std::optional<ResourceConfiguration> resources) const;
 #if defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_MACCATALYST
   bool CanOpenWindow() const;
   Task<WindowHandle> OpenWindowAsync(ViewFactory content, WindowOptions options) const;

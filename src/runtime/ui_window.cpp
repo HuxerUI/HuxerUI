@@ -6,6 +6,7 @@
 #include "application/platform_registry_internal.h"
 #include "graphics/external_texture_internal.h"
 #include "graphics/geometry_internal.h"
+#include "graphics/paint_internal.h"
 #include "resources/resource_internal.h"
 #include "runtime_pointer_internal.h"
 #include "runtime_text_internal.h"
@@ -17,6 +18,8 @@
 #include "macros_internal.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <new>
@@ -1312,6 +1315,172 @@ bool FindNodePath(MountedNode& node, std::uint64_t identity, std::vector<Mounted
 
 namespace huxerui {
 
+class OffscreenSession::Impl final : public UiWindow, public std::enable_shared_from_this<Impl> {
+public:
+  explicit Impl(std::unique_ptr<detail::OffscreenRenderer> renderer) : renderer_(std::move(renderer)) {}
+
+  ~Impl() override {
+    if (cancel_timer_) cancel_timer_();
+    Retire();
+  }
+
+  void Initialize(Runtime& runtime, ViewFactory content, WindowOptions options,
+                  std::optional<ResourceConfiguration> resources) {
+    InitializeWindow(runtime, std::move(content), options, std::move(resources), WindowLifecycleState::Active);
+    Resize(options.initial_size);
+  }
+
+  void Resize(Size viewport) {
+    RequireAvailable();
+    if (!std::isfinite(viewport.width) || !std::isfinite(viewport.height) ||
+        viewport.width <= 0.0F || viewport.height <= 0.0F) {
+      throw std::invalid_argument("HuxerUI offscreen viewport must be finite and positive");
+    }
+    viewport_ = viewport;
+    SetWindowMetrics({.viewport = viewport});
+  }
+
+  void SetFrameCallback(std::function<void()> callback) {
+    RequireAvailable();
+    callback_ = std::move(callback);
+    UpdateTimer();
+  }
+
+  void SendPointerEvent(const PointerEvent& event) {
+    WithFrame([](const RenderFrame&) {});
+    HandlePointerEvent(event);
+  }
+
+  void WithFrame(const std::function<void(const RenderFrame&)>& visitor) {
+    RequireAvailable();
+    if (visiting_) throw std::logic_error("HuxerUI offscreen frame consumption cannot be nested");
+    detail::ExecutionGuard execution(detail::InternalAccess::WindowExecution(*this));
+    struct VisitGuard {
+      bool& visiting;
+      ~VisitGuard() { visiting = false; }
+    } guard{visiting_};
+    visiting_ = true;
+    if (!frame_ || (deadline_ && *deadline_ <= Now())) {
+      deadline_.reset();
+      frame_ = nullptr;
+      const FrameCommit& commit = BuildFrame();
+      frame_ = &commit.render_frame;
+      if (commit.next_frame_deadline) RequestFrameAt(*commit.next_frame_deadline);
+      else UpdateTimer();
+    }
+    visitor(*frame_);
+  }
+
+  Result<Bitmap, SnapshotError> RenderBitmap(float scale) {
+    renderer_->RequireThread();
+    auto result = Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
+    if (!IsInitialized()) return result;
+    WithFrame([&](const RenderFrame& frame) {
+      result = renderer_->RenderBitmap(frame, {0, 0, viewport_.width, viewport_.height}, scale);
+    });
+    return result;
+  }
+
+  double Now() const noexcept override {
+    return std::chrono::duration<double>(ApplicationRuntime().TimerNow().time_since_epoch()).count();
+  }
+
+  void RequestFrameAt(double deadline) override {
+    if (deadline_ && *deadline_ <= deadline) return;
+    deadline_ = deadline;
+    UpdateTimer();
+  }
+
+  FontMetrics Metrics(const Font& font) override { return renderer_->Metrics(font); }
+  TextRunMetrics MeasureRun(std::string_view text, const TextStyle& style,
+                           const TextShapingOptions& options) override {
+    return renderer_->MeasureRun(text, style, options);
+  }
+  TextLayoutMetrics MeasureText(const AttributedText& text, const TextStyle& style, float width,
+                               const TextLayoutOptions& options) override {
+    return renderer_->MeasureText(text, style, width, options);
+  }
+  std::unique_ptr<detail::TextLayoutBackend> CreatePlatformTextLayout(
+      const AttributedText& text, const TextStyle& style, float width, const TextLayoutOptions& options) override {
+    return renderer_->CreatePlatformTextLayout(text, style, width, options);
+  }
+
+private:
+  void RequireAvailable() {
+    renderer_->RequireThread();
+    if (!IsInitialized() || detail::Composer::Current()) {
+      throw std::logic_error("HuxerUI offscreen session requires a live application outside composition");
+    }
+  }
+
+  void UpdateTimer() {
+    if (cancel_timer_) std::exchange(cancel_timer_, {})();
+    if (!IsInitialized() || !callback_ || !deadline_) return;
+    const auto duration = std::chrono::duration<double>(*deadline_);
+    cancel_timer_ = ApplicationRuntime().ScheduleTimerAt(
+        std::chrono::steady_clock::time_point(std::chrono::ceil<std::chrono::steady_clock::duration>(duration)),
+        [weak = weak_from_this()] {
+          if (auto window = weak.lock(); window && window->IsInitialized() && window->callback_) {
+            window->cancel_timer_ = {};
+            auto callback = window->callback_;
+            callback();
+          }
+        });
+  }
+
+  std::unique_ptr<detail::OffscreenRenderer> renderer_;
+  Size viewport_;
+  const RenderFrame* frame_ = nullptr;
+  std::optional<double> deadline_;
+  std::function<void()> callback_;
+  std::function<void()> cancel_timer_;
+  bool visiting_ = false;
+};
+
+OffscreenSession Runtime::CreateOffscreenSession(ViewFactory content, Size viewport,
+                                                 std::optional<ResourceConfiguration> resources) {
+  WindowOptions options;
+  options.initial_size = viewport;
+  options.chrome_mode = WindowChromeMode::None;
+  ValidateWindowCreation(content, options);
+  auto window = std::make_shared<OffscreenSession::Impl>(detail::OffscreenRenderer::Create());
+  window->Initialize(*this, std::move(content), options, std::move(resources));
+  return OffscreenSession(std::move(window));
+}
+
+OffscreenSession::OffscreenSession(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
+OffscreenSession::OffscreenSession(OffscreenSession&&) noexcept = default;
+OffscreenSession& OffscreenSession::operator=(OffscreenSession&&) noexcept = default;
+OffscreenSession::~OffscreenSession() = default;
+
+void OffscreenSession::Resize(Size viewport) {
+  if (!impl_) throw std::logic_error("HuxerUI offscreen session has been moved");
+  impl_->Resize(viewport);
+}
+
+void OffscreenSession::SetFrameCallback(std::function<void()> callback) {
+  if (!impl_) throw std::logic_error("HuxerUI offscreen session has been moved");
+  impl_->SetFrameCallback(std::move(callback));
+}
+
+void OffscreenSession::SendPointerEvent(const PointerEvent& event) {
+  if (!impl_) throw std::logic_error("HuxerUI offscreen session has been moved");
+  auto window = impl_;
+  window->SendPointerEvent(event);
+}
+
+void OffscreenSession::WithFrame(const std::function<void(const RenderFrame&)>& visitor) {
+  if (!impl_) throw std::logic_error("HuxerUI offscreen session has been moved");
+  if (!visitor) throw std::invalid_argument("HuxerUI offscreen frame visitor must not be empty");
+  auto window = impl_;
+  window->WithFrame(visitor);
+}
+
+Result<Bitmap, SnapshotError> OffscreenSession::RenderBitmap(float scale) {
+  auto window = impl_;
+  return window ? window->RenderBitmap(scale) : Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
+}
+
 bool ViewHandle::RequestFocus(bool focus_visible) const {
   if (detail::Composer::Current()) {
     throw std::logic_error("HuxerUI cannot request focus during composition");
@@ -1400,45 +1569,9 @@ TextLayout UiWindow::CreateTextLayout(const AttributedText& text, const TextStyl
       return cache.back();
     }
   }
-  auto data = std::make_shared<TextLayout::Data>();
-  data->backend = CreatePlatformTextLayout(text, style, width, shaping);
-  if (!data->backend) {
-    throw std::logic_error("HuxerUI window has no text layout backend");
-  }
-  data->text = text;
-  data->style = style;
-  data->options = std::move(shaping);
-  data->width = width;
-  data->lines = data->backend->LineMetrics();
-  const TextOffset length = text.Length();
-  if (data->lines.empty() && length != 0) {
-    throw std::logic_error("HuxerUI text layout backend returned no visual lines");
-  }
-  const bool trailing_break = data->NormalizeLineRanges();
-  if (data->lines.empty() || (trailing_break && data->lines.back().range.start != length)) {
-    const FontMetrics font = Metrics(style.font);
-    const float top = data->lines.empty() ? 0.0F : data->backend->Measure().height;
-    const bool rtl = options.shaping.direction == TextDirection::RightToLeft;
-    const bool right = rtl ? options.align == TextAlign::Leading : options.align == TextAlign::Trailing;
-    const float x = options.align == TextAlign::Center ? width * 0.5F : right ? width : 0.0F;
-    data->lines.push_back({{length, length}, {x, top, 0.0F, font.LineHeight()}, top + font.ascent});
-    data->synthesized_last_line = true;
-  }
-  if (!text.InlineObjects().empty()) {
-    data->inline_objects = data->backend->InlineObjectPlacements(text.InlineObjects(), data->lines);
-    if (data->inline_objects.size() != text.InlineObjects().size()) {
-      throw std::logic_error("HuxerUI text layout backend did not place every inline object");
-    }
-  }
-  Size size = data->backend->Measure();
-  size.width = std::min(size.width, width);
-  const auto& last = data->lines.back().bounds;
-  if (data->synthesized_last_line) {
-    size.height = std::max(size.height, last.y + last.height);
-  }
-  data->metrics = {size, data->lines.front().baseline, data->lines.back().baseline, data->lines.size()};
-  data->cache_cost = detail::ParagraphCacheCost(text);
-  TextLayout layout(data);
+  auto backend = CreatePlatformTextLayout(text, style, width, shaping);
+  TextLayout layout = TextLayout::Data::FromBackend(*this, std::move(backend), text, style, width, std::move(shaping));
+  const auto& data = layout.data_;
   if (data->cache_cost <= detail::paragraph_cache_budget) {
     while (!cache.empty() && (cache.size() >= 64 ||
            state_->text_layout_cache_bytes_ + data->cache_cost > detail::paragraph_cache_budget)) {
@@ -2071,6 +2204,89 @@ void UiWindow::NotifyScrollActivity(detail::MountedNode& node, const ScrollActiv
   RequestFrame();
 }
 
+Result<Bitmap, SnapshotError> UiWindow::CaptureClientFrame(const RenderFrame&, Size, float) {
+  return Result<Bitmap, SnapshotError>::Failure(SnapshotError::UnsupportedContent);
+}
+
+Result<Bitmap, SnapshotError> UiWindow::RenderViewBitmap(const ViewHandle& view, float scale) {
+  if (Composer::Current() || (state_ && state_->building_frame_)) {
+    throw std::logic_error("HuxerUI cannot capture a subtree during frame construction");
+  }
+  if (!IsInitialized() || !state_->frame_commit_.render_frame.scene.root || !state_->mounted_root_ ||
+      !view.binding_ || view.binding_->source->ui.lock() != state_->ui_execution_) {
+    return Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
+  }
+  detail::ValidateApplicationCall(view.binding_->source);
+  ExecutionGuard execution(state_->execution_);
+  const auto* node = FindNode(*state_->mounted_root_, view.binding_->node_identity);
+  if (!node || !node->participates_in_layout || !node->render_node.visible || node->Bounds().IsEmpty()) {
+    return Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
+  }
+  RenderNode root = node->render_node;
+  root.offset = {};
+  const auto bounds = TransformBounds(root.transform, node->Bounds());
+  if (bounds.IsEmpty()) return Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
+  RenderFrame frame;
+  frame.scene.root = &root;
+  return detail::OffscreenRenderer::Create()->RenderBitmap(frame, bounds, scale);
+}
+
+Result<Bitmap, SnapshotError> UiWindow::SnapshotClient(std::optional<Rect> region, const ViewHandle* view) {
+  if (Composer::Current() || (state_ && state_->building_frame_)) {
+    throw std::logic_error("HuxerUI cannot capture a window during frame construction");
+  }
+  if (!IsInitialized() || !state_->frame_commit_.render_frame.scene.root) {
+    return Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
+  }
+  ExecutionGuard execution(state_->execution_);
+  const auto& frame = state_->frame_commit_.render_frame;
+  const auto revision = frame.revision;
+  const auto viewport = state_->committed_viewport_;
+  const auto scale = state_->committed_display_scale_;
+  const Rect client{0, 0, viewport.width, viewport.height};
+  if (client.IsEmpty() || viewport != state_->window_->metrics.viewport ||
+      scale != state_->ui_execution_->configuration->display_scale) {
+    return Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
+  }
+  if (view) {
+    if (!view->binding_ || view->binding_->source->ui.lock() != state_->ui_execution_ || !view->binding_->geometry) {
+      return Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
+    }
+    region = view->binding_->geometry->bounds;
+    const auto* node = state_->mounted_root_ ? FindNode(*state_->mounted_root_, view->binding_->node_identity) : nullptr;
+    if (!node || !node->participates_in_layout || node->PresentationOpacity() <= 0) {
+      return Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
+    }
+    const auto snapshot = state_->committed_scene_snapshot_.find(node->render_node.id);
+    if (snapshot != state_->committed_scene_snapshot_.end() && snapshot->second.world_clip) {
+      region = region->Intersection(*snapshot->second.world_clip);
+    }
+  }
+  if (region) {
+    if (!std::isfinite(region->x) || !std::isfinite(region->y) ||
+        !std::isfinite(region->width) || !std::isfinite(region->height)) {
+      throw std::invalid_argument("HuxerUI window snapshot region must be finite");
+    }
+    region = client.Intersection(*region);
+    if (region->IsEmpty()) return Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
+  }
+  auto result = CaptureClientFrame(frame, viewport, scale);
+  if (!result.Succeeded()) return result;
+  const auto& bitmap = result.Value();
+  if (!IsInitialized() || frame.revision != revision || bitmap.Scale() != scale) {
+    return Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
+  }
+  if (!region) return result;
+  const auto left = static_cast<std::uint32_t>(std::floor(static_cast<double>(region->x) * scale));
+  const auto top = static_cast<std::uint32_t>(std::floor(static_cast<double>(region->y) * scale));
+  const auto right = std::min(bitmap.PixelWidth(),
+      static_cast<std::uint32_t>(std::ceil((static_cast<double>(region->x) + region->width) * scale)));
+  const auto bottom = std::min(bitmap.PixelHeight(),
+      static_cast<std::uint32_t>(std::ceil((static_cast<double>(region->y) + region->height) * scale)));
+  if (left >= right || top >= bottom) return Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
+  return Result<Bitmap, SnapshotError>::Success(bitmap.Crop(left, top, right - left, bottom - top));
+}
+
 const FrameCommit& UiWindow::BuildFrame() {
   return BuildFrame(false);
 }
@@ -2389,6 +2605,7 @@ const FrameCommit& UiWindow::BuildFrame(FrameInfo frame) {
     state_->frame_commit_.render_frame.damage.rects.clear();
   }
   HUXERUI_PROFILE_NEXT(profile_stage, Commit);
+  state_->committed_display_scale_ = state_->ui_execution_->configuration->display_scale;
   ++state_->frame_commit_.render_frame.revision;
   if (needs_frame) {
     RequestFrame();

@@ -20,7 +20,10 @@
 -keep class org.huxerui.HuxerUIActivityResultLauncher { *; }
 -keep class org.huxerui.HuxerUIActivityResultLauncher$* { *; }
 -keep class * implements org.huxerui.HuxerUIPlatformModule$WindowFactory { public <init>(); *; }
+-keepnames class org.huxerui.HuxerUIView
 -keepclassmembers class org.huxerui.HuxerUIView {
+    public <init>(android.content.Context);
+    private android.graphics.Bitmap prepareOffscreenBitmap(int, int, float);
     org.huxerui.HuxerUIFilePicker filePicker();
     private void requestTextInputKeyboard(long, boolean);
     private java.lang.Object createTextLayout(byte[], float, float, int, byte[], int, int, int, int, int, int, byte[],

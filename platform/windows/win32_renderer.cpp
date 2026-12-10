@@ -774,6 +774,26 @@ void ThrowIfFailed(HRESULT result, const char* message) {
   }
 }
 
+class DrawingApartment final {
+public:
+  DrawingApartment() : result_(CoInitializeEx(nullptr, COINIT_MULTITHREADED)) {
+    // The UI thread may already have an STA initialized by OLE.
+    if (result_ != RPC_E_CHANGED_MODE) {
+      ThrowIfFailed(result_, "HuxerUI could not initialize COM for offscreen rendering");
+    }
+  }
+
+  ~DrawingApartment() {
+    if (SUCCEEDED(result_)) CoUninitialize();
+  }
+
+  DrawingApartment(const DrawingApartment&) = delete;
+  DrawingApartment& operator=(const DrawingApartment&) = delete;
+
+private:
+  HRESULT result_;
+};
+
 D2D1_COLOR_F ToD2DColor(Color color) {
   return D2D1::ColorF(color.red, color.green, color.blue, color.alpha);
 }
@@ -1100,6 +1120,9 @@ private:
 };
 
 struct Win32Renderer::Impl {
+  // Keep the apartment first so it is destroyed after all renderer-owned COM objects.
+  std::optional<DrawingApartment> drawing_apartment_;
+
   struct ClipState {
     bool uses_layer = false;
     ComPtr<ID2D1Layer> layer;
@@ -2233,20 +2256,7 @@ struct Win32Renderer::Impl {
     }
   }
 
-  Win32RenderResult Render(const RenderFrame& frame, const RECT& paint_rect) {
-    if (paint_rect.left >= paint_rect.right || paint_rect.top >= paint_rect.bottom) {
-      return Win32RenderResult::Skipped;
-    }
-    if (!EnsureSizeDependentResources()) {
-      return Win32RenderResult::Skipped;
-    }
-
-    RECT client{};
-    GetClientRect(window_, &client);
-    const bool has_backdrop = RenderSceneHasBackdrop(frame.scene.root);
-    RECT render_rect = force_full_repaint_ || has_backdrop ? client : paint_rect;
-    const Rect paint_bounds = Win32PixelRectToDips(render_rect, DpiScale());
-    const Rect client_bounds = Win32PixelRectToDips(client, DpiScale());
+  Win32RenderResult DrawScene(const RenderFrame& frame, Rect paint_bounds, Rect client_bounds, bool has_backdrop) {
     clip_stack_.clear();
     transform_stack_.clear();
     BeginExternalTextureFrame();
@@ -2300,6 +2310,27 @@ struct Win32Renderer::Impl {
     ThrowIfFailed(result, "HuxerUI could not render the Windows frame");
     ThrowIfFailed(release_result, "HuxerUI could not release Windows D3D11 textures after rendering");
 
+    return Win32RenderResult::Presented;
+  }
+
+  Win32RenderResult Render(const RenderFrame& frame, const RECT& paint_rect) {
+    if (paint_rect.left >= paint_rect.right || paint_rect.top >= paint_rect.bottom) {
+      return Win32RenderResult::Skipped;
+    }
+    if (!EnsureSizeDependentResources()) {
+      return Win32RenderResult::Skipped;
+    }
+
+    RECT client{};
+    GetClientRect(window_, &client);
+    const bool has_backdrop = RenderSceneHasBackdrop(frame.scene.root);
+    RECT render_rect = force_full_repaint_ || has_backdrop ? client : paint_rect;
+    const Rect paint_bounds = Win32PixelRectToDips(render_rect, DpiScale());
+    const Rect client_bounds = Win32PixelRectToDips(client, DpiScale());
+    const Win32RenderResult scene_result = DrawScene(frame, paint_bounds, client_bounds, has_backdrop);
+    if (scene_result != Win32RenderResult::Presented) return scene_result;
+
+    HRESULT result = S_OK;
     device_context_->SetTarget(swap_chain_target_.Get());
     device_context_->BeginDraw();
     device_context_->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -3720,6 +3751,11 @@ struct Win32Renderer::Impl {
 
 Win32Renderer::Win32Renderer() : impl_(std::make_unique<Impl>()) {}
 
+Win32Renderer::Win32Renderer(Offscreen) : Win32Renderer() {
+  impl_->drawing_apartment_.emplace();
+  Initialize(true);
+}
+
 Win32Renderer::~Win32Renderer() = default;
 
 void Win32Renderer::Initialize(bool transparent_background) {
@@ -3812,19 +3848,43 @@ Win32RenderResult Win32Renderer::Render(HWND window, float dpi, const RenderFram
   return impl_->Render(frame, paint_rect);
 }
 
-HRESULT Win32Renderer::CopySceneForReadback(ID2D1Bitmap1** copy) const {
-  if (!copy) return E_POINTER;
-  *copy = nullptr;
+Bitmap Win32Renderer::Rasterize(const RenderFrame& frame, Rect bounds, float scale) {
+  const Size pixels = BitmapDimensions(bounds, scale);
+  if (!impl_->d2d_factory_) Initialize(true);
+  if (!impl_->EnsureDeviceResources()) return {};
+  impl_->dpi_ = scale * 96.0F;
+  impl_->device_context_->SetDpi(impl_->dpi_, impl_->dpi_);
+  const auto format = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
+  const auto properties = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, format, impl_->dpi_, impl_->dpi_);
+  const auto width = static_cast<UINT>(pixels.width);
+  const auto height = static_cast<UINT>(pixels.height);
+  impl_->device_context_->SetTarget(nullptr);
+  if (FAILED(impl_->device_context_->CreateBitmap(D2D1::SizeU(width, height), nullptr, 0, properties,
+                                                  impl_->scene_target_.ReleaseAndGetAddressOf()))) return {};
+  const auto result = impl_->DrawScene(frame, bounds, bounds, RenderSceneHasBackdrop(frame.scene.root));
+  if (result != Win32RenderResult::Presented) return {};
+  return ReadScene(scale);
+}
+
+Bitmap Win32Renderer::ReadScene(float scale) const {
   const auto& source = impl_->scene_target_;
-  if (!source) return E_UNEXPECTED;
-  const auto properties = D2D1::BitmapProperties1(
+  if (!source) return {};
+  const auto props = D2D1::BitmapProperties1(
       D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, source->GetPixelFormat());
+  const auto size = source->GetPixelSize();
   ComPtr<ID2D1Bitmap1> bitmap;
-  HRESULT result = impl_->device_context_->CreateBitmap(
-      source->GetPixelSize(), nullptr, 0, properties, bitmap.GetAddressOf());
-  if (SUCCEEDED(result)) result = bitmap->CopyFromBitmap(nullptr, source.Get(), nullptr);
-  if (SUCCEEDED(result)) *copy = bitmap.Detach();
-  return result;
+  if (FAILED(impl_->device_context_->CreateBitmap(size, nullptr, 0, props, bitmap.GetAddressOf())) ||
+      FAILED(bitmap->CopyFromBitmap(nullptr, source.Get(), nullptr))) return {};
+  D2D1_MAPPED_RECT mapped{};
+  if (FAILED(bitmap->Map(D2D1_MAP_OPTIONS_READ, &mapped))) return {};
+  const auto unmap = [](ID2D1Bitmap1* image) { HUXERUI_DISCARD(image->Unmap()); };
+  const std::unique_ptr<ID2D1Bitmap1, decltype(unmap)> mapping(bitmap.Get(), unmap);
+  return CopyBitmapRows(size.width, size.height, reinterpret_cast<const std::byte*>(mapped.bits), mapped.pitch,
+                        Bitmap::PixelFormat::Bgra8888, PixelAlpha::Premultiplied, scale);
+}
+
+std::unique_ptr<OffscreenRenderer> OffscreenRenderer::Create() {
+  return std::make_unique<OffscreenRendererImpl<Win32Renderer>>(Win32Renderer::Offscreen{});
 }
 
 } // namespace huxerui::detail

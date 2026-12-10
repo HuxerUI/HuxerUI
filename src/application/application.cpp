@@ -562,6 +562,12 @@ WindowHandle ApplicationService::OpenWindow(ViewFactory content, WindowOptions o
   return runtime_->OpenWindow(std::move(content), std::move(options));
 }
 
+OffscreenSession ApplicationService::CreateOffscreenSession(ViewFactory content, Size viewport,
+                                                           std::optional<ResourceConfiguration> resources) const {
+  if (!runtime_) throw std::logic_error("HuxerUI application is disconnected");
+  return runtime_->CreateOffscreenSession(std::move(content), viewport, std::move(resources));
+}
+
 void ApplicationService::Quit() const {
   if (runtime_ != nullptr) {
     runtime_->RequestShutdown();
@@ -703,6 +709,11 @@ WindowCapabilities ApplicationHandle::WindowSupport() const {
 
 WindowHandle ApplicationHandle::OpenWindow(ViewFactory content, WindowOptions options) const {
   return service_->OpenWindow(std::move(content), std::move(options));
+}
+
+OffscreenSession ApplicationHandle::CreateOffscreenSession(ViewFactory content, Size viewport,
+                                                          std::optional<ResourceConfiguration> resources) const {
+  return service_->CreateOffscreenSession(std::move(content), viewport, std::move(resources));
 }
 
 void ApplicationHandle::Quit() const {

@@ -1927,6 +1927,12 @@ public final class HuxerUIView extends ViewGroup {
                 new TextPaint(textPaint), maxWidth, toTextAlignment(alignment), wrap == TEXT_WRAP_WORD, direction);
     }
 
+    private Bitmap prepareOffscreenBitmap(int width, int height, float scale) {
+        density = scale;
+        layout(0, 0, width, height);
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    }
+
     private void drawBrushRect(Canvas canvas, float x, float y, float width, float height, int brushKind, int color,
             float[] geometry, float[] stops, int[] colors, float cornerRadius) {
         if (width <= 0.0F || height <= 0.0F) {

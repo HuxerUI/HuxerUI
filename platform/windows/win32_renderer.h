@@ -9,8 +9,6 @@
 #include <huxerui/render_scene.h>
 #include <huxerui/text.h>
 
-struct ID2D1Bitmap1;
-
 namespace huxerui::detail {
 
 class TextLayoutBackend;
@@ -24,7 +22,10 @@ enum class Win32RenderResult {
 
 class Win32Renderer final {
 public:
+  struct Offscreen {};
+
   Win32Renderer();
+  explicit Win32Renderer(Offscreen);
   ~Win32Renderer();
 
   Win32Renderer(const Win32Renderer&) = delete;
@@ -47,8 +48,9 @@ public:
   std::unique_ptr<TextLayoutBackend> CreatePlatformTextLayout(
       const AttributedText& text, const TextStyle& style, float max_width, const TextLayoutOptions& options);
   [[nodiscard]] Win32RenderResult Render(HWND window, float dpi, const RenderFrame& frame, const RECT& paint_rect);
+  Bitmap Rasterize(const RenderFrame& frame, Rect bounds, float scale);
   // Copies the last rendered scene into a CPU-readable bitmap, including for a hidden window.
-  HRESULT CopySceneForReadback(ID2D1Bitmap1** copy) const;
+  Bitmap ReadScene(float scale) const;
 
 private:
   struct Impl;

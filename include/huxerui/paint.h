@@ -13,6 +13,7 @@
 
 #include <huxerui/bitmap.h>
 #include <huxerui/color.h>
+#include <huxerui/data.h>
 #include <huxerui/external_texture.h>
 #include <huxerui/geometry.h>
 #include <huxerui/layout.h>
@@ -608,6 +609,16 @@ using PaintCommand = std::variant<
     PopTransformCommand,
     PlacePlatformViewCommand>;
 
+/// Explains why a bitmap could not be produced.
+enum class SnapshotError {
+  /// The target has retired, has no committed frame, or has no visible area.
+  Unavailable,
+  /// The destination cannot reproduce all of the requested content.
+  UnsupportedContent,
+  /// The renderer could not create or read the destination.
+  BackendFailure,
+};
+
 /// Stores one finished ordered recording of platform-neutral paint commands.
 ///
 /// UiWindow retains and reuses an unchanged sequence across frames. Platform renderers read Commands() in order, honor
@@ -633,6 +644,12 @@ public:
   [[nodiscard]] bool HasExternalTextureCommands() const noexcept {
     return has_external_texture_commands_;
   }
+
+  /// Replays this finished recording into a transparent bitmap of the supplied logical size.
+  /// Scale changes pixel density. Replay uses any prepared text layouts retained by the recording.
+  /// Call on the creating thread of any retained layouts. Android and Web require the application thread.
+  /// @throws std::invalid_argument If the size or scale is invalid.
+  Result<Bitmap, SnapshotError> RenderBitmap(Size size, float scale = 1.0F) const;
 
 private:
   struct PreparedText {
@@ -690,7 +707,7 @@ public:
   void DrawText(Rect rect, AttributedText text, TextStyle style, TextLayoutOptions options = {}, Point paragraph_offset = {});
   /// Records a paragraph using the style and shaping options captured in its layout.
   /// @param origin Top-left origin of the paragraph in this context's logical coordinates.
-  /// @param layout Text layout prepared for the current window and font environment.
+  /// @param layout Text layout prepared using the font environment for this drawing.
   /// Drawing is clipped to the layout width and measured height.
   /// @throws std::invalid_argument If origin or the base foreground color contains a non-finite value.
   /// @throws std::logic_error If recording has already finished.

@@ -10,6 +10,7 @@ These documents describe the current implementation, including ownership, invari
 - [Composable Code Generation](composable-codegen.md): marker transformation, diagnostics, and CMake integration.
 - [Layout and Virtualization](layout.md): constraints, placement, layout metadata, and virtual item lifetime.
 - [Incremental Layout and Rendering](incremental-rendering.md): retained geometry, invalidation, scene construction, and damage.
+- [Offscreen Rendering](offscreen-rendering.md) covers retained component rendering, worker paint replay, and snapshots of mounted content.
 - [Interaction and Indication](interaction-indication.md): interaction facts, visuals, paint ordering, and customization.
 - [Gesture Recognition and Arbitration](gestures.md): recognition, competition, ownership, velocity, and cancellation.
 - [Scrolling](scrolling.md): input consumption, nested coordination, offsets, momentum, overscroll, and observation.

@@ -101,6 +101,8 @@ android::LocalRef<jobject> ArgbBitmapConfig(JNIEnv* env) {
                                 "HuxerUI could not read the Android ARGB bitmap format")};
 }
 
+} // namespace
+
 Bitmap ReadAndroidPixels(JNIEnv* env, jobject bitmap, jint width, jint height, float scale) {
   if (width <= 0 || height <= 0) throw std::runtime_error("HuxerUI Android bitmap dimensions are invalid");
   const auto count = BitmapByteSize(width, height) / 4;
@@ -138,8 +140,6 @@ Bitmap ReadAndroidPixels(JNIEnv* env, jobject bitmap, jint width, jint height, f
   }
   return Bitmap::FromRgba8(width, height, std::move(pixels), scale);
 }
-
-} // namespace
 
 android::LocalRef<jobject> CreateAndroidBitmap(JNIEnv* env, const Bitmap& bitmap) {
   const auto count = bitmap.Pixels().size() / 4;

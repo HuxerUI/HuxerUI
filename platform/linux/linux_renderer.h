@@ -44,6 +44,7 @@ public:
 
   void Snapshot(GtkSnapshot* snapshot, const RenderFrame& frame, const LinuxPlatformViews* platform_views = nullptr,
                 Size viewport = {}, float scale = 1.0F);
+  Bitmap Rasterize(const RenderFrame& frame, Rect bounds, float scale);
 
 public:
   struct Impl;

@@ -164,6 +164,10 @@ std::shared_ptr<const CachedParagraphLayout> GetParagraphLayout(MountedNode& nod
 namespace huxerui {
 
 struct TextLayout::Data {
+  static TextLayout FromBackend(TextMeasurer& measurer, std::unique_ptr<detail::TextLayoutBackend> backend,
+                                const AttributedText& text, const TextStyle& style, float width,
+                                TextLayoutOptions options);
+
   AttributedText text;
   TextStyle style;
   TextLayoutOptions options;

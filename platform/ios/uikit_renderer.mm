@@ -2551,4 +2551,21 @@ void UIKitRenderer::DrawSlice(
   CGContextRestoreGState(context);
 }
 
+Bitmap UIKitRenderer::Rasterize(const RenderFrame& frame, Rect bounds, float scale) {
+  const Size pixels = BitmapDimensions(bounds, scale);
+  const CFRef<CGContextRef> context{CreateBackdropContext(static_cast<std::size_t>(pixels.width),
+                                                         static_cast<std::size_t>(pixels.height))};
+  if (!context.Get()) return {};
+  CGContextTranslateCTM(context.Get(), 0, pixels.height);
+  CGContextScaleCTM(context.Get(), scale, -scale);
+  const CGRect viewport = CGRectMake(0, 0, bounds.width, bounds.height);
+  DrawSlice(context.Get(), viewport, &frame, 0, std::numeric_limits<std::size_t>::max(), false, viewport);
+  const CFRef<CGImageRef> image{CGBitmapContextCreateImage(context.Get())};
+  return CopyCGImagePixels(image.Get(), scale);
+}
+
+std::unique_ptr<OffscreenRenderer> OffscreenRenderer::Create() {
+  return std::make_unique<OffscreenRendererImpl<UIKitRenderer>>();
+}
+
 } // namespace huxerui::detail
