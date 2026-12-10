@@ -51,7 +51,7 @@ call:
 
 ```toml
 [dependencies]
-huxerui = "0.5.5"
+huxerui = "0.6.0"
 
 [build]
 sources = []
