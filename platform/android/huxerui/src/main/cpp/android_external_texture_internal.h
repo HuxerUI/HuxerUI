@@ -15,6 +15,7 @@
 namespace huxerui::detail {
 
 android::LocalRef<jobject> CreateAndroidBitmap(JNIEnv* environment, const Bitmap& bitmap);
+Bitmap ReadAndroidPixels(JNIEnv* environment, jobject bitmap, jint width, jint height, float scale);
 
 class AndroidBitmapFrame final {
 public:

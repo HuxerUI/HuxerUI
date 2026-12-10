@@ -26,6 +26,7 @@
 
 #include <huxerui/web/platform_registry.h>
 
+#include "runtime/mounted_node_internal.h"
 #include "internal_access.h"
 #include "application/platform_frame_internal.h"
 #include "application/window_internal.h"
@@ -1155,6 +1156,7 @@ public:
       return;
     }
     viewport_ = viewport;
+    capture_ready_ = false;
     renderer_.SetViewport(viewport_, display_scale);
     if (platform_views_) {
       platform_views_->SetViewport(viewport_, display_scale);
@@ -1165,6 +1167,8 @@ public:
     if (IsInitialized()) {
       UiWindow::SetWindowMetrics({.viewport = viewport_});
       UiWindow::UpdateResourceConfiguration(configuration);
+      // Resizing clears the canvas even when no component observes the new viewport class.
+      RequestFrameAt(Now());
     }
   }
 
@@ -1173,9 +1177,11 @@ public:
       return;
     }
     frame_coordinator_.Commit([&] {
+      capture_ready_ = false;
       const FrameCommit& commit = BuildFrameOrErrorPage();
       renderer_.BeginFrame();
       platform_views_->Commit(commit.render_frame);
+      capture_ready_ = true;
       if (commit.next_frame_deadline.has_value()) {
         RequestFrameAt(*commit.next_frame_deadline);
       }
@@ -1189,6 +1195,16 @@ public:
     if (IsInitialized()) {
       UiWindow::HandlePointerEvent(event);
     }
+  }
+
+  Result<Bitmap, SnapshotError> CaptureClientFrame(const RenderFrame& frame, Size, float) override {
+    using Capture = Result<Bitmap, SnapshotError>;
+    if (!capture_ready_ || !frame_coordinator_.CanReadPaintedFrame()) {
+      return Capture::Failure(SnapshotError::Unavailable);
+    }
+    if (RenderSceneHasPlatformViews(frame.scene.root)) return Capture::Failure(SnapshotError::UnsupportedContent);
+    auto bitmap = renderer_.ReadCanvas();
+    return bitmap.HasValue() ? Capture::Success(std::move(bitmap)) : Capture::Failure(SnapshotError::BackendFailure);
   }
 
   bool HandleFileDrag(std::uint32_t session, int phase, Point position, const val& transfer) {
@@ -1288,6 +1304,7 @@ private:
   val host_;
   val root_;
   val base_canvas_;
+  bool capture_ready_ = false;
   std::unique_ptr<WebPlatformViews> platform_views_;
   FrameCoordinator frame_coordinator_;
   Size viewport_;

@@ -553,6 +553,8 @@ struct UiWindow::State {
   FrameCommit frame_commit_;
   detail::RenderDamageSnapshot committed_scene_snapshot_;
   Size committed_viewport_;
+  // The display scale can change before the next frame commit. Snapshots reject a frame whose scale no longer matches.
+  float committed_display_scale_ = 1.0F;
   bool has_committed_scene_snapshot_ = false;
   bool application_dirty_ = true;
   bool layers_dirty_ = true;

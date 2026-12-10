@@ -619,6 +619,33 @@ WindowLifecycleState WindowHandle::LifecycleState() const {
   return service_->LifecycleState();
 }
 
+Task<Result<Bitmap, SnapshotError>> WindowHandle::SnapshotAsync() const {
+  return CaptureClient(*this, {}, {});
+}
+
+Task<Result<Bitmap, SnapshotError>> WindowHandle::SnapshotAsync(Rect region) const {
+  return CaptureClient(*this, region, {});
+}
+
+Task<Result<Bitmap, SnapshotError>> WindowHandle::SnapshotAsync(ViewHandle view) const {
+  return CaptureClient(*this, {}, std::move(view));
+}
+
+Result<Bitmap, SnapshotError> WindowHandle::RenderViewBitmap(const ViewHandle& view, float scale) const {
+  if (auto* window = detail::WindowService::AttachedWindow(*this)) {
+    return window->RenderViewBitmap(view, scale);
+  }
+  return Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
+}
+
+Task<Result<Bitmap, SnapshotError>> WindowHandle::CaptureClient(WindowHandle handle, std::optional<Rect> region,
+                                                               std::optional<ViewHandle> view) {
+  if (auto* window = detail::WindowService::AttachedWindow(handle)) {
+    co_return window->SnapshotClient(region, view ? &*view : nullptr);
+  }
+  co_return Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
+}
+
 void WindowHandle::Show() const {
   service_->Request(WindowCommand::Show);
 }

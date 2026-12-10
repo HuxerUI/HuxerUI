@@ -234,6 +234,66 @@ TextMeasurer& UseTextMeasurer() {
   return *service->measurer;
 }
 
+TextLayout TextLayout::Data::FromBackend(TextMeasurer& measurer, std::unique_ptr<detail::TextLayoutBackend> backend,
+                                         const AttributedText& text, const TextStyle& style, float width,
+                                         TextLayoutOptions options) {
+  auto data = std::make_shared<TextLayout::Data>();
+  if (!backend) {
+    throw std::logic_error("HuxerUI could not prepare a text layout");
+  }
+  data->backend = std::move(backend);
+  data->text = text;
+  data->style = style;
+  data->options = std::move(options);
+  data->width = width;
+  data->lines = data->backend->LineMetrics();
+  const TextOffset length = text.Length();
+  if (data->lines.empty() && length != 0) {
+    throw std::logic_error("HuxerUI text layout backend returned no visual lines");
+  }
+  const bool trailing_break = data->NormalizeLineRanges();
+  if (data->lines.empty() || (trailing_break && data->lines.back().range.start != length)) {
+    const FontMetrics font = measurer.Metrics(style.font);
+    const float top = data->lines.empty() ? 0.0F : data->backend->Measure().height;
+    const bool rtl = data->options.shaping.direction == TextDirection::RightToLeft;
+    const bool right = rtl ? data->options.align == TextAlign::Leading : data->options.align == TextAlign::Trailing;
+    const float x = data->options.align == TextAlign::Center ? width * 0.5F : right ? width : 0.0F;
+    data->lines.push_back({{length, length}, {x, top, 0.0F, font.LineHeight()}, top + font.ascent});
+    data->synthesized_last_line = true;
+  }
+  if (!text.InlineObjects().empty()) {
+    data->inline_objects = data->backend->InlineObjectPlacements(text.InlineObjects(), data->lines);
+    if (data->inline_objects.size() != text.InlineObjects().size()) {
+      throw std::logic_error("HuxerUI text layout backend did not place every inline object");
+    }
+  }
+  Size size = data->backend->Measure();
+  size.width = std::min(size.width, width);
+  const auto& last = data->lines.back().bounds;
+  if (data->synthesized_last_line) {
+    size.height = std::max(size.height, last.y + last.height);
+  }
+  data->metrics = {size, data->lines.front().baseline, data->lines.back().baseline, data->lines.size()};
+  data->cache_cost = detail::ParagraphCacheCost(text);
+  return TextLayout(std::move(data));
+}
+
+TextLayout detail::OffscreenRenderer::CreateTextLayout(const AttributedText& text, const TextStyle& style, float width,
+                                                       const TextLayoutOptions& options) {
+  RequireThread();
+  if (!std::isfinite(width) || width <= 0.0F) {
+    throw std::invalid_argument("HuxerUI text layout width must be finite and greater than zero");
+  }
+  auto shaping = options;
+  shaping.vertical_align = TextVerticalAlign::Top;
+  auto layout = CreatePlatformTextLayout(text, style, width, shaping);
+  return TextLayout::Data::FromBackend(*this, std::move(layout), text, style, width, std::move(shaping));
+}
+
+std::unique_ptr<TextMeasurer> TextMeasurer::Create() {
+  return detail::OffscreenRenderer::Create();
+}
+
 TextLayout TextMeasurer::CreateTextLayout(const AttributedText&, const TextStyle&, float, const TextLayoutOptions&) {
   throw std::logic_error("HuxerUI text measurer has no paragraph layout backend");
 }

@@ -47,6 +47,8 @@ public:
       CGRect viewport
   );
 
+  Bitmap Rasterize(const RenderFrame& frame, Rect bounds, float scale);
+
 private:
   struct Impl;
   struct CommandRange;

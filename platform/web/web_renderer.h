@@ -36,6 +36,8 @@ public:
       const AttributedText& text, const TextStyle& style, float max_width, const TextLayoutOptions& options = {});
 
   void Draw(const RenderFrame& frame);
+  Bitmap Rasterize(const RenderFrame& frame, Rect bounds, float scale);
+  Bitmap ReadCanvas() const;
   void DrawSlice(
       const emscripten::val& canvas,
       const RenderFrame& frame,
@@ -96,6 +98,7 @@ private:
   std::uintptr_t session_id_ = 0;
   std::uint64_t external_texture_draw_epoch_ = 0;
   bool force_redraw_ = true;
+  bool offscreen_image_unavailable_ = false;
 };
 
 } // namespace huxerui::detail

@@ -1,14 +1,71 @@
 #pragma once
 
 #include <string>
+#include <thread>
 
 #include <huxerui/paint.h>
 
 namespace huxerui {
+struct RenderFrame;
 struct RenderNode;
 }
 
 namespace huxerui::detail {
+
+class OffscreenRenderer : public TextMeasurer {
+public:
+  static std::unique_ptr<OffscreenRenderer> Create();
+
+  TextLayout CreateTextLayout(const AttributedText& text, const TextStyle& style, float width,
+                              const TextLayoutOptions& options) override;
+  virtual std::unique_ptr<TextLayoutBackend> CreatePlatformTextLayout(
+      const AttributedText& text, const TextStyle& style, float width, const TextLayoutOptions& options) = 0;
+
+  void RequireThread() const;
+  Result<Bitmap, SnapshotError> RenderBitmap(const RenderFrame& frame, Rect bounds, float scale,
+                                             Color background = Color::Transparent());
+
+private:
+  virtual Bitmap Rasterize(const RenderFrame& frame, Rect bounds, float scale) = 0;
+  const std::thread::id thread_ = std::this_thread::get_id();
+};
+
+template <class Renderer> class OffscreenRendererImpl final : public OffscreenRenderer {
+public:
+  template <class... Args> explicit OffscreenRendererImpl(Args&&... args)
+      : renderer_(std::forward<Args>(args)...) {}
+
+private:
+  FontMetrics Metrics(const Font& font) override {
+    RequireThread();
+    return renderer_.Metrics(font);
+  }
+
+  TextRunMetrics MeasureRun(std::string_view text, const TextStyle& style, const TextShapingOptions& options) override {
+    RequireThread();
+    return renderer_.MeasureRun(text, style, options);
+  }
+
+  TextLayoutMetrics MeasureText(const AttributedText& text, const TextStyle& style, float width,
+                               const TextLayoutOptions& options) override {
+    RequireThread();
+    return renderer_.MeasureText(text, style, width, options);
+  }
+
+  std::unique_ptr<TextLayoutBackend> CreatePlatformTextLayout(
+      const AttributedText& text, const TextStyle& style, float width, const TextLayoutOptions& options) override {
+    return renderer_.CreatePlatformTextLayout(text, style, width, options);
+  }
+
+  Bitmap Rasterize(const RenderFrame& frame, Rect bounds, float scale) override {
+    return renderer_.Rasterize(frame, bounds, scale);
+  }
+
+  Renderer renderer_;
+};
+
+bool CanReplayOffscreen(const RenderNode* root);
+Size BitmapDimensions(Rect bounds, float scale);
 
 struct BackdropAccess {
   struct ShaderSource {

@@ -41,6 +41,7 @@
 #include "android_text_input_internal.h"
 #include "application/platform_frame_internal.h"
 #include "application/application_internal.h"
+#include "graphics/paint_internal.h"
 #include "resources/resource_internal.h"
 #include "io/stream_internal.h"
 #include "text/text_input_internal.h"
@@ -922,7 +923,8 @@ std::shared_ptr<AndroidRuntime> ApplicationHost(jlong identity) {
 /// Owns one HuxerUIView attachment and its native input/rendering state under the application Runtime.
 class AndroidUiWindow final : public UiWindow, public PlatformTextInput {
 public:
-  AndroidUiWindow(JNIEnv* environment, jobject view, AndroidRuntime& application, WindowLifecycleState lifecycle) {
+  AndroidUiWindow(JNIEnv* environment, jobject view, AndroidRuntime& application, WindowLifecycleState lifecycle,
+                  bool attached = true) {
     if (environment->GetJavaVM(&virtual_machine_) != JNI_OK) {
       throw std::runtime_error("HuxerUI could not access the Android Java VM");
     }
@@ -1003,10 +1005,12 @@ public:
       throw std::runtime_error("HuxerUI could not retain the Android platform Context");
     }
     try {
-      platform_views_ = std::make_unique<AndroidPlatformViews>(
-          environment, view_, context_, renderer_, InternalAccess::ApplicationRegistry(application), *this);
-      InitializeWindow(application, CurrentApplication().root_factory, CurrentApplication().options.window,
-                       Configuration(), lifecycle);
+      if (attached) {
+        platform_views_ = std::make_unique<AndroidPlatformViews>(
+            environment, view_, context_, renderer_, InternalAccess::ApplicationRegistry(application), *this);
+        InitializeWindow(application, CurrentApplication().root_factory, CurrentApplication().options.window,
+                         Configuration(), lifecycle);
+      }
     } catch (...) {
       Retire();
       if (platform_views_) platform_views_->Shutdown(environment);
@@ -1030,6 +1034,42 @@ public:
     if (environment != nullptr && view_ != nullptr) {
       environment->DeleteGlobalRef(view_);
     }
+  }
+
+  Bitmap Rasterize(const RenderFrame& frame, Rect bounds, float scale) {
+    auto* environment = Environment();
+    if (!environment) return {};
+    const Size pixels = BitmapDimensions(bounds, scale);
+    const auto width = static_cast<jint>(pixels.width);
+    const auto height = static_cast<jint>(pixels.height);
+    const android::LocalRef<jclass> view_class(environment, environment->GetObjectClass(view_));
+    const auto prepare = environment->GetMethodID(view_class.Get(), "prepareOffscreenBitmap",
+                                                 "(IIF)Landroid/graphics/Bitmap;");
+    if (!prepare) return {};
+    const android::LocalRef<jobject> bitmap(environment,
+        environment->CallObjectMethod(view_, prepare, width, height, scale));
+    if (!bitmap || environment->ExceptionCheck()) return {};
+    const android::LocalRef<jclass> canvas_type(environment, environment->FindClass("android/graphics/Canvas"));
+    if (!canvas_type) return {};
+    const auto create = environment->GetMethodID(canvas_type.Get(), "<init>", "(Landroid/graphics/Bitmap;)V");
+    const auto scale_canvas = environment->GetMethodID(canvas_type.Get(), "scale", "(FF)V");
+    if (!create || !scale_canvas) return {};
+    const android::LocalRef<jobject> canvas(environment,
+        environment->NewObject(canvas_type.Get(), create, bitmap.Get()));
+    if (!canvas || environment->ExceptionCheck()) return {};
+    environment->CallVoidMethod(canvas.Get(), scale_canvas, scale, scale);
+    renderer_.BeginDraw();
+    renderer_.DrawSlice(environment, view_, canvas.Get(), frame, 0, std::numeric_limits<std::size_t>::max());
+    if (environment->ExceptionCheck()) return {};
+    return ReadAndroidPixels(environment, bitmap.Get(), width, height, scale);
+  }
+
+  Result<Bitmap, SnapshotError> CaptureClientFrame(const RenderFrame& frame, Size viewport, float scale) override {
+    if (RenderSceneHasBackdrop(frame.scene.root)) {
+      return Result<Bitmap, SnapshotError>::Failure(SnapshotError::UnsupportedContent);
+    }
+    return OffscreenRenderer::Create()->RenderBitmap(frame, {0, 0, viewport.width, viewport.height}, scale,
+                                                    Color::Rgb(247, 248, 250));
   }
 
   void Resize(float width, float height, EdgeInsets safe_area, float resize_ime_inset, float keyboard_overlap,
@@ -1831,6 +1871,23 @@ jobject CurrentAndroidPresentationView() {
 
 AndroidUiWindow* Session(jlong handle) {
   return reinterpret_cast<AndroidUiWindow*>(static_cast<std::uintptr_t>(handle));
+}
+
+std::unique_ptr<OffscreenRenderer> OffscreenRenderer::Create() {
+  auto& runtime = *CurrentApplicationRuntime()->owner;
+  const auto platform = android::GetPlatformEnv(runtime);
+  auto* environment = platform.jni;
+  const android::LocalRef<jclass> view_type(environment, environment->FindClass("org/huxerui/HuxerUIView"));
+  if (!view_type) throw std::runtime_error("HuxerUI could not find its Android drawing host");
+  const auto constructor = environment->GetMethodID(view_type.Get(), "<init>", "(Landroid/content/Context;)V");
+  if (!constructor) throw std::runtime_error("HuxerUI could not find the Android drawing host constructor");
+  const android::LocalRef<jobject> view(environment,
+      environment->NewObject(view_type.Get(), constructor, platform.context));
+  if (!view || environment->ExceptionCheck()) {
+    throw std::runtime_error("HuxerUI could not create its Android drawing host");
+  }
+  return std::make_unique<OffscreenRendererImpl<AndroidUiWindow>>(
+      environment, view.Get(), static_cast<AndroidRuntime&>(runtime), WindowLifecycleState::Background, false);
 }
 
 } // namespace huxerui::detail

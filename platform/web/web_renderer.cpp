@@ -509,6 +509,27 @@ EM_JS(emscripten::EM_VAL, GetWebImage, (std::uintptr_t session_id, std::uint64_t
   }
   return Emval.toHandle(image || null);
 });
+
+EM_JS(emscripten::EM_VAL, MakeWebBitmapCanvas, (unsigned int width, unsigned int height, const void* pixels), {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  if (pixels) {
+    const image = new ImageData(new Uint8ClampedArray(HEAPU8.slice(pixels, pixels + width * height * 4)), width, height);
+    canvas.getContext('2d').putImageData(image, 0, 0);
+  }
+  return Emval.toHandle(canvas);
+});
+
+EM_JS(bool, ReadWebCanvas, (emscripten::EM_VAL handle, unsigned int width, unsigned int height, void* pixels), {
+  try {
+    const canvas = Emval.toValue(handle);
+    HEAPU8.set(canvas.getContext('2d').getImageData(0, 0, width, height).data, pixels);
+    return true;
+  } catch (error) {
+    return false;
+  }
+});
 // clang-format on
 
 auto& WebFontOwners() {
@@ -1637,8 +1658,15 @@ void WebRenderer::RenderCommand(const DrawImageCommand& command) {
   const auto identity = RasterImageIdentity(command.image);
   val image = val::take_ownership(GetWebImage(session_id_, identity));
   if (image.isNull() || image.isUndefined()) {
-    if (session_id_ == 0) return;
-    if (const auto* bitmap = std::get_if<Bitmap>(&command.image)) {
+    if (session_id_ == 0) {
+      const auto* bitmap = std::get_if<Bitmap>(&command.image);
+      if (!bitmap) {
+        offscreen_image_unavailable_ = true;
+        return;
+      }
+      image = val::take_ownership(MakeWebBitmapCanvas(bitmap->PixelWidth(), bitmap->PixelHeight(),
+                                                    bitmap->Pixels().data()));
+    } else if (const auto* bitmap = std::get_if<Bitmap>(&command.image)) {
       const auto bytes = bitmap->Pixels();
       RequestWebImageDecode(session_id_, identity, bytes.data(), bytes.size(), "",
                             bitmap->PixelWidth(), bitmap->PixelHeight());
@@ -1941,6 +1969,29 @@ void WebRenderer::Draw(const RenderFrame& frame) {
   DrawTarget(canvas_, frame, nullptr, true, TakeInvalidation());
 }
 
+Bitmap WebRenderer::Rasterize(const RenderFrame& frame, Rect bounds, float scale) {
+  const Size pixels = BitmapDimensions(bounds, scale);
+  const auto width = static_cast<unsigned int>(pixels.width);
+  const auto height = static_cast<unsigned int>(pixels.height);
+  viewport_ = {bounds.width, bounds.height};
+  display_scale_ = scale;
+  canvas_.set("width", width);
+  canvas_.set("height", height);
+  offscreen_image_unavailable_ = false;
+  BeginFrame();
+  DrawTarget(canvas_, frame, nullptr, false, true);
+  return offscreen_image_unavailable_ ? Bitmap{} : ReadCanvas();
+}
+
+Bitmap WebRenderer::ReadCanvas() const {
+  const auto width = canvas_["width"].as<unsigned int>();
+  const auto height = canvas_["height"].as<unsigned int>();
+  if (!width || !height) return {};
+  Bytes bytes(BitmapByteSize(width, height));
+  if (!ReadWebCanvas(canvas_.as_handle(), width, height, bytes.data())) return {};
+  return Bitmap::FromRgba8(width, height, std::move(bytes), display_scale_);
+}
+
 void WebRenderer::DrawSlice(
     const val& canvas,
     const RenderFrame& frame,
@@ -2089,6 +2140,11 @@ Task<Bytes> EncodeBitmap(Bitmap bitmap, ImageEncodeOptions options) {
     StartWebBitmapCodec(handle, callback, bytes.data(), bytes.size(), jpeg ? "image/jpeg" : "image/png",
                         bitmap.PixelWidth(), bitmap.PixelHeight(), options.jpeg_quality / 100.0);
   }, [](const val& result) { return CopyWebPixels(result["bytes"]); });
+}
+
+std::unique_ptr<OffscreenRenderer> OffscreenRenderer::Create() {
+  auto canvas = emscripten::val::global("document").call<emscripten::val>("createElement", std::string("canvas"));
+  return std::make_unique<OffscreenRendererImpl<WebRenderer>>(0, std::move(canvas));
 }
 
 } // namespace huxerui::detail

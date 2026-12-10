@@ -1,18 +1,16 @@
 #include <catch2/catch_amalgamated.hpp>
 
-#include <d2d1_1.h>
 #include <objbase.h>
-#include <wrl/client.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <stdexcept>
-#include <vector>
 
+#include <huxerui/bitmap.h>
 #include <huxerui/text.h>
 
 #include "win32_renderer.h"
@@ -159,28 +157,24 @@ struct PaintFixture {
     renderer.Initialize();
   }
 
-  std::vector<std::uint32_t> Draw(const RenderNode& node) {
+  Bitmap Draw(const RenderNode& node) {
     RECT client{};
     REQUIRE(GetClientRect(window.handle, &client));
     const RenderFrame frame{.scene = {&node}, .damage = {.full = true}};
     REQUIRE(renderer.Render(window.handle, dpi, frame, client) == detail::Win32RenderResult::Presented);
 
-    Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
-    REQUIRE(SUCCEEDED(renderer.CopySceneForReadback(bitmap.GetAddressOf())));
-    const auto size = bitmap->GetPixelSize();
-    REQUIRE(size.width == static_cast<UINT>(client.right));
-    REQUIRE(size.height == static_cast<UINT>(client.bottom));
-    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(size.width) * size.height);
-    D2D1_MAPPED_RECT mapped{};
-    REQUIRE(SUCCEEDED(bitmap->Map(D2D1_MAP_OPTIONS_READ, &mapped)));
-    for (UINT y = 0; y < size.height; ++y) {
-      std::memcpy(pixels.data() + static_cast<std::size_t>(y) * size.width,
-                  mapped.bits + static_cast<std::size_t>(y) * mapped.pitch, size.width * sizeof(pixels[0]));
-    }
-    REQUIRE(SUCCEEDED(bitmap->Unmap()));
-    return pixels;
+    auto bitmap = renderer.ReadScene(dpi / 96.0F);
+    REQUIRE(bitmap.HasValue());
+    REQUIRE(bitmap.PixelWidth() == static_cast<std::uint32_t>(client.right));
+    REQUIRE(bitmap.PixelHeight() == static_cast<std::uint32_t>(client.bottom));
+    return bitmap;
   }
 };
+
+int RedAt(const Bitmap& bitmap, int x, int y) {
+  const auto pixel = static_cast<std::size_t>(y) * bitmap.PixelWidth() + static_cast<std::size_t>(x);
+  return std::to_integer<int>(bitmap.Pixels()[pixel * 4]);
+}
 
 } // namespace
 
@@ -222,13 +216,12 @@ TEST_CASE("Win32BackdropGaussianBlurEliminatesLargeRadiusAliasingAndPreservesSha
     int count = 0;
     for (int y = y0; y < y1; ++y) {
       for (int x = x0; x < x1; ++x) {
-        const double v = static_cast<double>((blurred[static_cast<std::size_t>(y) * width + x] >> 16U) & 0xFFU);
+        const double v = RedAt(blurred, x, y);
         sum += v;
         sum_sq += v * v;
         ++count;
         if (x + 1 < x1) {
-          const double right =
-              static_cast<double>((blurred[static_cast<std::size_t>(y) * width + (x + 1)] >> 16U) & 0xFFU);
+          const double right = RedAt(blurred, x + 1, y);
           max_grad = std::max(max_grad, std::abs(right - v));
         }
       }
@@ -267,15 +260,14 @@ float4 huxerui_backdrop(HuxerUIBackdropInput data) {
     }
     const auto custom_pixels = fixture.Draw(custom);
     const int mid_y = (y0 + y1) / 2;
-    const unsigned sharp_a = (custom_pixels[static_cast<std::size_t>(mid_y) * width + x0] >> 16U) & 0xFFU;
-    const unsigned sharp_b = (custom_pixels[static_cast<std::size_t>(mid_y) * width + x0 + 1] >> 16U) & 0xFFU;
-    CHECK(std::abs(static_cast<int>(sharp_a) - static_cast<int>(sharp_b)) >= 240);
-    const unsigned blurred_right = (custom_pixels[static_cast<std::size_t>(mid_y) * width + x1 - 4] >> 16U) & 0xFFU;
-    CHECK(blurred_right == Catch::Approx(127.5).margin(5.0));
+    const int sharp_a = RedAt(custom_pixels, x0, mid_y);
+    const int sharp_b = RedAt(custom_pixels, x0 + 1, mid_y);
+    CHECK(std::abs(sharp_a - sharp_b) >= 240);
+    CHECK(RedAt(custom_pixels, x1 - 4, mid_y) == Catch::Approx(127.5).margin(5.0));
 
     // Device reset recreates pyramid textures cleanly.
     fixture.renderer.ResetDeviceResources();
-    REQUIRE(fixture.Draw(custom) == custom_pixels);
+    REQUIRE(std::ranges::equal(fixture.Draw(custom).Pixels(), custom_pixels.Pixels()));
   }
 
   // Tiny 4x4 control with large sigma renders without failure.
@@ -290,8 +282,8 @@ float4 huxerui_backdrop(HuxerUIBackdropInput data) {
     paint.Finish();
   }
   const auto tiny_pixels = fixture.Draw(tiny);
-  REQUIRE(tiny_pixels.size() == 16);
-  CHECK(((tiny_pixels[5] >> 16U) & 0xFFU) == Catch::Approx(40).margin(2));
+  REQUIRE(tiny_pixels.Pixels().size() == 16 * 4);
+  CHECK(RedAt(tiny_pixels, 1, 1) == Catch::Approx(40).margin(2));
 }
 
 } // namespace huxerui::test

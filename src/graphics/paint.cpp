@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include <huxerui/render_scene.h>
 #include <huxerui/vector.h>
 
 #include "geometry_internal.h"
@@ -1021,6 +1022,66 @@ void PaintContext::RequireOpen() const {
   if (finished_) {
     throw std::logic_error("HuxerUI paint context is already finished");
   }
+}
+
+bool detail::CanReplayOffscreen(const RenderNode* node) {
+  if (!node || !node->visible || node->opacity <= 0.0F) return true;
+  const auto replayable = [](const PaintSequence& paint) {
+    return !paint.HasExternalTextureCommands() &&
+           std::ranges::none_of(paint.Commands(), [](const PaintCommand& command) {
+             return std::holds_alternative<PlacePlatformViewCommand>(command);
+           });
+  };
+  return replayable(node->content) && replayable(node->foreground) &&
+         std::ranges::all_of(node->children, CanReplayOffscreen);
+}
+
+Size detail::BitmapDimensions(Rect bounds, float scale) {
+  const double width = std::ceil(static_cast<double>(bounds.width) * scale);
+  const double height = std::ceil(static_cast<double>(bounds.height) * scale);
+  if (!IsValid(bounds) || bounds.width == 0.0F || bounds.height == 0.0F ||
+      !std::isfinite(scale) || scale <= 0.0F || width > 16384 || height > 16384) {
+    throw std::invalid_argument("HuxerUI bitmap dimensions must be positive and at most 16384 pixels per axis");
+  }
+  return {static_cast<float>(width), static_cast<float>(height)};
+}
+
+Result<Bitmap, SnapshotError> PaintSequence::RenderBitmap(Size size, float scale) const {
+  RenderNode node;
+  node.content = *this;
+  RenderFrame frame;
+  frame.scene.root = &node;
+  return detail::OffscreenRenderer::Create()->RenderBitmap(frame, {0, 0, size.width, size.height}, scale);
+}
+
+void detail::OffscreenRenderer::RequireThread() const {
+  if (thread_ != std::this_thread::get_id()) {
+    throw std::logic_error("HuxerUI offscreen renderer must be used on its creating thread");
+  }
+}
+
+Result<Bitmap, SnapshotError> detail::OffscreenRenderer::RenderBitmap(const RenderFrame& frame, Rect bounds,
+                                                                    float scale, Color background) {
+  RequireThread();
+  detail::BitmapDimensions(bounds, scale);
+  if (!detail::CanReplayOffscreen(frame.scene.root)) {
+    return Result<Bitmap, SnapshotError>::Failure(SnapshotError::UnsupportedContent);
+  }
+  RenderFrame target = frame;
+  RenderNode translated;
+  if (background.alpha > 0.0F || (frame.scene.root && (bounds.x != 0.0F || bounds.y != 0.0F))) {
+    translated.offset = {-bounds.x, -bounds.y};
+    if (background.alpha > 0.0F) {
+      PaintContext paint(translated.content, bounds);
+      paint.DrawRect(bounds, background);
+      paint.Finish();
+    }
+    if (frame.scene.root) translated.children.push_back(frame.scene.root);
+    target.scene.root = &translated;
+  }
+  Bitmap bitmap = Rasterize(target, {0, 0, bounds.width, bounds.height}, scale);
+  if (!bitmap.HasValue()) return Result<Bitmap, SnapshotError>::Failure(SnapshotError::BackendFailure);
+  return Result<Bitmap, SnapshotError>::Success(std::move(bitmap));
 }
 
 } // namespace huxerui

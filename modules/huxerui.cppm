@@ -291,6 +291,7 @@ export namespace huxerui {
     using huxerui::NavigationStyle;
     using huxerui::NodeExtension;
     using huxerui::NotificationActivation;
+    using huxerui::OffscreenSession;
     using huxerui::Offset;
     using huxerui::OngoingTask;
     using huxerui::Opacity;
@@ -430,6 +431,7 @@ export namespace huxerui {
     using huxerui::SnackBarOptions;
     using huxerui::SnackBarStyle;
     using huxerui::SnapSpec;
+    using huxerui::SnapshotError;
     using huxerui::SoftwareKeyboardPolicy;
     using huxerui::Spacer;
     using huxerui::Spacing;

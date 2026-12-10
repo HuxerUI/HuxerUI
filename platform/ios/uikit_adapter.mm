@@ -26,6 +26,7 @@
 #include <huxerui/app.h>
 #include <huxerui/ios/platform_registry.h>
 
+#include "runtime/mounted_node_internal.h"
 #include "internal_access.h"
 #include "ios_application_internal.h"
 #include "ios_file_internal.h"
@@ -1038,7 +1039,9 @@ public:
       return;
     }
     frame_coordinator_.Commit([&] {
+      const auto previous_revision = committed_revision_;
       const FrameCommit& commit = BuildFrameOrErrorPage();
+      committed_revision_ = commit.render_frame.revision;
       const bool composition_changed = platform_views_->Commit(view_, commit.render_frame);
       accessibility_->Commit(commit.semantic_frame, composition_changed);
       const bool repaint = frame_coordinator_.PaintInterrupted();
@@ -1050,6 +1053,11 @@ public:
         frame_coordinator_.MarkPaintPending();
       } else {
         HUXERUI_DISCARD(InvalidateDamage(commit.render_frame.damage));
+        const auto& damage = commit.render_frame.damage;
+        if (!frame_coordinator_.PaintPending() && previous_revision && presented_revision_ == previous_revision &&
+            !damage.full && damage.rects.empty()) {
+          presented_revision_ = committed_revision_;
+        }
       }
       if (commit.next_frame_deadline.has_value()) {
         RequestFrameAt(*commit.next_frame_deadline);
@@ -1059,10 +1067,37 @@ public:
   }
 
   void DrawCommittedFrame(CGContextRef context, CGRect dirty_rect) {
-    if (!IsInitialized()) return;
+    if (!IsInitialized() || frame_coordinator_.DeferPaintIfCommitting()) return;
     if (const auto deadline = platform_views_->DrawBase(context, dirty_rect, frame_scheduler_ != nil && view_ != nil)) {
       ScheduleFrame(*deadline);
     }
+    presented_revision_ = committed_revision_;
+  }
+
+  Result<Bitmap, SnapshotError> CaptureClientFrame(const RenderFrame& frame, Size viewport, float scale) override {
+    using Capture = Result<Bitmap, SnapshotError>;
+    if (frame.revision != presented_revision_ || !frame_coordinator_.CanReadPaintedFrame() ||
+        view_.window == nil || view_.hidden || static_cast<float>(view_.contentScaleFactor) != scale) {
+      return Capture::Failure(SnapshotError::Unavailable);
+    }
+    if (RenderSceneHasPlatformViews(frame.scene.root)) return Capture::Failure(SnapshotError::UnsupportedContent);
+    const CGRect bounds = view_.bounds;
+    if (static_cast<float>(bounds.size.width) != viewport.width || bounds.size.height < viewport.height) {
+      return Capture::Failure(SnapshotError::Unavailable);
+    }
+    UIGraphicsImageRendererFormat* format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = scale;
+    format.opaque = NO;
+    __block BOOL drawn = NO;
+    auto* renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(viewport.width, viewport.height)
+                                                           format:format];
+    HuxerUIView* source = view_;
+    UIImage* image = [renderer imageWithActions:^(UIGraphicsImageRendererContext*) {
+      drawn = [source drawViewHierarchyInRect:bounds afterScreenUpdates:NO];
+    }];
+    if (!drawn) return Capture::Failure(SnapshotError::BackendFailure);
+    auto bitmap = CopyCGImagePixels(image.CGImage, scale);
+    return bitmap.HasValue() ? Capture::Success(std::move(bitmap)) : Capture::Failure(SnapshotError::BackendFailure);
   }
 
   void UpdateResourceConfiguration() {
@@ -1192,6 +1227,8 @@ private:
   __strong HuxerUIIOSViewController* view_controller_ = nil;
   __strong HUXPresentationCoordinator* presentation_ = nil;
   __strong HuxerUIView* view_ = nil;
+  std::uint64_t committed_revision_ = 0;
+  std::uint64_t presented_revision_ = 0;
   __strong HuxerUIIOSFrameScheduler* frame_scheduler_ = nil;
   std::unique_ptr<UIKitTextInput> text_input_;
   FrameCoordinator frame_coordinator_;

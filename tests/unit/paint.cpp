@@ -3,11 +3,15 @@
 #include <huxerui/paint.h>
 #include <huxerui/render_scene.h>
 
+#include <algorithm>
 #include <array>
 #include <concepts>
+#include <exception>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
 #include <variant>
 #include <vector>
@@ -32,6 +36,43 @@ std::shared_ptr<ExternalTexture> TestExternalTexture() {
 } // namespace
 
 static_assert(std::equality_comparable<Color>);
+
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+TEST_CASE("A worker can measure and replay a prepared paragraph at two scales") {
+  std::optional<Result<Bitmap, SnapshotError>> normal;
+  std::optional<Result<Bitmap, SnapshotError>> scaled;
+  std::exception_ptr failure;
+  std::jthread worker([&] {
+    try {
+      auto measurer = TextMeasurer::Create();
+      auto layout = measurer->CreateTextLayout(AttributedText("Report\n"), TextStyle::Default(), 100.0F);
+      PaintSequence paint;
+      PaintContext context(paint, {0, 0, 100, 48});
+      context.DrawRect({0, 0, 6, 4}, Color::Rgb(255, 0, 0));
+      context.DrawText({10, 0}, layout);
+      context.Finish();
+      normal = paint.RenderBitmap({100, 48});
+      scaled = paint.RenderBitmap({100, 48}, 2.0F);
+    } catch (...) {
+      failure = std::current_exception();
+    }
+  });
+  worker.join();
+  if (failure) std::rethrow_exception(failure);
+  REQUIRE(normal->Succeeded());
+  CHECK(normal->Value().PixelWidth() == 100);
+  CHECK(normal->Value().PixelHeight() == 48);
+  REQUIRE(scaled->Succeeded());
+  const auto& image = scaled->Value();
+  REQUIRE(image.PixelWidth() == 200);
+  REQUIRE(image.PixelHeight() == 96);
+  REQUIRE(image.Pixels()[0] == std::byte{255});
+  REQUIRE(image.Pixels()[3] == std::byte{255});
+  REQUIRE(image.Pixels().back() == std::byte{0});
+  const auto text = image.Crop(20, 0, image.PixelWidth() - 20, image.PixelHeight());
+  CHECK(std::ranges::any_of(text.Pixels(), [](std::byte channel) { return channel != std::byte{0}; }));
+}
+#endif
 static_assert(std::equality_comparable<Rect>);
 static_assert(std::equality_comparable<PaintCommand>);
 

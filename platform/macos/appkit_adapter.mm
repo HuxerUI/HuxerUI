@@ -41,6 +41,8 @@
 #include "runtime/gesture_internal.h"
 #include "text/text_internal.h"
 #include "application/window_internal.h"
+#include "runtime/mounted_node_internal.h"
+#include "graphics/paint_internal.h"
 #include "internal_access.h"
 #include "macros_internal.h"
 
@@ -843,7 +845,6 @@ public:
     [frame_scheduler_ shutdown];
     frame_scheduler_ = nil;
     scheduled_frame_deadline_.reset();
-    committed_frame_ = nullptr;
     accessibility_.reset();
     if (platform_views_) platform_views_->Shutdown();
     platform_views_.reset();
@@ -1064,7 +1065,6 @@ public:
     frame_coordinator_.Commit([&] {
       const FrameCommit& commit = BuildFrameOrErrorPage();
       const bool composition_changed = platform_views_->Commit(view_, commit.render_frame);
-      committed_frame_ = &commit.render_frame;
       accessibility_->Commit(commit.semantic_frame);
       const bool repaint = frame_coordinator_.PaintInterrupted();
       if (repaint) {
@@ -1084,10 +1084,19 @@ public:
   }
 
   void DrawCommittedFrame(CGContextRef context, NSRect dirty_rect) {
+    if (frame_coordinator_.DeferPaintIfCommitting()) return;
     if (const auto deadline = platform_views_->DrawBase(context, NSRectToCGRect(dirty_rect), window_.opaque,
                                                        frame_scheduler_ != nil && view_ != nil)) {
       ScheduleFrame(*deadline);
     }
+  }
+
+  Result<Bitmap, SnapshotError> CaptureClientFrame(const RenderFrame& frame, Size viewport, float scale) override {
+    if (!window_.visible || window_.miniaturized) {
+      return Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
+    }
+    const auto background = window_.opaque ? Color::Rgb(247, 248, 250) : Color::Transparent();
+    return OffscreenRenderer::Create()->RenderBitmap(frame, {0, 0, viewport.width, viewport.height}, scale, background);
   }
 
   NSView* HitTestPlatformView(Point point) const {
@@ -1367,7 +1376,6 @@ private:
   FrameCoordinator frame_coordinator_;
   std::unique_ptr<AppKitPlatformViews> platform_views_;
   std::optional<double> scheduled_frame_deadline_;
-  const RenderFrame* committed_frame_ = nullptr;
   bool performing_minimize_ = false;
   bool performing_close_ = false;
   bool fullscreen_transition_ = false;

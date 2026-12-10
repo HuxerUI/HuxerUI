@@ -24,6 +24,7 @@ class RawResource;
 class UiWindow;
 
 namespace detail {
+class OffscreenRenderer;
 struct InternalAccess;
 struct FontFamilyData;
 }
@@ -746,6 +747,7 @@ private:
   std::shared_ptr<const Data> data_;
   friend class UiWindow;
   friend class PaintContext;
+  friend class detail::OffscreenRenderer;
 };
 
 /// Identifies a link requested by pointer, keyboard, or accessibility activation.
@@ -772,14 +774,19 @@ struct TextEvents {
 
 /// Synchronous text measurement and paragraph layout for components and custom drawing.
 ///
-/// Calls run on the UiWindow's host thread. Borrow the service for the current composition, layout, or
-/// geometry-preparation operation. Returned metrics and layouts can outlive the call.
+/// Borrow the window's service on its host thread for the current composition, layout, or geometry-preparation
+/// operation. Use Create() for window-independent measurement. Returned metrics and layouts can outlive the call.
 ///
 /// Platform font engines may produce different metrics.
 /// Web's Canvas backend does not promise mixed bidirectional or cross-run shaping equivalent to non-Web backends.
 /// Measurement reads only the supplied shaping options, not the active Environment.
 class TextMeasurer {
 public:
+  /// Creates a window-independent measurer using the platform font backend.
+  /// Use and destroy the measurer and its layouts on the creating thread.
+  /// Android and Web require the application thread.
+  static std::unique_ptr<TextMeasurer> Create();
+
   virtual ~TextMeasurer() = default;
 
   /// Resolves font-level distances without measuring a string.

@@ -37,6 +37,7 @@
 #include <huxerui/app.h>
 #include <huxerui/windows/platform_registry.h>
 
+#include "runtime/mounted_node_internal.h"
 #include "internal_access.h"
 #include "application/platform_frame_internal.h"
 #include "resources/resource_internal.h"
@@ -1328,6 +1329,16 @@ public:
     return renderer_.MeasureRun(text, style, options);
   }
 
+  Result<Bitmap, SnapshotError> CaptureClientFrame(const RenderFrame& frame, Size, float scale) override {
+    using Capture = Result<Bitmap, SnapshotError>;
+    if (capture_revision_ != frame.revision || !frame_coordinator_.CanReadPaintedFrame() || scale != DpiScale()) {
+      return Capture::Failure(SnapshotError::Unavailable);
+    }
+    if (RenderSceneHasPlatformViews(frame.scene.root)) return Capture::Failure(SnapshotError::UnsupportedContent);
+    auto bitmap = renderer_.ReadScene(scale);
+    return bitmap.HasValue() ? Capture::Success(std::move(bitmap)) : Capture::Failure(SnapshotError::BackendFailure);
+  }
+
   TextLayoutMetrics MeasureText(const huxerui::AttributedText& text, const TextStyle& style, float max_width,
       const TextLayoutOptions& options) override {
     return renderer_.MeasureText(text, style, max_width, options);
@@ -1602,6 +1613,7 @@ private:
 
   void CommitFrameAndInvalidate() {
     frame_coordinator_.Commit([&] {
+      const auto previous_revision = committed_frame_ ? committed_frame_->revision : 0;
       const FrameCommit& commit = BuildFrameOrErrorPage([](const char* message) noexcept {
         try {
           const std::wstring line = Utf8ToWide(message) + L'\n';
@@ -1619,6 +1631,11 @@ private:
         HUXERUI_DISCARD(InvalidateFullWindow());
       } else {
         HUXERUI_DISCARD(InvalidateDamage(committed_frame_->damage));
+      }
+      const auto& damage = committed_frame_->damage;
+      if (!frame_coordinator_.PaintPending() && previous_revision && capture_revision_ == previous_revision &&
+          !has_platform_views && !damage.full && damage.rects.empty()) {
+        capture_revision_ = committed_frame_->revision;
       }
       if (commit.next_frame_deadline.has_value()) {
         RequestFrameAt(*commit.next_frame_deadline);
@@ -2150,6 +2167,7 @@ private:
       );
       break;
     case WM_SIZE:
+      capture_revision_ = 0;
       renderer_.Resize(window_, dpi_);
       if (platform_views_) {
         platform_views_->Resize();
@@ -2165,6 +2183,7 @@ private:
       RequestFrameAt(Now());
       return 0;
     case WM_DPICHANGED: {
+      capture_revision_ = 0;
       dpi_ = static_cast<float>(HIWORD(w_param));
       accessibility_.SetDpiScale(DpiScale());
       text_input_.SetDpiScale(DpiScale());
@@ -2232,9 +2251,11 @@ private:
       const auto render_result = committed_frame_ != nullptr
           ? renderer_.Render(window_, dpi_, *committed_frame_, paint_rect) : Win32RenderResult::Skipped;
       if (render_result == Win32RenderResult::Retry || render_result == Win32RenderResult::Recreate) {
+        capture_revision_ = 0;
         InvalidateFullWindow();
       }
       EndPaint(window, &paint);
+      if (render_result == Win32RenderResult::Presented) capture_revision_ = committed_frame_->revision;
       if (render_result == Win32RenderResult::Presented && platform_views_) {
         platform_views_->DidPresent();
       }
@@ -2409,6 +2430,7 @@ private:
   bool initializing_ = true;
   std::optional<double> timer_deadline_;
   const RenderFrame* committed_frame_ = nullptr;
+  std::uint64_t capture_revision_ = 0;
   Win32UiThreadDispatcher& ui_dispatcher_;
   std::wstring window_class_name_;
   Win32Api win32_api_;
