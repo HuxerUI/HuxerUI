@@ -1191,6 +1191,160 @@ TEST_CASE("An in-window menu bar uses F10 after the application shortcut") {
   CHECK(menu_calls == 1);
 }
 
+TEST_CASE("In-window menu bar headings highlight while hovered or expanded") {
+  TestPlatform platform;
+  platform.platform_resources = BuiltinTestResources();
+  static const Color highlight = Color::Rgb(12, 90, 160, 0.16F);
+  static const Color shortcut_color = Color::Rgb(150, 72, 18);
+  static int actions = 0;
+  actions = 0;
+  UiWindow runtime([]() -> View {
+    MenuStyle style;
+    style.shortcut_foreground = shortcut_color;
+    style.shortcut_spacing = 28.0F;
+    style.minimum_width = 0.0F;
+    style.item_indication.hover = IndicationLayer{.fill = highlight, .enter = SnapSpec{}, .exit = SnapSpec{}};
+    return MaterialTheme {
+      Theme {
+        ThemeDefinition{}.Set(style),
+        Column {
+          MenuBar({
+              MenuItem("File", {MenuItem("Run", [] { ++actions; }).Shortcut(Key::R, {.control = true})}),
+              MenuItem("Edit", {MenuItem("Copy", [] {})}),
+          }),
+          Spacer().With(Grow(1.0F)),
+        },
+      },
+    };
+  }, platform);
+  runtime.SetWindowMetrics({.viewport = {320.0F, 180.0F}});
+  const auto find_fill = [&](Color color) -> std::optional<Rect> {
+    return FindPresentedRectWithColor(runtime.BuildFrame(), color);
+  };
+  const auto expanded_state = [&](std::string_view label) -> std::optional<bool> {
+    const auto& frame = runtime.LastCommit().semantic_frame;
+    if (!frame) return std::nullopt;
+    const SemanticNode* node = FindSemanticNode(*frame, SemanticRole::MenuItem, label);
+    return node ? node->expanded : std::nullopt;
+  };
+  const auto find_mounted_heading_expanded = [&](std::string_view label) -> std::optional<bool> {
+    const auto visit = [&](const auto& self, const detail::MountedNode* node) -> std::optional<bool> {
+      if (!node) return std::nullopt;
+      if (node->author_semantics && node->author_semantics->role == SemanticRole::MenuItem &&
+          node->author_semantics->label == label) {
+        return node->author_semantics->expanded;
+      }
+      for (const auto& child : node->children) {
+        if (const auto found = self(self, child.get())) return found;
+      }
+      return std::nullopt;
+    };
+    return visit(visit, runtime.RootNode());
+  };
+
+  CHECK_FALSE(find_fill(MaterialLightThemeSpec().colors.primary).has_value());
+  CHECK_FALSE(find_fill(highlight).has_value());
+  CHECK(expanded_state("File") == std::optional<bool>{false});
+  CHECK(expanded_state("Edit") == std::optional<bool>{false});
+
+  runtime.HandlePointerEvent({PointerEventType::Move, 0, {20.0F, 16.0F}, PointerDeviceKind::Mouse});
+  CHECK(find_fill(highlight).has_value());
+  runtime.HandlePointerEvent({PointerEventType::Move, 0, {120.0F, 100.0F}, PointerDeviceKind::Mouse});
+  CHECK_FALSE(find_fill(highlight).has_value());
+
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::Tab}));
+  {
+    const FlattenedScene& focused = runtime.BuildFrame();
+    std::vector<Transform2D> transforms{Transform2D{}};
+    std::optional<Rect> active_clip;
+    std::optional<Rect> focus_ring;
+    for (const PaintCommand& command : focused.Commands()) {
+      if (const auto* push = std::get_if<PushTransformCommand>(&command)) {
+        transforms.push_back(detail::ComposeTransform(transforms.back(), push->transform));
+      } else if (std::holds_alternative<PopTransformCommand>(command)) {
+        transforms.pop_back();
+      } else if (const auto* clip = std::get_if<PushClipCommand>(&command)) {
+        active_clip = detail::TransformBounds(transforms.back(), clip->rect);
+      } else if (const auto* border = std::get_if<DrawBorderCommand>(&command)) {
+        focus_ring = detail::TransformBounds(transforms.back(), border->rect);
+        break;
+      }
+    }
+    REQUIRE(focus_ring.has_value());
+    REQUIRE(active_clip.has_value());
+    CHECK(focus_ring->x >= active_clip->x);
+    CHECK(focus_ring->y >= active_clip->y);
+    CHECK(focus_ring->x + focus_ring->width <= active_clip->x + active_clip->width);
+    CHECK(focus_ring->y + focus_ring->height <= active_clip->y + active_clip->height);
+  }
+
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::F10}));
+  const std::optional<Rect> file_highlight = find_fill(highlight);
+  REQUIRE(file_highlight.has_value());
+  CHECK(find_mounted_heading_expanded("File") == std::optional<bool>{true});
+  CHECK(find_mounted_heading_expanded("Edit") == std::optional<bool>{false});
+  const FlattenedScene& open_scene = runtime.BuildFrame();
+  CHECK(std::ranges::any_of(open_scene.Commands(), [&](const PaintCommand& command) {
+    const auto* text = std::get_if<DrawTextCommand>(&command);
+    return text && text->text.PlainText() == "Ctrl+R" && text->style.foreground == shortcut_color &&
+           text->style.font.Size() == MaterialLightThemeSpec().typography.body_small;
+  }));
+  const std::optional<Rect> run_rect = FindPresentedTextRect(open_scene, "Run");
+  const std::optional<Rect> shortcut_rect = FindPresentedTextRect(open_scene, "Ctrl+R");
+  REQUIRE(run_rect.has_value());
+  REQUIRE(shortcut_rect.has_value());
+  CHECK(shortcut_rect->x - (run_rect->x + run_rect->width) >= 28.0F);
+
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::ArrowRight}));
+  const std::optional<Rect> edit_highlight = find_fill(highlight);
+  REQUIRE(edit_highlight.has_value());
+  CHECK(edit_highlight->x > file_highlight->x);
+  CHECK(find_mounted_heading_expanded("File") == std::optional<bool>{false});
+  CHECK(find_mounted_heading_expanded("Edit") == std::optional<bool>{true});
+
+  const Point file_center{file_highlight->x + file_highlight->width * 0.5F,
+                          file_highlight->y + file_highlight->height * 0.5F};
+  runtime.HandlePointerEvent({PointerEventType::Down, 1, file_center, PointerDeviceKind::Mouse,
+                              PointerButton::Primary, PointerButton::Primary});
+  runtime.HandlePointerEvent({PointerEventType::Up, 1, file_center, PointerDeviceKind::Mouse,
+                              PointerButton::Primary});
+  CHECK(find_fill(highlight) == file_highlight);
+  CHECK(find_mounted_heading_expanded("File") == std::optional<bool>{true});
+  CHECK(find_mounted_heading_expanded("Edit") == std::optional<bool>{false});
+
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::Enter}));
+  CHECK(actions == 1);
+  CHECK_FALSE(find_fill(highlight).has_value());
+  CHECK(expanded_state("File") == std::optional<bool>{false});
+
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::F10}));
+  CHECK(find_fill(highlight).has_value());
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::Escape}));
+  CHECK_FALSE(find_fill(highlight).has_value());
+
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::F10}));
+  CHECK(find_fill(highlight).has_value());
+  runtime.HandlePointerEvent({PointerEventType::Down, 2, {300.0F, 160.0F}, PointerDeviceKind::Mouse,
+                              PointerButton::Primary, PointerButton::Primary});
+  runtime.HandlePointerEvent({PointerEventType::Up, 2, {300.0F, 160.0F}, PointerDeviceKind::Mouse,
+                              PointerButton::Primary});
+  CHECK_FALSE(find_fill(highlight).has_value());
+
+  TestPlatform invalid_platform;
+  invalid_platform.platform_resources = BuiltinTestResources();
+  UiWindow invalid_spacing([]() -> View {
+    MenuStyle style;
+    style.shortcut_spacing = -1.0F;
+    return Theme {
+      ThemeDefinition{}.Set(style),
+      MenuBar({MenuItem("File", {MenuItem("Run", [] {}).Shortcut(Key::R, {.control = true})})}),
+    };
+  }, invalid_platform);
+  invalid_spacing.SetWindowMetrics({.viewport = {320.0F, 180.0F}});
+  invalid_spacing.BuildFrame();
+  CHECK_THROWS_AS(invalid_spacing.HandleKeyEvent({KeyEventType::Down, Key::F10}), std::invalid_argument);
+}
+
 TEST_CASE("An open menu bar keeps focus and uses updated commands after recomposition") {
   const bool nested = GENERATE(false, true);
   OwnedWindowPlatform platform;

@@ -192,9 +192,12 @@ BottomSheetStyle FlatBottomSheetStyle(const ThemeSpec& theme) {
 MenuStyle FlatMenuStyle(const ThemeSpec& theme) {
   Color separator = theme.colors.on_surface;
   separator.alpha *= 0.12F;
+  Color shortcut_foreground = theme.colors.on_surface_variant;
+  shortcut_foreground.alpha *= 0.68F;
   return {
       .background = theme.colors.surface,
       .foreground = theme.colors.on_surface,
+      .shortcut_foreground = shortcut_foreground,
       .icon_tint = theme.colors.on_surface,
       .item_indication = FlatIndication(theme.colors.on_surface, theme),
       .separator_color = separator,
@@ -204,6 +207,7 @@ MenuStyle FlatMenuStyle(const ThemeSpec& theme) {
       .content_padding = {},
       .item_padding = EdgeInsets::Symmetric(theme.spacing.small + theme.spacing.extra_small, theme.spacing.small),
       .item_content_spacing = theme.spacing.small,
+      .shortcut_spacing = theme.spacing.large,
       .icon_size = 18.0F,
       .shadow = Shadow{Color::Rgb(0, 0, 0, 0.2F), {}, theme.elevation.medium, 0.0F},
       .corner_radii = CornerRadii{theme.shapes.small},
@@ -989,9 +993,12 @@ BottomSheetStyle MaterialBottomSheetStyle(const ThemeSpec& theme) {
 MenuStyle MaterialMenuStyle(const ThemeSpec& theme) {
   Color separator = theme.colors.on_surface;
   separator.alpha *= 0.12F;
+  Color shortcut_foreground = theme.colors.on_surface_variant;
+  shortcut_foreground.alpha *= 0.68F;
   return {
       .background = theme.colors.surface_container,
       .foreground = theme.colors.on_surface,
+      .shortcut_foreground = shortcut_foreground,
       .icon_tint = theme.colors.on_surface_variant,
       .item_indication = MaterialIndication(theme.colors.on_surface, theme),
       .separator_color = separator,
@@ -1001,6 +1008,7 @@ MenuStyle MaterialMenuStyle(const ThemeSpec& theme) {
       .content_padding = {},
       .item_padding = EdgeInsets::Symmetric(theme.spacing.small + theme.spacing.extra_small, theme.spacing.small),
       .item_content_spacing = theme.spacing.small,
+      .shortcut_spacing = theme.spacing.large,
       .icon_size = 24.0F,
       .shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.18F), theme.elevation.medium),
       .corner_radii = CornerRadii{theme.shapes.extra_small},

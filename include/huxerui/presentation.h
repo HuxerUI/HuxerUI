@@ -286,6 +286,8 @@ struct MenuStyle {
   VisualFill background = Color::White();
   /// Default item label color.
   Color foreground = Color::Rgb(31, 35, 40);
+  /// Default item shortcut label color.
+  Color shortcut_foreground = Color::Rgb(87, 96, 106, 0.68F);
   /// Default item icon tint.
   Color icon_tint = Color::Rgb(31, 35, 40);
   /// Item hover, press, focus, and disabled indication.
@@ -307,6 +309,8 @@ struct MenuStyle {
   EdgeInsets item_padding = EdgeInsets::Symmetric(12.0F, 8.0F);
   /// Spacing between an item's icon, label, state, and submenu indicator in DIPs.
   float item_content_spacing = 8.0F;
+  /// Minimum spacing between an item's content and its shortcut label in DIPs.
+  float shortcut_spacing = 24.0F;
   /// Item icon size in DIPs.
   float icon_size = 18.0F;
   /// Menu surface shadow.

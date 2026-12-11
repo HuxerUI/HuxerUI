@@ -238,7 +238,11 @@ TEST_CASE("TestFlatThemeHoverAndPressedIndication") {
   REQUIRE(SolidFillColor(bottom_sheet_style.background)->red == light.colors.surface.red);
 
   const MenuStyle menu_style = ThemeDefinitionValue<MenuStyle>(definition);
+  Color expected_flat_shortcut = light.colors.on_surface_variant;
+  expected_flat_shortcut.alpha *= 0.68F;
   REQUIRE(menu_style.separator_mode == MenuSeparatorMode::BetweenItems);
+  REQUIRE(menu_style.shortcut_foreground == expected_flat_shortcut);
+  REQUIRE(menu_style.shortcut_spacing == light.spacing.large);
   REQUIRE(menu_style.icon_tint == light.colors.on_surface);
   REQUIRE(menu_style.content_padding == EdgeInsets{});
   REQUIRE_FALSE(menu_style.motion.has_value());
@@ -455,7 +459,11 @@ TEST_CASE("TestMaterialThemeDefinitionsAndIndication") {
   REQUIRE(SolidFillColor(bottom_sheet_style.background)->red == light.colors.surface_container_low.red);
 
   const huxerui::MenuStyle menu_style = ThemeDefinitionValue<huxerui::MenuStyle>(definition);
+  Color expected_material_shortcut = light.colors.on_surface_variant;
+  expected_material_shortcut.alpha *= 0.68F;
   REQUIRE(menu_style.separator_mode == huxerui::MenuSeparatorMode::None);
+  REQUIRE(menu_style.shortcut_foreground == expected_material_shortcut);
+  REQUIRE(menu_style.shortcut_spacing == light.spacing.large);
   REQUIRE(menu_style.icon_tint == light.colors.on_surface_variant);
   REQUIRE(menu_style.content_padding == EdgeInsets{});
   REQUIRE(menu_style.minimum_width == 112.0F);

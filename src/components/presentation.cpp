@@ -1238,6 +1238,7 @@ void ValidateMenuStyle(const MenuStyle& style) {
       style.minimum_width < 0.0F || !std::isfinite(style.minimum_item_height) || style.minimum_item_height < 0.0F ||
       !std::isfinite(style.separator_thickness) || style.separator_thickness < 0.0F ||
       !std::isfinite(style.item_content_spacing) || style.item_content_spacing < 0.0F ||
+      !std::isfinite(style.shortcut_spacing) || style.shortcut_spacing < 0.0F ||
       !std::isfinite(style.icon_size) || style.icon_size < 0.0F || !ValidInsets(style.separator_padding) ||
       !ValidInsets(style.content_padding) || !ValidInsets(style.item_padding) || !ValidShadow(style.shadow) ||
       (style.motion.has_value() && !ValidMotion(*style.motion))) {
@@ -2086,6 +2087,9 @@ struct MenuChainSession : std::enable_shared_from_this<MenuChainSession> {
         dismissed = anchor->DismissDirect(level.id) || dismissed;
       }
     }
+    if (depth == 0 && on_close) {
+      std::exchange(on_close, {})();
+    }
     return dismissed;
   }
 
@@ -2123,6 +2127,7 @@ struct MenuChainSession : std::enable_shared_from_this<MenuChainSession> {
   // exit motion, which lets submenu ownership and expansion state settle immediately.
   std::vector<Level> levels;
   std::function<bool(const KeyEvent&)> navigate;
+  std::function<void()> on_close;
   std::weak_ptr<WindowService> editing_window;
   std::optional<std::uint64_t> editing_focus;
   std::array<bool, 4> editing_enabled{};
@@ -2262,7 +2267,8 @@ public:
       MenuOptions options,
       std::shared_ptr<const Environment> environment,
       std::function<bool(const KeyEvent&)> switch_heading,
-      std::optional<std::uint64_t> original_focus
+      std::optional<std::uint64_t> original_focus,
+      std::function<void()> on_close = {}
   );
 
 private:
@@ -2444,7 +2450,8 @@ LayerId MenuService::Show(
     MenuOptions options,
     std::shared_ptr<const Environment> environment,
     std::function<bool(const KeyEvent&)> switch_heading,
-    std::optional<std::uint64_t> original_focus
+    std::optional<std::uint64_t> original_focus,
+    std::function<void()> on_close
 ) {
   auto chain = std::make_shared<MenuChainSession>();
   const auto* value = FindEnvironmentValue(environment, typeid(WindowService));
@@ -2459,6 +2466,7 @@ LayerId MenuService::Show(
     }
   }
   chain->navigate = std::move(switch_heading);
+  chain->on_close = std::move(on_close);
   return ShowLevel(
       anchor,
       target,
@@ -2738,10 +2746,15 @@ View MenuService::ItemView(
     const auto [key, modifiers] = *item.shortcut_;
     auto shortcut = MenuShortcutLabel(key, modifiers);
     if (!shortcut.empty()) {
+      const auto& theme = UseTheme();
+      const TextStyle shortcut_style{
+          Font::FromFamily(theme.typography.family, theme.typography.body_small),
+          style.shortcut_foreground,
+      };
       result = MenuItemLayout {
         std::move(result),
-        Text(std::move(shortcut)).With(Foreground{style.foreground}),
-      }.With(Spacing{style.item_content_spacing});
+        Text(std::move(shortcut)).Style(shortcut_style),
+      }.With(Spacing{style.shortcut_spacing});
     }
   }
   return std::move(result)
@@ -2844,13 +2857,17 @@ public:
       : model_(std::move(model)), window_(std::move(window)), service_(std::move(service)),
         presentation_(service_->CreatePresentation()) {}
 
+  std::optional<std::size_t> OpenHeading() const {
+    return open_heading_;
+  }
+
   void Update(std::shared_ptr<const MenuBarModel> model, std::vector<ViewHandle> headings,
               std::shared_ptr<const Environment> environment) {
-    if (presentation_->active_layer) {
-      const bool same_heading = current_ < model->menus.size() && environment_ == environment &&
-          MenuBarModel::Inspect(model->menus[current_]).enabled &&
-          MenuBarModel::Inspect(model->menus[current_]).label ==
-              MenuBarModel::Inspect(model_.Get()->menus[current_]).label;
+    if (const auto current = OpenHeading()) {
+      const bool same_heading = *current < model->menus.size() && environment_ == environment &&
+          MenuBarModel::Inspect(model->menus[*current]).enabled &&
+          MenuBarModel::Inspect(model->menus[*current]).label ==
+              MenuBarModel::Inspect(model_.Get()->menus[*current]).label;
       if (!same_heading) Close();
     }
     model_ = std::move(model);
@@ -2859,7 +2876,7 @@ public:
   }
 
   bool Toggle() {
-    if (presentation_->active_layer) return Close();
+    if (OpenHeading().has_value()) return Close();
     for (std::size_t index = 0; index < headings_.size(); ++index) {
       if (Open(index)) return true;
     }
@@ -2872,12 +2889,11 @@ public:
     const auto item = MenuBarModel::Inspect(menus[index]);
     if (!item.enabled) return false;
     if (!switching) {
-      if (presentation_->active_layer && current_ == index) return Close();
+      if (OpenHeading() == index) return Close();
       original_focus_ = window_->FocusedNodeId();
     }
     Close();
     if (switching) HUXERUI_DISCARD(window_->RestoreMenuFocus(original_focus_));
-    current_ = index;
     auto navigate = [weak = weak_from_this()](const KeyEvent& event) {
       const auto self = weak.lock();
       return self && self->Navigate(event);
@@ -2892,7 +2908,8 @@ public:
       return index < menus.size() ? MenuBarModel::Inspect(menus[index]).children : std::span<const MenuEntry>{};
     };
     service_->Show(presentation_, {.view = headings_[index]}, std::move(entries), std::move(options), environment_,
-                   std::move(navigate), original_focus_);
+                   std::move(navigate), original_focus_, [heading = open_heading_] { heading = std::nullopt; });
+    open_heading_ = index;
     return true;
   }
 
@@ -2903,8 +2920,9 @@ public:
 private:
   void DismissOrSwitch() {
     if (const auto origin = window_->MenuInteractionOrigin()) {
+      const auto current = OpenHeading();
       for (std::size_t index = 0; index < headings_.size(); ++index) {
-        if (index != current_ && presentation_->ResolveTarget({.view = headings_[index]}).Contains(*origin) &&
+        if (index != current && presentation_->ResolveTarget({.view = headings_[index]}).Contains(*origin) &&
             Open(index, true)) return;
       }
     }
@@ -2918,10 +2936,12 @@ private:
       return true;
     }
     if (event.key != Key::ArrowRight && event.key != Key::ArrowLeft) return false;
+    const auto current = OpenHeading();
+    if (!current) return false;
     const std::size_t count = headings_.size();
     const std::size_t delta = event.key == Key::ArrowRight ? 1 : count - 1;
     for (std::size_t offset = 1; offset < count; ++offset) {
-      if (Open((current_ + offset * delta) % count, true)) return true;
+      if (Open((*current + offset * delta) % count, true)) return true;
     }
     return false;
   }
@@ -2933,7 +2953,7 @@ private:
   std::vector<ViewHandle> headings_;
   std::shared_ptr<const Environment> environment_;
   std::optional<std::uint64_t> original_focus_;
-  std::size_t current_ = 0;
+  State<std::optional<std::size_t>> open_heading_{std::nullopt};
 };
 
 struct PreservePointerFocus {
@@ -4015,18 +4035,54 @@ View MenuBar(std::vector<MenuItem> menus) {
     Lifecycle([menu] { return [menu] { HUXERUI_DISCARD(menu->Close()); }; }, menu);
     if (headings.empty()) return View{};
 
+    const auto& theme = UseTheme();
+    const auto style = ResolveMenuStyle(environment);
+    auto indication = style.item_indication;
+    indication.ripple.reset();
+    Color disabled_label = style.foreground;
+    disabled_label.alpha *= theme.interactions.disabled_opacity;
+    ThemeDefinition heading_theme;
+    heading_theme.Set(ButtonStyle{
+        .background = Color::Transparent(),
+        .label_style = {Font::FromFamily(theme.typography.family, theme.typography.label_large), style.foreground},
+        .disabled_background = Color::Transparent(),
+        .disabled_label = disabled_label,
+        .padding = EdgeInsets::Symmetric(10.0F, 4.0F),
+        .minimum_height = 28.0F,
+        .corner_radii = CornerRadii{theme.shapes.extra_small},
+        .indication = indication,
+    });
+    Color expanded_color = style.foreground;
+    expanded_color.alpha *= 0.10F;
+    const auto& hover = indication.hover;
+    const VisualFill expanded_fill = hover && hover->fill ? *hover->fill : VisualFill(expanded_color);
+    const auto open_heading = menu->OpenHeading();
+
     std::vector<View> children;
     children.reserve(headings.size());
     for (std::size_t index = 0; index < headings.size(); ++index) {
       const auto item = MenuBarModel::Inspect(model->menus[index]);
       auto label = UseString(item.label);
-      children.push_back(Button(label).OnClick([menu, index] { HUXERUI_DISCARD(menu->Open(index)); })
-          .With(headings[index], Enabled(item.enabled), Semantics{.role = SemanticRole::MenuItem, .label = label},
-                detail::PreservePointerFocus{}));
+      auto heading = Button(label).OnClick([menu, index] { HUXERUI_DISCARD(menu->Open(index)); })
+          .With(headings[index], Enabled(item.enabled),
+                Semantics{.role = SemanticRole::MenuItem, .label = label, .expanded = open_heading == index},
+                detail::PreservePointerFocus{});
+      if (open_heading == index) {
+        auto expanded_indication = indication;
+        expanded_indication.hover.reset();
+        heading = std::move(heading).With(Background{expanded_fill}, std::move(expanded_indication));
+      }
+      children.push_back(std::move(heading));
     }
-    return ScrollView(Row{std::move(children)}.With(Spacing(2.0F)))
-        .ScrollAxis(Axis::Horizontal)
-        .With(Semantics{.role = SemanticRole::Menu});
+    // Leave room for the focus ring inside the horizontal scroll clip.
+    const auto& ring = theme.interactions.focus_ring;
+    const float focus_outset = ring.width > 0.0F ? ring.offset + ring.width : 0.0F;
+    return Theme {
+      std::move(heading_theme),
+      ScrollView(Row {std::move(children)}.With(Spacing(2.0F), Padding(focus_outset)))
+          .ScrollAxis(Axis::Horizontal)
+          .With(Semantics{.role = SemanticRole::Menu}),
+    };
   });
 }
 

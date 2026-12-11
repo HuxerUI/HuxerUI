@@ -1,5 +1,7 @@
 #include <huxerui/huxerui.h>
 
+#include <menu_bar_resources.h>
+
 using namespace huxerui;
 
 namespace {
@@ -44,10 +46,14 @@ View MenuBarExample() {
         WindowTitleBar {
           MenuBar({
               MenuItem("File", {
-                  MenuItem("New Note", [note] { note = TextEditingValue{}; }).Shortcut(Key::N, command),
-                  MenuItem("Restore Sample", [note] { note = TextEditingValue::FromText(sample_note); }),
+                  MenuItem(menu_bar::images::new_note, "New Note", [note] { note = TextEditingValue{}; })
+                      .Shortcut(Key::N, command),
+                  MenuItem(menu_bar::images::restore_sample, "Restore Sample", [note] {
+                    note = TextEditingValue::FromText(sample_note);
+                  }),
                   MenuSection{},
-                  MenuItem("Close Window", [window] { window.Close(); }).Shortcut(Key::W, command),
+                  MenuItem(menu_bar::images::close_window, "Close Window", [window] { window.Close(); })
+                      .Shortcut(Key::W, command),
               }),
               MenuItem("Edit", {
                   MenuItem(TextEditingAction::Cut),
