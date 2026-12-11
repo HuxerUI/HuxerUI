@@ -12,12 +12,31 @@ endif ()
 file(TO_CMAKE_PATH "${HUXERUI_BUILTIN_RESOURCE_PACKAGE}" HUXERUI_TEST_BUILTIN_RESOURCE_PACKAGE)
 set(HUXERUI_TEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 
+add_library(huxerui_runtime_test_support OBJECT "${HUXERUI_TEST_DIR}/support/runtime_test_support.cpp")
+target_compile_features(huxerui_runtime_test_support PRIVATE cxx_std_20)
+target_compile_options(huxerui_runtime_test_support PRIVATE
+        "$<$<CXX_COMPILER_ID:MSVC>:/W4;/permissive-;/utf-8>"
+        "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall;-Wextra;-Wpedantic>"
+)
+target_include_directories(huxerui_runtime_test_support PRIVATE
+        "${HUXERUI_PROJECT_DIR}/src"
+        "${HUXERUI_TEST_DIR}/support"
+)
+target_link_libraries(huxerui_runtime_test_support PRIVATE HuxerUI3p::Catch2 ${HUXERUI_TEST_LIBRARY})
+if (EMSCRIPTEN)
+    target_compile_options(huxerui_runtime_test_support PRIVATE -fexceptions)
+endif ()
+
 function(huxerui_add_test_suite target_name test_name)
     cmake_parse_arguments(TEST "" "MAIN" "SOURCES;LIBRARIES;LABELS" ${ARGN})
     if (NOT TEST_MAIN)
         set(TEST_MAIN "${HUXERUI_TEST_DIR}/tests_main.cpp")
     endif ()
-    add_executable(${target_name} "${TEST_MAIN}" ${TEST_SOURCES})
+    set(test_support_objects)
+    if ("${HUXERUI_TEST_LIBRARY}" IN_LIST TEST_LIBRARIES)
+        list(APPEND test_support_objects $<TARGET_OBJECTS:huxerui_runtime_test_support>)
+    endif ()
+    add_executable(${target_name} "${TEST_MAIN}" ${TEST_SOURCES} ${test_support_objects})
     target_compile_features(${target_name} PRIVATE cxx_std_20)
     target_compile_options(${target_name} PRIVATE
             "$<$<CXX_COMPILER_ID:MSVC>:/W4;/permissive-;/utf-8>"

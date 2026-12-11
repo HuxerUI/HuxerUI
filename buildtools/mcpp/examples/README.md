@@ -1,29 +1,23 @@
-# mcpp examples
+# mcpp Examples
 
-Four applications, built by `mcpp build` in their own directory. Each one is
-about `import` and module units rather than about HuxerUI's widgets — the
-framework's feature examples live in [`../../../examples`](../../../examples) and are
-built by CMake.
+Four applications built with `mcpp build` from their own directories. These focus on `import` and C++ module units; widget and feature examples live in [`../../../examples`](../../../examples) and are built by CMake.
 
-| | What it shows |
-|---|---|
-| [`01-import`](01-import/) | The smallest form: `import huxerui;`, one composable, **no headers anywhere** |
-| [`02-module-units`](02-module-units/) | One application across four module units, a scope written by hand without the macro, and a Windows MSI |
-| [`03-library`](03-library/) | `import` crossing a package boundary: a library package and the application that consumes it |
-| [`04-headers-library`](04-headers-library/) | A headers library that is a module too: the interface generated from its headers, and the macros it maps by hand to constants in `gauge.macros` |
+| Example | What it shows |
+| --- | --- |
+| [`01-import`](01-import/) | Minimal `import huxerui;` app with one composable and no headers. |
+| [`02-module-units`](02-module-units/) | Multi-unit app across four module units, a handwritten scope without `HUXERUI_SCOPE`, and a Windows MSI. |
+| [`03-library`](03-library/) | `import` across a package boundary: a module library package and its consuming app. |
+| [`04-headers-library`](04-headers-library/) | A header-based library exported as a module with generated interface plus hand-mapped constants in `gauge.macros`. |
 
 ```bash
 cd 01-import && mcpp build && mcpp run
 ```
 
-Each depends on the framework by path (`huxerui = { path = "../../../.." }`), so
-they build against the checkout they live in rather than a release.
+Each example depends on the repository checkout via `huxerui = { path = "../../../.." }`.
 
-## What they have in common
+## Common structure
 
-Every manifest is short because the dependency edge carries the rest. `huxerui`
-re-exports the build rules, the composable transform (`hcg`) and the resource
-compiler (`hrc`), so an application's `build.mcpp` is one call:
+`huxerui` re-exports the build rules, composable transform (`hcg`), and resource compiler (`hrc`), so each example's `build.mcpp` reduces to one call:
 
 ```cpp
 import mcpp;
@@ -32,30 +26,12 @@ import huxerui.rules;
 int main() { return huxerui::rules::configure({}) ? 0 : 1; }
 ```
 
-`[build] sources = []` in each manifest is not an oversight. `huxerui.rules`
-owns the source selection, and a build program can *add* a source but not
-replace one — a package that also globbed `src/**/*.cpp` would link both the
-original and the transformed copy of every composable.
+Each manifest sets `[build] sources = []` because `huxerui.rules` owns source selection; globbing `src/**/*.cpp` in the manifest as well would compile and link both original and transformed copies of composable files.
 
-## The header question
+## Modules, `import std;`, and macros
 
-`import std;` is what makes them header-free. `UseState()`, `View` and
-`Layout` instantiate `typeid` in their **caller**, and GCC checks that per
-translation unit, so `std::type_info` has to be visible wherever a View is
-built. A CMake project gets it from `#include <huxerui/huxerui.h>`; an importer
-cannot, because a global module fragment's includes do not reach whoever
-imports it. Importing `std` answers it without a header.
+Importing `std` keeps these apps header-free. `UseState()`, `View`, and `Layout` instantiate `typeid` in the caller, which requires `std::type_info` to be visible in every calling translation unit; unlike `#include <huxerui/huxerui.h>`, global module fragment includes do not leak through `import huxerui;`, so `import std;` provides it without any `#include`.
 
-Each example pins `standard = "c++23"` for that, and it is a workaround:
-C++20 is enough for every implementation here, but mcpp's clang-on-Windows path
-hardcodes a c++23 floor for `import std;` rather than probing the STL it found
-([mcpp#603](https://github.com/mcpp-community/mcpp/issues/603)).
+Each example sets `standard = "c++23"` as a workaround because mcpp's clang-on-Windows path enforces a C++23 floor for `import std;` instead of probing the STL ([mcpp#603](https://github.com/mcpp-community/mcpp/issues/603)). The one intentional header include is `<gauge/version.h>` in `04-headers-library/src/main.cpp`, where `#if` version checks require a preprocessor macro while module units read the same version from `gauge::macros`.
 
-There is one deliberate exception. `04-headers-library/src/main.cpp` includes `<gauge/version.h>`, because a version tested with `#if` has to stay a macro and only a header carries one; its module units import `gauge` and read the same version from `gauge::macros`.
-
-`02-module-units/src/banner.cppm` writes a scope by hand
-without the `HUXERUI_SCOPE` macro, because the macro expands to
-`return Scope([=]() -> View { … })` and `Scope` and `View` are both exported —
-the macro was only hiding them. Macros do not cross a module boundary, and
-under modules nothing needs one to: `hcg` injects that same expansion for a
-`[[huxerui::composable]]` function, which is what a real unit would write.
+Because preprocessor macros do not cross module boundaries, `hcg` injects the expansion of `HUXERUI_SCOPE` for `[[huxerui::composable]]` functions. For handwritten scopes in module units, `02-module-units/src/banner.cppm` writes `return Scope([=]() -> View { ... });` directly using the exported `Scope` and `View` APIs.

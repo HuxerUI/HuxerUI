@@ -1,62 +1,44 @@
 # Build System Conformance Test Suite
 
-The suite checks that a build-system integration produces the standard model of the [Build System Integration Contract](../specs/build-system-integration.md).
-It consists of real HuxerUI projects, the facts each project must produce, and a runner that builds them with one integration and reads those facts from the generated records and the produced artifact.
-
-No integration is the reference.
-Each project states its expected facts once in `expected.json`, and every integration is checked against that file.
+This suite verifies that a build-system integration satisfies the [Build System Integration Contract](../specs/build-system-integration.md). It consists of real HuxerUI projects, the facts each project must produce, and a runner that builds them with an integration and reads those facts from generated records and produced artifacts. No integration serves as the reference: each project declares its expected facts once in `expected.json`, and every integration is checked against it.
 
 ## Projects
 
-Each project has one set of sources and resources, plus one native declaration per build system.
-It carries no platform shell: before a project is built for a target, the CLI `--cli` names adds that target's standard shell with `huxerui platform add <platform>`, as a developer does, so the suite checks the shells the CLI ships; the project ignores what it adds.
+Each project has one set of sources and resources plus one native declaration per build system, with no checked-in platform shell. Before building for a target, the runner invokes `huxerui platform add <platform>` via `--cli` to add the CLI's standard shell (which the project ignores in Git), verifying the shipped shells as well. Projects list required capabilities in `requires`.
 
 | Project | Checks |
 | --- | --- |
-| `app_minimal` | Default profile, default artifact name, static framework linkage, the final resource package and its runtime location, composable code generation, and resource resolution in a started application. |
-| `app_library` | A library that depends on another library: the ordered library-graph record, public identities and derived resource namespaces, library and transitive resources in the final package, and their resolution at run time. |
-| `app_modules` | The same program as `app_library` written only with C++ modules and no `#include`. It requires the `modules` capability and must produce the same library graph and resource package as `app_library`. |
-
-A project lists the capabilities it needs in `requires`.
+| `app_minimal` | Default profile, default artifact name, static framework linkage, final resource package and runtime location, composable code generation, and runtime resource resolution. |
+| `app_library` | Transitive library dependencies: ordered library-graph record, public identities and derived resource namespaces, merged library/transitive resources, and runtime resolution. |
+| `app_modules` | Same program as `app_library` using C++ modules with no `#include` (requires `modules`); must produce the same library graph and resource package as `app_library`. |
 
 ### Created projects
 
-The suite also checks the projects `huxerui create` writes, so a change to the CLI or the templates that breaks a new project fails here.
-[`created-projects.json`](created-projects.json) declares each one by kind and build systems: an application with CMake, one with mcpp, one with both, a library with mcpp and its Preview, and a library with both, which also exports its headers as a module.
-Into that library's Preview the runner writes `src/cts_import_check.cppm`, a module unit that imports the library's module; the Preview's mcpp declaration compiles it and its CMake declaration, which globs `*.cpp`, does not, so the mcpp build fails when the generated interface does not reach the library's names.
-A project is created for every integration whose declaration it carries, and the library's Preview is the application that is built.
-`platforms` states whether a project is created with only the checked target's platform or with every platform the CLI offers, so a project missing another platform's shell and one carrying all of them are both checked.
-Expected facts are keyed by kind, source style, and template, never by build system, so the application that declares both build systems expects what each single-system application does, and the integrations that build it must agree on it. Created projects name no `sameModelAs`: the CLI writes each project's name into its resources, so two created projects never share a resource package.
-The file also declares the targets and hosts where the projects are created; they start with Linux, the Web, and Android on Linux hosts.
-Created projects carry no probe, so their `launch` checkpoint has no facts to read.
-When it creates a project, the runner records in `created.json` whether the root carries the native declaration, named by `declaration` in each `support.json`, of every build system it selected and of no other; the `build` checkpoint checks that fact as `create.declarations`.
+The suite also validates projects generated by `huxerui create` so CLI or template regressions are caught. [`created-projects.json`](created-projects.json) declares each combination by kind and build systems (CMake app, mcpp app, dual-system app, mcpp library with Preview, and dual-system library exporting headers as a module with Preview). Into the dual-system library's Preview, the runner injects `src/cts_import_check.cppm` importing the library module; mcpp compiles it while CMake's `*.cpp` glob ignores it, ensuring the generated module interface exposes the library's public names.
+
+Each project is created for every integration it declares, building the library's Preview as the application. `platforms` selects either the single target platform or all CLI platforms so both partial-shell and full-shell projects are tested. Expected facts are keyed by kind, source style, and template—never by build system—so dual-system projects must match single-system expectations across integrations. Created projects omit `sameModelAs` (each embeds its own project name in resources) and carry no runtime probe (so `launch` reads no facts). During creation, the runner records in `created.json` whether the root contains the exact native declarations listed in each integration's `support.json` (`declaration`), checked under `build` as `create.declarations`.
 
 ## Checkpoints
 
-The suite is divided into checkpoints so a run shows which part of the contract an integration meets.
+Checkpoints isolate which part of the contract an integration meets.
 
 | Checkpoint | Checked against `expected.json` | Compared between integrations |
 | --- | --- | --- |
-| `build` | `profile`, `artifact.name`, `artifact.bundle`; `rebuild`, which the contract fixes: the runner builds every project twice and the second build of unchanged inputs must succeed; for created projects, `create.declarations` | |
-| `linkage` | `framework.linkage`, read from the artifact's dynamic dependencies; on Android also `android.exports`, on iOS `ios.link_inputs` | |
-| `resources` | `resources.location`: the final package where the Runtime looks for it | `resources.sha256`, `resources.files` |
-| `libraries` | `libraries`: the ordered library-graph record; `libraries.schema`, which the contract fixes: the record the integration generated states its schema version as an integer | `libraries.roots` |
-| `launch` | `launch.*`: what the started application resolved | |
-| `package` | `package.kind`: the distributable `huxerui package` published; `package.location` and `package.resources`, which the contract fixes: it is below `dist/<platform>` and carries the resource package the build produced; `package.dispatch`: the CLI is called as a developer calls it, with no `--build-system` for a root that declares only the checked integration or that declares several when the checked integration is CMake, and with it otherwise, and must state that it built with the checked integration; on Android `package.library_code`, the libraries' platform-package classes the APK carries, which `app_library`'s libraries contribute once by the standard layout and once by a declaration that adds a source root; on Android `package.abis`: the APK carries native libraries for the ABI the package was built for and no other | |
-| `package-shellless` | The same facts for `huxerui package --no-shell`, on Android and iOS, where an integration packages without the standard shell | |
-| `usage` | The exit codes the contract fixes for `huxerui build`: `usage.unknown_build_system` and, on a root that does not declare another integration, `usage.undeclared_build_system` are invalid usage; `usage.product_option`, each product option the integration declares inapplicable, is invalid usage; `usage.driver_option`, each such driver option, is reported; `usage.operation_failure`, a build of a copy carrying an unknown platform directory, is an operation failure; `usage.unsupported_abi`, an ABI no platform has, is invalid usage. A fact that does not apply is left out with its reason | |
-| `doctor` | `doctor.ready`: `huxerui doctor <platform>` run in a built project as a developer runs it reports ready; a run that needs `--build-system` to reach the checked integration has no verdict, since the diagnosis plans for the root's default | |
+| `build` | `profile`, `artifact.name`, `artifact.bundle`, `rebuild` (unchanged second build must succeed), and `create.declarations` for created projects. | |
+| `linkage` | `framework.linkage` from dynamic dependencies; `android.exports` on Android; `ios.link_inputs` on iOS. | |
+| `resources` | `resources.location` (final package at the Runtime's lookup path). | `resources.sha256`, `resources.files` |
+| `libraries` | `libraries` (ordered library-graph record) and `libraries.schema` (integer schema version). | `libraries.roots` |
+| `launch` | `launch.*` (facts resolved by the started application). | |
+| `package` | `package.kind`, `package.location` (under `dist/<platform>`), `package.resources`, `package.dispatch` (CLI called without `--build-system` when unambiguous or CMake default, with it otherwise), plus Android `package.library_code` and `package.abis`. | |
+| `package-shellless` | Same facts for `huxerui package --no-shell` on Android and iOS where an integration supports shell-less packaging. | |
+| `usage` | `huxerui build` exit codes and inapplicable options: `usage.unknown_build_system`, `usage.undeclared_build_system`, `usage.product_option`, `usage.driver_option`, `usage.operation_failure`, and `usage.unsupported_abi` (inapplicable facts are omitted with reason). | |
+| `doctor` | `doctor.ready`: `huxerui doctor <platform>` reports ready in a built project when dispatched without `--build-system` (omitted when explicit `--build-system` is needed). | |
 
-The compared resource package and library roots come from the one `resources/` root and source layout every integration reads, so their agreement is also what the suite checks of the common layout.
-The compared facts are also checked between a project and the project it names in `sameModelAs`.
-A difference is accepted only when [`allowed-differences.json`](allowed-differences.json) lists it with its reason.
-The list is empty.
+Shared resource packages and library roots derive from the common `resources/` and source layout, so cross-integration comparison also verifies layout equivalence (and `sameModelAs` project pairs). Differences are accepted only when listed with justification in [`allowed-differences.json`](allowed-differences.json) (currently empty).
 
 ## Coverage
 
-Every fact a checkpoint reads names the contract [clauses](../specs/build-system-integration.md#clauses) it covers, in `CHECKS` in `cts.py`.
-A clause is `checked` when some project's `expected.json`, or the contract itself, fixes the value of one of its facts, `compared only` when its facts are only compared between integrations, and `not covered` otherwise.
-`python3 buildtools/cts/cts.py coverage --check` fails when this table is stale or a checkpoint names an unknown clause; `--write` regenerates it.
+Every checked fact maps to contract [clauses](../specs/build-system-integration.md#clauses) in `CHECKS` inside `cts.py`. A clause is `checked` when `expected.json` or the contract fixes a value, `compared only` when facts are only compared across integrations, and `not covered` otherwise. Run `python3 buildtools/cts/cts.py coverage --check` to verify this table is current, or `--write` to regenerate it.
 
 <!-- coverage:begin (generated by `cts.py coverage --write`) -->
 
@@ -98,12 +80,7 @@ A clause is `checked` when some project's `expected.json`, or the contract itsel
 
 ## Declared support
 
-Each integration states what it supports in `buildtools/<integration>/support.json`: for every target platform, the hosts that can build it, the checkpoints it implements, and its capabilities.
-It also names its native declaration in `declaration`, the arguments every CLI command it is reached through needs in `cli_arguments`, such as CMake's framework location, and the options it cannot honor in `inapplicable`, as `product` options that are invalid usage and `driver` options that are reported; `{repository}` in an argument names this checkout.
-The runner reads these declarations and names no integration itself.
-The suite checks an integration for exactly that.
-An undeclared target, host, checkpoint, or capability is reported as `undeclared` and skipped; an environment that cannot run a check, such as a machine without a display, is reported as `unavailable`.
-Neither is a pass or a failure.
+Each integration declares supported targets, hosts, checkpoints, and capabilities in `buildtools/<integration>/support.json`, along with `declaration` (its root manifest), `cli_arguments` (extra CLI flags with `{repository}` expanded to this checkout), and `inapplicable` (`product` options rejected as invalid usage and `driver` options reported as warnings). The runner reads these files without hardcoding any integration. Undeclared targets, hosts, checkpoints, or capabilities are reported as `undeclared`; missing runtime environments (such as a headless display or missing device) are reported as `unavailable`. Neither counts as a pass or failure.
 
 ## Running
 
@@ -118,57 +95,41 @@ python3 buildtools/cts/cts.py compare --check resources /tmp/cts/results
 python3 buildtools/cts/cts.py matrix /tmp/cts/results
 ```
 
-`create` writes the created projects declared for an integration and target below `--out` with the CLI `--cli` names, and later commands with the same `--out` include them.
-`sequence` builds the suite's projects for several targets in the same project trees, one after another, as a developer on one host does: it runs the `build`, `linkage`, `resources`, and `libraries` checkpoints for each target, builds the targets without a standard shell with one `huxerui build <list>` when `--cli` is given, and finally builds the first target again, which must record the facts it recorded first.
-`build` builds the projects and records their facts; `check` evaluates the named checkpoints, or all of them when none is named; `run` does both.
-`--project` limits any of them to the named projects.
-`compare` checks the facts integrations must agree on, and `matrix` prints the build status of every project and integration.
-Every command exits non-zero when something it checked failed.
-The `launch` checkpoint starts each application with `HUXERUI_CTS_PROBE` set and reads what it recorded; on the Web it serves the build with the page the build lays beside the module, `<target>.html`, and reads the facts the application prints to the console of a headless Chrome or Chromium, which `HUXERUI_CTS_BROWSER` names when it is not on `PATH`.
-On Android and iOS it starts the distributable the `package` checkpoint published, and packages a project that checks no package facts the same way first: the APK on the one attached device or emulator, whose ABI the package is then built for, reading the `HUXERUI_CTS_PROBE` log tag; and the application bundle, built for the host's architecture, on a booted iOS Simulator, or the first available iPhone Simulator it boots, reading the application's standard output.
-A device launch that records nothing before the timeout, or a host with no device, is reported as `unavailable`, with the device log kept in the work directory.
-The `package` checkpoint runs `huxerui package <platform> --build-system <integration>` in the project, as a developer does, with the CLI `--cli` names, reads the published distributable, including the MSI a WiX setup executable carries, and removes what the command created in the project.
-On Android and iOS the package comes from the standard shell, and Android is packaged for `arm64-v8a`.
-The `package-shellless` checkpoint adds `--no-shell` and is declared only by an integration that offers it.
-The `usage` checkpoint runs `huxerui build` with what a developer can get wrong and reads only the exit code and, for a driver option, whether the option was reported; it follows `package`, so the release build a driver option repeats has nothing left to do.
-The `doctor` checkpoint is declared for the desktop platforms and the Web; on Android and iOS the diagnosis also asks for SDK components the standard shell installs itself, so it is not yet a statement about the build system.
-A project without `package.kind` in `expected.json` is not packaged.
+Command summary:
 
-## Targets
+- `create` generates the declared created projects under `--out` using `--cli`; subsequent commands with the same `--out` pick them up automatically.
+- `build` builds projects and records facts; `check` evaluates selected (or all) checkpoints; `run` executes both; `--project` filters any of them.
+- `sequence` builds multiple targets sequentially in the same project trees (running `build`, `linkage`, `resources`, and `libraries`, testing multi-target `huxerui build <list>` for non-shell targets when `--cli` is set, and rebuilding the first target to confirm identical facts).
+- `compare` verifies cross-integration agreement, and `matrix` prints the status table across projects and integrations. Every command exits non-zero on failure.
+
+Checkpoint execution notes:
+
+- `launch` runs each app with `HUXERUI_CTS_PROBE` set and reads its probe output. On Web, it serves `<target>.html` and reads console output from headless Chrome/Chromium (`HUXERUI_CTS_BROWSER` if not on `PATH`). On Android, it runs the APK on the attached device/emulator (matching its ABI) and reads the `HUXERUI_CTS_PROBE` log tag; on iOS, it runs the host-architecture Simulator bundle on a booted or first-available iPhone Simulator and reads stdout. Missing devices or timed-out launches report `unavailable` and retain device logs in the work directory.
+- `package` runs `huxerui package <platform> --build-system <integration>` via `--cli`, inspects the published artifact (including the MSI inside a WiX setup executable), and cleans up generated files. Android packages `arm64-v8a` via the standard shell; projects without `package.kind` in `expected.json` are skipped. `package-shellless` adds `--no-shell` where declared.
+- `usage` runs after `package` (so repeated release builds are no-ops) and checks exit codes and driver-option warnings.
+- `doctor` runs on desktop and Web targets (Android and iOS also check SDK components managed by their platform shells).
+
+## Targets and CI
 
 | Target | What is checked |
 | --- | --- |
-| `linux`, `windows` | The program, its dynamic dependencies, and the package in `<program>.resources/`; the application is started. |
-| `macos` | The application bundle, the program inside it, and the package in the bundle's resources; the application is started. |
-| `web` | The ES module and WebAssembly module, and the package preloaded into the module's data file; the application is started in a headless browser. |
-| `android` | The application core the platform shell consumes: `lib<target>.so` for `arm64-v8a`, its exported JNI entries, and the final resource package. |
-| `ios` | The application core the Xcode shell links: `lib<target>_huxerui.a` for the Simulator with the framework inside it, its link inputs, and the final resource package. |
+| `linux`, `windows` | Program binary, dynamic dependencies, `<program>.resources/` package, and runtime launch. |
+| `macos` | Application bundle, inner binary, bundle resource package, and runtime launch. |
+| `web` | ES module, WebAssembly module, preloaded resource package, and headless browser launch. |
+| `android` | Application core `lib<target>.so` (`arm64-v8a`), exported JNI entries, final resource package, plus APK packaging and emulator launch where declared. |
+| `ios` | Simulator application core `lib<target>_huxerui.a` (with framework linked), link inputs, final resource package, plus bundle packaging and Simulator launch where declared. |
 
-Which hosts build each target is stated per integration in its `support.json`, and the workflow has one job for every declared combination.
-
-The `build`, `linkage`, and `resources` checks of Android and iOS stop at the application core; the `package` checkpoint reads the APK or the application bundle where an integration declares it, and the `launch` checkpoint starts it.
-The workflow boots an Android emulator on Linux hosts and runs `launch` after `package` on every row.
-
-`.github/workflows/build-system-conformance.yml` runs every checkpoint as its own step for each integration, then compares the integrations.
-Pull requests and pushes to `main` trigger the suite for changes to a build integration, the CLI, the host tool build inputs, the templates, or the suite itself.
-CMake jobs rebuild `hcg` and `hrc` in the CI checkout before creating or building projects. mcpp builds both tools through its own dependency graph. The separate host-tool workflow builds and validates the checked-in binaries. Binary-only writebacks leave CTS runs for source changes in progress.
-Its plan job runs the suite's own tests and then combines the jobs selected by each changed build input. Companion changes outside the trigger paths leave the selection unchanged.
+`.github/workflows/build-system-conformance.yml` runs every declared host/target combination with one step per checkpoint, boots an Android emulator on Linux hosts for `launch`, and compares integrations when both run. CMake jobs rebuild `hcg` and `hrc` from the CI checkout; mcpp builds both through its own dependency graph (checked-in host tool binaries are maintained by the separate host-tool workflow). Its plan job runs the suite's own tests and selects jobs from changed paths:
 
 | Changed path | Runs |
 | --- | --- |
-| The suite: `cts.py`, `adapter_api.py`, `allowed-differences.json`, and the workflow | every job and every project |
-| `buildtools/cts/projects/<project>/**` | that project, and the project its `sameModelAs` relates it to, with the integration a declaration file belongs to or both, on the target a `platform/<target>/` path belongs to or every target |
-| `buildtools/cts/created-projects.json` | the created projects, where it declares them |
-| A path one integration owns, such as `cmake/**`, `buildtools/mcpp/**`, `mcpp.toml`, or `templates/**` | that integration, every project |
-| A path one target owns, such as `cmake/platform/IOS.cmake` or the target's CLI driver and shell templates | that target, every project |
-| `scripts/build_tools.ps1` or `scripts/build_tools.sh` | CMake on Windows or on Linux and macOS, respectively |
-| A shared build input, such as the rest of the CLI | both integrations on every target, every project |
-| The plan script | nothing beyond its tests |
+| `cts.py`, `adapter_api.py`, `allowed-differences.json`, or the workflow | Every job and every project. |
+| `buildtools/cts/projects/<project>/**` | That project and its `sameModelAs` pair, scoped to the affected integration/target when path-specific. |
+| `buildtools/cts/created-projects.json` | Created projects where declared. |
+| Integration-owned path (`cmake/**`, `buildtools/mcpp/**`, `mcpp.toml`, `templates/**`) | That integration, every project. |
+| Target-owned path (`cmake/platform/IOS.cmake`, target CLI driver, or shell templates) | That target, every project. |
+| `scripts/build_tools.ps1` or `scripts/build_tools.sh` | CMake on Windows or Linux/macOS, respectively. |
+| Shared build input (such as the rest of the CLI) | Both integrations on every target and project. |
+| Plan script | Plan script tests only. |
 
-Each selected target runs on its primary host: the target's own host, or a Linux host for the Web and Android.
-On a macOS host each integration's selected targets run in turn in one job, since GitHub's macOS runners are few and a job left waiting for one is cancelled unrun.
-A `sequence` job per selected integration builds Linux, the Web, and Android in turn on one Linux host when all three are selected for the suite's own projects.
-The comparison runs only when both integrations ran.
-A manual dispatch runs every job on every host; run one before a release.
-To verify a change on a few rows before the whole matrix, a pull request's head commit names them on a `CTS-Only:` line of its message, such as `CTS-Only: mcpp/ios@macos, */android@linux`, and every other job is skipped; `<integration>/sequence@linux` names a sequence job, and a manual dispatch takes the same patterns as its `only` input. A push without the line runs the selection by path again.
-`.github/workflows/rerun-unassigned.yml` starts a run's failed jobs again when every job that did not pass is one no hosted runner took, as happens when GitHub's macOS arm64 capacity runs out; a run with a job that ran and failed is left alone.
+Selected targets run on their primary host (own host, or Linux for Web and Android); macOS jobs serialize targets per integration in one job to avoid runner-queue cancellation. A `sequence` job runs on Linux whenever Linux, Web, and Android are all selected for the suite's projects. Manual dispatch runs the full matrix (use before releases). To run a subset on a PR, add a `CTS-Only:` line to the head commit message (e.g., `CTS-Only: mcpp/ios@macos, */android@linux`, or `<integration>/sequence@linux`) or pass the same patterns to manual dispatch's `only` input. `.github/workflows/rerun-unassigned.yml` automatically restarts runs where every failure was an unassigned hosted runner (such as macOS arm64 capacity exhaustion) while leaving genuine failures untouched.

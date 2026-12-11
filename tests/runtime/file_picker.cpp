@@ -18,15 +18,6 @@ namespace huxerui::test {
 
 namespace {
 
-Bytes BytesFromString(std::string_view value) {
-  Bytes bytes;
-  bytes.reserve(value.size());
-  for (const char character : value) {
-    bytes.push_back(static_cast<std::byte>(character));
-  }
-  return bytes;
-}
-
 class TestFileReferenceBackend final : public detail::FileReferenceBackend {
 public:
   explicit TestFileReferenceBackend(Bytes bytes) : bytes(std::move(bytes)) {}

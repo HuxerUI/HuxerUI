@@ -155,20 +155,6 @@ public:
   std::mutex mutex;
 };
 
-class TestClipboard final : public PlatformClipboard {
-public:
-  std::optional<std::string> ReadText() override {
-    return text;
-  }
-
-  bool WriteText(std::string_view value) override {
-    text = std::string(value);
-    return true;
-  }
-
-  std::optional<std::string> text = "paste";
-};
-
 std::optional<MenuHandle> resource_menu;
 std::optional<ViewHandle> resource_menu_target;
 std::optional<DialogHandle> resource_dialog;
@@ -1287,7 +1273,7 @@ TEST_CASE("TextSelectionLabelsResolveFrameworkResourcesAndTrackLocale") {
           },
       })
   );
-  TestClipboard clipboard;
+  MemoryClipboard clipboard("paste");
   TestPlatform platform;
   platform.platform_clipboard = &clipboard;
   platform.platform_resources = &resources;

@@ -8,11 +8,15 @@ huxerui_add_test_suite(huxerui_runtime_tests HuxerUIRuntimeTests
             clipboard.cpp
             composition.cpp
             controls.cpp
+            progress_slider.cpp
             file_picker.cpp
             file_drop.cpp
             gestures.cpp
+            drag_drop.cpp
             http.cpp
             interaction.cpp
+            scroll_interaction.cpp
+            focus_interaction.cpp
             layers.cpp
             layout.cpp
             split_layout.cpp
@@ -31,6 +35,8 @@ huxerui_add_test_suite(huxerui_runtime_tests HuxerUIRuntimeTests
             render_scene.cpp
             resources.cpp
             scrolling.cpp
+            pager.cpp
+            refresh_box.cpp
             combo_box.cpp
             date_time_picker.cpp
             select.cpp
@@ -41,6 +47,8 @@ huxerui_add_test_suite(huxerui_runtime_tests HuxerUIRuntimeTests
             task.cpp
             text.cpp
             text_field.cpp
+            text_field_editing.cpp
+            text_field_selection.cpp
             text_input.cpp
             theme.cpp
             tooltip.cpp

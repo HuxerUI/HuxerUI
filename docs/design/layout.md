@@ -1,63 +1,86 @@
-# Layout and Virtualization
+# Layout, Virtualization, and Panes
 
-This document defines the contracts for measurement, placement, parent layout metadata, and virtual item lifetime. See [Layout and Scrolling](../guide/layout.md) for usage and [Scrolling](scrolling.md) for input and offset ownership.
+This document defines measurement, placement, parent layout metadata, virtual item lifecycle, `TreeView` snapshotting, and resizable split/docking layouts. Public declarations live in [layout.h](../../include/huxerui/layout.h), [virtual_layout.h](../../include/huxerui/virtual_layout.h), and [view.h](../../include/huxerui/view.h). See [Layout and Scrolling](../guide/layout.md) for usage, [Scrolling](scrolling.md) for offset and input ownership, and [Rendering](rendering.md#layout-caching-and-invalidation) for measurement reuse.
 
 ## Constraints and measurement
 
-Each parent supplies minimum and maximum outer dimensions in DIPs. A finite maximum bounds that axis, an infinite maximum leaves it unbounded, and equal limits make it tight. Runtime intersects `Frame` limits with the parent constraints and clamps a preferred dimension into the result. If the limits conflict, the nearest parent limit wins.
+Each parent supplies minimum and maximum outer dimensions in DIPs: a finite maximum bounds the axis, an infinite maximum leaves it unbounded, and equal limits make it tight. Runtime intersects `Frame` limits with parent constraints and clamps preferred dimensions into the result; on conflict, the nearest parent limit wins.
 
-Runtime removes resolved `Padding` from the outer constraints before it calls the layout policy. Resolved padding includes the safe-area edges the node consumes. The policy returns a content size and placements relative to the content origin. Runtime adds padding back to the size and child origins. `LayoutContext::Measure()` supplies each child's outer size under its own modifiers and updates `LayoutSize()`. Contexts and child references are borrowed for the measurement call.
+Runtime subtracts resolved `Padding` (including consumed safe-area edges) from outer constraints before calling the layout policy, then adds padding back to the returned content size and child origins. `LayoutContext::Measure()` measures each child under its own modifiers, returns its outer size, and updates `LayoutSize()`. Contexts and child references are borrowed only for the measurement call.
 
-The returned `LayoutResult` decides which direct children participate. Measuring a child alone leaves it unplaced. An unplaced child can remain mounted, with its composition state and lifetime intact, while it is excluded from drawing, input, focus traversal, and semantics. Moving a participating child changes its parent-relative offset. Ancestor presentation transforms resolve window geometry after placement.
-
-See [Incremental Layout and Rendering](incremental-rendering.md#layout-ownership-and-caching) for measurement reuse and invalidation.
+The returned `LayoutResult` determines which direct children participate. Measuring a child without placing it leaves that child mounted with its composition state and lifetime intact, but excludes it from drawing, input, focus traversal, and semantics. Ancestor presentation transforms resolve window geometry after placement.
 
 ## Parent layout metadata
 
-`Grow` and `LayoutPriority` use the typed layout-value channel. A Scope exposes its own value when present, then the effective value of its single composed child. An explicit zero therefore overrides a child value. An Environment boundary exposes its child's value. Lookup crosses only those transparent boundaries, and the declarations remain on their original nodes. `Frame` and `Padding` retain node-local ownership. `Spacing` and alignment describe the policy of the layout that declares them.
+`Grow` and `LayoutPriority` travel through the typed `LayoutValue<Key>` channel. A `Scope` exposes its own value when present and otherwise its single composed child's effective value, so an explicit `0` overrides a child value. An `Environment` boundary exposes its child's value. Lookup crosses only these transparent boundaries while declarations stay on their original nodes. `Frame` and `Padding` are node-local; `Spacing` and alignment belong to the declaring layout.
 
 ## Linear allocation
 
-With a bounded main axis, ordinary `Row` and `Column` allocate remaining space to positive `Grow` factors after accounting for the other children and spacing. They measure growing children directly in their allocated main size when the layout does not stretch them, or when stretching has a tight cross extent. Under loose stretching constraints they first resolve the natural cross size. An unbounded main axis uses natural child sizes.
+On a bounded main axis, `Row` and `Column` distribute remaining space after non-growing children and spacing in proportion to positive `Grow` factors. Growing children are measured directly at their allocated main size unless stretching with a loose cross axis, which resolves natural cross size first. An unbounded main axis uses natural child sizes.
 
-A finite main-axis maximum and at least one explicit `LayoutPriority` select priority allocation. Missing priorities equal zero. The policy starts from measured child sizes. If they fit, `Grow` divides the surplus subject to `Frame` maxima and redistributes space after a child reaches its cap. If they do not fit, the policy reserves each child's minimum up to its measured size and distributes the rest in descending priority order. Children tied in priority share in proportion to their measured size above that reserved minimum. Children remeasure against their assigned extent. Compression can change wrapped text height, so a stretched row can resolve the cross extent again. Overcommitted minima can still overflow the clamped container.
-
-See [Split and Docking Layouts](split-and-docking.md#shared-size-rules) for the allocation policy of resizable panes.
+A finite main-axis maximum combined with at least one explicit `LayoutPriority` (unspecified defaults to `0`) selects priority allocation. Starting from measured child sizes: if they fit, `Grow` divides surplus up to `Frame` maxima and redistributes leftover space as capped items saturate; if they overflow, the policy reserves each child's minimum up to its measured size and allocates remaining space in descending priority order (ties share proportionally to measured size above reserved minimum). Children remeasure against assigned extents, and a stretched row re-resolves cross extent after compression because wrapped text height can change. Overcommitted minima can still overflow the clamped container.
 
 ## Virtual item lifecycle
 
-A `VirtualLayout` policy receives a candidate viewport, chooses logical indices, and requests items from `VirtualLayoutContext`. Placed items must have been requested in that session and can appear only once in the result. The policy supplies content coordinates while UiWindow owns identity, the mounted children, clipping, scroll state, interaction, and semantics. Collection semantics describe committed placements without creating additional mounted items.
+A `VirtualLayout` policy receives a candidate viewport, selects logical indices, requests items through `VirtualLayoutContext`, and places a subset of those requested items (each at most once) in content coordinates. `UiWindow` owns mounted identity, clipping, scroll state, interaction, and semantics; collection semantics describe committed placements without mounting extra items.
 
-The factory is deferred and has no active item composition scope of its own. It returns a nonempty View declaration and may return a Scope from a composable function. Runtime reconciles item declarations under the owner's effective Environment. Declaration-time dependencies attach to the declaring scope. When a compatible source is reapplied, the owner clears its deferred declarations and captured dependencies so the factory can see the latest inputs. Built-in measured extents survive this refresh while the geometry inputs to the extent cache stay compatible.
+Item factories are deferred with no item composition scope of their own, must return a nonempty `View` (which may be a `Scope`), and reconcile under the virtual owner's effective `Environment`. Declaration-time dependencies attach to the declaring scope. Reapplying a compatible source clears cached deferred declarations and captured dependencies so the factory sees fresh inputs, while preserving compatible built-in measured extents.
 
-One realization session shares requested items across candidate passes. It matches compatible nodes by root key when present and by logical index otherwise. Duplicate requested keys fail. The final placements determine which items remain mounted. Items can leave the viewport and remain mounted within the policy's cache range. Items omitted from placement unmount, retiring mounted extensions and composition lifetimes.
-
-On eviction the owner can save compatible `UseState` slots by key or index. A later return restores those slots into a newly mounted scope. The mounted node, effects, tasks, focus, and extension instances have their ordinary mount and unmount lifetimes. On source changes out-of-range indexed state is pruned. Keyed state can survive a temporary removal from the source while the same virtual owner stays mounted.
+One realization session shares requested items across candidate passes, matching compatible mounted nodes by root key (duplicate requested keys throw `std::logic_error`) or logical index. Final placements decide which items stay mounted — items may stay mounted within the policy's cache range outside the viewport, while omitted items unmount and retire their extensions and composition lifetimes. On eviction, the owner may save compatible `UseState` slots by key or index and restore them into a newly mounted scope on return; mounted nodes, effects, tasks, focus, and extensions follow normal mount/unmount lifetimes. Source changes prune out-of-range indexed state, whereas keyed state survives temporary removal while the same virtual owner stays mounted.
 
 ## Virtual geometry and offset corrections
 
-`VirtualList` needs a bounded scroll axis. `VirtualGrid` needs bounded width and height and virtualizes rows vertically. Fixed extents avoid estimation. For variable extents, the policies retain metrics, use estimates for unmeasured items, and update measured extents from realized items. Anchoring uses the logical position and the intra-item or intra-row offset. A grid track change can map the previous logical anchor to a different row.
+`VirtualList` requires a bounded scroll axis; `VirtualGrid` requires bounded width and height and virtualizes rows vertically. Fixed extents skip estimation. Variable-extent policies retain measured metrics, estimate unmeasured items, and anchor by logical position plus intra-item or intra-row offset (a grid track count change may map the anchor to another row).
 
-A single-axis policy reports its axis and any scalar correction in its result. A two-axis policy opts in before measurement and requires bounded dimensions. It returns the viewport size and full content extent. For each axis, UiWindow resolves pending item alignment before a proposed layout correction, clamps against the measured content, and retries within the same session when the viewport changes. Failure to settle within eight passes is a layout invariant error.
+Single-axis policies report their axis and a scalar correction. Two-axis policies opt in before measurement, require bounded dimensions, and return viewport size plus full content extent. On each axis, `UiWindow` resolves pending item alignment before any proposed layout correction, clamps against measured content, and retries within the same session if the viewport changes; failing to settle within eight passes throws a layout invariant error (`std::logic_error`). Candidate offsets stay separate from the committed offset; placement applies and clamps the correction, publishes controller metrics, and subtracts that offset from item origins. Viewport changes rerun the virtual policy while stable item measurements hit the ordinary layout cache.
 
-Candidate offsets stay separate from the authoritative offset. Placement applies and clamps the correction for the chosen viewport, publishes controller metrics, and subtracts that same offset from the item content origins. This keeps two-axis offsets and realized cells aligned in the committed frame. Clean frames retain realization and placements. A viewport change reruns the virtual policy while stable item measurements can still hit the ordinary layout cache.
+## Tree snapshots
 
-### Tree snapshots
+`TreeView` owns one `Scope` that reads roots, the item-info provider, and synchronous `Children` snapshots for the expanded tree. It invokes the row factory for every visible logical item in the expanded tree (including offscreen rows) to read each returned root key without executing nested `Scope` bodies. Keys must be unique among logical siblings and are internally qualified by parent identity before entering the flat virtual layout; unkeyed rows use sibling position, and moving a keyed row to another parent creates a new identity.
 
-TreeView owns one Scope that reads the roots, item-info provider, and synchronous Children snapshots for the expanded structure.
-It invokes the row factory for each visible logical item in the expanded tree, including rows offscreen, and reads the returned root View's key without executing a nested Scope.
-Keys are unique among logical siblings and are internally qualified by parent identity before rows enter the flat virtual layout.
-Unkeyed rows use sibling position; moving a keyed row to another parent creates a new identity.
-The snapshot retains those declarations, resolved labels, controlled values, parent relationships, and event dispatch captures.
-Scrolling requests retained declarations and executes only realized row Scope bodies; it never repeats business factories or Children traversal until the tree Scope is invalidated.
-Local hooks in row content belong in a composable function or explicit Scope, since the raw callbacks do not create a per-item composition lifetime.
+The snapshot retains row declarations, resolved labels, controlled values, parent links, and event dispatch captures. Scrolling requests retained declarations and executes only realized row `Scope` bodies without repeating business factories or `Children` traversal until the tree `Scope` invalidates; local hooks inside row content must live in a composable or explicit `Scope`.
 
-The tree layout uses fixed row extents and a bounded vertical viewport.
-Structural changes preserve the committed top item's identity and intra-row offset, falling back to its surviving parent or neighbor when it disappears.
-An explicit scroll change after that committed geometry takes precedence over anchor restoration in the next layout.
-A row containing the focused control remains realized outside the cache window; removing its logical branch releases that control and restores navigation focus to the tree.
-Snapshot and semantic-frame work grow with the number of logical rows in the expanded tree. Mounting, nested composition, measurement, and drawing are limited to the viewport, cache range, and focused row.
+`TreeView` uses fixed row extents and a bounded vertical viewport. Structural updates anchor to the committed top item's identity and intra-row offset (falling back to a surviving parent or neighbor); an explicit scroll change after committed geometry overrides anchor restoration. A row containing the focused control stays realized outside the cache window, and removing its logical branch releases that control and restores navigation focus to the tree. Snapshot and semantic-frame work scale with expanded logical rows, while mounting, nested composition, measurement, and drawing scale with viewport, cache range, and focused row.
 
-## Validation
+## Split and docking layouts
 
-[Layout tests](../../tests/runtime/layout.cpp) cover constraint resolution, metadata through Scope and Environment, priority compression, and measurement reuse. [Virtual layout tests](../../tests/runtime/virtual_layout.cpp) cover windowed realization, state restoration, extent refinement, and same-frame two-axis corrections. [TreeView tests](../../tests/runtime/tree.cpp) cover snapshotting, anchors, and row focus.
+`SplitLayout` resizes ordinary panes by flattening child groups, skipping empty views, inserting themed separators (up to 8 DIPs, axis resize cursor, `SemanticRole::Separator` with range/adjustment actions), and clipping pane contents. `DockLayout` arranges declared `DockItem` panels under a controlled immutable `DockTree` value built on [Navigation](navigation.md) and [Drag and drop](drag-and-drop.md).
+
+A `DockTree` tab group requires nonempty unique panel IDs and a member selection; a split requires at least two nonempty regions. Panel IDs are unique across the tree and must have matching `DockItem` declarations, though declared panels may be absent from the tree and an empty workspace is valid. `DockTree::With()` applies only `Frame` (merging populated fields) and `Grow` (last wins) left to right using View validation rules. Tree edits return new values, and application code may remove any panel regardless of whether its declaration shows a close affordance.
+
+### Shared sizing and resize proposals
+
+| Configuration | Owner and extent |
+| --- | --- |
+| `Frame`/`Grow` on a `SplitLayout` child | That pane's allocation in the split |
+| `Frame`/`Grow` on a `DockTree` child | That logical region's allocation in its parent split (including tab bar for a group) |
+| `Frame` on `DockItem` content | The content's own measurement constraints (switching tabs never replaces group allocation) |
+| `Frame`/`Grow` on the `DockTree` root | `DockLayout`'s allocation in its external parent (subsequent `View::With()` applies normally) |
+
+`SplitLayout` and `DockLayout` share one private allocation algorithm: deduct separator space first; `Grow == 0` uses preferred main-axis `Frame` or natural size; positive `Grow` takes a weighted share of finite remaining space (preferred main `Frame` is not an extra base); `Frame` min/max clamp with redistribution among remaining eligible items; surplus stays unused when no eligible `Grow` items exist; parent constraints override overcommitted bounds while keeping actual extents finite and nonnegative; an unbounded main axis preserves natural sizes, ignores `Grow`, and disables separator resizing; an unbounded cross axis measures panes at allocated main extents first so wrapped text and aspect ratios resolve accurately. Window resizing and temporary clamping never mutate preferred `Frame`/`Grow` values or emit `Changed`.
+
+Separator adjustments start from committed visible geometry and resize the two adjacent regions within feasible bounds while preserving other regions where feasible. Non-growing items update `frame.width`/`frame.height`, growing items update `grow.factor`, and min/max and cross-axis fields stay unchanged; when positive growth cannot reproduce an adjustment (such as collapsing to zero or shrinking a capped `Grow` pane), the proposal may switch that pane to `Grow(0)` plus a preferred main-axis `Frame`, so applications should apply both fields of every affected entry. `SplitLayout` emits all affected `SplitChange` entries in one callback, and `DockLayout` emits one proposed `DockTree`; rejecting a proposal leaves declared allocation unchanged, and initial measurement, programmatic updates, and window resizing never synthesize `Changed`.
+
+Pointer drags map window coordinates into stable split-container coordinates rather than accumulating local separator deltas. Accepting proposals and invariant cross-axis changes preserve the drag session; topology/orientation changes, disablement, removal, window retirement, or baseline invalidation cancel before stale proposals fire. Cancel and Escape stop future proposals without rolling back accepted edits. Keyboard and semantic adjustments share this proposal path.
+
+### Docking edits, custom tab bars, and cross-layout transfers
+
+`Dock` moves an existing panel or inserts an absent declared panel relative to an existing target (`TabBefore`/`TabAfter` insert and select; `Left`/`Right`/`Top`/`Bottom` split beside the target's whole group, preserving the region's external `Frame`/`Grow` and starting inner regions with equal `Grow` without carrying a moved tab's old group sizing). `Select` activates in place; `Remove` ignores absent IDs, selects successor then predecessor, prunes empty groups, and collapses single-child splits while keeping outer `Frame`/`Grow`. Reopening an absent panel uses an explicit `Dock` target rather than hidden history.
+
+Dragging previews drops until release proposes one complete tree edit: tab halves insert before/after, the empty default tab strip appends, panel edges split the group, and panel center inserts after the selected tab; cancellation or topology change aborts the transfer. Built-in tab context menus expose the same edits.
+
+`TabBar` installs a composition factory receiving a borrowed `DockTabBarContext` (ordered IDs, resolved titles, close flags, selected ID); `DefaultBar` builds the standard bar (privately decorating `Tabs` labels), while an empty `View` omits the bar for full panel height. `BindTabDrag` and `BindTabDrop` attach typed drag/drop to custom bars; bound views capture panel ID, session, and topology independently of the borrowed context, and the custom bar owns focus, activation, closing, accessibility, and explicit drop targets.
+
+`Workspace` assigns nonempty app-local workspace and layout IDs. Cross-layout transfer requires matching workspace IDs, distinct layout IDs, and `DockEvents::TransferRequested` on the receiver using app-scoped drag transport (refusing panel IDs already in the receiver). Only the receiver emits `TransferRequested` (source, destination, panel, optional `DockPlacement` where an empty target creates the first group in an empty layout); the application revalidates and publishes both trees and declarations together. Binding `DockEvents::DetachRequested` on the source emits the panel ID only on a confirmed release outside the application while the source topology is still current.
+
+### Panel identity and retention
+
+`DockLayout` mounts all declared `DockItem` content under one stable mounted parent keyed by item ID; the logical `DockTree` computes rectangles and places tabs, separators, and selected clipped pane slots without creating nested mounted split/page trees or extra `Environment` ancestors.
+
+| Change | Content lifetime |
+| --- | --- |
+| Move across regions/tab groups or change splits | Retain compatible mounted content by item ID |
+| Select another tab, or remove ID from `DockTree` while keeping `DockItem` | Keep mounted but unplaced (retains `State`, scroll offsets, `PlatformView`, `TaskScope`) |
+| Remove `DockItem`, replace incompatibly, move to another `DockLayout`/`UiWindow`, or unmount `DockLayout` | Unmount or replace normally |
+
+Only selected, present panels are measured, placed, and clipped to their bounded regions. Hiding a panel follows the `IndexedPages` cleanup rules in [Navigation](navigation.md) for focus, IME, pointer capture, and scroll momentum, and never dismisses application-owned layers.

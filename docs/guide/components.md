@@ -1,30 +1,21 @@
 # Components and Input
 
-Components are controlled declarations that emit typed events.
-Use application state for authoritative values and let mounted behavior retain transient interaction state.
+Components are controlled declarations that emit typed events: application state owns the current values, while mounted behavior keeps transient interaction state such as hover, press, caret, and IME composition.
 
 ## Text, images, and drawing
 
-`Text` accepts literals, `StringResource`, formatted values, `AttributedText`, and `State<T>`.
-Use `TextRole` for theme typography or provide an explicit `TextStyle`.
-Use `Align(TextAlign::...)` for horizontal paragraph alignment and `VerticalAlign(TextVerticalAlign::...)` when a framed Text should place its paragraph within extra height.
-Vertical alignment does not change intrinsic text measurement.
-Text, built-in labels, and TextField use the inherited `Locale` for shaping when no locale is supplied.
-Use `Shaping(TextShapingOptions{...})` on Text or TextField for a local direction or locale override without changing localized resource lookup:
+`Text` accepts string literals, `StringResource`, formatted values, `AttributedText`, and `State<T>`. Use `TextRole` for theme typography or pass a `TextStyle`, `Align(TextAlign::...)` for horizontal alignment, and `VerticalAlign(TextVerticalAlign::...)` to place the paragraph inside extra frame height without changing intrinsic measurement. `Text`, built-in labels, and `TextField` inherit `Locale` for shaping; call `Shaping(TextShapingOptions{...})` to override direction or shaping locale locally without affecting resource lookup:
 
 ```cpp
 return Text("مرحبا")
     .Shaping({.direction = TextDirection::RightToLeft, .locale = "ar"});
 ```
 
-Canvas `DrawText`, `DrawTextRun`, and `DrawTextRuns` calls inherit the Canvas node Locale only for entries whose shaping locale is empty.
-Recording a positioned text run rejects Unicode mandatory line breaks. Windows applies the same check to `MeasureRun()`.
-TextMeasurer has no implicit Environment lookup; pass a locale explicitly when custom composition measurement needs it.
-On Windows, paragraphs and positioned text runs use color glyphs when the font supplies them and all foreground colors for that paragraph or run are fully opaque.
+Canvas `DrawText`, `DrawTextRun`, and `DrawTextRuns` inherit the Canvas node's `Locale` only for entries with an empty shaping locale. Positioned text runs reject Unicode mandatory line breaks, and Windows applies the same check to `MeasureRun()`. `TextMeasurer` does not read `Environment`, so pass a locale directly when custom measurement needs one. On Windows, paragraphs and positioned runs use color glyphs when the font provides them and all foreground colors in that paragraph or run are opaque.
 
 ### Line limits and overflow
 
-Use `Text::LineLimit(maximum)` to cap the number of displayed lines. A limit of one disables automatic wrapping, and a larger limit caps the wrapped paragraph. The available content width comes from the parent layout or a width modifier. The visible lines determine the natural height.
+`Text::LineLimit(maximum)` caps displayed lines: `1` disables wrapping, and larger values cap wrapped paragraphs within the width provided by the parent layout or width modifier. Visible lines determine natural height:
 
 ```cpp
 return Text(file_name)
@@ -33,11 +24,11 @@ return Text(file_name)
     .With(Frame{.width = 160.0F});
 ```
 
-`TextOverflow::Clip` is the default. `TextOverflow::Ellipsis` marks omitted text at the end of the last visible line. `StartEllipsis` and `MiddleEllipsis` require `LineLimit(1)` and operate on the first source line. An ellipsis is drawn when it fits, and cuts occur at extended grapheme boundaries. Shaping and alignment retain the original paragraph direction. The accessible label uses the complete original text. Selection and visible links continue to address the original UTF-16 ranges. Tab traversal skips links that were fully omitted.
+`TextOverflow::Clip` is the default, `Ellipsis` truncates the end of the last visible line, and `StartEllipsis`/`MiddleEllipsis` require `LineLimit(1)` on the first source line. Ellipses are drawn when they fit and cut at extended grapheme boundaries while keeping the original paragraph direction, full accessible label, and original UTF-16 ranges for selection and visible links; Tab traversal skips fully omitted links.
 
 ### Attributed paragraphs and links
 
-Use one `Text` for a paragraph with mixed character styles. `AttributedText` is an immutable shared value, not a tree of span Views:
+Use `AttributedText` (an immutable shared value, not a tree of span Views) for mixed character styles inside one `Text`:
 
 ```cpp
 const AttributedText paragraph{
@@ -47,26 +38,17 @@ const AttributedText paragraph{
   TextSpan(" before continuing."),
 };
 return Text(paragraph).On<TextEvents::LinkActivated>([](const TextLinkActivation& link) {
-  // Validate the scheme and request application navigation here.
   OpenApplicationRoute(link.target);
 });
 ```
 
-`TextSpanStyle` optionally overrides a complete Font, size, weight, slant, foreground, background, and decoration. Unspecified fields inherit the paragraph's final TextStyle; `TextDecoration::None` explicitly clears decoration. Alignment, wrapping, direction, and shaping locale remain paragraph-wide. Backgrounds follow visual fragments without adding padding.
+`TextSpanStyle` optionally overrides font, size, weight, slant, foreground, background, and decoration (`TextDecoration::None` clears inherited decoration); alignment, wrapping, direction, and shaping locale stay paragraph-wide, and backgrounds follow visual fragments without adding padding. For pre-assembled text, `AttributedText::FromRanges(body, styles, links)` accepts ordered, non-overlapping UTF-16 ranges (invalid UTF-8, out-of-bounds ranges, and split surrogate pairs throw `std::invalid_argument`), and `WithStyles(styles)` swaps visual ranges while sharing the body and links. Localize complete sentences before assembling attributed text instead of translating isolated fragments.
 
-For already assembled content, `AttributedText::FromRanges(body, styles, links)` accepts independent ordered, non-overlapping style and link ranges. All offsets are UTF-16 code units, not UTF-8 byte offsets; invalid UTF-8, out-of-bounds ranges, and split surrogate pairs throw `std::invalid_argument`. `WithStyles(styles)` replaces visual ranges while sharing the existing body and retaining links. A link may cross several style ranges and remains one interaction and accessibility target.
-
-Links inherit Theme primary color and underlining unless a range explicitly overrides them. Pointer clicks, Tab/Shift-Tab and Enter, and supported platform accessibility actions emit the same `TextEvents::LinkActivated` event, containing the current target and range. HuxerUI never opens the URI automatically. Dragging, long press, scrolling, cancellation, and disabled input suppress activation. Focus indication uses the Theme's existing focus ring.
-
-Attributed text contains resolved direct text; translating sentence fragments independently is not a substitute for localizing the whole sentence. Existing StringResource-based plain Text declarations remain unchanged.
+Links inherit Theme primary color and underline unless overridden, and activate through pointer click, Tab/Shift-Tab + Enter, or platform accessibility actions via `TextEvents::LinkActivated` (HuxerUI never opens URIs automatically). Dragging, long press, scrolling, cancellation, and disabled input suppress activation, and focus indication uses the Theme focus ring.
 
 ### Custom fonts
 
-`FontFamily` is a reusable immutable family; `Font` adds size, weight, and slant.
-Existing system, monospace, and installed-name factories remain available.
-`Font::Size()` is the application's baseline logical size, independent of device pixels; platform text scaling can change measured geometry without changing the Font value.
-On Linux, every family (including custom fonts and attributed runs) follows GTK's effective text DPI; see [Linux](platforms.md#linux).
-Supply application fonts as ordinary raw resources, local files, or owned bytes:
+`FontFamily` is a reusable immutable family, and `Font` adds logical `Size()` (independent of device pixels; Linux scales every family with GTK text DPI, see [Linux](platforms.md#linux)), weight, and slant alongside the system, monospace, and installed-name factories. Load application fonts from raw resources, files, or owned bytes:
 
 ```cpp
 auto family = FontFamily::FromResources({app::raw::brand_regular_ttf, app::raw::brand_bold_ttf});
@@ -83,48 +65,28 @@ auto single_bytes = Font::FromBytes(std::move(font_bytes), 16.0F);
 return Text("Custom font").Style(TextStyle{title, Color::Black()});
 ```
 
-The single-source Font factories are conveniences over FontFamily; use a family when supplying several weights/slants or sharing it through [theme typography](themes-and-presentation.md).
-Custom families accept static single-face TTF/OTF files of the same typographic family and width, with distinct weight/slant pairs.
-The framework prefers a matching slant and then the nearest weight according to CSS Fonts matching rules; it does not synthesize a missing custom bold or italic face.
-Missing glyphs retain native platform fallback. Collections, variable fonts, WOFF, and explicit fallback chains are not supported.
+Use `FontFamily` when bundling multiple faces or sharing a font through [theme typography](themes-and-presentation.md). Custom families accept static single-face TTF/OTF files of the same typographic family and width with distinct weight/slant pairs, matching slant then nearest weight per CSS Fonts rules without synthesizing missing bold/italic faces; missing glyphs use native fallback, while collections, variable fonts, WOFF, and custom fallback chains are unsupported.
 
-`FromResources` uses the current Runtime's existing Resources service on the application thread; it works without a window or composition.
-File and byte factories do not require Runtime and can run on a worker thread.
-File loading is synchronous: use the existing `File::ReadBytesAsync()` followed by `FontFamily::FromBytes()` when blocking is inappropriate.
-Files are read once into owned snapshots; later changes or deletion do not alter existing fonts.
-Invalid/unsupported data or invalid combinations throw `std::invalid_argument`, file read failures throw `std::runtime_error`, and unavailable resource context or missing resources throw `std::logic_error`.
-Native decoding can still reject a structurally accepted font; that emits a diagnostic and uses system fallback.
-
-Web displays system fallback while the browser decodes the bytes, then updates text measurement, line wrapping, paint, selection, and TextField geometry automatically.
-Controlled text, selection, and focus survive that update.
-On Web and Linux, `UseTextMeasurer()` subscribes composition to font readiness and text DPI changes respectively; remeasure during recomposition to update geometry derived from its results.
-Previously returned measurements remain snapshots and do not update themselves.
+`FromResources` uses the current Runtime's `Resources` service on the application thread (no window or composition required), while file and byte factories work off-thread and copy inputs into owned snapshots. Because `FromFiles` reads synchronously, use `File::ReadBytesAsync()` with `FontFamily::FromBytes()` when blocking is unacceptable. Invalid data throws `std::invalid_argument`, file read errors throw `std::runtime_error`, missing resources or unavailable context throw `std::logic_error`, and native decode rejection logs a diagnostic and falls back to a system font. On Web, fallback renders while bytes decode, then measurement, wrapping, paint, selection, and `TextField` geometry update automatically; on Web and Linux, `UseTextMeasurer()` subscribes composition to font readiness and DPI changes, while previously returned measurements stay snapshots.
 
 ### Custom text layout
 
-Use `UseTextMeasurer().CreateTextLayout(text, style, width, options)` when drawing and interaction need the same paragraph geometry. Keep the resulting `TextLayout` on the UI thread and recreate it during composition or `NodeExtension::PrepareGeometry()` when its inputs change. Pass the effective shaping locale explicitly when the editor should inherit it.
+Call `UseTextMeasurer().CreateTextLayout(text, style, width, options)` on the UI thread when custom drawing and hit testing need shared paragraph geometry, recreating it during composition or `NodeExtension::PrepareGeometry()` when inputs change (pass the effective shaping locale directly when needed). `Lines()`, `HitTest()`, `CaretRect()`, `RangeRects()`, `LineIndex()`, `PreviousCaretOffset()`, and `NextCaretOffset()` operate in origin-relative coordinates and UTF-16 offsets; pass the same origin to `PaintContext::DrawText(origin, layout)`.
 
-`Lines()`, `HitTest()`, `CaretRect()`, and `RangeRects()` use coordinates relative to the paragraph origin and UTF-16 text offsets. `LineIndex()` uses caret affinity at soft wraps, and `PreviousCaretOffset()` and `NextCaretOffset()` step through logical caret boundaries. Pass the layout to `PaintContext::DrawText(origin, layout)` and use the same origin to translate pointer and selection geometry.
-
-To reserve room for an inline formula or graphic, insert one U+FFFC into the paragraph and annotate its UTF-16 offset with `AttributedText::WithInlineObjects()`. Supply the object's width, ascent, and descent in logical units. The object takes part in line breaking and baseline alignment as one unit. `DrawText(origin, layout)` leaves its position blank. Draw the object using `layout.InlineObjectRect(offset)` translated by the same paragraph origin.
+To reserve space for an inline formula or graphic, insert `U+FFFC` and annotate its UTF-16 offset with `AttributedText::WithInlineObjects()` (width, ascent, and descent in logical units). The placeholder participates in line breaking and baseline alignment, `DrawText` leaves it blank, and `layout.InlineObjectRect(offset)` gives its drawing and hit-test box:
 
 ```cpp
 const auto paragraph = AttributedText("中文👩‍💻\uFFFC继续").WithInlineObjects({{7, 36.0F, 24.0F, 12.0F}});
 const auto layout = measurer.CreateTextLayout(paragraph, style, width);
 ```
 
-Here the emoji spans UTF-16 offsets 2 through 7 and the object spans 7 through 8. Use `HitTest()` for caret placement and test the object rectangle for object activation. Keep the formula content and editing state in the application. Create a new layout when the object's dimensions change.
-
-The [custom editor example](../../examples/custom_editor/main.cpp) lays out rich paragraphs around a drawn block using public APIs. Its scrollable toolbar includes character styles, a size menu, text color and highlight palettes, rounded inline code backgrounds, and a clear formatting action. It applies styles to selections across paragraphs, shares undo and redo across text and formatting edits, and uses a single `TextInputClient` session for the whole document.
+Here the emoji spans UTF-16 offsets 2–7 and the inline object spans 7–8; recreate the layout when object dimensions change. See the [custom editor example](../../examples/custom_editor/main.cpp) for a multi-paragraph rich editor with toolbar styling, cross-paragraph undo/redo, and a single `TextInputClient` session.
 
 ### Selection and virtualized text
 
-Wrap ordinary content in `SelectionArea` to select across descendant Text nodes. Nested areas are independent; copied paragraphs are separated by newlines. Static content supports Copy and Select All but never starts an IME session. Mouse dragging, double-click, Shift-click, touch long press, and selection handles use retained geometry.
+Wrap static content in `SelectionArea` to enable Copy, Select All, mouse drag, double-click, Shift-click, touch long press, and handles across descendant `Text` nodes without starting an IME session (nested areas are independent; copied paragraphs join with newlines). On touch devices, tapping outside selection controls clears selection without consuming button or link taps; scrolling hides controls temporarily and restores an open menu when selected text returns to view (unless dismissed via Copy or Back), while removing a selected endpoint block ends both selection and its menu.
 
-On touch devices, a completed tap outside the selection controls clears the existing read-only selection without consuming a button or link action. Scrolling preserves the range and temporarily hides its controls; an already-open menu returns when scrolling, including momentum, finishes and selected text is visible. Scrolling an offscreen selection back into view can restore that menu, but does not reopen a menu explicitly dismissed with Copy or Back.
-If a source update removes a selected endpoint block, both the logical selection and its pending menu presentation end; a later selection does not inherit the old menu.
-
-Virtualized documents provide a shared immutable `TextSelectionSource` snapshot, with `Count()`, `IdAt(index)`, `IndexOf(id)`, and `BlockAt(index)`. A block returns its attributed text and the separator to use when copying into the following block. Derive both the source and the visible Text values from the same snapshot:
+Virtualized documents supply a shared immutable `TextSelectionSource` (`Count()`, `IdAt(index)`, `IndexOf(id)`, `BlockAt(index)` returning attributed text and inter-block copy separator) derived from the same snapshot as the visible rows:
 
 ```cpp
 return SelectionArea(
@@ -135,87 +97,55 @@ return SelectionArea(
 ).Source(snapshot);
 ```
 
-`SelectionBlock(id)` identifies one complete logical paragraph; it is independent of the sibling-local View Key. Each bound block can have only one mounted Text within its area, and its plain body must match the source. Unbound decorative Text is excluded in explicit-source mode. Source methods must not create Views, perform I/O, parse markup, or depend on mounted nodes.
+`SelectionBlock(id)` identifies one complete logical paragraph independently of sibling-local `Key`, allowing one mounted `Text` per bound block with matching body (unbound decorative `Text` is skipped in explicit-source mode). Keep source methods pure (no Views, I/O, markup parsing, or mounted-node dependencies). Select All sets endpoints lazily, Copy reads only selected blocks (including unmounted ones) without a trailing separator, and dragging near viewport edges scrolls into newly realized blocks. Publish updated snapshots through `State`: stable IDs survive reorders, style edits keep selection, appended text does not grow selection, and removed endpoints clear it.
 
-Select All establishes endpoints without reading every block. Copy reads only the selected blocks, including unmounted content, and does not add a trailing separator. Offscreen endpoints lose geometry, not selection. Dragging near a scroll viewport edge advances through newly realized blocks.
-
-Publish replacement source snapshots through State. Stable block IDs preserve endpoints across reorder; removing an endpoint block clears selection. Style changes preserve selection, and appended text does not extend an existing selection. Replaced endpoint text uses a conservative common-prefix/suffix mapping, not editor transaction semantics.
-
-For streaming, keep generation outside virtual rows, share completed blocks, and observe the changing block in its own composable scope. Batch deltas and bound pending UI publication instead of queuing a callback per token. Do not split ordinary paragraphs at arbitrary character counts: an indefinitely growing paragraph can still require full reflow. The [streaming example](../../examples/streaming_text/main.cpp) demonstrates these ownership rules, latest-version highlighting, and conditional bottom following without a parser or document framework.
-
-Web keeps its Canvas renderer and supports styles, wrapping, links, and basic selection. It does not promise parity with non-Web backends for mixed bidirectional text, ligatures across style boundaries, or contextual shaping across separately drawn runs. Platform font engines may also differ in exact glyph metrics.
+For streaming output, keep generation outside virtual rows, share completed blocks, observe the changing tail in its own composable scope, and batch updates instead of queuing per-token callbacks; see the [streaming example](../../examples/streaming_text/main.cpp). Web's Canvas renderer supports styles, wrapping, links, and basic selection, without full parity for mixed bidi, cross-span ligatures, or contextual shaping across runs. See [Text Design](../design/text.md) for layout and shaping contracts.
 
 ### Images and custom drawing
 
-`Color::Rgb(red, green, blue, alpha)` accepts separate byte channels and a normalized alpha value.
-For packed 32-bit values, use `Color::Rgba32(0xRRGGBBAA)` or `Color::Argb32(0xAARRGGBB)` so the byte order remains explicit at the call site:
+`Color::Rgb(r, g, b, alpha)` takes byte channels and normalized alpha; `Color::Rgba32(0xRRGGBBAA)` and `Color::Argb32(0xAARRGGBB)` make packed 32-bit byte order unambiguous:
 
 ```cpp
 const Color rgba_accent = Color::Rgba32(0x6750A4FFU);
 const Color argb_accent = Color::Argb32(0xFF6750A4U);
 ```
 
-See [Resources and Images](resources.md#display-and-draw-images) for displaying and drawing resource images, encoded assets, bitmaps, and live textures.
+See [Resources and Images](resources.md#display-and-draw-images) for loading, displaying, and drawing images and live textures.
 
-`Canvas` and `Path` provide custom platform-neutral drawing that is replayed by every renderer.
-Filled rectangles use `DrawRect()`, while lines, arcs, borders, and paths share `StrokeStyle` for width, caps, joins, miter limits, and optional dashes.
-`Path::ArcTo()` continues an active contour with an endpoint-based elliptical arc, using explicit radii, x-axis rotation in radians, arc size, direction, and endpoint.
+`Canvas` and `Path` record platform-neutral drawing replayed by every renderer. Use `DrawRect()` for filled rectangles, `DrawBorder()` for rectangle strokes, `StrokeStyle` (width, caps, joins, miter limit, local-unit `dash_pattern` and `dash_offset`) for stroked primitives, `Path::ArcTo()` for connected elliptical arcs, and `Brush` (`Color`, `LinearGradient`, or elliptical radial gradient in Path bounds or shared Brush bounds with optional normalized-space affine `transform`):
 
 ```cpp
 return Canvas([](PaintContext& paint, Size size) {
   paint.DrawLine({0.0F, size.height * 0.5F}, {size.width, size.height * 0.5F}, Color::Black(),
                  StrokeStyle{.width = 2.0F, .cap = StrokeCap::Round, .dash_pattern = {8.0F, 4.0F}});
+
+  Path sector;
+  sector.MoveTo({24.0F, 24.0F})
+      .LineTo({44.0F, 24.0F})
+      .ArcTo({20.0F, 12.0F}, 0.0F, ArcSize::Large, ArcDirection::Clockwise, {8.0F, 36.0F})
+      .Close();
+
+  const LinearGradient highlight{
+      .start = {0.0F, 0.0F},
+      .end = {1.0F, 1.0F},
+      .stops = {{0.0F, Color::Rgb(103, 80, 164)}, {1.0F, Color::Rgb(208, 188, 255)}},
+      .transform = {0.0F, 1.0F, -1.0F, 0.0F, 1.0F, 0.0F},
+  };
+  paint.FillPath(sector, highlight);
+  paint.StrokePath(sector, highlight, StrokeStyle{.width = 3.0F, .join = StrokeJoin::Round});
 });
 ```
 
-Connected arcs can participate in fills, strokes, shadows, and clips:
-
-```cpp
-Path sector;
-sector.MoveTo({24.0F, 24.0F})
-    .LineTo({44.0F, 24.0F})
-    .ArcTo({20.0F, 12.0F}, 0.0F, ArcSize::Large, ArcDirection::Clockwise, {8.0F, 36.0F})
-    .Close();
-paint.FillPath(sector, Color::Black());
-```
-
-`Brush` is the common Color, linear-gradient, or elliptical-radial-gradient source accepted by `DrawRect()`, `FillPath()`, and `StrokePath()`.
-Normalized gradient geometry uses exact Path bounds by default, or explicit Brush bounds when several Paths must share one gradient space.
-The identity-by-default affine transform is expressed in that normalized space and changes gradient sampling without moving or clipping the painted geometry:
-
-```cpp
-const LinearGradient highlight{
-    .start = {0.0F, 0.0F},
-    .end = {1.0F, 1.0F},
-    .stops = {{0.0F, Color::Rgb(103, 80, 164)}, {1.0F, Color::Rgb(208, 188, 255)}},
-    .transform = {0.0F, 1.0F, -1.0F, 0.0F, 1.0F, 0.0F},
-};
-paint.FillPath(sector, highlight);
-paint.StrokePath(sector, highlight, StrokeStyle{.width = 3.0F, .join = StrokeJoin::Round});
-```
-
-Use `Path::Contains(point, fill_rule)` when custom interaction must test the same local filled geometry.
-Pass the fill rule used to paint the path; open contours receive the same implicit closing edge, and points on the boundary are included.
-The query tests fill geometry rather than stroke width.
-
-Dash lengths and offsets use the local logical units of the painted geometry.
-An empty pattern is solid, entries alternate between painted and skipped lengths, and an odd-length pattern repeats to form an even cycle.
-Each Path contour restarts the pattern; `DrawLine`, `DrawArc`, and `DrawBorder` define stable starting points so changing `dash_offset` is deterministic.
-Use `DrawBorder()` to stroke rectangle geometry; `DrawRect()` intentionally remains a fill operation.
+Use `Path::Contains(point, fill_rule)` for fill-area hit testing matching the painted fill rule (including boundary points and implicit contour closure; stroke width is excluded). Empty dash patterns draw solid lines, odd-length patterns repeat to form an even cycle, each `Path` contour restarts dashing, and `DrawLine`/`DrawArc`/`DrawBorder` use deterministic starting points. See [Rendering Design](../design/rendering.md) for paint command details.
 
 ## Buttons and selection controls
 
-- `Button` emits `OnClick`.
-- `IconButton` requires an icon and semantic label.
-- `Checkbox`, `RadioButton`, and `Switch` receive a controlled Boolean and emit `OnChanged`.
-- `Chip` supports an optional icon and controlled selected state.
-- `SegmentedButton` receives items and a controlled selected index.
-- `Select` receives a finite item range and a controlled selected index.
-- `ComboBox` receives a controlled editing value and an application-provided suggestion range.
-- `DatePicker` receives a controlled `std::chrono::year_month_day`.
-- `TimePicker` receives controlled minutes since midnight.
-- `Slider` receives a controlled value and can define range and step.
-- `ProgressCircle` and `ProgressBar` support determinate and indeterminate presentation.
+- `Button` emits `OnClick`; `IconButton` requires an icon and semantic label.
+- `Checkbox`, `RadioButton`, and `Switch` take a controlled `bool` and emit `OnChanged`.
+- `Chip` takes an optional icon and controlled selected state; `SegmentedButton` and `Select` take items and a controlled selected index.
+- `ComboBox` takes a controlled `TextEditingValue` and an application-supplied suggestion range.
+- `DatePicker` takes a controlled `std::chrono::year_month_day`; `TimePicker` takes controlled minutes since midnight.
+- `Slider` takes a controlled value with optional `Range` and `Step`; `ProgressCircle` and `ProgressBar` support determinate and indeterminate states.
 
 ```cpp
 [[huxerui::composable]]
@@ -237,32 +167,17 @@ View Controls() {
 }
 ```
 
-Disabled behavior is configured with the shared enabled modifier where supported.
-Disabled components remain visible but do not emit activation or value-change events.
+Apply `Enabled{false}` where supported to keep a control visible while suppressing activation and value-change events.
 
 ### Slider adjustment events
 
-`OnStarted(float)` reports the displayed, range-clamped controlled value before an adjustment.
-`OnChanged(float)` requests constrained, step-snapped values while the pointer moves.
-`OnCommitted(float)` reports the final proposal on pointer release, including a final position change; it does not acknowledge that the application accepted or persisted that value.
-A click at the unchanged value still emits Started and Committed, without Changed.
-Ordinary controlled-value writeback or theme recomposition neither starts another adjustment nor replaces the active pointer's last proposal.
+`OnStarted(float)` reports the clamped controlled value before an adjustment, `OnChanged(float)` proposes clamped step-snapped values during dragging, and `OnCommitted(float)` reports the final proposal on release (a click at the current value emits Started and Committed without Changed). Ordinary controlled writebacks or theme recompositions do not restart or override an active pointer drag, and no other pointer, keyboard, or accessibility adjustment can interrupt an active drag.
 
-Each effective keyboard KeyDown, including long-press repeats, emits Started, Changed, and Committed independently; KeyUp and no-op input at a range boundary emit none of these events.
-Each effective accessibility adjustment follows the same atomic sequence.
-While a pointer adjustment is active, another pointer, keyboard adjustment, or accessibility adjustment cannot replace it.
-
-`OnCanceled()` ends an active pointer adjustment on pointer cancellation, capture loss, Escape, disabling, or a range/step change.
-Cancellation does not emit Committed or a rollback Changed; the application owns any preview rollback.
-For a media slider, capture the preview origin in OnStarted, update the preview in OnChanged, perform the seek in OnCommitted, and discard the preview in OnCanceled.
-Unmounting is not a guaranteed terminal notification; an owner removing the component must also clean up its preview or pending work.
-DatePicker and TimePicker remain controlled value editors; confirmation or cancellation of a surrounding dialog belongs to that dialog's application logic.
+Each effective keyboard `KeyDown` (including repeats) or accessibility adjustment emits Started, Changed, and Committed atomically; `KeyUp` and boundary no-ops emit nothing. `OnCanceled()` ends an active pointer drag on pointer cancel, capture loss, Escape, disabling, or range/step change without emitting Committed or rollback Changed—capture preview origin in `OnStarted`, preview in `OnChanged`, commit in `OnCommitted`, discard in `OnCanceled`, and clean up preview state if the owner unmounts the slider.
 
 ## TreeView
 
-`TreeView<Node>(roots, factory, item_info)` accepts a vector snapshot of application-owned values or handles.
-It does not require a model base class, global ID map, or an eagerly initialized tree.
-The required item-info provider supplies each item's accessible label, enabled state, expansion state, and optional selection.
+`TreeView<Node>(roots, factory, item_info)` takes a vector snapshot of application values or handles (no model base class or global ID map) and an item-info callback providing accessible label, enabled state, expansion, and optional selection:
 
 ```cpp
 return TreeView<Node>(roots, [](const Node& node) {
@@ -297,51 +212,17 @@ return TreeView<Node>(roots, [](const Node& node) {
     .With(Frame{.height = 320.0F});
 ```
 
-Here `Node`, `FileRow`, `EnsureChildrenLoaded`, and `OpenFile` are application code.
-The [File Tree example](../../examples/tree_view/main.cpp) shows the complete pattern with handle-based nodes and
-simulated asynchronous child loading.
-`expanded` and `selected` are controlled: events request changes, and the next supplied values remain authoritative.
-Programmatic updates emit no events.
-An absent `selected` makes an item nonselectable; a bool enables single selection, with at most one selected expanded item.
-Selecting another item emits one request for that item rather than clearing the previous item through a second event.
-Collapsing a branch preserves application data and any selected descendant.
+See the [File Tree example](../../examples/tree_view/main.cpp) for a complete implementation with handle-based nodes and async child loading. `expanded` and `selected` are controlled (programmatic updates emit no events); omitting `selected` makes a row nonselectable, while a `bool` enables single selection (selecting a new row emits one event without a separate clear event, and collapsing preserves descendant data and selection).
 
-`expandable` can be true while Children is empty, including before an asynchronous load finishes.
-Children returns the current synchronous snapshot and is read only for expanded items.
-Start loading from the expansion event or an application-owned lifecycle, and guard loading/loaded state in the application.
-Initial or programmatic expansion must start the same loading operation explicitly.
-Keep tasks above virtual rows because row eviction ends their lifecycle and TaskScope; copy an owning Node handle into asynchronous work because event references are borrowed.
+`expandable` may be `true` while `Children` is empty (e.g., during async loading); `Children` runs synchronously only for expanded items. Start loading from `OnExpandedChanged` or app lifecycle (including for initially expanded items), keep async tasks above virtual rows since row eviction cancels row `TaskScope`s, and copy owning `Node` handles because event references are borrowed. Place `.Key(...)` on the factory's root View (unique among siblings), make complex row bodies `[[huxerui::composable]]` so they execute only when realized, and note that scrolling never reruns `factory` or `Children`.
 
-Put a key on the factory's returned root View; a key inside its deferred body cannot identify the logical item.
-Keys must be unique among siblings, while different parents may reuse the same local key.
-Unkeyed rows use sibling position, so changing their sibling order can change local state identity.
-The factory runs once per expanded logical item when the tree snapshot recomposes, while only viewport/cache rows and the focused row are mounted.
-Declare complex `FileRow` content as composable so its body runs only when realized.
-Scrolling does not rerun the factory or Children callbacks.
-
-TreeView requires a bounded vertical viewport and uses fixed-height rows, configured by ItemExtent or TreeViewStyle.
-Use `Style(...)` for one tree or `ThemeDefinition::Set(TreeViewStyle)` for inherited styling.
-Use `DisclosureIcon(...)` to replace the right-facing icon for expandable rows; TreeView animates the supplied image clockwise by 90 degrees when a row expands.
-Vector disclosure icons follow the enabled or disabled foreground color, while raster icons preserve their own colors.
-Row clicks select and the disclosure indicator changes expansion.
-Mouse or pen double-click toggles a branch and activates a leaf; a touch tap selects and toggles a branch.
-Enter activates the current row.
-Up/Down, Home/End, Left/Right, and Space provide tree navigation, expansion, and selection without changing the meaning of nested buttons or text inputs.
-Disabled input and canceled pointer sequences emit no changes.
-Expanded logical items remain accessible while offscreen, with stable hierarchy and separate focus, selection, activation, and expansion actions.
+`TreeView` requires a bounded vertical viewport and fixed-height rows configured by `ItemExtent` or `TreeViewStyle` (per-tree via `Style(...)` or inherited via `ThemeDefinition::Set(TreeViewStyle)`). `DisclosureIcon(...)` replaces the right-facing indicator and rotates 90° clockwise when expanded (vector icons follow foreground color; raster icons keep their own colors). Row clicks select, disclosure clicks toggle expansion, mouse/pen double-click toggles branches and activates leaves, touch tap selects and toggles branches, Enter activates, and Up/Down/Home/End/Left/Right/Space navigate without intercepting nested controls.
 
 ## Keyboard events
 
-`KeyEvent::key` identifies a portable key independently of localized character text.
-It distinguishes main-row and numeric-keypad keys, left/right modifiers, punctuation, international keys, and named function keys.
-Use `text` only when the layout-resolved UTF-8 character matters; it may be empty, is not a replacement for TextField input, and is always empty on key release.
+`KeyEvent::key` identifies a portable physical/logical key independently of keyboard layout (distinguishing keypad keys, left/right modifiers, punctuation, international keys, and function keys). Use `text` only when the layout-resolved UTF-8 character matters (it may be empty, is always empty on release, and never replaces `TextField` input).
 
-Use `ViewEvents::KeyDown` and `ViewEvents::KeyUp` for focused-View behavior that should run after the component's built-in key handling.
-Return `true` when the event is handled so Runtime and the platform do not apply later defaults.
-Return `false` to allow defaults such as focus traversal, activation, context menus, or native host behavior.
-
-Use `ViewEvents::KeyIntercept` for a shortcut or parent policy that must run before a focused component.
-Runtime visits the active focus-scope route from its root to the focused View and stops at the first handler that returns `true`; it does not bubble the event back through ancestors.
+Bind `ViewEvents::KeyDown` and `ViewEvents::KeyUp` for focused-View handling after built-in control behavior, returning `true` to suppress defaults (focus traversal, activation, context menus, host defaults) or `false` to allow them. Bind `ViewEvents::KeyIntercept` for shortcuts or parent policies that run from the active focus-scope root down to the focused View before built-in handlers, stopping at the first `true` without bubbling back:
 
 ```cpp
 return page.On<ViewEvents::KeyIntercept>([](const KeyEvent& event) {
@@ -353,14 +234,11 @@ return page.On<ViewEvents::KeyIntercept>([](const KeyEvent& event) {
 });
 ```
 
-Prefer `OnClick` for ordinary control activation because it already unifies pointer, keyboard, and accessibility input.
-Do not recreate Button, Select, Menu, or text-editing key behavior in an application handler.
+Prefer `OnClick` for ordinary control activation instead of duplicating built-in control key handling.
 
 ### Programmatic focus
 
-Create a stable `ViewHandle` with `UseViewHandle()` during composition and bind it with `.With(target)`. Binding the handle preserves the View's existing focus eligibility. Use a built-in focusable control or add `Focusable{}` to a custom View. Call `RequestFocus()` on the application thread from an event handler or a resumed Task. It synchronously returns `true` when the mounted target accepts logical focus, including when it already owns focus. Focus indication is hidden by default. Pass `true` to show it. Actual focus changes emit the existing `ViewEvents::FocusChanged` event.
-
-An editor with an active text-input session keeps its current focus indication while you type. When Tab or Shift+Tab moves focus, the new target gets visible focus indication.
+Create a `ViewHandle` with `UseViewHandle()` during composition and attach it with `.With(target)` to a focusable control or a View with `Focusable{}`. Call `RequestFocus(bool show_indication = false)` on the application thread from an event handler or resumed `Task`; it synchronously returns `true` when the mounted target accepts (or already holds) logical focus, emitting `ViewEvents::FocusChanged` on actual changes. Active editors keep their current focus visibility while typing, whereas Tab/Shift-Tab shows focus indication:
 
 ```cpp
 [[huxerui::composable]]
@@ -379,9 +257,9 @@ View SearchForm(State<TextEditingValue> query) {
 }
 ```
 
-A requester remains associated with its original window and may bind only one mounted View at a time. Compatible recomposition and keyed movement preserve the binding; unmounting disconnects it. Requests return `false` without changing focus when the target is unmounted, disabled, not focusable, outside the active modal scope, or its window has retired. An unrealized virtual item is unmounted for this purpose; requests do not realize, scroll to, or queue focus for a future target. Requests made from a focus-change notification also return `false` so they cannot redirect the transition in progress. Calling during composition, using another window's requester as a target, binding it twice, or calling from another thread is a `std::logic_error`. Logical input focus does not activate an operating-system window or move accessibility focus.
+A `ViewHandle` belongs to its original window and binds at most one mounted View at a time (preserved across compatible recomposition and keyed moves, detached on unmount). `RequestFocus()` returns `false` when the target is unmounted, unrealized in a virtual list, disabled, non-focusable, outside the active modal scope, inside a focus-change callback, or in a retired window; calling it during composition, from another thread, across windows, or double-binding the handle throws `std::logic_error`. Logical focus does not activate an OS window or move accessibility focus.
 
-Set `DialogOptions::initial_focus` to choose a Dialog's first target:
+Set `DialogOptions::initial_focus` to choose a Dialog's first focus target (tried once on mount before falling back to the first eligible control, without reapplying on updates or nested Dialog dismissal):
 
 ```cpp
 [[huxerui::composable]]
@@ -396,12 +274,9 @@ View EditName(State<TextEditingValue> name) {
 }
 ```
 
-The Dialog tries the supplied target once when it mounts, before focusing its first eligible control. An unavailable target falls back to that default without retrying when content later changes. Both targets use the window's current focus visibility. Content updates and closing a nested Dialog preserve or restore current focus instead of reapplying the initial target.
-
 ## Select
 
-`Select` is a compact controlled choice component for a finite, non-empty data set.
-It receives an application-owned selected index and emits `OnChanged(std::size_t)` without changing that value internally.
+`Select` is a controlled picker for a finite, non-empty item range, taking a selected index and emitting `OnChanged(std::size_t)`:
 
 ```cpp
 [[huxerui::composable]]
@@ -418,30 +293,11 @@ View DensityPicker() {
 }
 ```
 
-The content factory supplies both the selected trigger content and each popup choice.
-Its root View must publish a non-empty semantic label; `Text` already does so, while composite content should use `Semantics{.label = ...}` on its root.
-Use `Label(...)` for the Select control's accessible name; the selected root label remains its read-only current value.
-Apply `Enabled{false}` to that root for an individually disabled choice.
-The root is one Select interaction target, so nested buttons or other independent controls are unsupported.
-
-Use `.Key(...)` on the factory result when data can insert, remove, or reorder while the popup is open.
-Without a key, item identity follows the current index, matching ordinary unkeyed sibling reconciliation.
-The item set must not be empty and the selected index must remain in range; invalid declarations throw `std::invalid_argument`.
-
-Up and Down move through enabled choices without wrapping, Home and End move to an enabled edge, and Enter or Space requests the active choice.
-Opening focuses the selected choice when enabled, otherwise the first enabled choice; a list with no enabled choices has no active item.
-Escape, Back, outside press, and selecting the already controlled value close the popup without emitting a duplicate change.
-Disabling the Select while it is open closes the popup without emitting a change.
-`OnExpandedChanged(bool)` observes successful opening (`true`) and the start of closing (`false`), not exit-animation completion.
-Selecting another option emits ExpandedChanged(false) before Changed(index); selecting the same option only emits ExpandedChanged(false).
-Closing may also follow Escape, Back, outside press, or disabling, so false alone does not mean cancellation.
-Initial mount, unchanged expansion state, and destruction do not emit ExpandedChanged.
-`Validation` presents application-owned validation state without changing selection rules.
+The factory builds both the trigger and popup rows: its root View must have a non-empty semantic label (`Text` provides one; composite roots need `Semantics{.label = ...}`), cannot nest interactive controls, and accepts `Enabled{false}` for disabled items and `.Key(...)` for dynamic lists. `Label(...)` sets the control's accessible name, `Validation` shows domain state, and empty ranges or out-of-range indices throw `std::invalid_argument`. Up/Down, Home/End, and Enter/Space navigate enabled items; Escape, Back, outside press, disabling, or re-selecting the active item closes the popup without emitting `OnChanged`. `OnExpandedChanged(bool)` reports opening (`true`) and closing start (`false`, emitted before `OnChanged` on a new selection). See [Selection and Pickers Design](../design/selection-and-pickers.md#select).
 
 ## ComboBox
 
-`ComboBox` combines the complete controlled editing model of `TextField` with an anchored suggestion popup.
-The application owns both `TextEditingValue` and the current suggestion range, so filtering, debouncing, remote loading, and caching remain application policy.
+`ComboBox` pairs `TextField`'s controlled `TextEditingValue` with an anchored popup driven by an application-owned suggestion range (filtering, debouncing, and remote loading stay in application code):
 
 ```cpp
 struct CitySuggestion {
@@ -473,36 +329,13 @@ View CityPicker(const std::vector<CitySuggestion>& suggestions) {
 }
 ```
 
-The simple constructor accepts a range of string-compatible values and uses each string as both accepted text and popup content.
-The projected constructor accepts one text projection and one View factory, avoiding a public item wrapper while supporting rich rows.
-Both forms copy the supplied range for the declaration, so temporary filtered vectors are safe.
-Apply a stable `.Key(...)` to the factory result when suggestions can insert, remove, or reorder; otherwise identity follows position.
+Use the string-range constructor for plain text suggestions or the projected constructor above for custom rows (both copy the supplied range, so temporary vectors are safe; apply `.Key(...)` for dynamic lists and `Enabled{false}` to skip disabled items; rows and `EmptyContent(...)` cannot contain nested focusable or pointer targets). `OnChanged` reports direct/IME edits, `OnSelected` reports an accepted suggestion without also emitting `OnChanged`, `OnSubmitted` fires on Enter/action without an active suggestion, and `OnExpandedChanged(bool)` observes popup open/close (collapse fires before selection or submission).
 
-`OnChanged(const TextEditingValue&)` reports direct edits, including selection and IME composition updates.
-`OnSelected(std::size_t, const TextEditingValue&)` reports an accepted suggestion as a complete replacement proposal and does not also emit `OnChanged`.
-`OnSubmitted()` runs when Enter or the platform action submits without accepting an active suggestion.
-`OnExpandedChanged(bool)` observes actual popup opening and closing while expansion remains internally owned.
-Equal state is not reported twice, and selection or submission reports collapse first.
-
-Focus and the text-input session remain on the field while the popup is open.
-Up and Down move through enabled suggestions without wrapping, Enter accepts the active suggestion, and Escape closes the popup.
-Arrow navigation does not run while an IME composition is active, so the platform input method retains ownership of composition keys.
-Shift-, Control-, and Meta-modified keys remain text-editing input rather than suggestion navigation.
-Alt modifies only Up and Down for popup opening and closing; other Alt-modified keys remain text-editing or platform input.
-Use `Enabled{false}` on a suggestion root to skip it during navigation and prevent activation; suggestion and empty-state content cannot contain another independent pointer target or focusable control.
-
-An empty range does not open a popup by default.
-Use `EmptyContent(...)` for a non-interactive loading or no-results presentation in the same anchored surface.
-Explicit dismissal suppresses reopening for the current query. Click or tap the focused field again, type an edit, or return focus to the field to open the current results. Tapping the dropdown indicator also counts as a field tap. If suggestions are still loading, they appear when they arrive.
-
-`TextFieldStyle` continues to own the editor visuals, label, validation, icons, and input states.
-`ComboBoxStyle` owns only the popup surface, item geometry, active background, indication, and height limit.
-`TrailingIcon(...)` replaces the built-in dropdown indicator; either icon is decorative and does not introduce a second interaction target.
+Focus and IME stay on the field while the popup is open: Up/Down navigate enabled items (paused during active IME composition), Enter accepts, Escape closes, Alt+Up/Down toggle the popup, and Shift/Ctrl/Meta-modified keys stay text editing. Empty ranges keep the popup closed unless `EmptyContent(...)` is supplied; explicit dismissal suppresses reopening for the current query until the user taps the field/dropdown icon, edits, or refocuses (late-arriving suggestions still appear). `TextFieldStyle` styles the editor, `ComboBoxStyle` styles the popup, and `TrailingIcon(...)` replaces the decorative dropdown icon. See [Selection and Pickers Design](../design/selection-and-pickers.md#combobox).
 
 ## DatePicker and TimePicker
 
-`DatePicker` and `TimePicker` use standard chrono values rather than framework date or time value classes.
-Both controls are inline and controlled: interaction emits `OnChanged`, and the application writes the proposal back when it accepts the change.
+`DatePicker` and `TimePicker` are inline controlled editors using `std::chrono::year_month_day` and `std::chrono::minutes` (minutes since midnight in `[0, 1440)`):
 
 ```cpp
 [[huxerui::composable]]
@@ -532,42 +365,13 @@ View ScheduleFields() {
 }
 ```
 
-Date range endpoints are inclusive.
-`Minimum` and `Maximum` configure one endpoint, while `Range` configures both together.
-The controlled date must be valid and inside the configured range.
-Updating the range keeps browsing within its new boundaries without changing the controlled selection.
-`DisabledDates` prevents user proposals but may still describe the current controlled value; use `Validation` for application-owned domain feedback.
+For `DatePicker`, `Minimum`, `Maximum`, and `Range` set inclusive bounds; the controlled date must be valid and within range, while `DisabledDates` blocks user proposals (use `Validation` for domain feedback). It shows a fixed six-week grid (including selectable adjacent-month cells) and a year grid via its title. For `TimePicker`, `Step` defaults to 1 minute, must divide 60 minutes evenly, and must align with the controlled value; `DisabledTimes` expresses availability windows (including overnight or split shifts) instead of a `Range` method.
 
-Time values are `std::chrono::minutes` in the half-open interval from midnight through the minute before the next midnight.
-`Step` defaults to one minute, must be no greater than one hour, and must divide one hour exactly.
-The controlled value must align with the step.
-`DisabledTimes` is the availability policy.
-TimePicker deliberately has no `Range`, `Minimum`, or `Maximum`; a time-of-day window, split shift, or overnight rule is expressed by the predicate without creating ambiguous wraparound range semantics.
-
-The effective `Locale` selects calendar labels, first weekday, reading direction, and 12- or 24-hour presentation.
-Picker strings cover every built-in framework language and region, including Traditional Chinese and regional Portuguese; other locale tags use the ordinary resource fallback chain.
-DatePicker keeps a fixed six-week grid and allows adjacent-month cells to be selected when they pass the same range and disabled-date checks.
-Its title switches to a year grid without committing a new date.
-TimePicker uses a single ring in 12-hour presentation, inner and outer hour rings in 24-hour presentation, and a 60-position minute dial whose visible labels occur every five minutes.
-AM/PM preserves the twelve-hour position and selects the nearest available minute in the corresponding hour; a period is disabled when that hour has no selectable minute.
-
-DatePicker supports arrow, week-edge, month, year, Enter, Space, and Escape navigation.
-TimePicker supports arrows, direct digits, Enter, Space, Home, End, and Escape.
-Pointer, touch, keyboard, and accessibility actions all emit the same typed controlled-change events.
-Neither component owns a time zone, combines date and time, opens a platform-native picker, or stores an authoritative selected value.
-
-`DatePickerStyle` and `TimePickerStyle` control the inline surfaces independently of the selected values.
-TimePicker separates the active field (`selected_field_background` and `selected_field_foreground`), AM/PM selection (`selected_period_background` and `selected_period_foreground`), and dial handle (`selected_background` and `selected_foreground`).
-The inactive field uses `field_background` and `header_style`; the AM/PM group uses `period_style`, `period_border`, and `period_corner_radii`.
-The outer picker borders are optional `Border` values, while container, field, period, and dial backgrounds are `VisualFill` values and surface shapes use `CornerRadii`.
-Its preferred width fits both the dial and the complete header; 24-hour locales omit the period group and its spacing.
-
-See [Date and Time Pickers Design](../design/date-time-pickers.md) for retained browsing state, localization, clock geometry, and accessibility invariants.
+Effective `Locale` drives calendar names, first weekday, reading direction, and 12- vs 24-hour dials (single ring for 12h, dual hour rings for 24h, 60-position minute dial). Both support full pointer, touch, keyboard, and accessibility navigation emitting `OnChanged`, without owning time zones, native pickers, or dialog confirm/cancel state. `DatePickerStyle` and `TimePickerStyle` customize surfaces (`VisualFill`, `Border`, `CornerRadii`), with `TimePickerStyle` separating active field (`selected_field_*`), inactive field (`field_background`, `header_style`), AM/PM period (`selected_period_*`, `period_*`), and dial handle (`selected_background`/`selected_foreground`). See [Selection and Pickers Design](../design/selection-and-pickers.md#datepicker-and-timepicker).
 
 ## Tabs and indexed pages
 
-`Tabs` is a controlled destination selector.
-It does not own page state or page content.
+`Tabs` is a controlled destination selector that emits `OnChanged(std::size_t)` without owning page content:
 
 ```cpp
 Tabs({"Overview", "Activity", "Settings"}, selected).OnChanged([selected](std::size_t index) {
@@ -575,13 +379,11 @@ Tabs({"Overview", "Activity", "Settings"}, selected).OnChanged([selected](std::s
 });
 ```
 
-Use the indexed-page API when peer pages must retain local state while selection changes.
-Use `NavigationStack` when destinations form a push and pop history.
+Pair it with `IndexedPages` when peer tabs must keep mounted state across switches, or `NavigationStack` for push/pop history.
 
 ## Application navigation
 
-`NavigationBar` presents primary destinations horizontally.
-`NavigationPane` presents the same destination model vertically and accepts `expanded = true` when labels should remain visible.
+`NavigationBar` arranges destinations horizontally, while `NavigationPane` arranges them vertically with optional persistent labels (`expanded = true`):
 
 ```cpp
 const std::vector<NavigationItem> destinations{
@@ -594,31 +396,17 @@ return NavigationPane(destinations, selected, true).OnChanged([selected](std::si
 });
 ```
 
-`DrawerLayout` combines application content with an optional `StartDrawer`, `EndDrawer`, or both.
-The application controls each drawer's open state.
-Responsive persistent or modal presentation is selected from viewport width while keeping one declarative drawer subtree.
-
-`TopAppBar` accepts a title, optional leading content, and action Views.
-Applications decide which action opens a drawer; `DrawerLayout` does not search for or mutate an arbitrary button.
+`DrawerLayout` pairs main content with controlled `StartDrawer` and/or `EndDrawer`, switching responsively between persistent and modal presentation from viewport width. `TopAppBar` displays a title, optional leading content, and actions; wire its button to open a drawer in application code.
 
 ## NavigationStack
 
-The factory form stores page factories so covered pages retain mounted state.
-The typed-route form uses a controlled `NavigationPath<Route>` and a resolver that creates a page for each route value.
+The factory form retains mounted state for covered pages, while the typed-route form takes a controlled `NavigationPath<Route>` and a resolver function (route values are application data that can also encode Web URL history or activation links). Nested stacks resolve their nearest controller, so capture an outer controller when replacing a higher-level flow.
 
-Route values are application data.
-They may include typed parameters and can be encoded for Web URL history or application activation without introducing a separate screen registry.
-
-Nested stacks use their nearest controller.
-Capture or provide the intended root controller when an operation must replace a higher-level flow.
-
-Attach PageTransition to a page root to customize Push, Pop, and Replace effects; see [Page transitions](themes-and-presentation.md#page-transitions) for configuration and theme fallback.
-SharedElement and SharedBounds match participating page content using the page clock; the same markers support explicit local state changes through UseSharedTransition. See [Shared elements and local changes](themes-and-presentation.md#shared-elements-and-local-changes) for usage and [Navigation Design](../design/navigation.md) for controller, transition, Back, URL, and activation contracts.
+Attach `PageTransition` to a page root to override Push/Pop/Replace effects (see [Page transitions](themes-and-presentation.md#page-transitions)), and use `SharedElement`/`SharedBounds` (or `UseSharedTransition` locally) to animate matching content across pages (see [Shared elements and local changes](themes-and-presentation.md#shared-elements-and-local-changes) and [Navigation Design](../design/navigation.md)).
 
 ## Gestures
 
-Built-in controls and scrolling use the shared gesture arbitration system.
-Custom content can observe clicks, repeated taps, long press, drag, and multi-pointer transform through typed gesture modifiers.
+Built-in controls and scrolling share the gesture arbitration system. Custom Views can attach click, multi-tap, long-press, drag, and multi-pointer transform recognizers:
 
 ```cpp
 return Canvas(content)
@@ -630,21 +418,11 @@ return Canvas(content)
     });
 ```
 
-Transform events report incremental pan, scale, and clockwise rotation around the current centroid.
-The application retains the authoritative accumulated transform.
-Gesture callbacks receive stable logical coordinates and explicit cancellation.
-Do not combine raw pointer handling with a built-in recognizer to recreate the same state machine.
+`TransformEvent` reports incremental pan, scale, and clockwise rotation around the centroid, with logical coordinates and explicit cancellation; avoid duplicating built-in recognizers with raw pointer state machines.
 
-`PointerEvent::changed_button` identifies the button added by `Down` or removed by `Up`, while `pressed_buttons` is a `PointerButton` flag mask describing the complete post-event state.
-Use `IsButtonPressed()` for chords and raw custom interaction; primary-button input alone participates in built-in click, selection, drag, and scrolling behavior.
-Use `ViewEvents::Pointer` only when an application needs the complete raw Down, Move, Up, and Cancel lifecycle for the deepest eligible target.
-It is a void notification; use `PointerIntercept` when custom recognition must take ownership of the sequence.
-Attach `ViewEvents::ContextMenuRequested` when a View owns context actions instead of reconstructing a right-click sequence from raw Down.
-A View can bind this event on its own and still let primary clicks and wheel input reach controls behind it.
-The event reports a window-local position for secondary-button input and the focused View center for the Context Menu key or Shift+F10.
-`ViewEvents::PointerIntercept` may take exclusive ownership of any button stream by returning `true`; pending built-in recognizers and the raw target receive `Cancel` when another participant wins.
+For raw pointer input, `PointerEvent::changed_button` identifies the added/removed button, `pressed_buttons` and `IsButtonPressed()` report active chords (only the primary button drives built-in clicks, selection, drag, and scroll), `ViewEvents::Pointer` observes raw Down/Move/Up/Cancel on the deepest target, and `ViewEvents::PointerIntercept` returns `true` to claim exclusive ownership (canceling pending recognizers). Bind `ViewEvents::ContextMenuRequested` for context actions (receiving window-local position for secondary-button clicks or focused center for Context Menu / Shift+F10) without blocking primary clicks or scrolling behind the View.
 
-Use `ViewEvents::Hover` for mouse or pen presence without joining pointer-sequence ownership:
+Use `ViewEvents::Hover` for mouse/pen presence without claiming pointer ownership (`position` is View-local, `window_position` is window-local; delivered directly without bubbling; disabled Views still receive it; touch never emits it; `PlatformView` owns native hover):
 
 ```cpp
 return content.On<ViewEvents::Hover>([hovered](const HoverEvent& event) {
@@ -660,36 +438,15 @@ return content.On<ViewEvents::Hover>([hovered](const HoverEvent& event) {
 });
 ```
 
-`position` is local to the receiving View and `window_position` uses window logical coordinates.
-Nested Views with Hover handlers each receive their own containment lifecycle; this is direct delivery, not event bubbling.
-Disabled Views still receive Hover, while touch input does not create Hover events.
-An exact duplicate pointer position does not emit another Move, but recomposition, layout, and presentation changes still resolve Enter or Leave under a stationary pointer.
-A `PlatformView` owns hover over its native content.
+Duplicate pointer positions skip redundant `Move` events, while layout or presentation changes still resolve `Enter`/`Leave` under a stationary cursor. For delayed hover affordances, restart a lifecycle-bound `TaskHandle` awaiting `Delay(500ms)` on Enter/Move (updating `State` directly on the UI thread) and cancel it on Leave.
 
-For content that remains visible while hovered, set `State` on Enter or Move and clear it on Leave.
-For content that appears only after departure, update that `State` on Leave instead.
-For a delayed tooltip-like affordance, restart a lifecycle-bound `TaskHandle` on Enter and Move, await `Delay(500ms)`, and cancel the task and hide the affordance on Move or Leave as appropriate.
-`Delay` resumes on the owning UI thread, so the task may update `State` directly without `Post`.
-Hover deliberately has no separate stopped-moving event or built-in delay policy.
-
-Use `PointerCursor` to declare a portable cursor without adding a pointer handler or retained extension:
+Attach `PointerCursor(PointerCursorKind::...)` to declare a portable cursor without a pointer handler (the deepest declaration wins, `PointerCursorKind::Default` resets inherited cursors, `State` updates it cleanly, `PlatformView` owns native cursors, and touch-only hosts ignore it):
 
 ```cpp
 return Canvas(painter).With(PointerCursor(PointerCursorKind::Crosshair));
 ```
 
-The deepest explicit declaration under a mouse or pen wins.
-`PointerCursorKind::Default` explicitly restores the platform default for that region instead of inheriting an ancestor declaration.
-Controls do not impose a cursor convention; apply the modifier where the application's interaction calls for one.
-A cursor kind may come from `State`, so custom content can compute the appropriate kind and let ordinary local recomposition update the declaration.
-Assigning the same state value does not recompose or resend the cursor.
-Platforms map portable kinds to the closest native cursor, while a `PlatformView` keeps ownership of the cursor over its native content.
-Platforms without a traditional pointer cursor may ignore the declaration.
-
-`DragSource` transfers an immutable application value to one exact typed `DropTarget` while preserving the ordinary DragGesture recognition rules.
-The application handles `DropEvents<T>::Dropped` to perform the authoritative data mutation.
-An optional preview is ordinary View content presented in a non-interactive Layer.
-The preview follows the pointer while preserving its original grab offset, including near and beyond window edges.
+Use `DragSource` and exact-type `DropTarget` for in-process value transfers (`DropEvents<T>::Dropped` mutates data; optional preview renders in a non-interactive Layer preserving grab offset; use long-press `DragGesture` inside scrollable containers):
 
 ```cpp
 return CardView(card)
@@ -699,18 +456,11 @@ return CardView(card)
     });
 ```
 
-Use a long-press DragGesture configuration for reorder behavior inside scrolling content.
-To drag between Windows, macOS, or Linux windows in the same application, call `Scope(DragDropScope::Application)` on both `DragSource` and `DropTarget`. This supports the primary mouse button. The default `Window` scope keeps transfers in their source window.
-
-For an application-scoped drag, `DragSourceEvents::Ended` can report `DragDropResult::released_outside_application` when the platform confirms a mouse release outside the application's windows. Windows provides that confirmation. Use `dropped` to check whether a target received the drop.
-Typed DragSource/DropTarget transfers are in-process; native files, URLs, and PlatformView targets are not inferred from an application payload.
-Use [FileDropTarget](files.md#receiving-dropped-files) to receive external ordinary files through the separate host-owned file-drop lifecycle.
-See [Typed Drag-and-Drop Design](../design/drag-drop.md) for ownership, target selection, preview, and auto-scroll behavior.
+Call `Scope(DragDropScope::Application)` on both `DragSource` and `DropTarget` for primary-button cross-window dragging on Windows, macOS, and Linux (`DragDropResult::released_outside_application` reports confirmed outside releases where supported, such as Windows). For external files from the OS, use [FileDropTarget](files.md#receiving-dropped-files). See [Gestures Design](../design/gestures.md) and [Drag and Drop Design](../design/drag-and-drop.md).
 
 ## TextField
 
-`TextField` is controlled by a complete `TextEditingValue`, not only a string.
-The value preserves text, selection, affinity, and active composition across updates.
+`TextField` is controlled by a complete `TextEditingValue` preserving text, selection, affinity, and active IME composition:
 
 ```cpp
 [[huxerui::composable]]
@@ -727,35 +477,17 @@ View NameField() {
 }
 ```
 
-Available variants are `Standard`, `Filled`, and `Outlined`.
-The active theme decides whether the visual label is shown; its semantic label remains available to accessibility independently.
-
-Use `LeadingIcon`, `TrailingIcon`, `LineLimits`, `MaxLength`, `Secure`, `InputConfiguration`, and `Validation` for typed configuration.
-`TrailingIcon(icon)` is decorative.
-`TrailingIcon(icon, semantic_label)` reserves an independently accessible action target; bind its typed event with `OnTrailingIconClick`.
-`TextFieldLineLimits::SingleLine()` is the default; multiline fields can define a minimum and optional maximum line count.
-`Align(TextAlign::...)` applies horizontal alignment to editable text, placeholder, selection, caret, hit testing, and input-method geometry.
-`VerticalAlign(TextVerticalAlign::...)` places the editable region within the field; single-line fields default to `Center` and multiline fields default to `Top`.
-
-`OnChanged` reports the complete requested editing value.
-`OnSubmitted` reports the submitted text when the configured platform action is performed.
+Variants are `Standard`, `Filled`, and `Outlined` (the theme controls visual label display while accessibility always keeps the semantic label). Configure fields with `LeadingIcon`, `TrailingIcon(icon)` (decorative) or `TrailingIcon(icon, semantic_label)` + `OnTrailingIconClick` (interactive), `LineLimits` (default `TextFieldLineLimits::SingleLine()`), `MaxLength`, `Secure`, `InputConfiguration`, `Validation`, `Align(TextAlign::...)`, and `VerticalAlign(TextVerticalAlign::...)` (default `Center` single-line, `Top` multiline). `OnChanged` emits the requested `TextEditingValue`, and `OnSubmitted` reports submission.
 
 ### Software keyboard
 
-`TextField` and `ComboBox` request the software keyboard when an editable client starts a session and when the user taps the focused editor again. To choose when it appears, configure the editor with `.InputConfiguration({.keyboard_policy = SoftwareKeyboardPolicy::Manual})`. The editor still receives focus and can place the caret or select text on a tap.
+`TextField` and `ComboBox` request the software keyboard when starting a session or tapping a focused editor; set `.InputConfiguration({.keyboard_policy = SoftwareKeyboardPolicy::Manual})` to control presentation yourself while still permitting focus, caret placement, and selection. Android and iOS resize the layout viewport by default; to keep the page fixed and lift only a toolbar, set `WindowOptions::keyboard_avoidance = KeyboardAvoidance::Overlay` and attach `AvoidKeyboard{.gap = ...}` to the toolbar (keep it outside clipped scroll regions if it needs to move beyond them).
 
-Android and iOS resize the layout viewport by default. To keep the page in place while moving a specific toolbar, set `WindowOptions::keyboard_avoidance` to `KeyboardAvoidance::Overlay` and apply `AvoidKeyboard{}` to the toolbar. It moves only when the toolbar overlaps the keyboard and returns to its original position on dismissal. Set `.gap` to leave space above the keyboard. Place the toolbar outside a clipped scroll area if it needs to move outside that area.
-
-For custom placement, `UseWindow().KeyboardBounds()` returns the occlusion in full window logical coordinates and subscribes the current composition to changes. It returns no rectangle when the keyboard is hidden or the host cannot report one. The standard Android Activity supports bottom-docked keyboards from API 23 with the generated `adjustResize` manifest setting.
-
-Get the window handle with `UseWindow()` and capture it in an event handler. Call `window.ShowKeyboard()` or `window.HideKeyboard()` on the application thread to request a change for that window's focused editor. Both methods work with either policy. Hiding preserves HuxerUI focus, the editing session, and the selection, subject to any final edits delivered by the input method. With no focused editable client the calls have no effect. Keyboard presentation is best effort, and Web browsers can require the show request to run during a user gesture.
+For custom layout, `UseWindow().KeyboardBounds()` returns the keyboard occlusion rectangle in window logical coordinates and subscribes composition to updates (standard Android Activities support bottom-docked keyboards from API 23 with `adjustResize`). Call `window.ShowKeyboard()` or `window.HideKeyboard()` on the application thread from an event handler using a captured `UseWindow()` handle; hiding preserves focus, session, and selection, and Web browsers may require `ShowKeyboard()` to run inside a user gesture.
 
 ## Validation and secure input
 
-Validation communicates application-owned domain state.
-It does not reject edits or replace input filtering.
-
-Secure fields redact their text from semantics and platform accessibility while preserving editing behavior through the platform text-input bridge.
+`Validation` reports domain state without filtering user edits. `Secure(true)` redacts field text from semantics and platform accessibility while keeping native editing intact:
 
 ```cpp
 [[huxerui::composable]]
@@ -773,10 +505,7 @@ View PasswordField(State<TextEditingValue> password, ImageVariant visibility_ico
 
 ## Selection and clipboard
 
-Static text selection, TextField selection, clipboard actions, and platform IME behavior share one Runtime editing model.
-The platform adapter translates UTF-16 offsets or toolkit-specific conventions at the boundary while application text remains UTF-8.
-
-Application code obtains the system clipboard through `UseApplication().Clipboard()` during composition and captures it in an event handler.
+Static selection, `TextField` editing, clipboard operations, and IME adapters share one Runtime editing model (application strings are UTF-8; platform boundaries translate UTF-16 or native conventions). Acquire the Runtime's clipboard via `UseApplication().Clipboard()` during composition and capture it in event handlers:
 
 ```cpp
 const auto clipboard = UseApplication().Clipboard();
@@ -786,9 +515,7 @@ return Button("Copy").OnClick([clipboard] {
 });
 ```
 
-`SupportsSynchronousText()` reports support for `ReadText()` and `WriteText()`. `ReadText()` returns no value when text is absent or unavailable, and `WriteText()` reports whether the system accepted it. Each Runtime owns one Clipboard instance, which becomes unavailable when that Runtime retires.
-
-Publish an item in one call to `WriteItem()` or `WriteItemAsync()`. A `ClipboardItem` can hold plain text, an HTML fragment, an encoded image, and application-specific bytes keyed by MIME type. `ClipboardItem::FromAttributedText()` supplies both HTML and plain text. When supplying HTML directly, set `text` to offer a suitable plain-text alternative. A successful write means the platform accepted all supplied representations. A failed write can leave the clipboard empty.
+Check `SupportsSynchronousText()` before calling synchronous `ReadText()`/`WriteText()` (the clipboard stops working once its owning Runtime retires). Publish multi-representation entries atomically with `WriteItem()` or `WriteItemAsync()` using `ClipboardItem` (plain text, HTML fragment, encoded image, and MIME-keyed `custom_formats`; use `ClipboardItem::FromAttributedText()` for styled text, and always include a plain-text `text` fallback when writing HTML, which Android requires):
 
 ```cpp
 auto item = ClipboardItem::FromAttributedText(AttributedText("Selected text"));
@@ -796,12 +523,6 @@ item.custom_formats.emplace("application/vnd.example.selection", serialized_sele
 const bool copied = clipboard->WriteItem(std::move(item));
 ```
 
-`ReadItemAsync()` reads plain text and HTML from one clipboard item by default. Request image data or custom MIME types with `ClipboardReadOptions`. Missing or unreadable representations are absent. The operation fails if no requested representation can be read, or if a clipboard change prevents the platform from finishing the original capture. Call `ToAttributedText()` for styled text derived from HTML or a plain-text fallback. `ReadTextAsync()` and `ReadImageAsync()` request a single kind of representation.
+`ReadItemAsync()` reads plain text and HTML by default (`ClipboardReadOptions` requests images or custom MIME types; `ToAttributedText()` converts HTML or falls back to plain text; `ReadTextAsync()` and `ReadImageAsync()` fetch a single kind). `WriteFiles()` and `ReadFilesAsync()` exchange ordered read-only file lists on desktop, Android (local files and readable content URIs), and iOS (local files and file URLs/provider copies); use `ClipboardItem::image` for pixel data. On Web, start `WriteItemAsync()` or async reads inside a user action in a secure context (plain text, HTML, PNG, and web-namespaced custom formats are supported; file lists are unsupported).
 
-Use `WriteFiles()` to publish a nonempty list of paths or file references. `ReadFilesAsync()` returns the complete ordered list of read-only references with their available access grants. Desktop platforms can copy local files and directories. Android copies ordinary local files and readable content URIs. iOS publishes ordinary local files and reads explicit file URLs or provider-backed copies. Use `ClipboardItem::image` to exchange the pixels of an image.
-
-On Web, start `WriteItemAsync()` or a supported asynchronous read directly in the user action and then schedule or await the returned Task. Clipboard access requires a secure context. Writing supports plain text, HTML, PNG, and custom formats on browsers that expose them. Custom formats use the browser's web clipboard namespace. Android requires a plain-text representation when publishing HTML. Web file lists are unsupported. Browser-managed TextField editing events still handle its default clipboard actions.
-
-Custom editors can override `TextSelectionClient::GetTextEditingActionStatus()` and `PerformTextEditingAction()` to handle shortcuts and touch selection menu actions together. Return `Handle` to claim an action, `Disabled` to block it, or `UseDefault` to allow the framework's default behavior. Start clipboard operations in the execution callback. Wait for a successful write before deleting text for Cut, and verify that delayed results still apply to the original editor and selection.
-
-For editing invariants and platform protocols, see [Text Input and TextField Design](../design/text-input.md).
+Custom editors can override `TextSelectionClient::GetTextEditingActionStatus()` and `PerformTextEditingAction()` (`Handle`, `Disabled`, or `UseDefault`) to unify keyboard shortcuts and touch selection menus—wait for a successful clipboard write before deleting Cut text, and re-verify editor/selection identity after async work. See [Text Input and TextField Design](../design/text-input.md) for editing invariants and platform protocols.

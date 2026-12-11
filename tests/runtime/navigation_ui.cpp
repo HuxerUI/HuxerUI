@@ -213,13 +213,6 @@ const detail::MountedNode* FindTopAppBar(const detail::MountedNode& node, std::s
   return nullptr;
 }
 
-const SemanticNode* FindSemanticNode(const SemanticFrame& frame, std::string_view label) {
-  const auto found = std::ranges::find_if(frame.nodes, [label](const SemanticNode& node) {
-    return node.label == label;
-  });
-  return found == frame.nodes.end() ? nullptr : &*found;
-}
-
 const detail::MountedNode* FindFocusableContaining(const detail::MountedNode& node, std::string_view text) {
   if (node.IsFocusable() && ContainsMountedText(node, text)) {
     return &node;

@@ -6,20 +6,6 @@ namespace {
 std::function<View()> selection_test_root;
 View DynamicSelectionApp() { return selection_test_root(); }
 
-class SelectionClipboard final : public PlatformClipboard {
-public:
-  std::optional<std::string> ReadText() override {
-    return text;
-  }
-
-  bool WriteText(std::string_view value) override {
-    text = std::string(value);
-    return true;
-  }
-
-  std::optional<std::string> text;
-};
-
 class SelectionSource final : public TextSelectionSource {
 public:
   explicit SelectionSource(std::size_t count, std::string tail = "line")
@@ -187,7 +173,7 @@ void SelectByTouch(UiWindow& runtime, TestPlatform& platform, Point position) {
 
 TEST_CASE("TestSelectionAreaSelectsAndCopiesAcrossTextNodes") {
   TestPlatform platform;
-  SelectionClipboard clipboard;
+  MemoryClipboard clipboard;
   platform.platform_clipboard = &clipboard;
   UiWindow runtime{SelectionAreaApp, platform};
   runtime.SetWindowMetrics({.viewport = {160.0F, 80.0F}});
@@ -211,7 +197,7 @@ TEST_CASE("TestSelectionAreaSelectsAndCopiesAcrossTextNodes") {
 
 TEST_CASE("TestSelectionAreaHandlesSelectAllShortcut") {
   TestPlatform platform;
-  SelectionClipboard clipboard;
+  MemoryClipboard clipboard;
   platform.platform_clipboard = &clipboard;
   UiWindow runtime{SelectionAreaApp, platform};
   runtime.SetWindowMetrics({.viewport = {160.0F, 80.0F}});
@@ -240,7 +226,7 @@ TEST_CASE("TestSelectionAreaHandlesSelectAllShortcut") {
 
 TEST_CASE("TestSelectionAreaDoubleClickSelectsWord") {
   TestPlatform platform;
-  SelectionClipboard clipboard;
+  MemoryClipboard clipboard;
   platform.platform_clipboard = &clipboard;
   UiWindow runtime{SelectionAreaApp, platform};
   runtime.SetWindowMetrics({.viewport = {160.0F, 80.0F}});
@@ -260,7 +246,7 @@ TEST_CASE("TestSelectionAreaDoubleClickSelectsWord") {
 
 TEST_CASE("TestSelectionAreaUsesPresentedTextGeometryAndOpacity") {
   TestPlatform platform;
-  SelectionClipboard clipboard;
+  MemoryClipboard clipboard;
   platform.platform_clipboard = &clipboard;
   UiWindow runtime{PresentedSelectionAreaApp, platform};
   runtime.SetWindowMetrics({.viewport = {160.0F, 40.0F}});
@@ -346,7 +332,7 @@ TEST_CASE("TestTextSelectionCapabilityDoesNotDependOnBuiltInNodeKinds") {
 
 TEST_CASE("TestTextRemainsNonSelectableOutsideSelectionArea") {
   TestPlatform platform;
-  SelectionClipboard clipboard;
+  MemoryClipboard clipboard;
   platform.platform_clipboard = &clipboard;
   UiWindow runtime{PlainTextApp, platform};
   runtime.SetWindowMetrics({.viewport = {160.0F, 40.0F}});
@@ -361,7 +347,7 @@ TEST_CASE("TestTextRemainsNonSelectableOutsideSelectionArea") {
 
 TEST_CASE("TestSelectionAreaCopiesLogicalBlocksWithoutRealizingOffscreenViews") {
   TestPlatform platform;
-  SelectionClipboard clipboard;
+  MemoryClipboard clipboard;
   platform.platform_clipboard = &clipboard;
   auto source = std::make_shared<const SelectionSource>(1000);
   ScrollController scroll;
@@ -477,7 +463,7 @@ TEST_CASE("TestSelectionAreaRejectsMismatchedSourceBodiesAndDuplicateBindings") 
     REQUIRE_THROWS_AS(runtime.BuildFrame(), std::invalid_argument);
   }
   SECTION("Decorative text is excluded") {
-    SelectionClipboard clipboard;
+    MemoryClipboard clipboard;
     platform.platform_clipboard = &clipboard;
     selection_test_root = [&]() -> View {
       return SelectionArea(Column {Text("decoration"), Text("line").SelectionBlock(100)}).Source(source);
@@ -494,7 +480,7 @@ TEST_CASE("TestSelectionAreaRejectsMismatchedSourceBodiesAndDuplicateBindings") 
 
 TEST_CASE("TestSelectionAreaEdgeDragAdvancesVirtualBlocksAndStopsWhenUnavailable") {
   TestPlatform platform;
-  SelectionClipboard clipboard;
+  MemoryClipboard clipboard;
   platform.platform_clipboard = &clipboard;
   const auto source = std::make_shared<const SelectionSource>(40);
   ScrollController scroll;
@@ -543,7 +529,7 @@ TEST_CASE("TestSelectionAreaEdgeDragAdvancesVirtualBlocksAndStopsWhenUnavailable
 
 TEST_CASE("TestSelectionAreaRejectedSourceUpdateCanRecoverWithoutLosingOldSelection") {
   TestPlatform platform;
-  SelectionClipboard clipboard;
+  MemoryClipboard clipboard;
   platform.platform_clipboard = &clipboard;
   auto source = std::make_shared<const SelectionSource>(2);
   selection_test_root = [&]() -> View {
@@ -571,7 +557,7 @@ TEST_CASE("TestSelectionAreaRejectedSourceUpdateCanRecoverWithoutLosingOldSelect
 
 TEST_CASE("TestSelectionAreaTouchTapClearsSelectionWithoutConsumingTarget") {
   TestPlatform platform;
-  SelectionClipboard clipboard;
+  MemoryClipboard clipboard;
   platform.platform_clipboard = &clipboard;
   int clicks = 0;
   const auto paragraph = AttributedText::FromRanges("Alpha link", {}, {{{6, 10}, Uri("https://example.com")}});
@@ -605,7 +591,7 @@ TEST_CASE("TestSelectionAreaTouchTapClearsSelectionWithoutConsumingTarget") {
 
 TEST_CASE("TestSelectionAreaTouchScrollRestoresMenuAndRetainsOffscreenSelection") {
   TestPlatform platform;
-  SelectionClipboard clipboard;
+  MemoryClipboard clipboard;
   platform.platform_clipboard = &clipboard;
   auto source = std::make_shared<const SelectionSource>(100);
   ScrollController scroll;

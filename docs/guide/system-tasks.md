@@ -1,38 +1,32 @@
 # System Tasks
 
-Include `<huxerui/system_task.h>` for the task declarations, or use the umbrella header or `import huxerui;`. Install declarations together in `AppOptions::system_tasks`. A declaration's identifier must be unique in that list and match any required platform configuration.
+Include `<huxerui/system_task.h>` (or `<huxerui/huxerui.h>` / `import huxerui;`) and register all task declarations together in `AppOptions::system_tasks`. Each declaration's identifier must be unique and match any required platform manifest or plist configuration.
 
 | Work | Declaration | Entry |
 | --- | --- | --- |
 | Maintenance or refresh at a system-selected opportunity | `BackgroundTask` | Await `ScheduleAsync()` |
-| Finite work initiated by the user, such as an export or one Agent turn | `ContinuedTask` | Call `Start(instance_id, presentation)` in the user action |
-| A user-started activity that lasts until it stops, such as an eligible device session | `OngoingTask` | Call `Start(presentation)` in the user action |
+| Finite user-initiated work (e.g., export or one Agent turn) | `ContinuedTask` | Call `Start(instance_id, presentation)` in the user action |
+| User-started open-ended activity (e.g., an eligible device session) | `OngoingTask` | Call `Start(presentation)` in the user action |
 
-`Start()` submits to the platform host before returning. `ScheduleAsync()` submits when consumed by a running Task. Check `Succeeded()` on the returned `SystemTaskResult`, then use `->` for members of the success value or `Error()` for a failure. An accepted request may remain Pending until the platform host grants execution. `GetCapabilities()` reports host support and whether the mechanism can launch a missing application process.
+`Start()` submits to the platform host before returning, while `ScheduleAsync()` submits when awaited. Check `Succeeded()` on `SystemTaskResult`, then read members with `->` or failures with `Error()`; accepted requests may stay `Pending` until granted execution. Call `GetCapabilities()` to check host support and cold-launch capability.
 
-Handlers return ordinary `Task` values and use application services on their original application's thread. Update application-owned `State` from the handler or its resumed Task chain. A view can read `GetState()` during composition to observe task lifecycle and progress. `WaitAsync()` observes the request selected when called, even if a later start replaces its record. Canceling the observing Task detaches that waiter. Use `RequestStop()` to withdraw or stop the work. `ContinuedTask::Forget()` releases a terminal instance snapshot identified by the observed state.
+Handlers return ordinary `Task`s running on the application thread with full access to application services and `State`. Views observe lifecycle and progress via `GetState()` during composition, `WaitAsync()` tracks the request active when called (canceling detaches only the waiter), `RequestStop()` withdraws or stops execution, and `ContinuedTask::Forget()` clears a terminal instance record.
 
-After a stop, participating framework awaits throw `TaskStopped`. The handler can catch it and then await one bounded `Context::Cleanup()` for asynchronous release. Pass `Context::StopToken()` to worker code that needs to cooperate. Store business inputs and checkpoints in application storage when they must survive process death. `UseApplicationTaskScope()` gives ordinary work application ownership. Use a system declaration when the operation also needs platform admission.
-
-The [declaration and UI example](../design/system-tasks.md#declaration-and-ui-example) installs all three types, starts them from buttons, and observes their application state.
-
-The runnable [`example_system_tasks`](../../examples/system_tasks/README.md) exports real files, verifies them during discretionary maintenance, and receives streaming HTTP data. It includes Android service configuration, iOS task identifiers, and device validation steps.
+On stop, participating awaits throw `TaskStopped`; catch it, run one bounded `Context::Cleanup()` after the `try`/`catch` for async release, and pass `Context::StopToken()` to cooperative worker code. Persist inputs and checkpoints in application storage if they must survive process death. Use `UseApplicationTaskScope()` for ordinary app-owned work, and system tasks when platform admission is required. See [System Tasks Design](../design/tasks.md#system-tasks) and the runnable [`example_system_tasks`](../../examples/system_tasks/main.cpp) (file export, discretionary verification, and streaming HTTP receive with Android and iOS configs).
 
 ## Platform setup
 
 | Host | Background | Continued | Ongoing |
 | --- | --- | --- | --- |
-| Android | JobScheduler with eligible cold activation | Foreground service | Foreground service |
-| iOS and iPadOS | BGProcessingTask with eligible cold activation | BGContinuedProcessingTask with the iOS 26 SDK and iOS 26 or later | Unsupported |
+| Android | JobScheduler (cold activation) | Foreground service | Foreground service |
+| iOS and iPadOS | BGProcessingTask (cold activation) | BGContinuedProcessingTask (iOS 26 SDK+, iOS 26+) | Unsupported |
 | macOS | Process-local NSBackgroundActivityScheduler | Process-local | Process-local |
 | Windows and Linux | Unsupported | Process-local | Process-local |
 | Web | Unsupported | Unsupported | Unsupported |
 
 ### Android
 
-Declare the background service in the application manifest. The service and the HuxerUI Activity must run in the application's default process. Load the application's C++ library in `Application.onCreate()` so a scheduled job can initialize HuxerUI before any Activity exists. In the CLI application shell the library name is available as `BuildConfig.HUXERUI_APP_LIBRARY`. The same application hooks install services for a windowless launch.
-
-When scheduling with `requires_network = true`, declare `android.permission.ACCESS_NETWORK_STATE` in the manifest. Android enforces this permission for network-constrained jobs when targeting API 34 or later. [Android JobScheduler requirements](https://developer.android.com/about/versions/14/behavior-changes-14#jobscheduler-reinforces-callback-and-network-behavior)
+Declare `HuxerUIBackgroundJobService` in the manifest (running in the default process) and load the app's C++ library (`BuildConfig.HUXERUI_APP_LIBRARY` in CLI shells) inside `Application.onCreate()` so cold-started jobs initialize HuxerUI before any Activity exists. Add `android.permission.ACCESS_NETWORK_STATE` when using `requires_network = true` on API 34+ ([Android JobScheduler requirements](https://developer.android.com/about/versions/14/behavior-changes-14#jobscheduler-reinforces-callback-and-network-behavior)):
 
 ```xml
 <service
@@ -41,7 +35,7 @@ When scheduling with `requires_network = true`, declare `android.permission.ACCE
     android:permission="android.permission.BIND_JOB_SERVICE" />
 ```
 
-For user-started work, declare `org.huxerui.HuxerUIForegroundTaskService` directly in the application manifest. Match its type and permissions to the actual work. The following service handles a finite export eligible for the data sync category. Create the `exports` notification channel in application startup on API 26 and later.
+For user-started tasks, declare `org.huxerui.HuxerUIForegroundTaskService` with the matching `foregroundServiceType` and permissions, and create its notification channel at startup on API 26+:
 
 ```xml
 <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -65,10 +59,10 @@ For user-started work, declare `org.huxerui.HuxerUIForegroundTaskService` direct
 </application>
 ```
 
-A component can list comma-separated declaration identifiers that use the same platform service type. Applications needing independent platform service components can declare subclasses with their own component metadata. Active instances share the component's foreground notification. Its Stop action targets the displayed instance. Foreground service limits and runtime permissions depend on the selected type and Android version. [Android foreground service types](https://developer.android.com/develop/background-work/services/fgs/service-types)
+List comma-separated identifiers sharing a service type on one component, or declare subclasses for separate service types. Active instances share the component's foreground notification (Stop targets the displayed instance), subject to Android version limits ([Android foreground service types](https://developer.android.com/develop/background-work/services/fgs/service-types)).
 
 ### Apple platforms
 
-For iOS background processing, enable the `processing` background mode and add each `BackgroundTask` identifier to `BGTaskSchedulerPermittedIdentifiers`. For iOS continued processing, use a declaration identifier prefixed by the app's bundle identifier, such as `com.example.app.export`. Add `com.example.app.export.*` to the permitted list. Each request registers and submits a platform identifier with its own safe suffix. Submit from a foreground user action and report actual completed units. [Apple background tasks](https://developer.apple.com/documentation/backgroundtasks)
+On iOS, enable the `processing` background mode and list each `BackgroundTask` identifier in `BGTaskSchedulerPermittedIdentifiers`. For `ContinuedTask`, prefix identifiers with the app bundle ID (e.g., `com.example.app.export`), add `com.example.app.export.*` to the permitted list, start from a foreground user action, and report completed progress units ([Apple background tasks](https://developer.apple.com/documentation/backgroundtasks)).
 
-On macOS, a scheduled background activity can run while the application process lives. Schedules requiring network availability or external power return Unsupported. On desktop, set `quit_on_last_window_closed` to false if the application should keep running after its last window closes. An explicit Quit begins bounded system task shutdown.
+On macOS, `BackgroundTask` runs while the process is alive and rejects network or external-power constraints with `Unsupported`. On desktop hosts, set `quit_on_last_window_closed = false` to keep running after closing the last window; an explicit Quit triggers bounded system-task shutdown.

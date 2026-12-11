@@ -1,58 +1,41 @@
-# Developing HuxerUI and its applications with mcpp
+# Developing HuxerUI and Applications with mcpp
 
-HuxerUI has two build systems. Both build the framework and applications for Linux, Windows, macOS, the Web, Android and iOS, and both package applications; CMake also builds the release SDK and drives the Gradle and Xcode shells. Neither reads the other's files, and deleting this directory plus `mcpp.toml` and `build.mcpp` returns the repository to a CMake-only project.
+HuxerUI supports both CMake and mcpp. Both build and package the framework and applications for Linux, Windows, macOS, Web, Android, and iOS; CMake also builds the release SDK and drives the Gradle and Xcode shells. Neither build system reads the other's files, so removing this directory together with root `mcpp.toml` and `build.mcpp` leaves a CMake-only repository.
 
-The design and the open gaps are in
-[`docs/design/mcpp-build-system.md`](../../docs/design/mcpp-build-system.md);
-three worked applications are in [`examples/`](examples/).
+See [`docs/design/mcpp-build-system.md`](../../docs/design/mcpp-build-system.md) for architecture and known gaps, and [`examples/`](examples/) for four worked applications.
 
 ## Building
 
 ```bash
-mcpp build                          # the framework
-cd buildtools/mcpp/examples/01-import && mcpp build  # an application on top of it
+mcpp build                                           # build the framework
+cd buildtools/mcpp/examples/01-import && mcpp build  # build an application
 ```
 
-**Nothing needs to be installed first.** By default the GTK 4 stack comes from the xlings payloads declared in `../mcpp.toml`, which mcpp provisions on demand on the first build.
-
-To build against the distribution's installed GTK 4 development packages instead (for example when building lightweight `.deb` or `.rpm` packages on Linux), select the host sysroot:
+No system packages need to be preinstalled on Linux. By default, mcpp provisions the GTK 4 stack on demand from the xlings payloads declared in root `mcpp.toml`. To build against the distribution's installed GTK 4 development packages instead (for example, when producing lightweight `.deb` or `.rpm` packages), select the host sysroot:
 
 ```bash
 mcpp build --sysroot path:/
 ```
 
-For native Linux builds, `--sysroot path:/` and `--sysroot glibc@system` select the distribution's GTK packages. See [Linux system packages](../../docs/guide/packaging.md#linux-system-packages-with-mcpp) for DEB and RPM examples.
+On native Linux builds, `--sysroot path:/` and `--sysroot glibc@system` select the distribution's GTK packages; see [Linux system packages](../../docs/guide/packaging.md#linux-system-packages-with-mcpp) for DEB and RPM examples.
 
-## What lives here
+## Layout
 
 | Path | Contents |
-|---|---|
-| `huxerui-build-rules/` | `huxerui.rules`, the module a consumer's `build.mcpp` imports |
-| `huxerui-source-select/` | the pure half of the rules -- globbing, the composable pre-filter, header scanning -- split out so `mcpp test` can reach it |
-| `huxerui-tools/` | `huxerui-build-check` (parity) and `huxerui-module-gen` (the module shell and scope prelude) |
+| --- | --- |
+| `huxerui-build-rules/` | `huxerui.rules`, the module a consumer's `build.mcpp` imports. |
+| `huxerui-source-select/` | Pure helper logic (globbing, composable pre-filtering, header scanning) split out for `mcpp test`. |
+| `huxerui-tools/` | `huxerui-build-check` (CMake/mcpp parity checker) and `huxerui-module-gen` (generates `modules/huxerui.cppm`). |
 
-Elsewhere: `../../modules/huxerui.cppm` is the C++20 module front door (generated
-by `huxerui-module-gen`), and `../../tools/{codegen,resource_compiler}/mcpp.toml`
-make `hcg` and `hrc` buildable packages.
-
-Both tools were Python once. They are C++ now for the reason this directory
-exists: a repository that offers mcpp as a first-class build system should not
-need a second language to check its own build. The rewrite was not free of
-consequence -- the C++ header scanner finds five public names the Python one
-missed, all of which compile, and correctly drops one it exported that was a
-template parameter rather than a type.
-
-`../mcpp.toml` is the framework package and the workspace root; `../build.mcpp`
-resolves the Linux platform dependencies and produces the builtin resource
-header.
+Outside this directory, `../../modules/huxerui.cppm` is the generated C++20 module interface, `../../tools/{codegen,resource_compiler}/mcpp.toml` expose `hcg` and `hrc` as mcpp packages, and root `mcpp.toml` and `build.mcpp` define the framework package, Linux dependencies, and built-in resource header generation.
 
 ## Writing an application
 
-The manifest names one dependency and the build program makes one call:
+Declare `huxerui` in `mcpp.toml` and call `huxerui::rules::configure(...)` from `build.mcpp`:
 
 ```toml
 [dependencies]
-huxerui = { path = "../../.." }     # or a version, once published
+huxerui = { path = "../../.." }     # or a published version
 ```
 
 ```cpp
@@ -61,66 +44,28 @@ import huxerui.rules;
 int main() { return huxerui::rules::configure({ .resources = "resources" }) ? 0 : 1; }
 ```
 
-`configure()` schedules the composable transform (`hcg`) and the resource
-compiler (`hrc`) as build-graph edges. GTK, the HuxerUI library and the include
-path arrive through the dependency edge: a dependency's `build.mcpp` emits
-`link-lib` / `link-search` that reach the **final** link, so an application
-never restates them. `examples/` holds three worked examples.
+`configure()` registers the composable transform (`hcg`) and resource compiler (`hrc`) as build-graph edges. Platform libraries, HuxerUI linkage, and include paths propagate automatically through the dependency edge, so applications never restate them. See [`examples/`](examples/) for four worked applications.
 
-On Windows with the MSVC ABI, the application templates and examples keep `main()` and place GUI subsystem and CRT entry linker directives in that entry source. Double-clicking the resulting executable does not create a console; standard output and standard error have no automatically created console. Keep these directives in the application entry rather than package-wide link flags, which also affect tests and consumers. See [Platform interfaces](../../docs/design/mcpp-build-system.md#6-platform-interfaces) for the build-system boundary.
+On Windows with the MSVC ABI, application templates and examples keep `main()` and place GUI subsystem and CRT entry linker directives in that entry source so launching the executable does not open a console window. Keep these directives in the application entry rather than package-wide link flags so tests and library consumers are unaffected. See [Linux dependencies and platform interfaces](../../docs/design/mcpp-build-system.md#linux-dependencies-and-platform-interfaces) for the build-system boundary.
 
-## Three things worth knowing before editing
+## Key implementation details
 
-**The GTK stack follows the C library sysroot.** In the default build, mcpp compiles with its own toolchain and its own glibc, so reaching for the host's GTK mixes two C libraries in one binary (`pkg-config --cflags gtk4` on Debian emits `-I/usr/include/x86_64-linux-gnu`, the payload glibc's `<time.h>` then reaches the system's `<bits/time.h>`, and every core translation unit fails on `'time' has not been declared in '::'`). The pinned `provision = "on-request"` payload list in `../mcpp.toml` supplies the transitive `.pc` closure in that default mode. Only when the build explicitly targets the host's `glibc@system` (`--sysroot path:/` or `--sysroot glibc@system`) does `build.mcpp` switch to host `pkg-config` so the binary links the distribution's GTK libraries cleanly. CMake keeps using the distribution's packages, as `cmake/platform/Linux.cmake` and AGENTS.md require.
+**The GTK stack follows the C library sysroot.** By default, mcpp builds with its own toolchain and glibc, so using host `pkg-config` would mix two C libraries and fail to compile against mismatched system headers. The pinned `provision = "on-request"` payloads in root `mcpp.toml` supply the transitive `.pc` closure in that mode. Only when targeting the host C library (`--sysroot path:/` or `--sysroot glibc@system`) does `build.mcpp` switch to host `pkg-config`. CMake continues using distribution packages as required by `cmake/platform/Linux.cmake` and `AGENTS.md`.
 
-**The host tools are built from source, not taken from `tools/prebuilt/`.**
-Those binaries are produced for the host's C library by
-`.github/workflows/update-host-tools.yml`, and after a change to
-`tools/codegen/transform.cpp` they are stale until that workflow runs on main.
-CMake keeps using them; the mcpp leg builds its own with mcpp's toolchain.
+**Host tools are built from source, not taken from `tools/prebuilt/`.** Prebuilt binaries are generated for host C libraries by `.github/workflows/update-host-tools.yml` and are consumed by CMake; the mcpp build compiles `hcg` and `hrc` directly with mcpp's toolchain so local source changes take effect immediately.
 
-**The builtin resources are compiled twice.** The framework compiles them for
-the header its own 11 translation units `#include`; an application compiles
-them again for the package it merges with its own resources. mcpp has no
-channel from a dependency's build output to a consumer's build input -- a
-consumer is given `dep_dir()`, the dependency's *source* root -- and inventing
-one would mean writing into a package root that may be read-only. 44 files /
-196 KB, incrementally cached; the alternatives are enumerated in the plan.
+**Built-in resources are compiled twice.** The framework compiles them into the header included by its own translation units, and each application compiles them again when merging its final resource package. Because mcpp exposes only a dependency's source root (`dep_dir()`) rather than build outputs, each application caches this small step incrementally.
 
 ## Packaging
 
-An application is packaged with `mcpp pack --pkg-format <format>`, or `huxerui package <platform>`, which picks the platform's default format; the formats and what `huxerui.rules` supplies to each are in [§7 of the design](../../docs/design/mcpp-build-system.md#7-packaging-an-application).
+Package an application with `mcpp pack --pkg-format <format>` or `huxerui package <platform>`, which chooses the platform's default format; see [Packaging](../../docs/design/mcpp-build-system.md#packaging) for formats and inputs supplied by `huxerui.rules`.
 
-The framework itself:
-
-```bash
-mcpp pack
-```
-
-writes `target/dist/huxerui-<version>-<compatibility tag>.tar.gz` containing
-`include/huxerui/**`, `interface/huxerui.cppm` and `lib/<triple>/libhuxerui.a`
--- both consumption paths and the binary, with no packaging script of its own.
-It is per-leg by construction: a package for another platform comes from that
-platform's runner, and `mcpp pack` says so when `[package] platforms` claims one
-that was not packed.
-
-**This is not the release SDK.** That one covers six platforms and ships a CMake
-package config for CMake consumers; `mcpp pack` produces the legs `[package] platforms`
-names, for mcpp consumers. `cmake/HuxerUISdk.cmake` and `scripts/package_sdk.sh`
-keep owning the release.
+Package the framework itself with `mcpp pack`, which writes `target/dist/huxerui-<version>-<compatibility tag>.tar.gz` containing `include/huxerui/**`, `interface/huxerui.cppm`, and `lib/<triple>/libhuxerui.a`. Each runner packs its own platform leg, and `mcpp pack` reports any platform listed in `[package] platforms` that was not built. This archive serves mcpp consumers and is separate from the multi-platform release SDK assembled by `cmake/HuxerUISdk.cmake` and `scripts/package_sdk.sh`.
 
 ## Parity
 
-Two build systems maintaining one set of facts drift, and the drift is quiet:
-add `platform/windows/win32_foo.cpp`, forget `mcpp.toml`, and the Windows mcpp
-build fails at link with `undefined reference`, far from the cause.
+Keeping source selection, defines, and link dependencies aligned between CMake and mcpp is enforced by `huxerui-build-check`, which runs first in `.github/workflows/mcpp-build.yml`:
 
 ```bash
 cd buildtools/mcpp/huxerui-tools && mcpp run huxerui-build-check
 ```
-
-is the first job in `.github/workflows/mcpp-build.yml`. It already caught one
-real defect: a bare
-`platform/windows/*.cpp` glob swept in `windows_installer.cpp`, which is the
-WiX custom-action DLL built separately by `cmake/HuxerUISdk.cmake`, not part of
-the framework.

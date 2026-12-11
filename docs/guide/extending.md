@@ -1,12 +1,10 @@
 # Extending HuxerUI
 
-Prefer the narrowest extension point that owns the required behavior.
-HuxerUI already separates composition, layout, retained node behavior, application and window services, platform services, and drawing.
+Choose the narrowest extension point for the behavior you need: composition, layout, retained node extensions, root services, platform modules, or custom drawing.
 
 ## Custom components
 
-A custom component is an ordinary function returning `View`.
-Mark it `[[huxerui::composable]]` only when it directly calls a composition-bound `UseXxx()` facility or needs its own local recomposition lifetime.
+A custom component is an ordinary function returning `View`. Annotate it with `[[huxerui::composable]]` only when it directly calls a composition-bound `UseXxx()` hook or needs its own local recomposition scope:
 
 ```cpp
 [[huxerui::composable]]
@@ -18,17 +16,15 @@ View FavoriteButton() {
 }
 ```
 
-Custom typed events derive from `Event<Result(Arguments...)>` and use the event key type as identity.
-Use `void` for notifications and a value result only for synchronous decisions owned by the event key.
-`UseEvents().Emit<Key>(...)` returns `void` for a void event and `std::optional<Result>` for a value-returning event.
+Define custom typed events by deriving from `Event<Result(Arguments...)>` (`void` for notifications, value result only for synchronous decisions); `UseEvents().Emit<Key>(...)` returns `void` or `std::optional<Result>`.
 
 ## Custom layouts
 
-Use [Custom layout](layout.md#custom-layout) to measure and place ordinary children, or [Custom virtual layouts](layout.md#custom-virtual-layouts) to realize logical items on demand. Both policies receive UiWindow-owned `ViewNode` values.
+Implement [Custom layout](layout.md#custom-layout) for ordinary children or [Custom virtual layouts](layout.md#custom-virtual-layouts) for on-demand item realization; both operate on `UiWindow`-owned `ViewNode`s.
 
 ## Modifiers and NodeExtension
 
-A custom modifier can implement `void Configure(ModifierContext&) const` to apply existing modifiers to the same View. The SDK calls it when it compiles the View for mount or reconciliation, after theme and component defaults. Each `context.Apply(...)` runs at the custom modifier's position in `.With(...)`. Use `context.GetEnvironment<T>()` to read and observe the effective value for that View. Borrowed values and the context are valid for the current call.
+A custom modifier may implement `void Configure(ModifierContext&) const` to compose existing modifiers on the same View (called during mount/reconciliation after theme and component defaults, applying each `context.Apply(...)` at the modifier's position in `.With(...)` and observing inherited values with `context.GetEnvironment<T>()`):
 
 ```cpp
 struct CardSurface {
@@ -38,20 +34,14 @@ struct CardSurface {
   }
 };
 
-// Attach the surface to a View with .With(CardSurface{}).
+// Attach with .With(CardSurface{}).
 ```
 
-The same type can declare an `Extension` derived from `NodeExtension` to retain lifecycle, input, animation, semantics, or paint state. Its own extension follows the modifiers applied by `Configure()`. An explicit `Indication` applied either way replaces the same View's default indication, regardless of where `.OnClick()` appears.
+The same modifier type can also declare an `Extension` subclassing `NodeExtension` (applied after `Configure()`'s modifiers; an explicit `Indication` replaces the View's default indication regardless of `.OnClick()` order). Update compatible configuration without dropping retained state, request frames via `FrameResult`, and call `InvalidatePaint()` when paint-visible retained state changes.
 
-`NodeExtension` is not a general plugin registry.
-Update compatible declarative configuration without discarding retained state, request timing through `FrameResult`, and invalidate paint when paint-visible retained state changes.
+Return a finite `FrameResult::presentation_transform` from `OnFrame()` (including the final value when stopping) to transform the View and descendants in modifier order with `Offset`/`Scale`/`Rotation` without relayout—paint, hit testing, and accessibility all honor it while reusing recorded paint commands.
 
-Set `FrameResult::presentation_transform` in `OnFrame()` to transform this View and its descendants. Return the complete finite transform on each call, including the final value when animation stops. The SDK composes it in modifier order with `Offset`, `Scale`, and `Rotation` while preserving layout. Paint, hit testing, and accessibility use the resolved transform, and a transform change alone can reuse recorded drawing commands.
-
-Use the protected `EmitEvent<Key>(...)` operation to report semantic output to `.On<Key>()` on the View carrying the extension.
-It uses the node's latest handlers after recomposition and does not bubble to ancestors or emit through an enclosing component's scope.
-Notifications return `void`; value-returning events return `std::optional<Result>`, with an empty optional when no handler is bound.
-Handler exceptions propagate to the caller.
+Call protected `EmitEvent<Key>(...)` from UI-thread mounted callbacks (input, semantic actions, frame updates—never during construction, update, destruction, hit testing, geometry preparation, or paint recording) to invoke the latest `.On<Key>()` handler on that node synchronously without bubbling:
 
 ```cpp
 struct Submitted : Event<void()> {};
@@ -83,89 +73,34 @@ View App() {
 }
 ```
 
-This modifier needs neither `UseEvents()` nor its own composition scope.
-Runtime connects the event binding after construction; call `EmitEvent()` only on the owning UI thread from mounted behavior such as input, semantic actions, or frame updates.
-Do not emit while constructing, updating, destroying, hit testing, preparing geometry, or recording paint.
-Emission is synchronous and does not extend the extension's lifetime; do not retain the extension in a deferred callback.
-When an internal child must emit an outer component's event, continue to pass the `EventEmitter` returned by that component's `UseEvents()` explicitly.
-Presentation handles such as `PopupHandle` and `DialogHandle` also remain explicit dependencies rather than additional NodeExtension methods.
+Do not retain the extension in deferred callbacks; pass `UseEvents()` when an internal child emits an outer component's event, and pass handles such as `PopupHandle`/`DialogHandle` as direct dependencies.
 
-`PrepareGeometry(ViewNode&, TextMeasurer&)` runs after final presentation geometry is resolved and before paint recording.
-Use its borrowed measurer for synchronous text-dependent geometry and retain the resulting metrics or immutable `TextLayout` on the UI thread.
-Return the exact `PaintInvalidation` phases whose recorded inputs changed; text that affects measurement belongs in `Layout` because this callback does not provide another layout pass.
-This is also the phase for `ViewNode` local-to-window conversion when retained behavior must publish geometry to a window-owned service such as Popup placement.
-Paint callbacks continue to record node-local commands and do not use window coordinates to draw.
-Use `ViewNode::Bounds()` for the complete node rectangle and `ContentBounds()` when custom content should respect the node's resolved Padding.
+`PrepareGeometry(ViewNode&, TextMeasurer&)` runs after layout/presentation geometry settles and before paint recording: compute text metrics or `TextLayout` (use `Layout` instead when text affects measurement), convert local-to-window coordinates for window services like `Popup`, and return the changed `PaintInvalidation` phases (`ViewNode::Bounds()` returns full bounds; `ContentBounds()` excludes resolved `Padding`; paint callbacks always draw in node-local coordinates).
 
-For self-drawn controls, `BuildSemantics(SemanticBuilder&)` can publish virtual children with `AddChild(local_id, bounds, semantics, enabled)` and declare their actions through `AddAction` or `AddCustomAction`.
-Keep local IDs stable and use the same availability predicate as actual input.
-Runtime combines each child's availability with the mounted owner's `Enabled` state: disabled children remain discoverable but have no executable standard or custom actions.
-Call `InvalidateSemantics()` when retained availability changes; this does not replace the control's pointer or keyboard checks.
-
-Custom editors expose their `TextInputClient` through `GetTextInputClient()` on a focusable node. Return `SoftwareKeyboardPolicy::Manual` in the client's `TextInputConfiguration::keyboard_policy` to control when the software keyboard opens. From mounted input or focus callbacks on the UI thread, use the protected `ShowKeyboard()` and `HideKeyboard()` methods to address that node's editor. A request in the same event that focuses the editor is resolved after the editing session is ready.
+Self-drawn controls can publish virtual accessibility children in `BuildSemantics(SemanticBuilder&)` with `AddChild(local_id, bounds, semantics, enabled)`, `AddAction`, and `AddCustomAction` (keeping `local_id` stable, matching actual input availability, and calling `InvalidateSemantics()` on changes). Custom editors expose their `TextInputClient` via `GetTextInputClient()` on a focusable node, optionally returning `SoftwareKeyboardPolicy::Manual` and calling protected `ShowKeyboard()`/`HideKeyboard()` from UI-thread input or focus callbacks.
 
 ## Paint commands
 
-Use `Canvas` and existing `PaintCommand` variants for custom drawing.
-A new platform-neutral command is a framework change: it must update the command variant, type-safe paint API, tests, public rendering documentation, and every renderer.
+Use `Canvas` and existing `PaintCommand` variants for custom drawing; adding a new platform-neutral command is a framework change requiring updates to the command variant, paint API, tests, rendering docs, and every renderer.
 
 ## Root services
 
-Use a window service for a per-window capability shared by unrelated components, such as presentation or a window-bound platform module. Clipboard, files, and HTTP belong to application services and handles.
-Install shared services and platform factories through `AppOptions::application_hooks`; use `window_hooks` for window services and layers.
+Install shared application services and platform factories via `AppOptions::application_hooks`, and per-window services or layers via `window_hooks` (clipboard, files, and HTTP live on application services/handles).
 
 ## PlatformModule
 
-`PlatformModule` exposes a typed nonvisual platform service to shared application code.
-The application-facing service owns typed requests, results, and events; the platform implementation owns operating-system objects and UI-thread delivery.
-`PlatformPayload` uses the top-level `Bytes` type for owned binary payloads, while `AsBytes()` returns a borrowed `std::span<const std::byte>`.
-Keep strings for valid UTF-8 text and bytes for encoding-independent data; `PlatformPayload` does not convert between them.
-When a cross-language module must give a native media, document, or provider API an external file, carry the existing `FileReference` as a payload capability instead of importing it, serializing its bytes, or reconstructing a path.
-Android receives a retained `HuxerUIFileReference` with `uri()`, Apple receives a retained `FileReference` with `fileURL`, and Web receives a retained `HuxerUI.FileReference` with asynchronous `getFile()`.
-The platform wrappers preserve the C++ access lifetime but do not expose a second `CanWrite()` contract; shared code continues to own capability metadata and file operations.
+`PlatformModule` exposes a typed nonvisual native service to shared code: the C++ facade owns typed requests, results, and events, while the platform side owns OS objects and UI-thread delivery. `PlatformPayload` carries valid UTF-8 strings, owned `Bytes` (read via `std::span<const std::byte>` from `AsBytes()`), and live `FileReference` capabilities (received as retained `HuxerUIFileReference` on Android, `FileReference` on Apple, and `HuxerUI.FileReference` on Web without copying bytes or synthesizing paths).
 
-iOS and macOS libraries may implement the platform side in Objective-C or Swift through the `HuxerUIPlatform` Clang module.
-Their Objective-C++ `ApplicationHook` registers the actual factory object and wraps the resulting `PlatformChannel` in the library's typed service.
-iOS uses `ios::ObjectiveCPlatformModuleFactory` with `HUXPlatformModuleFactory` for application services, and `ios::ObjectiveCWindowPlatformModuleFactory` with `HUXUIKitWindowPlatformModuleFactory` for window services.
-The application factory receives options and events without requiring UI; the window factory also receives its original `UIViewController`.
-Each opening creates an instance; application binding does not make it a singleton.
-macOS continues to use `macos::ObjectiveCPlatformModuleFactory` with its owning `NSWindow`.
-The adapter's `create` callback performs that strongly typed wrapping; PlatformView reserves `connect` and `disconnect` for Controller attachment.
-Direct iOS Objective-C++ window factories use `ios::WindowPlatformModuleFactory`; application factories use an ordinary callable accepting `Runtime&`.
-The same platform headers retain the direct Objective-C++ factory path; factory class-name lookup and application-host registration are not used.
+On iOS and macOS, libraries can write the platform side in Objective-C or Swift via the `HuxerUIPlatform` Clang module, registering factories from an Objective-C++ `ApplicationHook` and wrapping `PlatformChannel` in the `create` callback (`connect`/`disconnect` belong to `PlatformView` controllers). iOS uses `ios::ObjectiveCPlatformModuleFactory` (`HUXPlatformModuleFactory`) for application services and `ios::ObjectiveCWindowPlatformModuleFactory` (`HUXUIKitWindowPlatformModuleFactory`, receiving its `UIViewController`) for window services—each open creates a new instance—while direct Objective-C++ uses `ios::WindowPlatformModuleFactory` or a `Runtime&` callable; macOS uses `macos::ObjectiveCPlatformModuleFactory` with its `NSWindow`.
 
 ### iOS native presentation
 
-A window module obtains `HUXGetPresentationCoordinator(viewController)` (`presentationCoordinator(for:)` in Swift) once from the exact controller supplied by its factory and retains it for delayed work.
-`enqueueWithStart:failure:` (`enqueue(start:failure:)`) returns an `HUXPlatformCancellation` before starting native work asynchronously on the main thread.
-FilePicker and extension libraries share this FIFO queue per original window; another window has an independent queue.
-Inactive windows pause admission, a closed/unavailable window fails, and an unmanaged modal controller fails as busy instead of being covered.
-FilePicker save preparation runs before entering this native queue; requests still waiting in FilePicker's own C++ queue have not entered it.
+Window modules presenting native UIKit sheets or pickers obtain `HUXGetPresentationCoordinator(viewController)` (Swift: `presentationCoordinator(for:)`) once from their factory's `UIViewController` and enqueue work via `enqueueWithStart:failure:` (`enqueue(start:failure:)`) on the main thread, sharing a per-window FIFO queue with `FilePicker` (inactive windows pause, closed windows fail, and unmanaged modal controllers fail as busy).
 
-The starter receives the presenter and a `finished` closure, installs native UI synchronously, and returns its native cancellation object.
-It may return nil only after calling `finished` synchronously because no presentation remains.
-The library owns the picker, delegate, dismissal, and data processing.
-Call `finished` after programmatic dismiss completion or `presentationControllerDidDismiss` for interactive dismissal; UIKit does not call the latter for programmatic dismissal.
-Failed startup without installed UI also calls `finished`.
-This releases presentation ownership, independently of subsequent provider loading or file copying.
+The starter installs native UI synchronously on the main thread and returns an `HUXPlatformCancellation` (or `nil` only if it already called `finished` synchronously). Call `finished` once UI is actually dismissed—after programmatic dismiss completion, inside `presentationControllerDidDismiss` for interactive dismissal, or on startup failure—independently of subsequent file loading/copying. Canceling a queued request skips its starter; canceling an active request invokes native cancellation once and holds the slot until `finished`. Window teardown closes the coordinator permanently without rebinding. Use a UI `TaskScope` for window pickers, cancel provider loading separately, and guard application tasks that outlive a window-bound `PlatformChannel` when using `AwaitCallback`.
 
-Canceling a queued request prevents its starter from running; canceling an active one invokes native cancellation once and holds the slot until `finished`.
-The library's cancellation must wait through presentation/dismissal transitions and call `finished` only when UI is actually absent.
-Duplicate and late completions cannot release another request.
-Window teardown permanently closes the coordinator, fails uncanceled requests, and requests active cleanup; it never rebinds to a replacement window.
-All coordinator entry points and callbacks, including cancellation and `finished`, require the main thread.
-
-Use a UI Task scope for a window picker and hand acquired FileReferences to application work afterward.
-Coordinator cancellation covers presentation only; a media operation also owns cancellation of its provider loading/copying work.
-The existing PlatformChannel close contract still discards pending callbacks; an application Task that outlives a window-bound channel needs its own facade closure/failure path when using `AwaitCallback`.
-
-Use PlatformView only when a real platform visual control must participate in HuxerUI layout and ordering.
-Use ExternalTexture when a producer supplies image frames rather than an interactive platform view.
+Use `PlatformView` only when a native visual control must participate in HuxerUI layout and ordering, and `ExternalTexture` when a producer supplies image frames.
 
 ## Platform backends
 
-Adding or changing a backend is framework work, not an application extension.
-The platform-derived Runtime owns application services, event dispatch, and ordinary timers. Its platform-derived UiWindow owns host events, text services, accessibility mapping, frame scheduling, and rendering of the shared committed scene.
-Shared UiWindow code owns composition, layout, and component state machines; application code owns navigation policy.
-
-See [Architecture Design](../design/architecture.md) for subsystem ownership.
+Adding or modifying a backend is framework work: the platform `Runtime` owns application services, event dispatch, and timers, while `UiWindow` owns host events, text services, accessibility, frame scheduling, and rendering of the shared committed scene. See [Architecture Design](../design/architecture.md).

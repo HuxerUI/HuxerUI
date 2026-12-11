@@ -25,15 +25,6 @@ namespace huxerui::test {
 
 namespace {
 
-Bytes BytesFromString(std::string_view value) {
-  Bytes bytes;
-  bytes.reserve(value.size());
-  for (const char character : value) {
-    bytes.push_back(static_cast<std::byte>(character));
-  }
-  return bytes;
-}
-
 class ManualHttpOperation final : public detail::HttpTransportOperation {
 public:
   void RequestRead() override {

@@ -177,10 +177,6 @@ const SemanticNode& ListItemAt(const SemanticFrame& frame, const SemanticNode& l
   return item;
 }
 
-bool HasRole(const SemanticFrame& frame, SemanticRole role) {
-  return std::ranges::any_of(frame.nodes, [role](const SemanticNode& node) { return node.role == role; });
-}
-
 void FocusComboBox(UiWindow& runtime) {
   const std::shared_ptr<const SemanticFrame> frame = runtime.BuildCommit().semantic_frame;
   const Rect bounds = FindRole(*frame, SemanticRole::ComboBox).bounds;
@@ -411,7 +407,7 @@ TEST_CASE("ComboBoxPointerSelectionUsesTheSameControlledProposal") {
   REQUIRE(combo_box_selections.back().first == 2);
   REQUIRE(combo_box_selections.back().second == TextEditingValue::FromText("Gamma"));
   REQUIRE(combo_box_changes.empty());
-  REQUIRE_FALSE(HasRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
+  REQUIRE_FALSE(HasSemanticRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
 }
 
 TEST_CASE("ComboBoxOutsidePressDismissesAndReleasesFieldFocus") {
@@ -423,7 +419,7 @@ TEST_CASE("ComboBoxOutsidePressDismissesAndReleasesFieldFocus") {
   ClickAt(runtime, {319.0F, 1.0F});
   const std::shared_ptr<const SemanticFrame> dismissed = runtime.BuildCommit().semantic_frame;
   REQUIRE_FALSE(FindRole(*dismissed, SemanticRole::ComboBox).focused);
-  REQUIRE_FALSE(HasRole(*dismissed, SemanticRole::List));
+  REQUIRE_FALSE(HasSemanticRole(*dismissed, SemanticRole::List));
 }
 
 TEST_CASE("ComboBoxPreservesImeCompositionBeforeSuggestionNavigation") {
@@ -458,19 +454,19 @@ TEST_CASE("ComboBoxSubmitsWithoutAnActiveSuggestionAndDismissesExplicitly") {
 
   REQUIRE(runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::Enter}));
   REQUIRE(combo_box_submissions == 1);
-  REQUIRE_FALSE(HasRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
+  REQUIRE_FALSE(HasSemanticRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
 
   REQUIRE(runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::ArrowDown}));
   runtime.BuildCommit();
-  REQUIRE(HasRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
+  REQUIRE(HasSemanticRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
   REQUIRE_FALSE(runtime.HandleKeyEvent({
       .type = KeyEventType::Down,
       .key = Key::Escape,
       .modifiers = {.alt = true},
   }));
-  REQUIRE(HasRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
+  REQUIRE(HasSemanticRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
   REQUIRE(runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::Escape}));
-  REQUIRE_FALSE(HasRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
+  REQUIRE_FALSE(HasSemanticRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
 }
 
 TEST_CASE("ComboBoxExpansionEventsFollowKeyboardSelectionAndSubmission") {
@@ -520,12 +516,12 @@ TEST_CASE("ComboBoxReopensOnClickAfterEscapeWithoutLosingFocus") {
   const auto& field = FindRole(*collapsed, SemanticRole::ComboBox);
   REQUIRE(field.focused);
   REQUIRE(field.expanded == false);
-  REQUIRE_FALSE(HasRole(*collapsed, SemanticRole::List));
+  REQUIRE_FALSE(HasSemanticRole(*collapsed, SemanticRole::List));
 
   const Point position{field.bounds.x + field.bounds.width * 0.5F, field.bounds.y + field.bounds.height * 0.5F};
   runtime.HandlePointerEvent({PointerEventType::Down, 37, position});
   runtime.HandlePointerEvent({PointerEventType::Cancel, 37, position});
-  REQUIRE_FALSE(HasRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
+  REQUIRE_FALSE(HasSemanticRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
 
   ClickAt(runtime, position, 38);
   const auto reopened = runtime.BuildCommit().semantic_frame;
@@ -553,7 +549,7 @@ TEST_CASE("ComboBoxDistinguishesTapsFromDragsOnTheFocusedEditor") {
     runtime.HandlePointerEvent({PointerEventType::Down, 41, arrow, PointerDeviceKind::Touch});
     runtime.HandlePointerEvent({PointerEventType::Move, 41, text, PointerDeviceKind::Touch});
     runtime.HandlePointerEvent({PointerEventType::Up, 41, arrow, PointerDeviceKind::Touch});
-    REQUIRE_FALSE(HasRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
+    REQUIRE_FALSE(HasSemanticRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
   }
 
   SECTION("Dragging the mouse can select text without reopening the popup") {
@@ -561,7 +557,7 @@ TEST_CASE("ComboBoxDistinguishesTapsFromDragsOnTheFocusedEditor") {
     runtime.HandlePointerEvent({PointerEventType::Move, 41, arrow});
     runtime.HandlePointerEvent({PointerEventType::Up, 41, arrow});
     REQUIRE(combo_box_value->selection.anchor != combo_box_value->selection.active);
-    REQUIRE_FALSE(HasRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
+    REQUIRE_FALSE(HasSemanticRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
   }
 
   SECTION("One tap on the arrow reopens the popup") {
@@ -569,7 +565,7 @@ TEST_CASE("ComboBoxDistinguishesTapsFromDragsOnTheFocusedEditor") {
     runtime.HandlePointerEvent({PointerEventType::Up, 41, arrow, PointerDeviceKind::Touch});
     const auto reopened = runtime.BuildCommit().semantic_frame;
     REQUIRE(FindRole(*reopened, SemanticRole::ComboBox).focused);
-    REQUIRE(HasRole(*reopened, SemanticRole::List));
+    REQUIRE(HasSemanticRole(*reopened, SemanticRole::List));
   }
 
   SECTION("A tap while the results are empty allows the next results to open") {
@@ -577,7 +573,7 @@ TEST_CASE("ComboBoxDistinguishesTapsFromDragsOnTheFocusedEditor") {
     runtime.BuildCommit();
     runtime.HandlePointerEvent({PointerEventType::Down, 41, arrow, PointerDeviceKind::Touch});
     runtime.HandlePointerEvent({PointerEventType::Up, 41, arrow, PointerDeviceKind::Touch});
-    REQUIRE_FALSE(HasRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
+    REQUIRE_FALSE(HasSemanticRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
     combo_box_suggestions = std::vector<Suggestion>{{"New network"}};
     const auto reopened = runtime.BuildCommit().semantic_frame;
     REQUIRE(ListItemAt(*reopened, FindRole(*reopened, SemanticRole::List), 0).label == "New network");
@@ -631,14 +627,14 @@ TEST_CASE("ComboBoxEmptyContentAndUnmountFollowPopupLifetime") {
   UiWindow empty{EmptyComboBoxApp, platform};
   empty.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
   FocusComboBox(empty);
-  REQUIRE(HasRole(*empty.LastCommit().semantic_frame, SemanticRole::List));
+  REQUIRE(HasSemanticRole(*empty.LastCommit().semantic_frame, SemanticRole::List));
   REQUIRE(FindText(empty.BuildFrame(), "No suggestions") != nullptr);
 
   TestPlatform absent_platform{platform.platform_resources};
   UiWindow absent{EmptyComboBoxWithoutContentApp, absent_platform};
   absent.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
   FocusComboBox(absent);
-  REQUIRE_FALSE(HasRole(*absent.LastCommit().semantic_frame, SemanticRole::List));
+  REQUIRE_FALSE(HasSemanticRole(*absent.LastCommit().semantic_frame, SemanticRole::List));
   REQUIRE((FindRole(*absent.LastCommit().semantic_frame, SemanticRole::ComboBox).actions &
            SemanticActionMask(SemanticActionKind::Expand)) == 0);
 
@@ -646,12 +642,12 @@ TEST_CASE("ComboBoxEmptyContentAndUnmountFollowPopupLifetime") {
   UiWindow conditional{ConditionalComboBoxApp, conditional_platform};
   conditional.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
   FocusComboBox(conditional);
-  REQUIRE(HasRole(*conditional.LastCommit().semantic_frame, SemanticRole::List));
+  REQUIRE(HasSemanticRole(*conditional.LastCommit().semantic_frame, SemanticRole::List));
   combo_box_visible = false;
   conditional.BuildCommit();
   const std::shared_ptr<const SemanticFrame> replaced = conditional.BuildCommit().semantic_frame;
-  REQUIRE_FALSE(HasRole(*replaced, SemanticRole::ComboBox));
-  REQUIRE_FALSE(HasRole(*replaced, SemanticRole::List));
+  REQUIRE_FALSE(HasSemanticRole(*replaced, SemanticRole::ComboBox));
+  REQUIRE_FALSE(HasSemanticRole(*replaced, SemanticRole::List));
 }
 
 } // namespace huxerui::test

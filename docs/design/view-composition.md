@@ -1,73 +1,10 @@
-# View Composition and Environment Design
+# View Composition and Environment
 
-This document defines the boundary between immediate View declaration, deferred scope execution, Environment propagation, ViewSpec compilation, and MountedNode reconciliation.
-Direct Environment and Theme content, mounted Environment propagation, and deferred ViewSpec compilation are the intended contract.
-The current implementation uses the precise dependency model in this document and does not retain the former broad mounted-context invalidation path.
-The public `[[huxerui::composable]]` marker and direct `UseXxx()` validation implement the composition boundary described below.
+This document defines the boundary between immediate `View` declaration, deferred `Scope` execution, `Environment` propagation, local `ViewSpec` compilation, and `MountedNode` reconciliation. Public declarations live in [view.h](../../include/huxerui/view.h), [environment.h](../../include/huxerui/environment.h), [theme.h](../../include/huxerui/theme.h), [state.h](../../include/huxerui/state.h), and [modifier.h](../../include/huxerui/modifier.h).
 
-## Goals
+## Execution model and ViewSpec boundary
 
-- Keep ordinary HuxerUI syntax as immediate C++ execution that produces transient View values.
-- Make ViewSpec the only declaration-level intermediate representation.
-- Keep ViewSpec independent of the Environment in which it happens to be constructed.
-- Defer only code that genuinely requires a composition lifetime or ambient values.
-- Compile Theme, resources, and other inherited values while reconciling a ViewSpec into its mounted context.
-- Let nested Environment providers accept ordinary View content without requiring a factory solely for ambient propagation.
-- Preserve incremental reconciliation, measurement, layout, paint, semantics, and retained extension behavior.
-- Keep one Runtime, one mounted tree, and one rendering pipeline without introducing a second resolved tree or a public Component abstraction.
-
-## Non-goals
-
-- It does not introduce a public Component type, a virtual-item Composer, or a second state model.
-- It does not make every View constructor or primitive carry a deferred callable.
-- It does not compile declarations during every frame, measurement, layout, or paint pass.
-
-## Terminology
-
-`View` is the public transient copy-on-write value used by the DSL.
-
-`ViewSpec` is the private declaration data owned by a View.
-It is the sole View intermediate representation and contains authored structure and configuration rather than mounted or Environment-derived state.
-
-A composable is a function whose body must execute inside a RecomposeScope because it reads composition state, ambient values, lifecycle facilities, tasks, or root services.
-
-Compilation is the local operation that interprets one ViewSpec under an effective mounted Environment and produces the final values needed to compare and update one MountedNode.
-It is part of reconciliation rather than a separate tree-building phase, and its temporary result is not retained as another tree.
-
-## Execution model
-
-The public DSL remains immediate:
-
-```cpp
-View Toolbar() {
-  return Row {
-    Text(strings::title),
-    Button("Save"),
-  }.With(Spacing(8.0F));
-}
-```
-
-Calling `Toolbar()` immediately executes the function and constructs a ViewSpec tree.
-Constructing `Text`, `Button`, `Row`, or applying `.With(...)` also immediately records declaration data.
-Application callbacks stored by those declarations are not invoked during construction.
-
-Only a composable body is deferred:
-
-```cpp
-[[huxerui::composable]]
-View Counter() {
-  auto count = UseState(0);
-
-  return Button(std::to_string(count)).OnClick([count] {
-    ++count;
-  });
-}
-```
-
-The generated `Counter()` function immediately returns a Scope View whose factory contains the original body.
-Runtime invokes that body only when it mounts or recomposes the Scope under an active Composer and effective Environment.
-
-The complete path is:
+The UI DSL executes immediately as ordinary C++ and returns transient copy-on-write `View` values wrapping private `ViewSpec` declarations. Application callbacks attached to declarations do not run during construction. Only functions marked `[[huxerui::composable]]` (or explicit `Scope(factory)` calls) defer execution until `Runtime` mounts or recomposes their `RecomposeScope` under an active `Composer` and effective `Environment`.
 
 ```text
 View DSL -> ViewSpec -> Runtime tree update
@@ -78,158 +15,39 @@ View DSL -> ViewSpec -> Runtime tree update
                          -> measure -> layout -> paint -> RenderScene
 ```
 
-Runtime tree update interleaves these operations according to tree structure.
-There is no global compose pass that must finish before Environment propagation and no global compilation pass that produces another tree.
-When Runtime encounters a Scope it executes that Scope, obtains its ViewSpec result, and continues reconciliation in the current Environment.
-When Runtime encounters an Environment boundary it selects the child mounted Environment before compiling and reconciling that subtree.
+Tree update interleaves these steps according to tree structure, with no separate global compose pass or second resolved tree. When `Runtime` encounters a `Scope`, it executes the factory to obtain an unresolved `ViewSpec` tree and reconciles it in the active `Environment`; when it encounters an `Environment` boundary, it switches to that boundary's mounted `Environment` before compiling and reconciling descendants.
 
-## Why composition does not compile ViewSpec
+`ViewSpec` is independent of the `Environment` active at construction time and can be created outside any `Composer` or reconciled under multiple nested Themes without copying or mutation. It stores authored declaration inputs: view kind, key, children, scope factory, canvas painter, layout descriptor, virtual source, `PlatformView` declaration, typed event/activation bindings, retained modifier declarations, layout values, enabled/focusable/pointer policies, raw component inputs (`StringVariant`, image sources, component config), and ordered generic property modifiers. It stores no captured `Environment`, resolved Theme defaults, localized strings, selected image assets, resolved default indications, reduced-motion flags, layout results, paint records, interaction state, or animation state.
 
-Composition owns execution lifetime and dependency tracking, while compilation owns interpretation of a declaration in its mounted context.
-Combining them would make the result depend on where the ViewSpec happened to be constructed rather than where it is mounted.
+## Local ViewSpec compilation
 
-Not every ViewSpec is created by a Scope.
-Ordinary helpers, retained values, virtual item declarations, and presentation content may construct a View before Runtime enters the eventual parent Environment.
-A composed subtree may also contain a nested Theme or ProvideEnvironment boundary that changes the correct context partway through traversal.
-
-The result of executing a Scope is therefore an unresolved ViewSpec tree.
-Runtime consumes that result immediately during the same tree update, but compiles each node only after it has traversed the Environment boundaries that apply to that node.
-This keeps Scope dependency tracking precise without creating a second declaration object or retaining a separate composed tree.
-
-## View and ViewSpec ownership
-
-View remains a transient copy-on-write handle around a private ViewSpec.
-It may be created outside an active Composer and moved through ordinary C++ code.
-Its meaning must not depend on the thread-local Environment that happened to be active at construction time.
-
-ViewSpec retains authored declaration data:
-
-- View kind and stable key.
-- Child View declarations.
-- Scope factory for genuinely deferred composable execution.
-- Canvas painter, layout descriptor, virtual source, and PlatformView declaration.
-- Typed event and activation declarations.
-- Retained modifier declarations.
-- User-authored layout values.
-- Enabled, focusable, and pointer policy declarations.
-- Raw component inputs such as StringVariant, image sources, and component configuration.
-- Ordered generic property modifier declarations.
-
-ViewSpec does not retain mounted or Environment-derived data:
-
-- A captured Environment.
-- Theme defaults or resolved component styles.
-- Localized strings.
-- Density, locale, or platform-selected image assets.
-- A resolved default indication.
-- Reduced-motion state.
-- Layout results, paint records, interaction state, or animation state.
-
-View construction must therefore stop capturing `CurrentEnvironment()` and stop applying Theme defaults.
-The same ViewSpec can be reconciled under different nested Themes without being copied, rebuilt, or mutated for each Theme.
-
-## Authored properties and final properties
-
-Generic property modifiers are recorded immediately as one left-to-right property-modifier sequence without mutating final ViewProperties.
-Reconciliation applies that sequence once after component defaults and component declarations, so a later modifier continues to win without per-field override flags, optional mirrors, or property masks.
-An explicit false, zero, transparent color, empty inset, or default-looking enum remains explicit because the operation itself is retained.
-Environment lookup, ordered composition, and complete modifier validation therefore share one authoritative ViewSpec compilation path.
-
-Reconciliation resolves final properties with this precedence:
+Mount and reconciliation pass the effective `std::shared_ptr<const Environment>` to `CompileViewSpec`, which computes final values for one node before mutating its `MountedNode`. Generic `ViewProperties` resolve in fixed precedence:
 
 ```text
 generic initial values
-  -> component Theme/default projection using component declaration configuration
-  -> ordered property modifiers
+  -> component Theme/default projection (parameterized by component-specific fluent declarations)
+  -> ordered .With(...) property modifiers (left to right)
 ```
 
-Each primitive factory supplies one internal component-default operation rather than inserting a synthetic default modifier or relying on a Runtime NodeKind switch.
-Component-specific fluent declarations are recorded separately from generic `.With(...)` modifiers and can parameterize that component's default projection.
-`.LayoutValue(...)` remains a distinct parent-child metadata and component-layout configuration channel rather than another ViewProperties precedence layer.
-Component-owned layout configuration may be completed with resolved Theme values during its default projection, while unrelated declared layout values pass through unchanged.
-ViewSpec compilation starts with fresh generic defaults and applies those channels in the order above.
-The resulting ViewProperties stored on MountedNode remain the authoritative final generic properties, and the temporary compiled ViewSpec is discarded after comparison and commit.
+Retaining the authored property-modifier sequence lets explicit `false`, `0`, transparent colors, empty insets, and default-looking enums override component defaults without per-field override masks. Each primitive factory supplies its own internal default-projection callback so shared reconciliation contains no concrete-control switches. `.LayoutValue<Key>()` is a separate parent-child metadata and component-layout channel; a component's default projection may populate Theme-derived layout config while leaving unrelated layout values untouched.
 
-Property modifiers remain declaration data but do not create MountedNode extensions or retained runtime state.
-Retained modifiers remain raw ordered declarations that reconcile to persistent NodeExtension objects.
-An operation such as `AddDefaultIndication()` records a semantic request in ViewSpec; reconciliation chooses the actual Theme indication under the effective Environment.
-An explicit indication remains explicit and overrides the default request.
+`CompileViewSpec` runs one ordered modifier-compilation pass. Each type-erased `ModifierDescriptor` may supply a compile hook that updates `ViewProperties`, replaces a retained modifier's resource inputs with resolved values (`TextField` strings/icons, `Checkbox` checkmarks, `Indication` resources), or both; ordinary retained modifiers pass through unchanged. `AddDefaultIndication()` records a semantic request resolved under the effective `Environment`, while an explicit indication overrides it.
 
-`CompileViewSpec` owns one ordered modifier-compilation pass.
-Each type-erased ModifierDescriptor may provide one internal compile operation that applies a property declaration, replaces a retained declaration value with its resource-resolved value, or does both.
-Ordinary retained modifiers require no compile operation and proceed unchanged to NodeExtension reconciliation.
-There is no separate modifier-value resolution pass and no implicit convention based on a modifier type exposing a specially named static function.
-TextField strings and icons, Checkbox checkmarks, and Indication resources use this same local compilation pass before any mounted state changes.
-Descriptor equality and layout equality subsequently compare those compiled values, so an Environment change that produces the same final value does not update the retained extension.
+Reconciliation mutates the `MountedNode` only after local compilation succeeds, so a compilation exception leaves the failing node's committed values intact. Resource-bearing retained modifiers therefore validate and resolve resources before `NodeExtension` create/update runs, while validation depending on retained interaction state stays inside the extension.
 
-The internal entry point is named `CompileViewSpec` rather than introducing a Compiler object or a public compiled configuration type.
-Ordinary custom components continue to compose public primitives and modifiers; the public surface does not expose a callback that can mutate private ViewSpec state.
-A custom function that directly reads Theme or another ambient value must be marked composable or use an explicit Scope.
+Comparing compiled final values projects only real differences into dirty domains (layout, content paint, foreground paint, semantics, and compatible `NodeExtension` updates). When two Environments resolve a node to equal final values, the node stays clean. Compilation runs only on mount and compatible reconciliation, never on animation or paint-only frames.
 
-## Reconciliation and commit behavior
+## Retained modifiers and NodeExtension
 
-Mount and reconciliation receive the effective `std::shared_ptr<const Environment>` explicitly.
-They do not read a construction-time Environment from ViewSpec.
+Property modifiers fold left to right on one declaration without creating wrapper nodes. `Frame` merges only its supplied axes and bounds; measurement intersects them with parent constraints, resolves preferred outer size, and deflates for `Padding`.
 
-For each ViewSpec, Runtime computes a local compiled declaration before mutating the MountedNode:
+Retained modifiers reconcile by descriptor and relative declaration position, updating compatible `NodeExtension` instances in place. Frame and paint callbacks run in declaration order, while extension hit testing walks in reverse order. Each extension accesses its owner only through a callback-scoped `ViewNode` and must not retain raw node pointers; custom child measurement and placement use `Layout` or `VirtualLayout`.
 
-- Final ViewProperties.
-- Resolved text and text layout inputs.
-- Resolved image properties and selected assets.
-- Resolved component styles and indications.
-- Final layout values.
-- Final semantics.
-- Retained modifier updates.
-- Reduced-motion and other mounted Environment projections.
+`NodeExtension::EmitEvent()` dispatches through the mounted node's typed binding, which `UiWindow` attaches after construction and before mounted callbacks, replaces in place on compatible reconciliation, and retires before releasing the extension. Value-returning events yield `std::optional<R>`. Emission is valid only during mounted input, semantic action, or frame callbacks on the owning thread; component scopes emit across their boundary with `UseEvents()`. During `PrepareGeometry()`, extensions receive a borrowed `TextMeasurer` and the resolved node transform to prepare snapshots for paint and hit testing. See [Rendering](rendering.md#nodeextension-invalidation) and [Gestures](gestures.md).
 
-Only after local compilation succeeds does reconciliation compare and apply those values.
-A compilation exception therefore leaves that ViewSpec's previously committed MountedNode values intact rather than partially applying a new Theme or resource context to the failing node.
-Resource-bearing retained modifiers validate and resolve their declaration values during this local compilation.
-Their NodeExtension create and update operations receive only resource-resolved values and do not perform Environment or resource lookup after MountedNode commit has started.
-Validation that depends on retained interaction state remains owned by the NodeExtension.
+## Environment boundaries and dependency tracking
 
-Component-specific defaults stay with the module that owns the component.
-Runtime must not gain branches for Button, Slider, TextField, NavigationPane, or other concrete controls.
-Each primitive declaration supplies its own internal defaults operation; shared reconciliation only invokes the operation stored by the declaration.
-
-Component defaults are applied only to that local compiled declaration during reconciliation.
-Component-owned declaration configuration can be completed by that operation, and ordered property modifiers apply last to generic ViewProperties.
-This operation reads a ViewSpec plus Environment and returns the final current-node values.
-It must not mutate ViewSpec.
-Invalid combinations that depend on preceding modifiers or resolved defaults propagate from `BuildFrame()` before the declaration is committed.
-
-## Retained modifiers
-
-Property modifiers apply left to right on one declaration. `Frame` merges only its supplied axes and bounds. Measurement intersects them with parent constraints, resolves preferred outer dimensions, and then deflates the resulting size for padding. Parent allocation policies read typed layout metadata separately.
-
-Retained modifiers reconcile by descriptor and relative declaration position. A compatible modifier updates its existing `NodeExtension`. Frame and paint callbacks preserve declaration order, and extension hit testing walks the reverse order. An extension operates through its owner's callback-scoped `ViewNode`, so retained work uses node handles or ordinary value snapshots. Custom child measurement and placement use `Layout` or `VirtualLayout`.
-
-`NodeExtension::EmitEvent()` uses the current mounted node's typed binding. UiWindow binds it after construction and before mounted callbacks. Compatible reconciliation replaces the bindings in place, and extensions retire before their owner releases them. Value-returning events yield an optional result. Emission belongs to mounted input, semantic action, or frame callbacks on the owning thread. Component scopes use `UseEvents()` to emit across their explicit component boundary.
-
-The frame's borrowed `TextMeasurer` and the resolved node transform are available during `PrepareGeometry()`. Its snapshots drive subsequent paint and hit testing. See [paint and invalidation](incremental-rendering.md#nodeextension-invalidation) and [gesture arbitration](gestures.md) for callback ordering and pointer ownership.
-
-## Incremental invalidation
-
-An Environment change does not automatically mark every descendant for measurement, layout, and paint.
-It invalidates only RecomposeScopes that observed the changed typed entry; their declarations are then compiled again during ordinary reconciliation.
-Runtime then compares final values and projects only real differences into existing dirty domains:
-
-- Geometry-affecting differences invalidate measurement or layout.
-- Content visual differences invalidate content paint.
-- Indication or foreground differences invalidate foreground paint.
-- Semantic differences invalidate semantics.
-- Retained modifier configuration differences update compatible NodeExtension instances.
-
-If two Themes resolve a particular node to equal final values, that node remains clean.
-Compilation occurs on mount and compatible reconciliation, including reconciliation reached after an Environment dependency changes, not on every animation frame or paint traversal.
-
-## Environment boundaries
-
-Environment propagation uses an internal transparent node kind rather than a synthetic Scope.
-An Environment boundary owns one ordinary content child, one local Environment declaration, and one stable mounted `Environment` object.
-It has no independent RecomposeScope, State slots, factory, paint, semantics, hit-test surface, or layout geometry.
-
-The public forms accept ordinary View content:
+`ProvideEnvironment` and `Theme` use an internal transparent boundary node holding one content child, one local `Environment` declaration, and one stable mounted `std::shared_ptr<Environment>`. The boundary has no `RecomposeScope`, state slots, paint, semantics, hit-test surface, or layout geometry, so providers accept direct `View` content without needing a factory:
 
 ```cpp
 return ProvideEnvironment(
@@ -241,192 +59,30 @@ return ProvideEnvironment(
 );
 ```
 
-The content ViewSpec may already exist when the boundary is declared because its semantic values do not capture an Environment.
-When Runtime reaches the boundary, it uses the boundary's mounted Environment for ViewSpec compilation and for the ordinary child subtree.
+A public `Environment` value is a transient typed bag with no parent or runtime identity; copying it copies values and type-erased equality operations, not the mounted parent or subscriber set. `UiWindow` mounts the declaration into one stable `std::shared_ptr<Environment>`, wires its parent, and keeps that object identity across compatible reconciliations. `EnvironmentValue` requires copy construction, `Default()`, and `operator==`; compatible reconciliation compares only entries changed in the local declaration. Root services are immutable startup entries and do not require equality.
 
-An Environment used as a public value is a transient typed declaration bag with no parent or Runtime identity.
-UiWindow mounts that declaration into a stable `std::shared_ptr<Environment>`, installs its inherited parent, and never replaces the mounted object during compatible reconciliation.
-The private Environment entry for each type contains an optional local value, its equality operation, and a shared composition dependency.
-Copying an Environment copies only its declaration values and equality operations; it does not copy the mounted parent, dependency identities, or subscribers.
+`UseEnvironment<T>()` walks from the mounted `Environment` toward the root, observes the `T` entry at every visited boundary, and stops at the first local value (or returns `T::Default()` after observing all absent entries along the path). Observed entries stay allocated if their local value is removed so dependency identity stays stable; observing absent entries exposes newly inserted nearer overrides, while stopping at the first present entry shields readers from shadowed outer changes.
 
-`UseEnvironment<T>()` walks from the current mounted Environment toward the root, observes the `T` entry at every visited Environment, and returns the first local value found.
-If no Environment supplies `T`, it returns `T::Default()` after observing the absent entries along the complete path.
-Observed entries remain allocated when a local value is removed, so their dependency identity stays stable.
-Observing absent entries makes insertion of a nearer override visible, while stopping at the first present entry prevents an outer value from invalidating readers hidden by an inner override.
+`StateCellBase` and `Environment` entries share one `CompositionDependency` subscriber mechanism recorded on `RecomposeScope`. The declaring `Composer` stays active during child reconciliation and `ViewSpec` compilation so ambient reads during direct-child compilation subscribe the nearest real `RecomposeScope`, while a nested `Scope` pushes its own `Composer` for its subtree.
 
-Environment dependency tracking reuses the existing RecomposeScope graph.
-The common internal CompositionDependency owns subscribers, and both StateCellBase and private Environment entries use it.
-RecomposeScope records dependencies without knowing their concrete source.
-Environment does not add an observer tree, global registry, Runtime subclass, descendant walk, or Environment-specific revision.
-The Composer that owns a declaration remains active through child reconciliation and ViewSpec compilation, so ambient reads performed while compiling direct children are attributed to the nearest real RecomposeScope.
-A nested Scope installs its own Composer for its subtree and restores the parent Composer when it finishes.
+Updates to a mounted `Environment` run in a node-local transaction: staged parent and entry changes suppress notifications while the boundary itself compiles. Failure rolls back staged values and discards pending notifications; success commits before descendant reconciliation and invalidates subscribers other than the currently composing scope. A later descendant failure does not roll back the committed `Environment` or earlier reconciled siblings — the failing node keeps its prior mounted values, no partial `FrameCommit` is published, and the dirty scope can converge on a later frame.
 
-Precise equality is part of the reactive value contract.
-EnvironmentValue therefore requires copy construction, `Default()`, and equality comparison.
-`Environment::Set<T>()` stores the type-erased equality operation for `T`, and compatible provider reconciliation compares only entries present in the changed local declaration.
-It does not compare complete Environment chains or increment an Environment revision.
-Root services are immutable startup entries rather than reactive EnvironmentValue declarations and do not require service-object equality.
+Root viewport class (`UseViewportClass()`, computed from `AppOptions::viewport_breakpoints`, notifying only on breakpoint crossings), system brightness (`UseSystemThemeBrightness()`, seeded from the host before window hooks, independent of `ThemeSpec::brightness`, with subscriptions stopping at window retirement), locale, accessibility preferences, and root services enter through the root `Environment`. `AppResources` owns `ResourceConfiguration` and its own `CompositionDependency`. Exact window size and safe-area insets flow through layout constraints rather than raw `Environment` dependencies. Parent layout metadata (`Grow`, `LayoutPriority`) crosses `Scope` and `Environment` boundaries as defined in [Parent layout metadata](layout.md#parent-layout-metadata).
 
-Environment updates use a Runtime-owned transaction limited to one stable mounted Environment object.
-Changed parent and entry values are staged without notifying subscribers while the Environment node itself is compiled.
-Failure of that local compilation restores the staged Environment values and discards pending notifications.
-Success commits the Environment before descendant reconciliation and invalidates subscribers other than the Scope already composing the update.
-A later descendant failure does not roll back the committed Environment or earlier successfully reconciled siblings; the failing node retains its previous local values, no partial FrameCommit is published, and the dirty Scope can converge on a later frame.
-This node-local commit model avoids a second resolved tree, a MountedNode undo journal, and a redundant second recomposition of the Scope that performed the update.
+## Theme, resources, layers, and composables
 
-Stable shared Environment identity is important for content captured by a layer.
-A layer opened from a nested Theme subscribes through its own existing Scope to the exact entries it reads, so later Theme or locale changes invalidate that Scope without scanning Layer entries or incrementing Layer revisions.
-If the provider unmounts while the layer remains alive, shared ownership preserves the Environment and its last committed parent chain until the layer closes.
+`MaterialTheme`, `FlatTheme`, their dark variants, and generic `Theme` are `Environment` boundaries with direct `View` content. An explicit `ThemeSpec` defines a complete token and style boundary, while a `ThemeDefinition` carrying component overrides inherits unspecified tokens and styles. Built-in controls project the effective `Theme` during `CompileViewSpec`; reusable components that call `UseTheme()` directly must be composable.
 
-Root viewport class, locale, accessibility preferences, and root services continue to enter through the root Environment.
-ResourceConfiguration is owned by AppResources and exposes its own CompositionDependency; resource resolution observes that dependency and equal configurations do not notify readers.
-Exact layout constraints and safe-area geometry remain layout inputs rather than raw Environment dependencies.
+`Text(StringResource)` retains a `StringVariant` (resource ID plus formatting arguments), and `Image(ImageResource)` and resource-backed `VisualFill` retain raw image sources. `CompileViewSpec` resolves strings and selects density/platform image variants through `AppResources` caches. `UseString()` performs immediate lookup inside a composable context.
 
-## Parent layout metadata across composition boundaries
+Presentation services capture the caller's `std::shared_ptr<Environment>` and pair each layer `View` with it. Layer content subscribes through its own `Scope` to the exact `Environment` and resource dependencies it reads; if the originating provider unmounts while the layer stays open, shared ownership keeps that `Environment` and its last committed parent chain alive until close. `TextSelection` overlays use the focused node's effective `Environment`; window controls and debug overlays use the root `Environment` unless a presentation handle captures a narrower boundary. See [Windowing](windowing.md) and [Virtual item lifecycle](layout.md#virtual-item-lifecycle).
 
-Layout policies read effective parent-child metadata through Scope and Environment boundaries. [Parent layout metadata](layout.md#parent-layout-metadata) defines the lookup precedence and how it applies to `Grow` and `LayoutPriority`.
-
-## Theme API
-
-Theme is an Environment boundary with direct View content.
-
-```cpp
-return MaterialTheme {
-  Column {
-    Text("Settings"),
-    SettingsContent(),
-  },
-};
-```
-
-MaterialTheme, FlatTheme, their dark variants, and generic Theme are View-producing declarations. An explicit `ThemeSpec` establishes a complete token and style boundary. A `ThemeDefinition` with component overrides alone inherits unspecified styles and tokens. Built-in components project the effective Theme into resolved defaults, then property modifiers apply in order. Third-party components use typed style values through the same Environment lookup.
-
-Theme-aware built-in components store raw semantic inputs and resolve their styles while reconciling under the Theme boundary.
-A reusable component that directly calls `UseTheme()` for composition logic must instead be composable:
-
-```cpp
-[[huxerui::composable]]
-View BrandMark() {
-  return Text("Settings").With(Foreground{UseTheme().colors.primary});
-}
-```
-
-UiWindow seeds system brightness from the host before window hooks. Asynchronous adapters publish changes on the application thread, and Environment invalidates scopes subscribed through `UseSystemThemeBrightness()`. The host preference is independent of `ThemeSpec::brightness`, which describes the inherited palette. Subscriptions retain the original window identity and stop at retirement.
-
-`UseViewportClass()` observes the width class computed from `AppOptions::viewport_breakpoints`. Window metrics changes notify subscribers only when that class changes. Exact size and safe-area changes still flow through layout. Layer appearance uses the [captured Environment](window-presentation.md#captured-environment-and-appearance).
-
-## Resource resolution
-
-Resource-bearing primitives retain semantic resource values until reconciliation.
-
-`Text(StringResource)` stores a StringVariant containing the resource identifier and formatting arguments.
-It does not call `UseString()` in the Text constructor.
-
-`Image(ImageResource)` and resource-backed VisualFill declarations retain the raw image source.
-They do not select a density or platform variant during View construction.
-
-ViewSpec compilation resolves strings using the mounted locale and resource context, and resolves images using the mounted resource context, density, platform, and requested image behavior.
-Existing resource caches remain responsible for avoiding repeated decoding and platform object creation.
-
-`UseString()` remains available for composable application logic that genuinely needs an immediate `std::string`, such as branching or constructing a non-Text value.
-Calling it requires a composable context.
-
-## Composable marker
-
-The public marker is:
-
-```cpp
-[[huxerui::composable]]
-```
-
-The generated function still returns an ordinary Scope View and the existing Scope, Composer, RecomposeScope, State, Lifecycle, and TaskScope runtime models remain authoritative.
-No public Component type is added.
-
-The application root already executes in an implicit RecomposeScope and remains unannotated.
-Explicit `Scope(factory)` remains the lower-level path for code that cannot use code generation.
-
-A reusable function requires the marker when its body directly uses composition-bound facilities, including:
-
-- UseState and other ordered local state declarations.
-- UseEnvironment and UseTheme.
-- UseEvents and component event hubs.
-- Lifecycle and UseTaskScope.
-- Root-service access such as typed `UseXxx()` handles.
-- UseString or other immediate ambient resource reads.
-
-An ordinary helper that only constructs Environment-independent View declarations remains unmarked.
-Calling an unmarked helper from a composable contributes its declarations to the caller's current scope, as it does today.
-
-The marker applies to a function definition rather than an individual call.
-Code generation removes the marker and wraps the original body in the existing Scope form while preserving captures, source locations, and return behavior.
-
-The lightweight source transformer rejects direct unqualified and namespace-qualified calls named `UseXxx()` outside composable functions.
-It ignores member calls, comments, literals, and preprocessor directives, and recognizes the Application root registered in the same translation unit as an implicit composable context.
-A custom hook named `UseXxx()` may call other hooks without becoming a View-producing composable because it deliberately shares its caller's active composition scope.
-This deliberately avoids a partial C++ call graph: aliases, function pointers, macro-generated calls, and indirect wrappers without the hook naming convention remain outside lexical enforcement and retain the existing runtime Composer checks.
-
-## Virtual layout
-
-Virtual item factories return deferred declarations that reconcile under the virtual owner's Environment. [Virtual item lifecycle](layout.md#virtual-item-lifecycle) defines dependency capture, identity, eviction, and state restoration. [Tree snapshots](layout.md#tree-snapshots) describes the separate expanded-tree source policy.
-
-## Layers and overlays
-
-Layer entries no longer read an Environment captured inside their root ViewSpec.
-Presentation services capture the caller's shared Environment, and layer reconciliation carries each content View together with that Environment as one internal item rather than as parallel vectors.
-
-Layer content uses its existing Scope to observe the exact Environment entry and resource dependencies consumed during ViewSpec compilation.
-Provider updates therefore follow normal Scope invalidation; Runtime does not scan captured layers, force LayerEntry revisions, or pass a broad context-changed flag through reconciliation.
-Layer ViewSpecs remain Environment-independent and use the same local compilation rules as application content.
-
-TextSelection overlay content uses the focused MountedNode's effective Environment.
-Window controls and debug overlays receive the root Environment explicitly unless a narrower presentation handle intentionally captures another boundary.
-
-## Performance characteristics
-
-Immediate primitive declaration remains allocation-compatible with the current View model and does not add a callable per View.
-Only Scope, virtual items, navigation destinations, and presentation content that are semantically deferred retain factories.
-
-Removing eager Environment capture makes View construction cheaper and removes accidental Theme work from helper execution.
-The transparent Environment boundary replaces a provider-only RecomposeScope, reducing stateful scope ownership where no local state exists.
-
-An Environment update invalidates only scopes subscribed to changed typed slots, and final-value comparison preserves incremental measurement, layout, paint, semantics, and extension updates inside those scopes.
-Resource decoding, font lookup, image selection, and resolved style construction continue to use their existing caches.
+Reusable functions that directly call composition-bound `UseXxx()` facilities (`UseState`, `UseEnvironment`, `UseTheme`, `UseEvents`, `Lifecycle`, `UseTaskScope`, root-service hooks, `UseString`) require `[[huxerui::composable]]` or explicit `Scope(factory)`. The application root already runs in an implicit `RecomposeScope`. Custom `UseXxx()` hooks share their caller's active scope and may return non-`View` values. The `hcg` transformer lexically rejects direct unqualified and namespace-qualified `UseXxx()` calls outside composables, hooks, and same-translation-unit roots; aliases, function pointers, and macros fall back to runtime `Composer` checks. See [Composable code generation](composable-codegen.md).
 
 ## Error handling
 
-Calling a composition-bound `UseXxx()` operation with no active Composer remains a `std::logic_error` with an English HuxerUI diagnostic.
-Missing or duplicate virtual item keys are `std::logic_error` invariant failures.
-Invalid public Theme, resource, or View configuration remains an early `std::invalid_argument` caller error.
+Calling `UseXxx()` without an active `Composer` throws `std::logic_error`, and missing or duplicate virtual item keys throw `std::logic_error`. Invalid public `Theme`, resource, or `View` configuration throws `std::invalid_argument` (including modifier combinations validated during `CompileViewSpec` in `BuildFrame()`).
 
-A ViewSpec compilation failure propagates before that node's mounted values are committed. `UiWindow::BuildFrame()` discards pending lifecycle setup and propagates the original exception to custom hosts and test drivers. Reconciliation rolls back at node-local transaction boundaries.
+`UiWindow::BuildFrame()` discards pending lifecycle setup and propagates the original exception. Built-in hosts instead call `UiWindow::BuildFrameOrErrorPage()`, which converts escaped errors during root, `Scope`, layer, or virtual-item composition, compilation, mounting, or restoration into one internal failure signal. A custom `Measure()` that catches `std::exception` or `...` preserves the signal on a bare `throw;`, whereas throwing a new exception enters the layout error path; catch recoverable virtual-item factory errors inside the factory to inspect their original type.
 
-The built-in hosts call the protected `UiWindow::BuildFrameOrErrorPage()` entry point. Root, Scope, layer, and virtual item composition translate escaped errors into a single internal failure signal, including failures compiling declarations, mounting nodes, and restoring an item's composition. A custom `Measure()` can catch this signal through `std::exception` or `catch (...)`. A bare rethrow preserves the signal, and a new exception follows the layout error path. Handle recoverable item factory exceptions inside the factory to catch their original type.
-
-The failed window stops admitting input while its content retires. Retirement ends IME, cancels composition-owned tasks, discards pending lifecycle setup, runs committed cleanup, and disconnects old layers and texture routes. The window shell stays open. A built-in view with a fresh Environment and system fonts supplies the next full-damage render and semantic commit. The host defers drawing until that commit replaces all borrowed scene routes. Other windows and application-owned work retain their original lifetimes.
-
-Application and window installation, ordinary layout and painting, lifecycle setup, events, Tasks, native rendering, allocation failures, and failures while building the error page follow their existing error boundaries.
-
-## Validation
-
-Focused validation must cover:
-
-- Constructing the same ViewSpec outside a Composer and reconciling it under Material and Flat Themes.
-- Explicit modifiers winning over Theme defaults, including false, zero, transparent, and empty values.
-- Nested Theme and ProvideEnvironment boundaries with equal and changed effective values.
-- Updating one Environment type without invalidating scopes that only read another type.
-- Adding and removing a nearer Environment override while preserving outer-value shielding.
-- Rolling back staged Environment entries and dependency notifications after a ViewSpec compilation failure.
-- Theme switching preserving State, NodeExtension identity, focus, selection, and controlled values.
-- Locale changes re-resolving strings without reconstructing unrelated declarations.
-- Density and platform context changes selecting the correct image variant through existing caches.
-- A composable component reconciling under an updated mounted Environment.
-- An ordinary unmarked View helper remaining immediate and Environment-independent.
-- Code-generated composables matching explicit Scope state, key, Lifecycle, and TaskScope behavior.
-- Layers observing exact changes through their captured Environment and retaining its last values after provider teardown.
-- TextSelection overlay, text input, debug overlay, and window controls resolving from the intended Environment.
-- Environment boundary nodes producing no paint, semantics, pointer target, or extra layout geometry.
-- Final-value equality avoiding unnecessary measure, layout, paint, semantics, and retained extension invalidation.
-- ViewSpec compilation exceptions leaving the failing node's mounted values and the previously published frame intact.
-
-Because this redesign changes shared public headers, Runtime, resources, Theme, virtualization, layers, and code generation, validation must include common unit and Runtime tests, public header checks, codegen tests, affected examples, the current Windows build, and every affected platform build available during implementation.
-Renderers should not require semantic changes because MountedNode and PaintSequence remain the platform-neutral committed boundary, but each platform build must confirm that assumption.
+When `BuildFrameOrErrorPage()` catches a composition failure, the window stops admitting input and retires its content (ending IME, canceling composition tasks, discarding pending lifecycle setup, running committed cleanup, and disconnecting old layers and texture routes) while keeping the window shell open. A built-in error view using a fresh `Environment` and system fonts supplies the next full-damage render and semantic commit, and the host defers drawing until that commit replaces all borrowed scene routes. Other windows and application-owned work keep running. Application/window installation, ordinary layout and paint, lifecycle setup, events, tasks, native rendering, allocation failures, and errors while building the error page follow their own error boundaries.

@@ -1,49 +1,29 @@
 # Navigation and Window
 
-## Navigation surfaces
+## Navigation surfaces and stack
 
-`NavigationBar` and `NavigationPane` are destination selectors, not page routers. Keep their selected index controlled. `DrawerLayout` combines app content with optional `StartDrawer` and `EndDrawer`; each drawer's open state is controlled through `.Open` and `.OnOpenChanged`.
+- `NavigationBar` and `NavigationPane` are controlled destination selectors, not routers. `DrawerLayout` pairs content with `StartDrawer`/`EndDrawer` (controlled `.Open` and `.OnOpenChanged`).
+- `NavigationStack(root_factory)` provides factory-based navigation. Routed navigation uses copyable, equality-comparable `Route` values, `State<NavigationPath<Route>>`, a root factory, a `Route → View` resolver, `UseNavigation<Route>()` (nearest stack), and `UseRootNavigation<Route>()` (root stack). Controller methods: `Push`, `Replace`, `Pop`, `SetPath`, `CanPop`, `Depth`. Keep route parameters in `Route`.
+- Web: include `<huxerui/web/navigation.h>` and use `BrowserNavigationStack` with a URL codec (`Decode(location)` → optional path, `Encode(path)` → same-document location; one per document).
 
-## Navigation stack
+## Window content, chrome, and lifecycle
 
-`NavigationStack(root_factory)` provides imperative factory-based navigation. Routed navigation uses:
-
-- copyable, equality-comparable route values;
-- `State<NavigationPath<Route>>` as authoritative path state;
-- a root factory;
-- a resolver from `Route` to `View`;
-- `UseNavigation<Route>()` for the nearest compatible stack;
-- `UseRootNavigation<Route>()` for the root compatible stack.
-
-The controller supports `Push`, `Replace`, `Pop`, `SetPath`, `CanPop`, and `Depth`. Keep route parameters in the route value instead of side-channel global state. Nested stacks may own local flows while root navigation handles application-level destinations.
-
-On Web, include `<huxerui/web/navigation.h>` and use `BrowserNavigationStack` with a codec whose `Decode(location)` returns an optional path and whose `Encode(path)` returns a same-document location. The codec owns URL policy. One browser navigation stack owns URL synchronization per document.
-
-## Window content
-
-`WindowOptions` configures the title, initial size, optional minimum size, content mode, chrome mode, preferred custom title-bar height, and caption labels exposed by the active SDK. `minimum_size` is a minimum logical client size for framework-owned resizable desktop windows; when present, initialize it with `Size{width, height}` and keep both dimensions finite and positive. An initial size below it is raised independently on each axis. Android, iOS, and Web viewports remain host-owned and may be smaller, so do not use this option as a layout constraint or clamp reported viewport metrics. `WindowChromeMode::System` leaves chrome to the platform; `WindowChromeMode::Custom` lets application content occupy the title-bar area while retaining HuxerUI's platform-specific window behavior. Use `WindowContentMode::SafeArea` for automatically inset content and `WindowContentMode::EdgeToEdge` only when application content deliberately handles insets.
-
-`SafeAreaPadding` consumes selected safe-area edges without hardcoded platform values. Ancestor consumption affects what descendants see.
-
-`WindowTitleBar` lays out application-defined title-bar content, consumes the platform-resolved caption insets, and marks its non-interactive area as draggable. Interactive descendants such as buttons, tabs, and text fields remain interactive inside it and need no exclusion rectangles. Do not duplicate framework- or platform-managed caption controls. Use `WindowDragRegion` only when another mounted region should drag the window.
-
-`UseWindow()` returns the current window's handle during composition or a captured window callback. It exposes `Show`, `Hide`, `Activate`, `Minimize`, `Maximize`, `Restore`, `ToggleMaximize`, and `Close`. `Activate` restores a minimized window and requests foreground activation, subject to platform focus policy. `IsOpen()` and `LifecycleState()` observe changes when read during composition; `OnLifecycleChanged()` installs a composition-lifetime observer. Hidden and minimized windows remain open. A stale handle does not target another window.
-
-`OnMinimizeRequest` and `OnCloseRequest` register lifecycle-bound synchronous handlers. Return `true` to consume the request; `false` allows the platform action only while the window remains open. Recursive requests for the same command are consumed, while the other command remains independent. Use dependency arguments when captured values should replace a committed handler. For an asynchronous close decision, consume the request now and issue a new close after updating the application's decision state.
-
-System bar background and foreground brightness come from the resolved `SystemBarsAppearance`, which is both a Theme value and a View modifier. Its `Light` and `Dark` foreground choices describe icons and text; `ThemeBrightness` describes theme appearance. See [system appearance](theme-animation-presentation.md#system-appearance). Desktop custom chrome and mobile safe areas share a public window boundary but have different platform behavior.
+- `WindowOptions` configures title, `initial_size`, optional `minimum_size` (finite positive `Size{w, h}` for framework-owned desktop windows; raises `initial_size` per axis; mobile/Web viewports are host-owned and may be smaller), `WindowContentMode` (`SafeArea` vs `EdgeToEdge`), `WindowChromeMode` (`System` vs `Custom`), custom title-bar height, and caption labels.
+- `SafeAreaPadding` consumes selected safe-area edges (ancestor consumption updates what descendants see).
+- `WindowTitleBar` consumes platform caption insets and makes non-interactive regions draggable while keeping buttons/tabs/inputs interactive; do not duplicate platform caption buttons. Use `WindowDragRegion` for extra draggable areas.
+- `UseWindow()` exposes `Show`, `Hide`, `Activate` (restores minimized + requests foreground), `Minimize`, `Maximize`, `Restore`, `ToggleMaximize`, `Close`, `IsOpen()` (subscribes in composition), `LifecycleState()` (subscribes), and `OnLifecycleChanged()`. Hidden and minimized windows stay open; stale handles never retarget.
+- `OnMinimizeRequest` / `OnCloseRequest` install lifecycle-bound sync handlers (pass deps when captured values change). Return `true` to consume; `false` allows the platform action while open. Recursive same-command calls are consumed. For async close confirmation, consume now and call `Close()` after updating decision state.
+- `SystemBarsAppearance` (both a Theme value and View modifier) controls system bar background and `Light`/`Dark` icon/text foreground (distinct from `ThemeBrightness`; see [theme-animation-presentation.md](theme-animation-presentation.md#system-appearance)).
 
 ## Menu bar
 
-Declare at most one `MenuBar(menus)` in each window's composition. Each top-level `MenuItem` must be a submenu. Use `MenuSection{}` between entries inside a submenu. On Windows and Linux, place the bar below the system title bar or inside a custom `WindowTitleBar`.
+Declare at most one `MenuBar(menus)` per window. Top-level `MenuItem`s must be submenus; separate groups with `MenuSection{}`. Place below the system title bar or inside `WindowTitleBar` on Windows/Linux.
 
-A macOS top-level window publishes its menus to the system menu bar and `MenuBar(menus)` returns an empty `View`. Apply `Theme` to a containing `View` such as `WindowTitleBar` because `Theme` requires a nonempty child. Declare application menus in the macOS-only `AppOptions::menu_bar`. Its `MenuRole::Application` group stays visible alongside the active window's menus. The other groups appear when no window menu is active, including after the last window closes if `quit_on_last_window_closed` is false.
-
-`MenuItem::Shortcut()` binds an exact key combination while its menu is active. Focused controls handle keys first. Duplicate bindings with another active menu item or the window's `OnShortcut()` are configuration errors. macOS system menus require an AppKit key equivalent.
+On macOS, `MenuBar(menus)` publishes to the system menu bar and returns an empty `View` (apply `Theme` to a non-empty container such as `WindowTitleBar`). Put app menus in macOS-only `AppOptions::menu_bar` (`MenuRole::Application` stays visible; other groups show when no window menu is active). `MenuItem::Shortcut()` runs after focused controls; duplicate bindings with active menu items or `OnShortcut()` are errors; macOS system menus require an AppKit key equivalent.
 
 ## Multiple windows
 
-Check `ApplicationHandle::SupportsMultipleWindows()` before presenting a new-window action. Desktop hosts support framework-owned top-level windows; Android, iOS, and Web UI attachments remain host-owned and do not imply this capability.
+Check `ApplicationHandle::SupportsMultipleWindows()` (desktop hosts only; Android/iOS/Web attachments are host-owned):
 
 ```cpp
 auto application = UseApplication();
@@ -55,28 +35,18 @@ return Button("New window")
     });
 ```
 
-`OpenWindow(ViewFactory, WindowOptions)` runs on the original application thread outside composition and application/window installation. Its retained factory is evaluated later in the new window's root scope. Windows share application services and State but have fresh root Environments, independent composition lifetimes, and their own window hooks. Explicitly supply shared models or theme policy; window options and the opener's local Theme/Locale do not transfer implicitly. Discarding the returned handle leaves the window open.
-
-Invalid options throw `std::invalid_argument`, invalid thread/lifetime throws `std::logic_error`, and unsupported or failed native creation throws `std::runtime_error`. Success means the window was created and presented, not that its first frame has rendered.
-
-`AppOptions::quit_on_last_window_closed` defaults to true for framework-owned desktop windows. Hidden windows still count; external attachments and an initially windowless Runtime do not trigger this policy. Set it to false when the application must remain alive after closing its last window, and use `ApplicationHandle::Quit()` for explicit termination. Closing a window cancels its composition tasks and presentation services; application tasks remain until shutdown.
+- Call `OpenWindow(ViewFactory, WindowOptions)` on the app thread outside composition and hooks. Windows share app services and `State`, but get fresh root `Environment`s, independent composition lifetimes, and their own window hooks (local Theme/Locale do not transfer). Discarding the returned handle leaves the window open.
+- Throws `std::invalid_argument` (bad options), `std::logic_error` (wrong thread/lifetime), or `std::runtime_error` (unsupported/native failure).
+- `AppOptions::quit_on_last_window_closed` defaults to `true` for framework-owned desktop windows (hidden windows still count). Set `false` and call `ApplicationHandle::Quit()` when the app must stay alive windowless. Closing a window cancels its composition tasks and presentation services; app tasks continue until shutdown.
 
 ## Activation
 
-Read the optional `UseApplication().StartupActivation()` once during application installation or derive initial UI from it without side effects. Inspect its `LaunchActivation`, `UrlActivation`, `FileActivation`, or `NotificationActivation` alternative with `std::visit` or `std::get_if`. `UrlActivation::url` is a validated `Uri`, `FileActivation` contains `FileReference` capabilities, and `NotificationActivation` carries an identifier and data. Validate application-level routing and authorization before acting on external input.
-
-Register the single subsequent-activation handler with `ApplicationContext::OnActivation()` in `AppOptions::application_hooks`. It receives queued activations in FIFO order on the application thread, survives UI retirement, and does not replay startup. Update application-owned state or navigation from this handler; it has no implicit current window. Open a window or address a retained live handle when presentation is needed.
-
-For local-notification submission, templates, scheduling, and activation data, read [local-notifications.md](local-notifications.md).
-
-On Windows, register an application-owned custom URL scheme with `windows::RegisterUrlScheme(scheme, display_name)` from `<huxerui/system.h>` in explicit entry code, normally before `RunApplication()`. Prefer this public API over hand-written registry helpers or static-initialization side effects. It targets the current executable and current user, including the Windows 7 compatibility backend; no notification identity, COM setup, or CMake registration metadata is required. Use a bare ASCII scheme without ':', with a letter followed by letters, digits, '+', '-', or '.', and 2 to 255 characters. Registration persists after exit. Call `windows::UnregisterUrlScheme(scheme)` only for explicit removal or relocation, not from normal lifecycle cleanup. Repeated registration by the same executable is allowed; another executable or a machine-wide registration is rejected. Report conflicts rather than deleting another application's keys. This API does not override user default-app choices, register file associations, or manage all-user installation; other platforms still use their native manifest or bundle declarations. Incoming URLs continue through `UrlActivation` and require application-level validation and authorization.
+- Read optional `UseApplication().StartupActivation()` once for cold-start input (`LaunchActivation`, `UrlActivation` with validated `Uri`, `FileActivation` with `FileReference`s, `NotificationActivation` with ID + data). Register the single subsequent handler via `ApplicationContext::OnActivation()` in `AppOptions::application_hooks` (FIFO on app thread, survives UI retirement, does not replay startup, has no implicit window). Validate external routes and authorization before acting. For notification details see [local-notifications.md](local-notifications.md).
+- Windows custom URL schemes: call `windows::RegisterUrlScheme(scheme, display_name)` (`<huxerui/system.h>`) before `RunApplication()` (bare ASCII scheme: letter followed by `[A-Za-z0-9+-.]`, 2–255 chars, no `:`; HKCU current exe, works on Win7 compat, persists after exit). Call `windows::UnregisterUrlScheme(scheme)` only on uninstall/relocation. Conflicts with another exe or machine-wide registration are rejected.
 
 ## System tray
 
-`UseApplication().SystemTray()` returns the application-level tray handle, and `UseApplication().Quit()` requests orderly application termination. Check `IsAvailable()` before hiding the last visible window because unsupported hosts and temporarily unavailable Linux tray hosts report `false`.
+`UseApplication().SystemTray()` provides the app-level tray handle. Check `IsAvailable()` before hiding the last visible window (false on unsupported hosts or unavailable Linux tray hosts).
 
-Install application-wide tray behavior once, normally in an `ApplicationHook`. `SystemTrayHandle::Show(icon, options)` creates or replaces the shared presentation, and `Hide()` removes it. `SystemTrayOptions` reuses `MenuEntry`, `MenuItem`, and `MenuSection`; tray and menu icons are `ImageVariant` values that must resolve to raster `ImageAsset` values.
-
-Register primary activation through `SystemTrayHandle::OnActivate(handler)` on the application's thread. It retains one nonempty handler until Runtime shutdown, rejects duplicate registration, and survives presentation changes and window retirement. It is not a composition-lifetime hook and does not capture the current window context. Capture a specific `WindowHandle`, or an application-owned window controller that binds and unbinds the intended window, rather than calling `UseWindow()` inside the tray callback.
-
-Compose minimize-to-tray behavior from the tray handle and window request handlers. When the tray is unavailable, return `false` so minimize and close retain their normal platform behavior. Do not create a second menu model, a `PlatformModule`, or platform-specific tray code for ordinary application use.
+- Install once in an `ApplicationHook`: `Show(icon, options)` (`SystemTrayOptions` reuses `MenuEntry`, `MenuItem`, `MenuSection`; icons must resolve to raster `ImageAsset`), `Hide()`, and `OnActivate(handler)` (single nonempty handler, rejects duplicates, survives window close, no implicit `UseWindow()`—capture a `WindowHandle` or controller).
+- For minimize-to-tray, combine tray + `OnMinimizeRequest`/`OnCloseRequest` and return `false` when `!IsAvailable()`.

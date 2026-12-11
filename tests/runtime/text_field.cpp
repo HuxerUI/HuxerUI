@@ -1,4 +1,4 @@
-#include "runtime_test_support.h"
+#include "text_field_test_support.h"
 #include "internal_access.h"
 #include "image_test_support.h"
 #include "graphics/path_internal.h"
@@ -7,99 +7,15 @@
 namespace huxerui::test {
 namespace {
 
-State<TextEditingValue> text_field_value;
-ScrollController text_field_scroll;
-std::vector<TextEditingValue> text_field_changes;
-int text_field_submissions = 0;
 int text_field_trailing_icon_clicks = 0;
 State<bool> password_visible;
-State<TextEditingValue> multiline_text_field_value;
-State<TextEditingValue> nested_multiline_text_field_value;
-State<TextEditingValue> keyboard_text_field_value;
-State<TextEditingValue> undo_text_field_value;
 State<TextEditingValue> secure_text_field_value;
-State<TextEditingValue> limited_text_field_value;
-State<TextEditingValue> single_line_scroll_value;
-State<int> text_field_recompose_trigger;
 State<bool> text_field_offset;
 State<bool> text_field_dark_theme;
 State<bool> text_field_shaping_locale;
 TextInputAction submission_action = TextInputAction::Default;
 int first_action_submissions = 0;
 int second_action_submissions = 0;
-
-class TextFieldPlatformInput final : public PlatformTextInput {
-public:
-  void Start(
-      TextInputSessionId session_id,
-      const TextInputConfiguration& configuration,
-      const TextInputState& state,
-      const TextInputGeometry& geometry
-  ) override {
-    started_sessions.push_back(session_id);
-    started_configurations.push_back(configuration);
-    started_states.push_back(state);
-    started_geometry.push_back(geometry);
-    if (on_start) {
-      on_start();
-    }
-  }
-
-  void Update(TextInputSessionId session_id, const TextInputState& state, const TextInputGeometry& geometry) override {
-    updated_sessions.push_back(session_id);
-    updated_states.push_back(state);
-    updated_geometry.push_back(geometry);
-  }
-
-  void Restart(
-      TextInputSessionId session_id,
-      const TextInputConfiguration& configuration,
-      const TextInputState& state,
-      const TextInputGeometry& geometry
-  ) override {
-    restarted_sessions.push_back(session_id);
-    restarted_configurations.push_back(configuration);
-    restarted_states.push_back(state);
-    restarted_geometry.push_back(geometry);
-  }
-
-  void Stop(TextInputSessionId session_id) override {
-    stopped_sessions.push_back(session_id);
-  }
-
-  void RequestShowKeyboard(TextInputSessionId session_id) override {
-    show_requests.push_back(session_id);
-  }
-
-  std::vector<TextInputSessionId> started_sessions;
-  std::vector<TextInputConfiguration> started_configurations;
-  std::vector<TextInputState> started_states;
-  std::vector<TextInputGeometry> started_geometry;
-  std::vector<TextInputSessionId> updated_sessions;
-  std::vector<TextInputState> updated_states;
-  std::vector<TextInputGeometry> updated_geometry;
-  std::vector<TextInputSessionId> restarted_sessions;
-  std::vector<TextInputConfiguration> restarted_configurations;
-  std::vector<TextInputState> restarted_states;
-  std::vector<TextInputGeometry> restarted_geometry;
-  std::vector<TextInputSessionId> stopped_sessions;
-  std::vector<TextInputSessionId> show_requests;
-  std::function<void()> on_start;
-};
-
-class TextFieldClipboard final : public PlatformClipboard {
-public:
-  std::optional<std::string> ReadText() override {
-    return text;
-  }
-
-  bool WriteText(std::string_view value) override {
-    text = std::string(value);
-    return true;
-  }
-
-  std::optional<std::string> text;
-};
 
 class RecordingTextLayoutPlatform final : public TestPlatform {
 public:
@@ -132,32 +48,6 @@ public:
   std::vector<LayoutRequest> requests;
 };
 
-View TextFieldApp() {
-  auto value = UseState(
-      TextEditingValue::FromText(
-          "a\xF0\x9F\x98\x80"
-          "b"
-      )
-  );
-  text_field_value = value;
-  return Stack{
-      TextField(value)
-          .Placeholder("Name")
-          .OnChanged([value](const TextEditingValue& changed) mutable {
-            text_field_changes.push_back(changed);
-            value = changed;
-          })
-          .OnSubmitted([] { ++text_field_submissions; })
-          .With(huxerui::Frame{160.0F, 40.0F}),
-  };
-}
-
-View EmptyTextFieldApp() {
-  return Stack {
-      TextField(TextEditingValue::FromText("")).Placeholder("Name").With(huxerui::Frame{160.0F, 40.0F}),
-  };
-}
-
 View TextFieldShapingApp() {
   auto alternate_locale = UseState(false);
   text_field_shaping_locale = alternate_locale;
@@ -187,14 +77,6 @@ View TextFieldShapingApp() {
   };
 }
 
-View ScrollableSingleLineTextFieldApp() {
-  auto value = UseState(TextEditingValue::FromText("012345678901234567890123456789"));
-  single_line_scroll_value = value;
-  return TextField(value)
-      .OnChanged([value](const TextEditingValue& changed) mutable { value = changed; })
-      .With(huxerui::Frame{100.0F, 40.0F});
-}
-
 View IndependentPlaceholderFontApp() {
   TextFieldStyle style = TextFieldStyle::Default();
   style.text_style.font = Font::System(18.0F);
@@ -222,13 +104,6 @@ View DefaultVariantTextFieldStyleApp() {
   };
 }
 
-View StableTextFieldApp() {
-  auto trigger = UseState(0);
-  text_field_recompose_trigger = trigger;
-  HUXERUI_DISCARD(trigger.Get());
-  return TextField(TextEditingValue::FromText("stable")).With(huxerui::Frame{160.0F, 40.0F});
-}
-
 View OffsetTextFieldApp() {
   auto offset = UseState(false);
   text_field_offset = offset;
@@ -240,7 +115,7 @@ View OffsetTextFieldApp() {
 
 View InvalidTextFieldApp() {
   auto value = UseState(TextEditingValue::FromText(""));
-  text_field_value = value;
+  TextFieldShared().value = value;
   return Stack {
       TextField(value)
           .Placeholder("Email")
@@ -435,36 +310,6 @@ View PendingTextFieldApp() {
   };
 }
 
-View KeyboardTextFieldApp() {
-  auto value = UseState(TextEditingValue::FromText("alpha beta gamma"));
-  keyboard_text_field_value = value;
-  return Stack{
-      TextField(value)
-          .OnChanged([value](const TextEditingValue& changed) mutable { value = changed; })
-          .With(huxerui::Frame{240.0F, 40.0F}),
-  };
-}
-
-View UndoTextFieldApp() {
-  auto value = UseState(TextEditingValue::FromText(""));
-  undo_text_field_value = value;
-  return Stack{
-      TextField(value)
-          .OnChanged([value](const TextEditingValue& changed) mutable { value = changed; })
-          .With(huxerui::Frame{240.0F, 40.0F}),
-  };
-}
-
-View UndoDeletionTextFieldApp() {
-  auto value = UseState(TextEditingValue::FromText("abcd"));
-  undo_text_field_value = value;
-  return Stack{
-      TextField(value)
-          .OnChanged([value](const TextEditingValue& changed) mutable { value = changed; })
-          .With(huxerui::Frame{240.0F, 40.0F}),
-  };
-}
-
 View SecureTextFieldApp() {
   auto value = UseState(
       TextEditingValue::FromText(
@@ -508,203 +353,6 @@ View NextTextFieldApp() {
   };
 }
 
-View MultilineTextFieldApp() {
-  auto value = UseState(TextEditingValue{
-      "ab\ncd\nef",
-      {0, 0},
-  });
-  multiline_text_field_value = value;
-  return Stack {
-      TextField(value)
-          .LineLimits(TextFieldLineLimits::MultiLine())
-          .Placeholder("Message")
-          .OnChanged([value](const TextEditingValue& changed) mutable {
-            text_field_changes.push_back(changed);
-            value = changed;
-          })
-          .OnSubmitted([] { ++text_field_submissions; })
-          .With(huxerui::Frame{80.0F, 56.0F}),
-  };
-}
-
-View GrowingMultilineTextFieldApp() {
-  TextEditingValue value{
-      "abcdefgh",
-      {0, 0},
-  };
-  return Stack {
-      TextField(std::move(value))
-          .LineLimits(TextFieldLineLimits::MultiLine())
-          .With(huxerui::Frame{.width = 80.0F}),
-  };
-}
-
-View MinimumLinesTextFieldApp() {
-  return Stack {
-      TextField(TextEditingValue::FromText(""))
-          .LineLimits(TextFieldLineLimits::MultiLine(3))
-          .With(huxerui::Frame{.width = 80.0F}),
-  };
-}
-
-View MaximumLinesTextFieldApp() {
-  return Stack {
-      TextField(TextEditingValue::FromText("a\nb\nc\nd\ne"))
-          .LineLimits(TextFieldLineLimits::MultiLine(2, 3))
-          .InputConfiguration({
-              .action = TextInputAction::Done,
-              .multiline = true,
-          })
-          .With(huxerui::Frame{.width = 80.0F}),
-  };
-}
-
-View FixedHeightLinesTextFieldApp() {
-  return Stack {
-      TextField(TextEditingValue::FromText(""))
-          .LineLimits(TextFieldLineLimits::MultiLine(3, 5))
-          .With(huxerui::Frame{.width = 80.0F, .height = 48.0F}),
-  };
-}
-
-View LimitedTextFieldApp() {
-  auto value = UseState(TextEditingValue::FromText(""));
-  limited_text_field_value = value;
-  return TextField(value)
-      .MaxLength(3)
-      .OnChanged([value](const TextEditingValue& changed) mutable { value = changed; })
-      .With(huxerui::Frame{160.0F, 40.0F});
-}
-
-View OverLimitTextFieldApp() {
-  auto value = UseState(TextEditingValue::FromText("abcd"));
-  limited_text_field_value = value;
-  return TextField(value)
-      .MaxLength(3)
-      .OnChanged([value](const TextEditingValue& changed) mutable { value = changed; })
-      .With(huxerui::Frame{160.0F, 40.0F});
-}
-
-View NestedMultilineTextFieldApp() {
-  auto value = UseState(TextEditingValue{
-      "aa\nbb\ncc\ndd\nee\nff",
-      {0, 0},
-  });
-  nested_multiline_text_field_value = value;
-  return ScrollView {
-      Column {
-          TextField(value)
-              .LineLimits(TextFieldLineLimits::MultiLine())
-              .OnChanged([value](const TextEditingValue& changed) mutable { value = changed; })
-              .With(huxerui::Frame{80.0F, 56.0F}),
-          Spacer{}.With(huxerui::Frame{80.0F, 160.0F}),
-      },
-  };
-}
-
-View TextSelectionOverlayApp() {
-  TextFieldStyle style = TextFieldStyle::Default();
-  style.caret = Color::Rgb(214, 55, 48);
-  ThemeDefinition definition = FlatThemeDefinition();
-  definition.Set(style);
-  return Theme {
-    std::move(definition),
-    ProvideEnvironment(
-        TextSelectionMenuLabels{
-            .cut = "剪切",
-            .copy = "复制",
-            .paste = "粘贴",
-            .select_all = "全选",
-        },
-        TextField(TextEditingValue::FromText("alpha beta")).With(huxerui::Frame{180.0F, 40.0F})
-    ),
-  };
-}
-
-View MaterialTextSelectionOverlayApp() {
-  return MaterialTheme {
-    TextField(TextEditingValue::FromText("alpha beta")).With(huxerui::Frame{180.0F, 40.0F}),
-  };
-}
-
-View ScrollableTextFieldApp() {
-  auto value = UseState(TextEditingValue::FromText("abcdef"));
-  auto scroll = UseScrollController();
-  text_field_value = value;
-  text_field_scroll = scroll;
-  return ScrollView{
-      Column{
-          TextField(value).OnChanged(
-                              [value](const TextEditingValue& changed) mutable { value = changed; }
-          ).With(huxerui::Frame{160.0F, 40.0F}),
-          Text("Tail").With(huxerui::Frame{160.0F, 200.0F}),
-      },
-  }
-      .Controller(scroll);
-}
-
-View OccludedTextFieldApp() {
-  auto value = UseState(TextEditingValue::FromText("visible"));
-  auto scroll = UseScrollController();
-  text_field_value = value;
-  text_field_scroll = scroll;
-  return ScrollView{
-      Column{
-          Spacer{}.With(huxerui::Frame{160.0F, 140.0F}),
-          TextField(value).OnChanged(
-                              [value](const TextEditingValue& changed) mutable { value = changed; }
-          ).With(huxerui::Frame{160.0F, 40.0F}),
-          Spacer{}.With(huxerui::Frame{160.0F, 140.0F}),
-      },
-  }
-      .Controller(scroll);
-}
-
-void ResetTextFieldState() {
-  text_field_value = {};
-  text_field_scroll = ScrollController{};
-  multiline_text_field_value = {};
-  nested_multiline_text_field_value = {};
-  keyboard_text_field_value = {};
-  undo_text_field_value = {};
-  secure_text_field_value = {};
-  limited_text_field_value = {};
-  single_line_scroll_value = {};
-  text_field_recompose_trigger = State<int>{};
-  text_field_offset = State<bool>{};
-  text_field_dark_theme = State<bool>{};
-  text_field_shaping_locale = State<bool>{};
-  password_visible = State<bool>{};
-  submission_action = TextInputAction::Default;
-  first_action_submissions = 0;
-  second_action_submissions = 0;
-  text_field_changes.clear();
-  text_field_submissions = 0;
-  text_field_trailing_icon_clicks = 0;
-}
-
-void Pointer(UiWindow& runtime, PointerEventType type, float x, float y = 20.0F) {
-  runtime.HandlePointerEvent({
-      type,
-      700,
-      {x, y},
-  });
-}
-
-const RenderNode* FindRenderNodeById(const RenderNode& node, std::uint64_t id) {
-  if (node.id == id) {
-    return &node;
-  }
-  for (const RenderNode* child : node.children) {
-    if (child != nullptr) {
-      if (const RenderNode* found = FindRenderNodeById(*child, id)) {
-        return found;
-      }
-    }
-  }
-  return nullptr;
-}
-
 View MaterialDisabledSelectedTextFieldApp() {
   TextEditingValue value = TextEditingValue::FromText("Selected text");
   value.selection = {0, 8};
@@ -715,7 +363,7 @@ View ThemeSwitchTextFieldApp() {
   auto dark = UseState(false);
   auto value = UseState(TextEditingValue::FromText("theme"));
   text_field_dark_theme = dark;
-  text_field_value = value;
+  TextFieldShared().value = value;
   View field = TextField(value)
                    .OnChanged([value](const TextEditingValue& changed) mutable { value = changed; })
                    .With(huxerui::Frame{.width = 160.0F});
@@ -723,35 +371,6 @@ View ThemeSwitchTextFieldApp() {
     return MaterialDarkTheme {std::move(field)};
   }
   return MaterialTheme {std::move(field)};
-}
-
-const detail::MountedNode* FindMountedNodeKind(const detail::MountedNode& node, detail::NodeKind kind) {
-  if (node.kind == kind) {
-    return &node;
-  }
-  for (const auto& child : node.children) {
-    if (child) {
-      if (const detail::MountedNode* found = FindMountedNodeKind(*child, kind)) {
-        return found;
-      }
-    }
-  }
-  return nullptr;
-}
-
-const DrawRectCommand* FindTextFieldIndicator(
-    const FlattenedScene& scene,
-    Color color,
-    float width,
-    float height
-) {
-  for (const PaintCommand& command : scene.Commands()) {
-    const auto* rect = std::get_if<DrawRectCommand>(&command);
-    if (rect && BrushIsColor(rect->brush, color) && rect->rect.width == width && rect->rect.height == height) {
-      return rect;
-    }
-  }
-  return nullptr;
 }
 
 const DrawRectCommand* FindTextFieldCaret(const FlattenedScene& scene, Color color, float width) {
@@ -796,6 +415,19 @@ View CenterAlignedTextFieldApp() {
   return TextField(TextEditingValue::FromText("Centered value that overflows the editor"))
       .Align(TextAlign::Center)
       .With(huxerui::Frame{160.0F, 56.0F});
+}
+
+void ResetTextFieldState() {
+  TextFieldShared().Reset();
+  secure_text_field_value = {};
+  text_field_offset = State<bool>{};
+  text_field_dark_theme = State<bool>{};
+  text_field_shaping_locale = State<bool>{};
+  password_visible = State<bool>{};
+  submission_action = TextInputAction::Default;
+  first_action_submissions = 0;
+  second_action_submissions = 0;
+  text_field_trailing_icon_clicks = 0;
 }
 
 } // namespace
@@ -967,7 +599,7 @@ TEST_CASE("TestTextFieldUsesThemeCaretWidth") {
   UiWindow flat{EmptyTextFieldApp, flat_platform};
   flat.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
   flat.BuildFrame();
-  Pointer(flat, PointerEventType::Down, 20.0F);
+  TextFieldPointer(flat, PointerEventType::Down, 20.0F);
   const TextFieldStyle flat_style = TextFieldStyle::Default();
   REQUIRE(FindTextFieldCaret(flat.BuildFrame(), flat_style.caret, flat_style.caret_width) != nullptr);
 
@@ -975,7 +607,7 @@ TEST_CASE("TestTextFieldUsesThemeCaretWidth") {
   UiWindow material{MaterialLabeledTextFieldApp, material_platform};
   material.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
   material.BuildFrame();
-  Pointer(material, PointerEventType::Down, 40.0F);
+  TextFieldPointer(material, PointerEventType::Down, 40.0F);
   const TextFieldStyle material_style = ThemeDefinitionValue<TextFieldStyle>(MaterialThemeDefinition());
   REQUIRE(FindTextFieldCaret(material.BuildFrame(), material_style.caret, material_style.caret_width) != nullptr);
 }
@@ -997,7 +629,7 @@ TEST_CASE("TestTextFieldPaintsTheTrailingCaretInsideTheEditorClip") {
   // The test layout uses ten units per character. Fill the clip exactly.
   runtime.SetWindowMetrics({.viewport = {130.0F, 48.0F}});
   runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 40.0F, 20.0F);
+  TextFieldPointer(runtime, PointerEventType::Down, 40.0F, 20.0F);
   runtime.HandleKeyEvent({KeyEventType::Down, Key::End});
 
   const auto style = TextFieldStyle::Default();
@@ -1038,7 +670,7 @@ TEST_CASE("TestTextFieldResolvesThemeDefaultVariantStyle") {
   runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
   const FlattenedScene& scene = runtime.BuildFrame();
 
-  const detail::MountedNode* field = FindMountedNodeKind(*runtime.RootNode(), detail::NodeKind::TextField);
+  const detail::MountedNode* field = FindMountedKind(*runtime.RootNode(), detail::NodeKind::TextField);
   REQUIRE(field != nullptr);
   REQUIRE(field->bounds.height == 52.0F);
   REQUIRE(field->properties.corner_radii == TextFieldStyle::Default().filled.corner_radii);
@@ -1056,7 +688,7 @@ TEST_CASE("TestMaterialTextFieldFloatsLabelAndRevealsPlaceholderOnFocus") {
   REQUIRE(expanded_label != nullptr);
   REQUIRE(expanded_label->style.font == style.label_style.font);
   REQUIRE(FindText(resting, "name@example.com") == nullptr);
-  const detail::MountedNode* field = FindMountedNodeKind(*runtime.RootNode(), detail::NodeKind::TextField);
+  const detail::MountedNode* field = FindMountedKind(*runtime.RootNode(), detail::NodeKind::TextField);
   REQUIRE(field != nullptr);
   REQUIRE(field->bounds.height == style.filled.minimum_height);
   REQUIRE(field->properties.corner_radii == style.filled.corner_radii);
@@ -1065,7 +697,7 @@ TEST_CASE("TestMaterialTextFieldFloatsLabelAndRevealsPlaceholderOnFocus") {
   REQUIRE(FindBorderWithColor(resting, style.filled.border) == nullptr);
   const float expanded_label_y = expanded_label->rect.y;
 
-  Pointer(runtime, PointerEventType::Down, 40.0F);
+  TextFieldPointer(runtime, PointerEventType::Down, 40.0F);
   runtime.BuildFrame();
   platform.AdvanceTime(style.label_animation_duration * 0.5);
   const DrawTextCommand* moving_label = FindText(runtime.BuildFrame(), "Email");
@@ -1099,7 +731,7 @@ TEST_CASE("TestReducedMotionTextFieldFloatsLabelWithoutTransition") {
   REQUIRE(resting_label != nullptr);
   REQUIRE(resting_label->style.font == style.label_style.font);
 
-  Pointer(runtime, PointerEventType::Down, 40.0F);
+  TextFieldPointer(runtime, PointerEventType::Down, 40.0F);
   const FlattenedScene& focused = runtime.BuildFrame();
   const DrawTextCommand* floating_label = FindText(focused, "Email");
   REQUIRE(floating_label != nullptr);
@@ -1114,7 +746,7 @@ TEST_CASE("TestMaterialTextFieldSupportsOutlinedVariant") {
   const FlattenedScene& scene = runtime.BuildFrame();
   const TextFieldStyle style = ThemeDefinitionValue<TextFieldStyle>(MaterialThemeDefinition());
 
-  const detail::MountedNode* field = FindMountedNodeKind(*runtime.RootNode(), detail::NodeKind::TextField);
+  const detail::MountedNode* field = FindMountedKind(*runtime.RootNode(), detail::NodeKind::TextField);
   REQUIRE(field != nullptr);
   REQUIRE(field->properties.corner_radii == style.outlined.corner_radii);
   REQUIRE(FindRectWithColor(scene, style.filled.background) == nullptr);
@@ -1135,7 +767,7 @@ TEST_CASE("TestMaterialTextFieldSupportsOutlinedVariant") {
   REQUIRE(elements.front().points[0].x > label->rect.x + label->rect.width);
   REQUIRE(elements.back().points[0].x < label->rect.x);
 
-  Pointer(runtime, PointerEventType::Down, 40.0F, 32.0F);
+  TextFieldPointer(runtime, PointerEventType::Down, 40.0F, 32.0F);
   const FlattenedScene& focused = runtime.BuildFrame();
   const DrawRectCommand* caret = FindTextFieldCaret(focused, style.caret, style.caret_width);
   const StrokePathCommand* focused_outline =
@@ -1154,7 +786,7 @@ TEST_CASE("TestMaterialTextFieldSupportsStandardVariant") {
   const FlattenedScene& scene = runtime.BuildFrame();
   const TextFieldStyle style = ThemeDefinitionValue<TextFieldStyle>(MaterialThemeDefinition());
 
-  const detail::MountedNode* field = FindMountedNodeKind(*runtime.RootNode(), detail::NodeKind::TextField);
+  const detail::MountedNode* field = FindMountedKind(*runtime.RootNode(), detail::NodeKind::TextField);
   REQUIRE(field != nullptr);
   REQUIRE(field->bounds.height == style.standard.minimum_height);
   REQUIRE(field->properties.corner_radii == CornerRadii{});
@@ -1177,7 +809,7 @@ TEST_CASE("TestFlatTextFieldLaysOutAndTintsDecorativeIcons") {
   REQUIRE(label->style.font == style.floating_label_style.font);
   REQUIRE(label->rect.y + label->rect.height <= text->rect.y);
   REQUIRE(FindText(scene, "Placeholder") == nullptr);
-  const detail::MountedNode* field = FindMountedNodeKind(*runtime.RootNode(), detail::NodeKind::TextField);
+  const detail::MountedNode* field = FindMountedKind(*runtime.RootNode(), detail::NodeKind::TextField);
   REQUIRE(field != nullptr);
   REQUIRE(field->bounds.height == style.standard.minimum_height);
   REQUIRE(field->properties.corner_radii == CornerRadii{});
@@ -1210,7 +842,7 @@ TEST_CASE("TestTextFieldCanHideItsVisualLabelWithoutDroppingSemantics") {
   REQUIRE(FindBorderWithColor(scene, style.outlined.border) != nullptr);
   REQUIRE(FindTextFieldOutline(scene, style.outlined.border, style.border_width) == nullptr);
 
-  const detail::MountedNode* mounted = FindMountedNodeKind(*runtime.RootNode(), detail::NodeKind::TextField);
+  const detail::MountedNode* mounted = FindMountedKind(*runtime.RootNode(), detail::NodeKind::TextField);
   REQUIRE(mounted != nullptr);
   Rect content = mounted->ContentBounds();
   const float leading_slot = style.leading_icon_size + style.icon_spacing;
@@ -1238,7 +870,7 @@ TEST_CASE("TestTextFieldIconsOffsetSharedInputGeometry") {
   UiWindow plain{FlatLabeledTextFieldApp, plain_platform};
   plain.SetWindowMetrics({.viewport = {220.0F, 100.0F}});
   plain.BuildFrame();
-  Pointer(plain, PointerEventType::Down, 50.0F);
+  TextFieldPointer(plain, PointerEventType::Down, 50.0F);
   const TextInputGeometry plain_geometry = plain.QueryTextInputGeometry(1, {0, 1});
 
   TextFieldPlatformInput icon_text_input;
@@ -1247,7 +879,7 @@ TEST_CASE("TestTextFieldIconsOffsetSharedInputGeometry") {
   UiWindow icons{FlatLabeledIconTextFieldApp, icon_platform};
   icons.SetWindowMetrics({.viewport = {220.0F, 100.0F}});
   icons.BuildFrame();
-  Pointer(icons, PointerEventType::Down, 50.0F);
+  TextFieldPointer(icons, PointerEventType::Down, 50.0F);
   const TextInputGeometry icon_geometry = icons.QueryTextInputGeometry(1, {0, 1});
 
   REQUIRE(plain_geometry.result_code == TextInputResultCode::Ok);
@@ -1285,7 +917,7 @@ TEST_CASE("TestFlatTextFieldSupportsFilledVariant") {
   const FlattenedScene& scene = runtime.BuildFrame();
   const TextFieldStyle style = TextFieldStyle::Default();
 
-  const detail::MountedNode* field = FindMountedNodeKind(*runtime.RootNode(), detail::NodeKind::TextField);
+  const detail::MountedNode* field = FindMountedKind(*runtime.RootNode(), detail::NodeKind::TextField);
   REQUIRE(field != nullptr);
   REQUIRE(field->bounds.height == style.filled.minimum_height);
   REQUIRE(field->properties.corner_radii == style.filled.corner_radii);
@@ -1383,14 +1015,14 @@ TEST_CASE("TestTextFieldValidationRendersSupportingMessageAndErrorBorder") {
 
   REQUIRE(FindTextFieldIndicator(scene, style.validation_error, 160.0F, style.validation_border_width) != nullptr);
 
-  Pointer(runtime, PointerEventType::Down, 20.0F);
+  TextFieldPointer(runtime, PointerEventType::Down, 20.0F);
   runtime.HandleKeyEvent({
       KeyEventType::Down,
       Key::Unknown,
       "x",
   });
   const FlattenedScene& valid_scene = runtime.BuildFrame();
-  REQUIRE(text_field_value.Get() == TextEditingValue::FromText("x"));
+  REQUIRE(TextFieldShared().value.Get() == TextEditingValue::FromText("x"));
   REQUIRE(FindText(valid_scene, "Email is required") == nullptr);
   REQUIRE(runtime.RootNode()->children.front()->bounds.height == style.standard.minimum_height);
 }
@@ -1425,7 +1057,7 @@ TEST_CASE("TestInvalidTextFieldDoesNotDrawASecondFocusRingAroundSupportingMessag
   runtime.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
   runtime.BuildFrame();
 
-  Pointer(runtime, PointerEventType::Down, 20.0F);
+  TextFieldPointer(runtime, PointerEventType::Down, 20.0F);
   runtime.HandleKeyEvent({
       KeyEventType::Down,
       Key::Unknown,
@@ -1458,7 +1090,7 @@ TEST_CASE("TestMaterialTextFieldUsesHoverErrorAndDisabledStateColors") {
   const TextFieldStyle style = ThemeDefinitionValue<TextFieldStyle>(MaterialThemeDefinition());
   const FlattenedScene& hovered_scene = hovered.BuildFrame();
   const detail::MountedNode* hovered_field =
-      FindMountedNodeKind(*hovered.RootNode(), detail::NodeKind::TextField);
+      FindMountedKind(*hovered.RootNode(), detail::NodeKind::TextField);
   REQUIRE(hovered_field != nullptr);
   REQUIRE(
       FindTextFieldIndicator(
@@ -1473,7 +1105,7 @@ TEST_CASE("TestMaterialTextFieldUsesHoverErrorAndDisabledStateColors") {
   UiWindow invalid{MaterialSecureInvalidTextFieldApp, invalid_platform};
   invalid.SetWindowMetrics({.viewport = {200.0F, 120.0F}});
   invalid.BuildFrame();
-  Pointer(invalid, PointerEventType::Down, 20.0F);
+  TextFieldPointer(invalid, PointerEventType::Down, 20.0F);
   const FlattenedScene& focused_invalid = invalid.BuildFrame();
   REQUIRE(
       FindTextFieldIndicator(
@@ -1496,7 +1128,7 @@ TEST_CASE("TestMaterialTextFieldUsesHoverErrorAndDisabledStateColors") {
   REQUIRE(supporting != nullptr);
   REQUIRE(placeholder->style.foreground == style.disabled_placeholder);
   REQUIRE(supporting->style.foreground == style.disabled_supporting_text);
-  const detail::MountedNode* field = FindMountedNodeKind(*disabled.RootNode(), detail::NodeKind::TextField);
+  const detail::MountedNode* field = FindMountedKind(*disabled.RootNode(), detail::NodeKind::TextField);
   REQUIRE(field != nullptr);
   REQUIRE(style.filled.disabled_background.has_value());
   const auto disabled_background_rect = FindPresentedRectWithColor(disabled_scene, *style.filled.disabled_background);
@@ -1575,7 +1207,7 @@ TEST_CASE("TestTextFieldPendingResultRendersNeutralSupportingMessage") {
 
 TEST_CASE("TestSecureTextFieldMasksGraphemesAndPreservesEditingOffsets") {
   ResetTextFieldState();
-  TextFieldClipboard clipboard;
+  MemoryClipboard clipboard;
   clipboard.text = "paste";
   TextFieldPlatformInput text_input;
   TestPlatform platform;
@@ -1589,7 +1221,7 @@ TEST_CASE("TestSecureTextFieldMasksGraphemesAndPreservesEditingOffsets") {
                           "e\xCC\x81") == nullptr);
   REQUIRE(FindText(scene, "\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2") != nullptr);
 
-  Pointer(runtime, PointerEventType::Down, 230.0F);
+  TextFieldPointer(runtime, PointerEventType::Down, 230.0F);
   REQUIRE(text_input.started_configurations.back().secure);
   REQUIRE(secure_text_field_value.Get().selection == TextSelection{5, 5});
   REQUIRE(runtime.QueryTextInputGeometry(1, {5, 5}).caret.x == 40.0F);
@@ -1671,7 +1303,7 @@ TEST_CASE("TestTextFieldSubmissionActionsUseOneRuntimePath") {
     UiWindow runtime{SubmissionTextFieldApp, platform};
     runtime.SetWindowMetrics({.viewport = {280.0F, 80.0F}});
     runtime.BuildFrame();
-    Pointer(runtime, PointerEventType::Down, 20.0F);
+    TextFieldPointer(runtime, PointerEventType::Down, 20.0F);
 
     const TextInputAction requested = action == TextInputAction::Default ? TextInputAction::Done : action;
     REQUIRE(runtime.PerformTextInputAction(1, requested));
@@ -1688,7 +1320,7 @@ TEST_CASE("TestTextFieldNextSubmitsAndMovesFocusWithoutWrapping") {
   UiWindow runtime{NextTextFieldApp, platform};
   runtime.SetWindowMetrics({.viewport = {280.0F, 100.0F}});
   runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F, 20.0F);
+  TextFieldPointer(runtime, PointerEventType::Down, 20.0F, 20.0F);
 
   REQUIRE(runtime.PerformTextInputAction(1, TextInputAction::Next));
   REQUIRE(first_action_submissions == 1);
@@ -1733,7 +1365,7 @@ TEST_CASE("TestTextFieldPointerSelectionPrecedesPlatformStart") {
   runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
   runtime.BuildFrame();
 
-  Pointer(runtime, PointerEventType::Down, 34.0F);
+  TextFieldPointer(runtime, PointerEventType::Down, 34.0F);
 
   REQUIRE(text_input.started_sessions == std::vector<TextInputSessionId>{1});
   REQUIRE(text_input.started_states.front().selection == TextSelection{3, 3});
@@ -1741,7 +1373,7 @@ TEST_CASE("TestTextFieldPointerSelectionPrecedesPlatformStart") {
       text_input.started_geometry.front() ==
       runtime.QueryTextInputGeometry(1, text_input.started_states.front().selection.Range())
   );
-  REQUIRE(text_field_value.Get().selection == TextSelection{3, 3});
+  REQUIRE(TextFieldShared().value.Get().selection == TextSelection{3, 3});
 }
 
 TEST_CASE("TestAccessibleTextFieldEditingDoesNotRequireFocusOrANativeSession") {
@@ -1757,8 +1389,8 @@ TEST_CASE("TestAccessibleTextFieldEditingDoesNotRequireFocusOrANativeSession") {
 
   REQUIRE(runtime.CoreRuntime().PerformSemanticAction(field->id, {SemanticActionKind::SetText, std::string("updated")}));
   REQUIRE(runtime.CoreRuntime().PerformSemanticAction(field->id, {SemanticActionKind::SetSelection, TextRange{1, 4}}));
-  REQUIRE(text_field_value.Get().text == "updated");
-  REQUIRE(text_field_value.Get().selection == TextSelection{1, 4});
+  REQUIRE(TextFieldShared().value.Get().text == "updated");
+  REQUIRE(TextFieldShared().value.Get().selection == TextSelection{1, 4});
   REQUIRE(text_input.started_sessions.empty());
   REQUIRE(text_input.updated_sessions.empty());
   REQUIRE(text_input.show_requests.empty());
@@ -1775,14 +1407,14 @@ TEST_CASE("TestAccessibleTextFieldEditingSynchronizesAnActivePlatformSession") {
   const auto field = std::ranges::find(frame->nodes, SemanticRole::TextField, &SemanticNode::role);
   REQUIRE(field != frame->nodes.end());
 
-  Pointer(runtime, PointerEventType::Down, 34.0F);
+  TextFieldPointer(runtime, PointerEventType::Down, 34.0F);
   text_input.updated_states.clear();
   REQUIRE(runtime.CoreRuntime().PerformSemanticAction(
       field->id,
       {SemanticActionKind::SetSelection, TextRange{0, 1}}
   ));
 
-  REQUIRE(text_field_value.Get().selection == TextSelection{0, 1});
+  REQUIRE(TextFieldShared().value.Get().selection == TextSelection{0, 1});
   REQUIRE(text_input.updated_states.size() == 1);
   REQUIRE(text_input.updated_states.back().selection == TextSelection{0, 1});
 
@@ -1794,11 +1426,11 @@ TEST_CASE("TestAccessibleTextFieldEditingSynchronizesAnActivePlatformSession") {
   update.text = "x";
   update.selection_after = TextSelection{1, 1};
   REQUIRE(runtime.HandleTextInputCommands({1, {composition, update}}).result_code == TextInputResultCode::Ok);
-  REQUIRE(text_field_value.Get().composition == TextRange{0, 1});
+  REQUIRE(TextFieldShared().value.Get().composition == TextRange{0, 1});
 
   text_input.restarted_sessions.clear();
   REQUIRE(runtime.CoreRuntime().PerformSemanticAction(field->id, {SemanticActionKind::SetText, std::string("reset")}));
-  REQUIRE(text_field_value.Get() == TextEditingValue::FromText("reset"));
+  REQUIRE(TextFieldShared().value.Get() == TextEditingValue::FromText("reset"));
   REQUIRE(text_input.restarted_sessions == std::vector<TextInputSessionId>{1});
   REQUIRE_FALSE(text_input.restarted_states.back().composition.has_value());
 }
@@ -1812,13 +1444,13 @@ TEST_CASE("ThemeSwitchPreservesFocusedTextFieldEditingStateAndExtensions") {
   runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
   runtime.BuildFrame();
 
-  const detail::MountedNode* field = FindMountedNodeKind(*runtime.RootNode(), detail::NodeKind::TextField);
+  const detail::MountedNode* field = FindMountedKind(*runtime.RootNode(), detail::NodeKind::TextField);
   REQUIRE(field != nullptr);
   REQUIRE_FALSE(field->extensions.empty());
   const std::uint64_t identity = field->identity;
   const NodeExtension* extension = field->extensions.front().extension.get();
 
-  Pointer(runtime, PointerEventType::Down, 34.0F);
+  TextFieldPointer(runtime, PointerEventType::Down, 34.0F);
   REQUIRE(text_input.started_sessions == std::vector<TextInputSessionId>{1});
   TextInputCommand begin;
   begin.kind = TextInputCommandKind::BeginComposition;
@@ -1828,7 +1460,7 @@ TEST_CASE("ThemeSwitchPreservesFocusedTextFieldEditingStateAndExtensions") {
   update.text = "xy";
   update.selection_after = TextSelection{3, 3};
   REQUIRE(runtime.HandleTextInputCommands({1, {begin, update}}).result_code == TextInputResultCode::Ok);
-  const TextEditingValue editing = text_field_value.Get();
+  const TextEditingValue editing = TextFieldShared().value.Get();
   REQUIRE(editing.composition.has_value());
 
   text_input.started_sessions.clear();
@@ -1837,11 +1469,11 @@ TEST_CASE("ThemeSwitchPreservesFocusedTextFieldEditingStateAndExtensions") {
   text_field_dark_theme = true;
   runtime.BuildFrame();
 
-  field = FindMountedNodeKind(*runtime.RootNode(), detail::NodeKind::TextField);
+  field = FindMountedKind(*runtime.RootNode(), detail::NodeKind::TextField);
   REQUIRE(field != nullptr);
   REQUIRE(field->identity == identity);
   REQUIRE(field->extensions.front().extension.get() == extension);
-  REQUIRE(text_field_value.Get() == editing);
+  REQUIRE(TextFieldShared().value.Get() == editing);
   REQUIRE(runtime.QueryTextInputContext(1, 0, editing.text.size()).selection == editing.selection);
   REQUIRE(runtime.QueryTextInputContext(1, 0, editing.text.size()).composition == editing.composition);
   REQUIRE(text_input.started_sessions.empty());
@@ -1857,7 +1489,7 @@ TEST_CASE("TestTextFieldPresentationMovementUpdatesImeGeometryWithoutLayout") {
   UiWindow runtime{OffsetTextFieldApp, platform};
   runtime.SetWindowMetrics({.viewport = {240.0F, 80.0F}});
   runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F);
+  TextFieldPointer(runtime, PointerEventType::Down, 20.0F);
 
   const auto* field = runtime.RootNode()->children.front().get();
   const std::uint64_t layout_revision = field->layout_revision;
@@ -1885,2050 +1517,6 @@ TEST_CASE("TestTextFieldPresentationMovementUpdatesImeGeometryWithoutLayout") {
 
   runtime.BuildFrame();
   REQUIRE(text_input.updated_states.size() == 1);
-}
-
-TEST_CASE("TestTextFieldHardwareEditingUsesTextClusters") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{TextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-
-  Pointer(runtime, PointerEventType::Down, 34.0F);
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Backspace,
-  });
-  REQUIRE(text_field_value.Get().text == "ab");
-  REQUIRE(text_field_value.Get().selection == TextSelection{1, 1});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Unknown,
-      "!",
-  });
-  REQUIRE(text_field_value.Get().text == "a!b");
-  REQUIRE(text_field_value.Get().selection == TextSelection{2, 2});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Enter,
-  });
-  REQUIRE(text_field_submissions == 1);
-}
-
-TEST_CASE("TestTextFieldUsesPlatformWordNavigationAndDeletion") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{KeyboardTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {280.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 230.0F);
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowLeft,
-      {},
-      {.control = true},
-  });
-  REQUIRE(keyboard_text_field_value.Get().selection == TextSelection{11, 11});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowLeft,
-      {},
-      {.alt = true},
-  });
-  REQUIRE(keyboard_text_field_value.Get().selection == TextSelection{6, 6});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowRight,
-      {},
-      {
-          .shift = true,
-          .alt = true,
-      },
-  });
-  REQUIRE(keyboard_text_field_value.Get().selection == TextSelection{6, 10});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowRight,
-  });
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowRight,
-      {},
-      {.control = true},
-  });
-  REQUIRE(keyboard_text_field_value.Get().selection == TextSelection{11, 11});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Backspace,
-      {},
-      {.control = true},
-  });
-  REQUIRE(keyboard_text_field_value.Get().text == "alpha gamma");
-  REQUIRE(keyboard_text_field_value.Get().selection == TextSelection{6, 6});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Delete,
-      {},
-      {.alt = true},
-  });
-  REQUIRE(keyboard_text_field_value.Get().text == "alpha ");
-  REQUIRE(keyboard_text_field_value.Get().selection == TextSelection{6, 6});
-}
-
-TEST_CASE("TestTextFieldUndoRedoMergesContinuousTyping") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{UndoTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {280.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F);
-
-  for (const char* text : {"a", "b", "c"}) {
-    runtime.HandleKeyEvent({
-        KeyEventType::Down,
-        Key::Unknown,
-        text,
-    });
-    platform.AdvanceTime(0.1);
-  }
-  runtime.BuildFrame();
-  REQUIRE(undo_text_field_value.Get().text == "abc");
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Z,
-      {},
-      {.control = true},
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText(""));
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Z,
-      {},
-      {
-          .shift = true,
-          .meta = true,
-      },
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText("abc"));
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Z,
-      {},
-      {.meta = true},
-  });
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Y,
-      {},
-      {.control = true},
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText("abc"));
-}
-
-TEST_CASE("TestTextFieldUndoSeparatesTimedAndRepositionedEdits") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{UndoTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {280.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F);
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Unknown,
-      "a",
-  });
-  platform.AdvanceTime(2.0);
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Unknown,
-      "b",
-  });
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Z,
-      {},
-      {.control = true},
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText("a"));
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowLeft,
-  });
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Unknown,
-      "x",
-  });
-  REQUIRE(undo_text_field_value.Get().text == "xa");
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Z,
-      {},
-      {.control = true},
-  });
-  REQUIRE(
-      undo_text_field_value.Get() ==
-      TextEditingValue{
-          "a",
-          {0, 0},
-      }
-  );
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Z,
-      {},
-      {.control = true},
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText(""));
-}
-
-TEST_CASE("TestTextFieldUndoRedoMergesAdjacentDeletion") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{UndoDeletionTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {280.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 230.0F);
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Backspace,
-  });
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Backspace,
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText("ab"));
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Z,
-      {},
-      {.meta = true},
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText("abcd"));
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Y,
-      {},
-      {.control = true},
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText("ab"));
-}
-
-TEST_CASE("TestTextFieldUndoTreatsCompositionAsOneEdit") {
-  ResetTextFieldState();
-  TextFieldPlatformInput text_input;
-  TestPlatform platform;
-  platform.platform_text_input = &text_input;
-  UiWindow runtime{UndoTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {280.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F);
-
-  TextInputCommand first;
-  first.kind = TextInputCommandKind::UpdateComposition;
-  first.text = "n";
-  runtime.HandleTextInputCommands({1, {first}});
-
-  TextInputCommand second;
-  second.kind = TextInputCommandKind::UpdateComposition;
-  second.text = "ni";
-  runtime.HandleTextInputCommands({1, {second}});
-
-  TextInputCommand commit;
-  commit.kind = TextInputCommandKind::CommitText;
-  commit.text = "你";
-  runtime.HandleTextInputCommands({1, {commit}});
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText("你"));
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Z,
-      {},
-      {.control = true},
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText(""));
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Y,
-      {},
-      {.control = true},
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText("你"));
-}
-
-TEST_CASE("TestTextFieldUndoCancelsActiveCompositionFirst") {
-  ResetTextFieldState();
-  TextFieldPlatformInput text_input;
-  TestPlatform platform;
-  platform.platform_text_input = &text_input;
-  UiWindow runtime{UndoTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {280.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F);
-
-  TextInputCommand update;
-  update.kind = TextInputCommandKind::UpdateComposition;
-  update.text = "ni";
-  runtime.HandleTextInputCommands({1, {update}});
-  REQUIRE(undo_text_field_value.Get().composition == TextRange{0, 2});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Z,
-      {},
-      {.control = true},
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText(""));
-}
-
-TEST_CASE("TestTextFieldExternalTextReplacementClearsUndoHistory") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{UndoTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {280.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F);
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Unknown,
-      "a",
-  });
-  runtime.BuildFrame();
-  undo_text_field_value = TextEditingValue::FromText("server");
-  runtime.BuildFrame();
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Z,
-      {},
-      {.control = true},
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText("server"));
-}
-
-TEST_CASE("TestTextFieldExternalSelectionPreservesHistoryAndNewEditsClearRedo") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{UndoTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {280.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F);
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Unknown,
-      "a",
-  });
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Unknown,
-      "b",
-  });
-  runtime.BuildFrame();
-
-  undo_text_field_value = TextEditingValue{
-      "ab",
-      {0, 0},
-  };
-  runtime.BuildFrame();
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Z,
-      {},
-      {.control = true},
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText(""));
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Unknown,
-      "x",
-  });
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Y,
-      {},
-      {.control = true},
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText("x"));
-}
-
-TEST_CASE("TestTextFieldUndoKeepsPasteSeparateFromTyping") {
-  ResetTextFieldState();
-  TextFieldClipboard clipboard;
-  clipboard.text = "p";
-  TestPlatform platform;
-  platform.platform_clipboard = &clipboard;
-  UiWindow runtime{UndoTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {280.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F);
-
-  REQUIRE(runtime.PerformTextEditingAction(TextEditingAction::Paste));
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Unknown,
-      "x",
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText("px"));
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Z,
-      {},
-      {.control = true},
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText("p"));
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Z,
-      {},
-      {.control = true},
-  });
-  REQUIRE(undo_text_field_value.Get() == TextEditingValue::FromText(""));
-}
-
-TEST_CASE("TestTextFieldMaxLengthCountsGraphemeClusters") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{LimitedTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F);
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Unknown,
-      "a\xF0\x9F\x98\x80"
-      "e\xCC\x81"
-      "b",
-  });
-  REQUIRE(
-      limited_text_field_value.Get() ==
-      TextEditingValue::FromText(
-          "a\xF0\x9F\x98\x80"
-          "e\xCC\x81"
-      )
-  );
-}
-
-TEST_CASE("TestTextFieldMaxLengthTruncatesReplacementAndPreservesUndo") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{LimitedTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F);
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Unknown,
-      "abc",
-  });
-  TextInputCommand replace;
-  replace.kind = TextInputCommandKind::CommitText;
-  replace.target = TextRange{1, 2};
-  replace.text = "xy";
-  const TextInputApplyResult result = runtime.HandleTextInputCommands({1, {replace}});
-  REQUIRE(result.result_code == TextInputResultCode::Ok);
-  REQUIRE(
-      limited_text_field_value.Get() ==
-      TextEditingValue{
-          "axc",
-          {2, 2},
-      }
-  );
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Z,
-      {},
-      {.control = true},
-  });
-  REQUIRE(limited_text_field_value.Get() == TextEditingValue::FromText("abc"));
-}
-
-TEST_CASE("TestTextFieldMaxLengthPreservesExternalOverLimitValuesAndAllowsDeletion") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{OverLimitTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 150.0F);
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Unknown,
-      "x",
-  });
-  REQUIRE(limited_text_field_value.Get() == TextEditingValue::FromText("abcd"));
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Backspace,
-  });
-  REQUIRE(limited_text_field_value.Get() == TextEditingValue::FromText("abc"));
-}
-
-TEST_CASE("TestTextFieldMaxLengthAllowsCompositionOverflowUntilFinish") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{LimitedTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F);
-
-  TextInputCommand update;
-  update.kind = TextInputCommandKind::UpdateComposition;
-  update.text = "abcd";
-  REQUIRE(runtime.HandleTextInputCommands({1, {update}}).result_code == TextInputResultCode::Ok);
-  REQUIRE(limited_text_field_value.Get().text == "abcd");
-  REQUIRE(limited_text_field_value.Get().composition == TextRange{0, 4});
-
-  TextInputCommand finish;
-  finish.kind = TextInputCommandKind::FinishComposition;
-  REQUIRE(runtime.HandleTextInputCommands({1, {finish}}).result_code == TextInputResultCode::Ok);
-  REQUIRE(limited_text_field_value.Get() == TextEditingValue::FromText("abc"));
-}
-
-TEST_CASE("TestMultilineTextFieldWrapsAndGrowsWithoutAHeight") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{GrowingMultilineTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 120.0F}});
-  const FlattenedScene& scene = runtime.BuildFrame();
-
-  const DrawTextCommand* text = FindText(scene, "abcdefgh");
-  REQUIRE(text != nullptr);
-  REQUIRE(text->rect.width == 60.0F);
-  REQUIRE(text->rect.height == 40.0F);
-  const TextFieldStyle style = TextFieldStyle::Default();
-  REQUIRE(FindTextFieldIndicator(scene, style.standard.border, 80.0F, style.border_width) != nullptr);
-}
-
-TEST_CASE("TestMultilineTextFieldEditingInvalidatesLayout") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{GrowingMultilineTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 120.0F}});
-  runtime.BuildFrame();
-
-  const auto* field = runtime.RootNode()->children.front().get();
-  const float initial_height = field->bounds.height;
-  const std::uint64_t initial_measure_revision = field->measure_revision;
-  Pointer(runtime, PointerEventType::Down, 20.0F, 18.0F);
-
-  TextInputCommand insert;
-  insert.kind = TextInputCommandKind::CommitText;
-  insert.text = "\nabcdefgh";
-  REQUIRE(runtime.HandleTextInputCommands({1, {insert}}).result_code == TextInputResultCode::Ok);
-  runtime.BuildFrame();
-
-  field = runtime.RootNode()->children.front().get();
-  REQUIRE(field->measure_revision > initial_measure_revision);
-  REQUIRE(field->bounds.height > initial_height);
-}
-
-TEST_CASE("TestIdenticalTextFieldRecompositionKeepsLayoutCache") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{StableTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-
-  const std::uint64_t initial_measure_revision = runtime.RootNode()->measure_revision;
-  text_field_recompose_trigger = 1;
-  runtime.BuildFrame();
-
-  REQUIRE(runtime.RootNode()->measure_revision == initial_measure_revision);
-}
-
-TEST_CASE("TestTextFieldSelectionChangeKeepsLayoutCache") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{KeyboardTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {280.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 100.0F);
-  runtime.BuildFrame();
-
-  const auto* field = runtime.RootNode()->children.front().get();
-  const std::uint64_t measure_revision = field->measure_revision;
-  const TextSelection selection = keyboard_text_field_value.Get().selection;
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowLeft,
-  });
-  runtime.BuildFrame();
-
-  field = runtime.RootNode()->children.front().get();
-  REQUIRE(keyboard_text_field_value.Get().selection != selection);
-  REQUIRE(field->measure_revision == measure_revision);
-}
-
-TEST_CASE("TestMultilineTextFieldAppliesIntrinsicLineLimits") {
-  ResetTextFieldState();
-  TestPlatform platform;
-
-  UiWindow minimum{MinimumLinesTextFieldApp, platform};
-  minimum.SetWindowMetrics({.viewport = {200.0F, 120.0F}});
-  minimum.BuildFrame();
-  REQUIRE(minimum.RootNode()->children.front()->bounds.height == 76.0F);
-
-  TestPlatform maximum_platform;
-  UiWindow maximum{MaximumLinesTextFieldApp, maximum_platform};
-  maximum.SetWindowMetrics({.viewport = {200.0F, 140.0F}});
-  maximum.BuildFrame();
-  const auto* field = maximum.RootNode()->children.front().get();
-  REQUIRE(field->bounds.height == 76.0F);
-  REQUIRE(field->scroll_state != nullptr);
-  REQUIRE(field->scroll_state->content_height == 100.0F);
-}
-
-TEST_CASE("TestTextFieldParentHeightOverridesIntrinsicLineLimits") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{FixedHeightLinesTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 120.0F}});
-  runtime.BuildFrame();
-
-  REQUIRE(runtime.RootNode()->children.front()->bounds.height == 48.0F);
-}
-
-TEST_CASE("TestTextFieldRejectsInvalidLineLimits") {
-  REQUIRE_THROWS_AS(TextFieldLineLimits::MultiLine(0), std::invalid_argument);
-  REQUIRE_THROWS_AS(TextFieldLineLimits::MultiLine(1, 0), std::invalid_argument);
-  REQUIRE_THROWS_AS(TextFieldLineLimits::MultiLine(3, 2), std::invalid_argument);
-}
-
-TEST_CASE("TestMultilineTextFieldNavigatesLinesAndKeepsCaretVisible") {
-  ResetTextFieldState();
-  TextFieldPlatformInput text_input;
-  TestPlatform platform;
-  platform.platform_text_input = &text_input;
-  UiWindow runtime{MultilineTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
-  runtime.BuildFrame();
-
-  Pointer(runtime, PointerEventType::Down, 20.0F, 18.0F);
-  REQUIRE(text_input.started_configurations.size() == 1);
-  REQUIRE(text_input.started_configurations.front().multiline);
-  REQUIRE(text_input.started_configurations.front().action == huxerui::TextInputAction::Newline);
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{1, 1});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowDown,
-  });
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{4, 4});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowDown,
-  });
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{7, 7});
-
-  runtime.BuildFrame();
-  const TextInputGeometry geometry = runtime.QueryTextInputGeometry(1, {7, 7});
-  REQUIRE(geometry.result_code == TextInputResultCode::Ok);
-  REQUIRE(geometry.caret.y >= 8.0F);
-  REQUIRE(geometry.caret.y + geometry.caret.height <= 48.0F);
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowUp,
-      {},
-      {.shift = true},
-  });
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{7, 4});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowDown,
-  });
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{7, 7});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Home,
-  });
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{6, 6});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::End,
-  });
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{8, 8});
-}
-
-TEST_CASE("TestTextFieldPaintDoesNotMutateScrollState") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{MultilineTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
-  runtime.BuildFrame();
-
-  Pointer(runtime, PointerEventType::Down, 20.0F, 18.0F);
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowDown,
-  });
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowDown,
-  });
-
-  const auto& text_field = *runtime.RootNode()->children.front();
-  REQUIRE(text_field.scroll_state);
-  REQUIRE(text_field.scroll_state->offset_y == 0.0F);
-
-  PaintSequence sequence;
-  PaintContext context{sequence, text_field.bounds};
-  for (const detail::NodeExtensionEntry& entry : text_field.extensions) {
-    if (entry.extension) {
-      entry.extension->PaintBehindContent(text_field, context);
-      entry.extension->PaintAboveContent(text_field, context);
-    }
-  }
-  context.Finish();
-
-  REQUIRE(text_field.scroll_state->offset_y == 0.0F);
-}
-
-TEST_CASE("TestMultilineTextFieldNavigatesLinePageAndDocumentBoundaries") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{MultilineTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F, 38.0F);
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{4, 4});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowLeft,
-      {},
-      {.meta = true},
-  });
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{3, 3});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowRight,
-      {},
-      {.meta = true},
-  });
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{5, 5});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Home,
-      {},
-      {.control = true},
-  });
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{0, 0});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::PageDown,
-  });
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{6, 6});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::PageUp,
-  });
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{0, 0});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::End,
-      {},
-      {.control = true},
-  });
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{8, 8});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Home,
-      {},
-      {.control = true},
-  });
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowDown,
-  });
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::ArrowRight,
-  });
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{4, 4});
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Backspace,
-      {},
-      {.meta = true},
-  });
-  REQUIRE(multiline_text_field_value.Get().text == "ab\nd\nef");
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{3, 3});
-}
-
-TEST_CASE("TestSingleLineTextFieldUsesTouchDragForHorizontalScroll") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{ScrollableSingleLineTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {100.0F, 40.0F}});
-  runtime.BuildFrame();
-
-  const auto* field = runtime.RootNode();
-  REQUIRE(field->scroll_state != nullptr);
-  REQUIRE(field->scroll_state->axis == Axis::Horizontal);
-  const float initial_offset = field->scroll_state->offset_x;
-  REQUIRE(initial_offset > 0.0F);
-
-  runtime.HandlePointerEvent({PointerEventType::Down, 705, {50.0F, 20.0F}, PointerDeviceKind::Touch});
-  runtime.HandlePointerEvent({PointerEventType::Move, 705, {80.0F, 20.0F}, PointerDeviceKind::Touch});
-  runtime.HandlePointerEvent({PointerEventType::Up, 705, {80.0F, 20.0F}, PointerDeviceKind::Touch});
-  REQUIRE(field->scroll_state->offset_x < initial_offset);
-  REQUIRE(single_line_scroll_value.Get().selection == TextSelection{30, 30});
-}
-
-TEST_CASE("TestSingleLineTextFieldKeepsMouseDragSelectionSemantics") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{ScrollableSingleLineTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {100.0F, 40.0F}});
-  runtime.BuildFrame();
-
-  const auto* field = runtime.RootNode();
-  const float initial_offset = field->scroll_state->offset_x;
-  runtime.HandlePointerEvent({PointerEventType::Down, 706, {80.0F, 20.0F}, PointerDeviceKind::Mouse});
-  runtime.HandlePointerEvent({PointerEventType::Move, 706, {40.0F, 20.0F}, PointerDeviceKind::Mouse});
-
-  REQUIRE(!single_line_scroll_value.Get().selection.IsCollapsed());
-  REQUIRE(field->scroll_state->offset_x == initial_offset);
-}
-
-TEST_CASE("TestSingleLineTextFieldScrollUpdatesImeGeometryAndEditingRevealsCaret") {
-  ResetTextFieldState();
-  TextFieldPlatformInput text_input;
-  TestPlatform platform;
-  platform.platform_text_input = &text_input;
-  UiWindow runtime{ScrollableSingleLineTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {100.0F, 40.0F}});
-  runtime.BuildFrame();
-
-  runtime.HandlePointerEvent({PointerEventType::Down, 707, {80.0F, 20.0F}, PointerDeviceKind::Mouse});
-  runtime.HandlePointerEvent({PointerEventType::Up, 707, {80.0F, 20.0F}, PointerDeviceKind::Mouse});
-  runtime.BuildFrame();
-  REQUIRE(text_input.started_sessions == std::vector<TextInputSessionId>{1});
-
-  const auto* field = runtime.RootNode();
-  const float initial_offset = field->scroll_state->offset_x;
-  const TextInputGeometry initial_geometry =
-      runtime.QueryTextInputGeometry(1, single_line_scroll_value.Get().selection.Range());
-  text_input.updated_geometry.clear();
-
-  runtime.HandlePointerEvent({PointerEventType::Down, 708, {50.0F, 20.0F}, PointerDeviceKind::Touch});
-  runtime.HandlePointerEvent({PointerEventType::Move, 708, {80.0F, 20.0F}, PointerDeviceKind::Touch});
-  runtime.HandlePointerEvent({PointerEventType::Up, 708, {80.0F, 20.0F}, PointerDeviceKind::Touch});
-  const float manual_offset = field->scroll_state->offset_x;
-  REQUIRE(manual_offset < initial_offset);
-  runtime.BuildFrame();
-
-  REQUIRE(!text_input.updated_geometry.empty());
-  const TextInputGeometry manual_geometry =
-      runtime.QueryTextInputGeometry(1, single_line_scroll_value.Get().selection.Range());
-  REQUIRE(manual_geometry.caret.x > initial_geometry.caret.x);
-
-  TextInputCommand insert;
-  insert.kind = TextInputCommandKind::CommitText;
-  insert.text = "x";
-  REQUIRE(runtime.HandleTextInputCommands({1, {insert}}).result_code == TextInputResultCode::Ok);
-  runtime.BuildFrame();
-
-  REQUIRE(field->scroll_state->offset_x > manual_offset);
-  const TextInputGeometry revealed =
-      runtime.QueryTextInputGeometry(1, single_line_scroll_value.Get().selection.Range());
-  const Rect viewport = detail::ScrollViewport(*field);
-  REQUIRE(revealed.caret.x >= viewport.x);
-  REQUIRE(revealed.caret.x + revealed.caret.width <= viewport.x + viewport.width);
-}
-
-TEST_CASE("TestMultilineTextFieldEnterInsertsNewlineInsteadOfSubmitting") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{MultilineTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
-  runtime.BuildFrame();
-
-  Pointer(runtime, PointerEventType::Down, 20.0F, 18.0F);
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Enter,
-  });
-
-  REQUIRE(multiline_text_field_value.Get().text == "a\nb\ncd\nef");
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{2, 2});
-  REQUIRE(text_field_submissions == 0);
-}
-
-TEST_CASE("TestMultilineTextFieldWheelScrollDoesNotRevealCaretUntilEditingResumes") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{MultilineTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F, 18.0F);
-
-  runtime.HandleScrollInput({
-      {20.0F, 20.0F},
-      0.0F,
-      20.0F,
-  });
-  runtime.BuildFrame();
-
-  const auto* field = runtime.RootNode()->children.front().get();
-  REQUIRE(field->scroll_state != nullptr);
-  REQUIRE(field->scroll_state->offset_y == 20.0F);
-  REQUIRE(runtime.QueryTextInputGeometry(1, {1, 1}).caret.y < 8.0F);
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Home,
-  });
-  runtime.BuildFrame();
-  REQUIRE(field->scroll_state->offset_y == 0.0F);
-}
-
-TEST_CASE("TestMultilineTextFieldScrollUpdatesImeGeometry") {
-  ResetTextFieldState();
-  TextFieldPlatformInput text_input;
-  TestPlatform platform;
-  platform.platform_text_input = &text_input;
-  UiWindow runtime{MultilineTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F, 18.0F);
-  runtime.BuildFrame();
-
-  const TextInputGeometry initial = runtime.QueryTextInputGeometry(1, {1, 1});
-  const TextSelection selection = runtime.QueryTextInputContext(1, 0, 8).selection;
-  text_input.updated_states.clear();
-  text_input.updated_geometry.clear();
-
-  runtime.HandleScrollInput({
-      {20.0F, 20.0F},
-      0.0F,
-      20.0F,
-  });
-  runtime.BuildFrame();
-
-  REQUIRE(text_input.updated_states.size() == 1);
-  REQUIRE(text_input.updated_states.back().selection == selection);
-  REQUIRE(text_input.updated_geometry.back().caret.y == initial.caret.y - 20.0F);
-}
-
-TEST_CASE("TestMultilineTextFieldScrollDuringCompositionDoesNotRestartInput") {
-  ResetTextFieldState();
-  TextFieldPlatformInput text_input;
-  TestPlatform platform;
-  platform.platform_text_input = &text_input;
-  UiWindow runtime{MultilineTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F, 18.0F);
-
-  TextInputCommand begin;
-  begin.kind = TextInputCommandKind::BeginComposition;
-  begin.target = TextRange{1, 1};
-  REQUIRE(runtime.HandleTextInputCommands({1, {begin}}).result_code == TextInputResultCode::Ok);
-  text_input.updated_states.clear();
-  text_input.updated_geometry.clear();
-  text_input.restarted_sessions.clear();
-
-  runtime.HandleScrollInput({
-      {20.0F, 20.0F},
-      0.0F,
-      20.0F,
-  });
-  runtime.BuildFrame();
-
-  REQUIRE(text_input.restarted_sessions.empty());
-  REQUIRE(text_input.updated_states.size() == 1);
-  REQUIRE(text_input.updated_states.back().composition == TextRange{1, 1});
-}
-
-TEST_CASE("TestMultilineTextFieldPassesRemainingWheelDeltaToParent") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{NestedMultilineTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {80.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 20.0F, 18.0F);
-  Pointer(runtime, PointerEventType::Up, 20.0F, 18.0F);
-
-  runtime.HandleScrollInput({
-      {40.0F, 20.0F},
-      0.0F,
-      100.0F,
-  });
-
-  const auto* root = runtime.RootNode();
-  const auto* field = root->children.front()->children.front().get();
-  REQUIRE(field->scroll_state != nullptr);
-  REQUIRE(field->scroll_state->offset_y == 80.0F);
-  REQUIRE(root->scroll_state->offset_y == 20.0F);
-
-  runtime.BuildFrame();
-  REQUIRE(field->scroll_state->offset_y == 80.0F);
-  REQUIRE(root->scroll_state->offset_y == 20.0F);
-}
-
-TEST_CASE("TestMultilineTextFieldUsesTouchDragForScrollAndMouseDragForSelection") {
-  ResetTextFieldState();
-  TestPlatform touch_platform;
-  UiWindow touch{MultilineTextFieldApp, touch_platform};
-  touch.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
-  touch.BuildFrame();
-  touch.HandlePointerEvent({
-      PointerEventType::Down,
-      710,
-      {20.0F, 38.0F},
-      PointerDeviceKind::Touch,
-  });
-  touch.HandlePointerEvent({
-      PointerEventType::Move,
-      710,
-      {20.0F, 8.0F},
-      PointerDeviceKind::Touch,
-  });
-  REQUIRE(touch.RootNode()->children.front()->scroll_state->offset_y == 20.0F);
-
-  ResetTextFieldState();
-  TestPlatform mouse_platform;
-  UiWindow mouse{MultilineTextFieldApp, mouse_platform};
-  mouse.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
-  mouse.BuildFrame();
-  mouse.HandlePointerEvent({
-      PointerEventType::Down,
-      711,
-      {20.0F, 18.0F},
-      PointerDeviceKind::Mouse,
-  });
-  mouse.HandlePointerEvent({
-      PointerEventType::Move,
-      711,
-      {20.0F, 38.0F},
-      PointerDeviceKind::Mouse,
-  });
-  REQUIRE(mouse.RootNode()->children.front()->scroll_state->offset_y == 0.0F);
-  REQUIRE(multiline_text_field_value.Get().selection == TextSelection{1, 4});
-}
-
-TEST_CASE("TestMultilineTextFieldSelectionDragScrollsAtViewportEdge") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{MultilineTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
-  runtime.BuildFrame();
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      712,
-      {20.0F, 18.0F},
-      PointerDeviceKind::Mouse,
-  });
-  runtime.HandlePointerEvent({
-      PointerEventType::Move,
-      712,
-      {20.0F, 72.0F},
-      PointerDeviceKind::Mouse,
-  });
-
-  REQUIRE(runtime.RootNode()->children.front()->scroll_state->offset_y == 20.0F);
-  REQUIRE(multiline_text_field_value.Get().selection.active > 1);
-}
-
-TEST_CASE("TestTextFieldClipboardShortcutsUseEditingActions") {
-  ResetTextFieldState();
-  TextFieldClipboard clipboard;
-  TestPlatform platform;
-  platform.platform_clipboard = &clipboard;
-  UiWindow runtime{TextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 55.0F);
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::A,
-      {},
-      {.control = true},
-  });
-  REQUIRE(text_field_value.Get().selection == TextSelection{0, 4});
-  REQUIRE(runtime.CanPerformTextEditingAction(TextEditingAction::Copy));
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::X,
-      {},
-      {.control = true},
-  });
-  REQUIRE(
-      clipboard.text == "a\xF0\x9F\x98\x80"
-                        "b"
-  );
-  REQUIRE(text_field_value.Get().text.empty());
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::V,
-      {},
-      {.control = true},
-  });
-  REQUIRE(text_field_value.Get().text == *clipboard.text);
-}
-
-TEST_CASE("TestTextFieldDragSelectionAndGeometry") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{TextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-
-  Pointer(runtime, PointerEventType::Down, 20.0F);
-  Pointer(runtime, PointerEventType::Move, 55.0F);
-  REQUIRE(text_field_value.Get().selection == TextSelection{1, 4});
-
-  const FlattenedScene& scene = runtime.BuildFrame();
-  const DrawRectCommand* selection = FindRect(scene, {20.0F, 10.0F, 30.0F, 20.0F});
-  REQUIRE(selection != nullptr);
-  REQUIRE(SolidBrushColor(selection->brush) != nullptr);
-  REQUIRE(SolidBrushColor(selection->brush)->alpha == TextFieldStyle::Default().selection.alpha);
-
-  const TextInputGeometry geometry = runtime.QueryTextInputGeometry(1, {1, 4});
-  REQUIRE(geometry.result_code == TextInputResultCode::Ok);
-  REQUIRE(geometry.caret.x == 50.0F);
-  REQUIRE(geometry.range_rects.size() == 1);
-  REQUIRE(geometry.range_rects.front().x == 20.0F);
-  REQUIRE(geometry.range_rects.front().y == 10.0F);
-  REQUIRE(geometry.range_rects.front().width == 30.0F);
-  REQUIRE(geometry.range_rects.front().height == 20.0F);
-
-  const TextInputPositionResult position = runtime.QueryTextInputPosition(1, {45.0F, 20.0F});
-  REQUIRE(position.result_code == TextInputResultCode::Ok);
-  REQUIRE(position.position.offset == 4);
-}
-
-TEST_CASE("TestTextFieldSelectionOverlayUsesThemeAndLocalizedLabels") {
-  ResetTextFieldState();
-  TextFieldClipboard clipboard;
-  TestPlatform platform;
-  platform.platform_clipboard = &clipboard;
-  platform.platform_resources = BuiltinTestResources();
-  UiWindow runtime{TextSelectionOverlayApp, platform};
-  runtime.SetWindowMetrics({.viewport = {240.0F, 120.0F}});
-  runtime.BuildFrame();
-
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      701,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  platform.AdvanceTime(0.5);
-  const FlattenedScene& overlay = runtime.BuildFrame();
-  const DrawTextCommand* copy = FindText(overlay, "复制");
-  REQUIRE(copy != nullptr);
-  const MenuStyle menu_style = ThemeDefinitionValue<MenuStyle>(FlatThemeDefinition());
-  REQUIRE(std::ranges::any_of(overlay.Commands(), [&menu_style](const PaintCommand& command) {
-    const auto* shadow = std::get_if<DrawShadowCommand>(&command);
-    return shadow != nullptr && shadow->color == menu_style.shadow.color &&
-           shadow->blur_radius == menu_style.shadow.blur_radius &&
-           shadow->corner_radius == menu_style.corner_radii.top_left;
-  }));
-  const std::size_t themed_handles = std::ranges::count_if(overlay.Commands(), [](const PaintCommand& command) {
-    const auto* circle = std::get_if<huxerui::DrawCircleCommand>(&command);
-    return circle != nullptr && circle->color.red == Color::Rgb(214, 55, 48).red &&
-           circle->color.green == Color::Rgb(214, 55, 48).green;
-  });
-  REQUIRE(themed_handles == 2);
-
-  const RenderFrame& first_render_frame = runtime.LastCommit().render_frame;
-  REQUIRE(first_render_frame.scene.root != nullptr);
-  const RenderNode* selection_overlay = FindRenderNodeById(*first_render_frame.scene.root, 0);
-  REQUIRE(selection_overlay != nullptr);
-  const std::uint64_t overlay_revision = selection_overlay->revision;
-  const RenderFrame& stable_frame = runtime.BuildRenderFrame();
-  selection_overlay = FindRenderNodeById(*stable_frame.scene.root, 0);
-  REQUIRE(selection_overlay != nullptr);
-  REQUIRE(selection_overlay->revision == overlay_revision);
-
-  const Point copy_center{
-      copy->rect.x + copy->rect.width * 0.5F,
-      copy->rect.y + copy->rect.height * 0.5F,
-  };
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      702,
-      copy_center,
-      PointerDeviceKind::Touch,
-  });
-  runtime.HandlePointerEvent({
-      PointerEventType::Up,
-      702,
-      copy_center,
-      PointerDeviceKind::Touch,
-  });
-  REQUIRE(clipboard.text == "alpha");
-
-  const FlattenedScene& feedback = runtime.BuildFrame();
-  REQUIRE(FindText(feedback, "复制") != nullptr);
-  REQUIRE(menu_style.item_indication.press.has_value());
-  REQUIRE(menu_style.item_indication.press->fill.has_value());
-  const Brush* pressed_brush = std::get_if<Brush>(&menu_style.item_indication.press->fill->Get());
-  REQUIRE(pressed_brush != nullptr);
-  const Color* pressed = std::get_if<Color>(&pressed_brush->Get());
-  REQUIRE(pressed != nullptr);
-  REQUIRE(FindRectWithColor(feedback, *pressed) != nullptr);
-
-  platform.AdvanceTime(0.3);
-  const FlattenedScene& dismissed = runtime.BuildFrame();
-  REQUIRE(FindText(dismissed, "复制") == nullptr);
-  REQUIRE(std::ranges::none_of(dismissed.Commands(), [](const PaintCommand& command) {
-    const auto* circle = std::get_if<huxerui::DrawCircleCommand>(&command);
-    return circle != nullptr && circle->color.red == Color::Rgb(214, 55, 48).red &&
-           circle->color.green == Color::Rgb(214, 55, 48).green;
-  }));
-}
-
-TEST_CASE("TestTextSelectionOverlayKeepsSelectionActionsAfterSelectAll") {
-  ResetTextFieldState();
-  TextFieldClipboard clipboard;
-  TestPlatform platform;
-  platform.platform_clipboard = &clipboard;
-  UiWindow runtime{TextSelectionOverlayApp, platform};
-  runtime.SetWindowMetrics({.viewport = {240.0F, 120.0F}});
-  runtime.BuildFrame();
-
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      703,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  platform.AdvanceTime(0.5);
-  const DrawTextCommand* select_all = FindText(runtime.BuildFrame(), "全选");
-  REQUIRE(select_all != nullptr);
-  const Point select_all_center{
-      select_all->rect.x + select_all->rect.width * 0.5F,
-      select_all->rect.y + select_all->rect.height * 0.5F,
-  };
-
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      704,
-      select_all_center,
-      PointerDeviceKind::Touch,
-  });
-  runtime.HandlePointerEvent({
-      PointerEventType::Up,
-      704,
-      select_all_center,
-      PointerDeviceKind::Touch,
-  });
-  REQUIRE(runtime.QueryTextInputContext(1, 0, 10).selection == TextSelection{0, 10});
-
-  const FlattenedScene& updated = runtime.BuildFrame();
-  REQUIRE(FindText(updated, "全选") == nullptr);
-  REQUIRE(FindText(updated, "复制") != nullptr);
-  const std::size_t selection_handles =
-      std::ranges::count_if(updated.Commands(), [](const PaintCommand& command) {
-        const auto* circle = std::get_if<DrawCircleCommand>(&command);
-        return circle != nullptr && circle->radius == 6.0F;
-      });
-  REQUIRE(selection_handles == 2);
-}
-
-TEST_CASE("TestTextSelectionOverlayHandlesBackBeforePlatformFallback") {
-  ResetTextFieldState();
-  TextFieldClipboard clipboard;
-  TestPlatform platform;
-  platform.platform_clipboard = &clipboard;
-  UiWindow runtime{TextSelectionOverlayApp, platform};
-  runtime.SetWindowMetrics({.viewport = {240.0F, 120.0F}});
-  runtime.BuildFrame();
-
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      709,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  platform.AdvanceTime(0.5);
-  const FlattenedScene& shown = runtime.BuildFrame();
-  REQUIRE(FindText(shown, "复制") != nullptr);
-
-  REQUIRE(runtime.HandleBack());
-  const FlattenedScene& dismissed = runtime.BuildFrame();
-  REQUIRE(FindText(dismissed, "复制") == nullptr);
-}
-
-TEST_CASE("TestTextFieldSelectionHandleDragExtendsSelection") {
-  ResetTextFieldState();
-  TextFieldClipboard clipboard;
-  TestPlatform platform;
-  platform.platform_clipboard = &clipboard;
-  UiWindow runtime{TextSelectionOverlayApp, platform};
-  runtime.SetWindowMetrics({.viewport = {240.0F, 120.0F}});
-  runtime.BuildFrame();
-
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      710,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  platform.AdvanceTime(0.5);
-  const FlattenedScene& overlay = runtime.BuildFrame();
-  std::vector<Point> handles;
-  for (const PaintCommand& command : overlay.Commands()) {
-    const auto* circle = std::get_if<DrawCircleCommand>(&command);
-    if (circle != nullptr && circle->radius == 6.0F) {
-      handles.push_back(circle->center);
-    }
-  }
-  REQUIRE(handles.size() == 2);
-  const Point end_handle = *std::ranges::max_element(handles, {}, &Point::x);
-
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      711,
-      end_handle,
-      PointerDeviceKind::Touch,
-  });
-  runtime.HandlePointerEvent({
-      PointerEventType::Move,
-      711,
-      {end_handle.x + 40.0F, end_handle.y},
-      PointerDeviceKind::Touch,
-  });
-  runtime.HandlePointerEvent({
-      PointerEventType::Up,
-      711,
-      {end_handle.x + 40.0F, end_handle.y},
-      PointerDeviceKind::Touch,
-  });
-
-  const TextSelection selection = runtime.QueryTextInputContext(1, 0, 10).selection;
-  REQUIRE(selection.Range().start == 0);
-  REQUIRE(selection.Range().end > 5);
-}
-
-TEST_CASE("TestEmptyTextFieldLongPressShowsPasteAtCaret") {
-  ResetTextFieldState();
-  TextFieldClipboard clipboard;
-  clipboard.text = "pasted";
-  TestPlatform platform;
-  platform.platform_clipboard = &clipboard;
-  platform.platform_resources = BuiltinTestResources();
-  UiWindow runtime{EmptyTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {240.0F, 120.0F}});
-  runtime.BuildFrame();
-
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      703,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  platform.AdvanceTime(0.5);
-  const FlattenedScene& overlay = runtime.BuildFrame();
-  const DrawTextCommand* paste = FindText(overlay, "Paste");
-  REQUIRE(paste != nullptr);
-  REQUIRE(std::ranges::none_of(overlay.Commands(), [](const PaintCommand& command) {
-    return std::holds_alternative<huxerui::DrawCircleCommand>(command);
-  }));
-
-  const Point paste_center{
-      paste->rect.x + paste->rect.width * 0.5F,
-      paste->rect.y + paste->rect.height * 0.5F,
-  };
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      704,
-      paste_center,
-      PointerDeviceKind::Touch,
-  });
-  runtime.HandlePointerEvent({
-      PointerEventType::Up,
-      704,
-      paste_center,
-      PointerDeviceKind::Touch,
-  });
-  REQUIRE(runtime.QueryTextInputContext(1, 0, 6).text == "pasted");
-}
-
-TEST_CASE("TestMaterialTextSelectionMenuKeepsRippleThroughDismissal") {
-  ResetTextFieldState();
-  TextFieldClipboard clipboard;
-  TestPlatform platform;
-  platform.platform_clipboard = &clipboard;
-  platform.platform_resources = BuiltinTestResources();
-  UiWindow runtime{MaterialTextSelectionOverlayApp, platform};
-  runtime.SetWindowMetrics({.viewport = {240.0F, 120.0F}});
-  runtime.BuildFrame();
-
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      705,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  platform.AdvanceTime(0.5);
-  const DrawTextCommand* copy = FindText(runtime.BuildFrame(), "Copy");
-  REQUIRE(copy != nullptr);
-  const Point copy_center{
-      copy->rect.x + copy->rect.width * 0.5F,
-      copy->rect.y + copy->rect.height * 0.5F,
-  };
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      706,
-      copy_center,
-      PointerDeviceKind::Touch,
-  });
-  runtime.BuildFrame();
-  platform.AdvanceTime(0.05);
-  const FlattenedScene& pressed = runtime.BuildFrame();
-  const MenuStyle material_menu = ThemeDefinitionValue<MenuStyle>(MaterialThemeDefinition());
-  REQUIRE(material_menu.item_indication.ripple.has_value());
-  const Color expected_ripple = material_menu.item_indication.ripple->color;
-  REQUIRE(std::ranges::any_of(pressed.Commands(), [expected_ripple](const PaintCommand& command) {
-    const auto* circle = std::get_if<huxerui::DrawCircleCommand>(&command);
-    return circle != nullptr && circle->radius > 0.0F && circle->color.red == expected_ripple.red &&
-           circle->color.green == expected_ripple.green && circle->color.blue == expected_ripple.blue &&
-           circle->color.alpha == expected_ripple.alpha;
-  }));
-
-  runtime.HandlePointerEvent({
-      PointerEventType::Up,
-      706,
-      copy_center,
-      PointerDeviceKind::Touch,
-  });
-  REQUIRE(clipboard.text == "alpha");
-  runtime.BuildFrame();
-  platform.AdvanceTime(0.05);
-  const FlattenedScene& released = runtime.BuildFrame();
-  REQUIRE(FindText(released, "Copy") != nullptr);
-  REQUIRE(std::ranges::any_of(released.Commands(), [expected_ripple](const PaintCommand& command) {
-    const auto* circle = std::get_if<huxerui::DrawCircleCommand>(&command);
-    return circle != nullptr && circle->color.red == expected_ripple.red &&
-           circle->color.green == expected_ripple.green && circle->color.blue == expected_ripple.blue &&
-           circle->color.alpha > 0.0F && circle->color.alpha < expected_ripple.alpha;
-  }));
-
-  platform.AdvanceTime(0.3);
-  REQUIRE(FindText(runtime.BuildFrame(), "Copy") == nullptr);
-}
-
-TEST_CASE("TestTextSelectionCanceledLongPressCannotFocusOrPublishAnOverlay") {
-  ResetTextFieldState();
-  TextFieldPlatformInput text_input;
-  TextFieldClipboard clipboard;
-  TestPlatform platform;
-  platform.platform_text_input = &text_input;
-  platform.platform_clipboard = &clipboard;
-  platform.platform_resources = BuiltinTestResources();
-  UiWindow runtime{TextSelectionOverlayApp, platform};
-  runtime.SetWindowMetrics({.viewport = {240.0F, 120.0F}});
-  runtime.BuildFrame();
-
-  runtime.HandlePointerEvent({PointerEventType::Down, 707, {20.0F, 20.0F}, PointerDeviceKind::Touch});
-  SECTION("Platform cancellation removes the pending recognizer") {
-    runtime.HandlePointerEvent({PointerEventType::Cancel, 707, {20.0F, 20.0F}, PointerDeviceKind::Touch});
-  }
-  SECTION("Movement beyond slop removes the pending deadline") {
-    runtime.HandlePointerEvent({PointerEventType::Move, 707, {60.0F, 20.0F}, PointerDeviceKind::Touch});
-  }
-  platform.AdvanceTime(0.6);
-  REQUIRE(FindText(runtime.BuildFrame(), "复制") == nullptr);
-  REQUIRE(text_input.started_sessions.empty());
-  runtime.HandlePointerEvent({PointerEventType::Cancel, 707, {60.0F, 20.0F}, PointerDeviceKind::Touch});
-
-  runtime.HandlePointerEvent({PointerEventType::Down, 707, {20.0F, 20.0F}, PointerDeviceKind::Touch});
-  platform.AdvanceTime(0.6);
-  REQUIRE(FindText(runtime.BuildFrame(), "复制") != nullptr);
-  REQUIRE(text_input.started_sessions.size() == 1);
-  REQUIRE(runtime.QueryTextInputContext(1, 0, 10).selection == TextSelection{0, 5});
-}
-
-TEST_CASE("TestTextSelectionLongPressRevalidatesAfterStartingNativeInput") {
-  TextFieldPlatformInput text_input;
-  TextFieldClipboard clipboard;
-  TestPlatform platform;
-  platform.platform_text_input = &text_input;
-  platform.platform_clipboard = &clipboard;
-  UiWindow runtime{TextSelectionOverlayApp, platform};
-  runtime.SetWindowMetrics({.viewport = {240.0F, 120.0F}});
-  runtime.BuildFrame();
-  bool reuse_pointer = false;
-  SECTION("The native callback cancels the pending sequence") {}
-  SECTION("The native callback replaces the sequence with the same pointer id") {
-    reuse_pointer = true;
-  }
-  text_input.on_start = [&] {
-    runtime.HandlePointerEvent({PointerEventType::Cancel, 707, {20.0F, 20.0F}, PointerDeviceKind::Touch});
-    if (reuse_pointer) {
-      runtime.HandlePointerEvent({PointerEventType::Down, 707, {20.0F, 20.0F}, PointerDeviceKind::Touch});
-    }
-  };
-
-  runtime.HandlePointerEvent({PointerEventType::Down, 707, {20.0F, 20.0F}, PointerDeviceKind::Touch});
-  platform.AdvanceTime(0.6);
-  REQUIRE(FindText(runtime.BuildFrame(), "复制") == nullptr);
-  REQUIRE(text_input.started_sessions == std::vector<TextInputSessionId>{1});
-  REQUIRE(runtime.QueryTextInputContext(1, 0, 10).selection.IsCollapsed());
-  if (reuse_pointer) {
-    platform.AdvanceTime(0.6);
-    REQUIRE(FindText(runtime.BuildFrame(), "复制") != nullptr);
-    REQUIRE(runtime.QueryTextInputContext(1, 0, 10).selection == TextSelection{0, 5});
-  }
-}
-
-TEST_CASE("TestTextSelectionAcceptanceRevalidatesAfterCancelingCompetitors") {
-  auto on_cancel = std::make_shared<std::function<void()>>();
-  TestPlatform platform;
-  TextFieldClipboard clipboard;
-  platform.platform_clipboard = &clipboard;
-  platform.platform_resources = BuiltinTestResources();
-  AppOptions options{.show_debug_overlay = false};
-  options.window_hooks.push_back([on_cancel](WindowContext& root) { root.Provide(on_cancel); });
-  UiWindow runtime{
-      []() -> View {
-        const auto callback = UseService<std::function<void()>>();
-        return Column {
-          TextField(TextEditingValue::FromText("alpha beta"))
-              .With(huxerui::Frame{180.0F, 40.0F})
-              .On<ViewEvents::PointerIntercept>([callback](const PointerEvent& event) {
-                if (event.type == PointerEventType::Cancel) {
-                  if (auto action = std::exchange(*callback, {})) {
-                    action();
-                  }
-                }
-                return false;
-              })
-              .On<ViewEvents::Pointer>([callback](const PointerEvent& event) {
-                if (event.type == PointerEventType::Cancel) {
-                  if (auto action = std::exchange(*callback, {})) {
-                    action();
-                  }
-                }
-              }),
-          TextField(TextEditingValue::FromText("second field")).With(huxerui::Frame{180.0F, 40.0F}),
-        };
-      },
-      platform,
-      std::move(options),
-  };
-  runtime.SetWindowMetrics({.viewport = {240.0F, 160.0F}});
-  runtime.BuildFrame();
-  bool canceled = false;
-  bool double_tap = false;
-  TextInputSessionId expected_session = 1;
-  SECTION("A cancellation callback redirects focus") {
-    expected_session = 2;
-    *on_cancel = [&] {
-      canceled = true;
-      runtime.HandleKeyEvent({KeyEventType::Down, Key::Tab});
-    };
-  }
-  SECTION("A cancellation callback ends the pointer sequence") {
-    SECTION("Long press") {}
-    SECTION("Double tap") {
-      double_tap = true;
-    }
-    *on_cancel = [&] {
-      canceled = true;
-      runtime.HandlePointerEvent({PointerEventType::Cancel, 707, {20.0F, 20.0F}, PointerDeviceKind::Touch});
-    };
-  }
-
-  if (double_tap) {
-    runtime.HandlePointerEvent({PointerEventType::Down, 707, {20.0F, 20.0F}, PointerDeviceKind::Touch});
-    runtime.HandlePointerEvent({PointerEventType::Up, 707, {20.0F, 20.0F}, PointerDeviceKind::Touch});
-    platform.AdvanceTime(0.2);
-  }
-  runtime.HandlePointerEvent({PointerEventType::Down, 707, {20.0F, 20.0F}, PointerDeviceKind::Touch});
-  if (double_tap) {
-    runtime.HandlePointerEvent({PointerEventType::Up, 707, {20.0F, 20.0F}, PointerDeviceKind::Touch});
-  } else {
-    platform.AdvanceTime(0.6);
-  }
-  REQUIRE(FindText(runtime.BuildFrame(), "Copy") == nullptr);
-  REQUIRE(canceled);
-  const TextInputContext context = runtime.QueryTextInputContext(expected_session, 0, 12);
-  REQUIRE(context.result_code == TextInputResultCode::Ok);
-  REQUIRE(context.selection.IsCollapsed());
-}
-
-TEST_CASE("TestTextSelectionCanceledDoubleTapRetiresOnlyReleasedSequences") {
-  std::optional<LayerController> layers;
-  auto clicks = std::make_shared<int>(0);
-  std::function<void()> on_cancel;
-  AppOptions options{.show_debug_overlay = false};
-  options.window_hooks.push_back([&layers, clicks](WindowContext& root) {
-    layers = root.Layers();
-    root.Provide(clicks);
-  });
-  TestPlatform platform;
-  UiWindow runtime{
-      []() -> View {
-        const auto count = UseService<int>();
-        return Button("Background").OnClick([count] { ++*count; }).With(huxerui::Frame{180.0F, 40.0F});
-      },
-      platform,
-      std::move(options),
-  };
-  runtime.SetWindowMetrics({.viewport = {240.0F, 160.0F}});
-  runtime.BuildFrame();
-  REQUIRE(layers.has_value());
-  const LayerId layer = layers->Attach({}, [&on_cancel] {
-    return TextField(TextEditingValue::FromText("alpha beta"))
-        .With(huxerui::Frame{180.0F, 40.0F})
-        .On<ViewEvents::Pointer>([&on_cancel](const PointerEvent& event) {
-          if (event.type == PointerEventType::Cancel) {
-            if (auto action = std::exchange(on_cancel, {})) {
-              action();
-            }
-          }
-        });
-  });
-  runtime.BuildFrame();
-  constexpr Point position{20.0F, 20.0F};
-  runtime.HandlePointerEvent({PointerEventType::Down, 707, position, PointerDeviceKind::Touch});
-  runtime.HandlePointerEvent({PointerEventType::Up, 707, position, PointerDeviceKind::Touch});
-  platform.AdvanceTime(0.2);
-
-  bool replaced = false;
-  SECTION("Layer dismissal retires the released sequence") {}
-  SECTION("A replacement Down with the same pointer id stays active") {
-    replaced = true;
-  }
-  bool dismissed = false;
-  on_cancel = [&] {
-    dismissed = layers->Dismiss(layer);
-    if (replaced) {
-      runtime.HandlePointerEvent({PointerEventType::Cancel, 707, position, PointerDeviceKind::Touch});
-      runtime.BuildFrame();
-      runtime.HandlePointerEvent({PointerEventType::Down, 707, position, PointerDeviceKind::Touch});
-    }
-  };
-  runtime.HandlePointerEvent({PointerEventType::Down, 707, position, PointerDeviceKind::Touch});
-  runtime.HandlePointerEvent({PointerEventType::Up, 707, position, PointerDeviceKind::Touch});
-  REQUIRE(dismissed);
-  REQUIRE(*clicks == 0);
-  runtime.BuildFrame();
-  if (!replaced) {
-    runtime.HandlePointerEvent({PointerEventType::Down, 707, position, PointerDeviceKind::Touch});
-  }
-  runtime.HandlePointerEvent({PointerEventType::Up, 707, position, PointerDeviceKind::Touch});
-  REQUIRE(*clicks == 1);
-}
-
-TEST_CASE("TestTextFieldDoubleClickAndDoubleTapSelectWords") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow mouse{TextSelectionOverlayApp, platform};
-  mouse.SetWindowMetrics({.viewport = {240.0F, 120.0F}});
-  mouse.BuildFrame();
-  ClickAt(mouse, {70.0F, 20.0F}, 707);
-  platform.AdvanceTime(0.2);
-  mouse.HandlePointerEvent({
-      PointerEventType::Down,
-      708,
-      {70.0F, 20.0F},
-      PointerDeviceKind::Mouse,
-  });
-  REQUIRE(mouse.QueryTextInputContext(1, 0, 10).selection == TextSelection{6, 10});
-  REQUIRE(FindText(mouse.BuildFrame(), "复制") == nullptr);
-
-  TextFieldClipboard touch_clipboard;
-  TestPlatform touch_platform;
-  touch_platform.platform_clipboard = &touch_clipboard;
-  UiWindow touch{TextSelectionOverlayApp, touch_platform};
-  touch.SetWindowMetrics({.viewport = {240.0F, 120.0F}});
-  touch.BuildFrame();
-  touch.HandlePointerEvent({
-      PointerEventType::Down,
-      708,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  touch.HandlePointerEvent({
-      PointerEventType::Up,
-      708,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  touch_platform.AdvanceTime(0.2);
-  touch.HandlePointerEvent({
-      PointerEventType::Down,
-      709,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  touch.HandlePointerEvent({
-      PointerEventType::Up,
-      709,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  const TextSelection double_tap_selection = touch.QueryTextInputContext(1, 0, 10).selection;
-  REQUIRE(double_tap_selection == TextSelection{0, 5});
-  REQUIRE(FindText(touch.BuildFrame(), "复制") != nullptr);
-}
-
-TEST_CASE("TestTextFieldTouchTapCancelsRangeThroughOneControlledUpdate") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{TextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {240.0F, 120.0F}});
-  runtime.BuildFrame();
-  text_field_value = TextEditingValue::FromText("alpha beta");
-  runtime.BuildFrame();
-  runtime.HandlePointerEvent({PointerEventType::Down, 851, {20.0F, 20.0F}, PointerDeviceKind::Touch});
-  runtime.HandlePointerEvent({PointerEventType::Up, 851, {20.0F, 20.0F}, PointerDeviceKind::Touch});
-  REQUIRE(runtime.PerformTextEditingAction(TextEditingAction::SelectAll));
-  runtime.BuildFrame();
-  text_field_changes.clear();
-
-  Point target{220.0F, 100.0F};
-  bool inside = false;
-  SECTION("Outside tap collapses to the active endpoint") {}
-  SECTION("Inside tap places the caret without a second update") {
-    target = {60.0F, 20.0F};
-    inside = true;
-  }
-  runtime.HandlePointerEvent({PointerEventType::Down, 852, target, PointerDeviceKind::Touch});
-  REQUIRE(text_field_value.Get().selection == TextSelection{0, 10});
-  REQUIRE(text_field_changes.empty());
-  runtime.HandlePointerEvent({PointerEventType::Up, 852, target, PointerDeviceKind::Touch});
-  REQUIRE(text_field_changes.size() == 1);
-  REQUIRE(text_field_value.Get().text == "alpha beta");
-  REQUIRE(text_field_value.Get().selection.IsCollapsed());
-  if (inside) {
-    REQUIRE(text_field_value.Get().selection.active < 10);
-  } else {
-    REQUIRE(text_field_value.Get().selection == TextSelection{10, 10});
-  }
-}
-
-TEST_CASE("TestTextFieldImeCommandsAndAuthoritativeReplacement") {
-  ResetTextFieldState();
-  TextFieldPlatformInput text_input;
-  TestPlatform platform;
-  platform.platform_text_input = &text_input;
-  UiWindow runtime{TextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-  Pointer(runtime, PointerEventType::Down, 55.0F);
-
-  TextInputCommand begin;
-  begin.kind = TextInputCommandKind::BeginComposition;
-  begin.target = TextRange{4, 4};
-  TextInputCommand update;
-  update.kind = TextInputCommandKind::UpdateComposition;
-  update.text = "x";
-  update.selection_after = TextSelection{5, 5};
-  const TextInputApplyResult applied = runtime.HandleTextInputCommands({
-      1,
-      {begin, update},
-  });
-  REQUIRE(applied.result_code == TextInputResultCode::Ok);
-  REQUIRE(
-      text_field_value.Get().text == "a\xF0\x9F\x98\x80"
-                                     "bx"
-  );
-  REQUIRE(text_field_value.Get().composition == TextRange{4, 5});
-
-  runtime.BuildFrame();
-  REQUIRE(text_input.restarted_sessions.empty());
-  REQUIRE(runtime.QueryTextInputContext(1, 0, 5).composition == TextRange{4, 5});
-
-  text_field_value = TextEditingValue::FromText("server");
-  runtime.BuildFrame();
-  REQUIRE(text_input.restarted_sessions == std::vector<TextInputSessionId>{1});
-  REQUIRE(text_input.restarted_states.back().selection == TextSelection{6, 6});
-  REQUIRE(runtime.QueryTextInputContext(1, 0, 6).text == "server");
-}
-
-TEST_CASE("TestTextFieldPointerSelectionYieldsToParentScroll") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{ScrollableTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-
-  Pointer(runtime, PointerEventType::Down, 20.0F);
-  Pointer(runtime, PointerEventType::Move, 20.0F, -20.0F);
-  Pointer(runtime, PointerEventType::Move, 55.0F, -40.0F);
-  runtime.BuildFrame();
-
-  REQUIRE(text_field_value.Get().selection == TextSelection{1, 1});
-  REQUIRE(text_field_scroll.Metrics().offset > 0.0F);
-}
-
-TEST_CASE("TestFocusedSingleLineTextFieldAllowsAncestorWheelScrollUntilEditingResumes") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{ScrollableTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-
-  Pointer(runtime, PointerEventType::Down, 20.0F);
-  Pointer(runtime, PointerEventType::Up, 20.0F);
-  runtime.BuildFrame();
-
-  runtime.HandleScrollInput({
-      {20.0F, 20.0F},
-      0.0F,
-      60.0F,
-  });
-  runtime.BuildFrame();
-  REQUIRE(text_field_scroll.Metrics().offset == 60.0F);
-
-  runtime.HandleKeyEvent({
-      KeyEventType::Down,
-      Key::Home,
-  });
-  runtime.BuildFrame();
-  REQUIRE(text_field_scroll.Metrics().offset < 60.0F);
-}
-
-TEST_CASE("TestTouchMovementDoesNotFocusANonScrollableTextField") {
-  ResetTextFieldState();
-  TextFieldPlatformInput text_input;
-  TestPlatform platform;
-  platform.platform_text_input = &text_input;
-  UiWindow runtime{TextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-
-  runtime.HandlePointerEvent({PointerEventType::Down, 719, {20.0F, 20.0F}, PointerDeviceKind::Touch});
-  runtime.HandlePointerEvent({PointerEventType::Move, 719, {40.0F, 20.0F}, PointerDeviceKind::Touch});
-  runtime.HandlePointerEvent({PointerEventType::Up, 719, {20.0F, 20.0F}, PointerDeviceKind::Touch});
-
-  REQUIRE(text_input.started_sessions.empty());
-  REQUIRE(text_input.show_requests.empty());
-}
-
-TEST_CASE("TestTouchScrollOverTextFieldDoesNotFocusOrStartTextInput") {
-  ResetTextFieldState();
-  TextFieldPlatformInput text_input;
-  TestPlatform platform;
-  platform.platform_text_input = &text_input;
-  UiWindow runtime{ScrollableTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      720,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  REQUIRE(text_input.started_sessions.empty());
-  REQUIRE(text_field_value.Get().selection == TextSelection{6, 6});
-
-  runtime.HandlePointerEvent({
-      PointerEventType::Move,
-      720,
-      {20.0F, -20.0F},
-      PointerDeviceKind::Touch,
-  });
-  runtime.HandlePointerEvent({
-      PointerEventType::Up,
-      720,
-      {20.0F, -20.0F},
-      PointerDeviceKind::Touch,
-  });
-
-  REQUIRE(text_input.started_sessions.empty());
-  REQUIRE(text_input.show_requests.empty());
-  REQUIRE(text_field_value.Get().selection == TextSelection{6, 6});
-  REQUIRE(text_field_scroll.Metrics().offset > 0.0F);
-}
-
-TEST_CASE("TestTouchTapStartsTextInputOnReleaseAndRetapRequestsKeyboard") {
-  ResetTextFieldState();
-  TextFieldPlatformInput text_input;
-  TestPlatform platform;
-  platform.platform_text_input = &text_input;
-  UiWindow runtime{ScrollableTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      721,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  REQUIRE(text_input.started_sessions.empty());
-  runtime.HandlePointerEvent({
-      PointerEventType::Up,
-      721,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  REQUIRE(text_input.started_sessions == std::vector<TextInputSessionId>{1});
-  REQUIRE(text_input.started_states.back().selection == TextSelection{1, 1});
-  REQUIRE(text_input.show_requests == std::vector<TextInputSessionId>{1});
-
-  platform.AdvanceTime(0.5);
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      722,
-      {30.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  REQUIRE(text_input.show_requests == std::vector<TextInputSessionId>{1});
-  runtime.HandlePointerEvent({
-      PointerEventType::Up,
-      722,
-      {30.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-
-  REQUIRE(text_input.started_sessions == std::vector<TextInputSessionId>{1});
-  REQUIRE(text_input.show_requests == std::vector<TextInputSessionId>{1, 1});
-  REQUIRE(text_field_value.Get().selection == TextSelection{2, 2});
-}
-
-TEST_CASE("TestTouchDragOverFocusedTextFieldDoesNotRequestKeyboard") {
-  ResetTextFieldState();
-  TextFieldPlatformInput text_input;
-  TestPlatform platform;
-  platform.platform_text_input = &text_input;
-  UiWindow runtime{ScrollableTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      723,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  runtime.HandlePointerEvent({
-      PointerEventType::Up,
-      723,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  REQUIRE(text_input.started_sessions == std::vector<TextInputSessionId>{1});
-
-  runtime.HandlePointerEvent({
-      PointerEventType::Down,
-      724,
-      {20.0F, 20.0F},
-      PointerDeviceKind::Touch,
-  });
-  runtime.HandlePointerEvent({
-      PointerEventType::Move,
-      724,
-      {20.0F, -20.0F},
-      PointerDeviceKind::Touch,
-  });
-  runtime.HandlePointerEvent({
-      PointerEventType::Up,
-      724,
-      {20.0F, -20.0F},
-      PointerDeviceKind::Touch,
-  });
-  runtime.BuildFrame();
-
-  REQUIRE(text_input.show_requests == std::vector<TextInputSessionId>{1});
-  REQUIRE(text_field_value.Get().selection == TextSelection{1, 1});
-  REQUIRE(text_field_scroll.Metrics().offset > 0.0F);
-}
-
-TEST_CASE("A click on an already focused TextField requests the keyboard after release") {
-  class PointerPlatform final : public TestPlatform {
-  public:
-    GestureSettings GestureDefaults() const noexcept override {
-      return {.pointer_slop = pointer_slop};
-    }
-
-    float pointer_slop = 0.0F;
-  };
-
-  ResetTextFieldState();
-  TextFieldPlatformInput text_input;
-  PointerPlatform platform;
-  platform.pointer_slop = GENERATE(0.0F, GestureSettings{}.pointer_slop);
-  platform.platform_text_input = &text_input;
-  UiWindow runtime{TextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-
-  runtime.HandlePointerEvent({PointerEventType::Down, 1, {20.0F, 20.0F}});
-  runtime.HandlePointerEvent({PointerEventType::Up, 1, {20.0F, 20.0F}});
-  REQUIRE(text_input.show_requests == std::vector<TextInputSessionId>{1});
-
-  platform.AdvanceTime(0.5);
-  runtime.HandlePointerEvent({PointerEventType::Down, 2, {20.0F, 20.0F}});
-  REQUIRE(text_input.show_requests == std::vector<TextInputSessionId>{1});
-  runtime.HandlePointerEvent({PointerEventType::Move, 2, {20.0F, 20.0F}});
-  runtime.HandlePointerEvent({PointerEventType::Up, 2, {20.0F, 20.0F}});
-  REQUIRE(text_input.show_requests == std::vector<TextInputSessionId>{1, 1});
-
-  platform.AdvanceTime(0.5);
-  runtime.HandlePointerEvent({PointerEventType::Down, 3, {20.0F, 20.0F}});
-  runtime.HandlePointerEvent({PointerEventType::Move, 3, {65.0F, 20.0F}});
-  runtime.HandlePointerEvent({PointerEventType::Up, 3, {20.0F, 20.0F}});
-  REQUIRE(text_input.show_requests == std::vector<TextInputSessionId>{1, 1});
-}
-
-TEST_CASE("TestTextFieldScrollsIntoReducedViewport") {
-  ResetTextFieldState();
-  TestPlatform platform;
-  UiWindow runtime{OccludedTextFieldApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 200.0F}});
-  runtime.BuildFrame();
-
-  Pointer(runtime, PointerEventType::Down, 20.0F, 160.0F);
-  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  runtime.BuildFrame();
-
-  REQUIRE(text_field_scroll.Metrics().offset > 0.0F);
-  const TextInputGeometry geometry = runtime.QueryTextInputGeometry(1, {7, 7});
-  REQUIRE(geometry.result_code == TextInputResultCode::Ok);
-  REQUIRE(geometry.caret.y + geometry.caret.height <= 72.0F);
 }
 
 } // namespace huxerui::test

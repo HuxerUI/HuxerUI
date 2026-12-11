@@ -30,17 +30,6 @@ View PresentationSemanticsApp() {
   };
 }
 
-const SemanticNode* FindSemanticNode(const SemanticFrame& frame, std::string_view label) {
-  const auto found =
-      std::ranges::find_if(frame.nodes, [label](const SemanticNode& node) { return node.label == label; });
-  return found == frame.nodes.end() ? nullptr : &*found;
-}
-
-const SemanticNode* FindSemanticNode(const SemanticFrame& frame, SemanticRole role) {
-  const auto found = std::ranges::find(frame.nodes, role, &SemanticNode::role);
-  return found == frame.nodes.end() ? nullptr : &*found;
-}
-
 std::size_t CountSemanticNodes(const SemanticFrame& frame, SemanticRole role) {
   return static_cast<std::size_t>(std::ranges::count(frame.nodes, role, &SemanticNode::role));
 }

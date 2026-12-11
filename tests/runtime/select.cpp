@@ -171,10 +171,6 @@ const SemanticNode& ListItemAt(const SemanticFrame& frame, const SemanticNode& l
   return item;
 }
 
-bool HasRole(const SemanticFrame& frame, SemanticRole role) {
-  return std::ranges::any_of(frame.nodes, [role](const SemanticNode& node) { return node.role == role; });
-}
-
 const detail::DefaultIndication* FindDefaultIndication(const detail::MountedNode& node) {
   for (const detail::NodeExtensionEntry& entry : node.extensions) {
     if (detail::IsDefaultIndicationDescriptor(entry.descriptor)) {
@@ -375,14 +371,14 @@ TEST_CASE("SelectSemanticActivateTogglesItsPopup") {
       collapsed_id, {SemanticActionKind::Activate, std::monostate{}}
   ));
   const std::shared_ptr<const SemanticFrame> collapsed = runtime.BuildCommit().semantic_frame;
-  REQUIRE_FALSE(HasRole(*collapsed, SemanticRole::List));
+  REQUIRE_FALSE(HasSemanticRole(*collapsed, SemanticRole::List));
   REQUIRE(FindRole(*collapsed, SemanticRole::ComboBox).expanded == false);
 
   REQUIRE(runtime.CoreRuntime().PerformSemanticAction(
       FindRole(*collapsed, SemanticRole::ComboBox).id, {SemanticActionKind::Expand, std::monostate{}}
   ));
   runtime.BuildCommit();
-  REQUIRE(HasRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
+  REQUIRE(HasSemanticRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
 }
 
 TEST_CASE("DisabledSelectCannotOpenAndDynamicDisableDismissesItsPopup") {
@@ -394,17 +390,17 @@ TEST_CASE("DisabledSelectCannotOpenAndDynamicDisableDismissesItsPopup") {
   REQUIRE_FALSE(disabled_select.enabled);
   REQUIRE(disabled_select.actions == 0);
   ClickAt(disabled, {disabled_select.bounds.x + 4.0F, disabled_select.bounds.y + 4.0F});
-  REQUIRE_FALSE(HasRole(*disabled.BuildCommit().semantic_frame, SemanticRole::List));
+  REQUIRE_FALSE(HasSemanticRole(*disabled.BuildCommit().semantic_frame, SemanticRole::List));
 
   TestPlatform dynamic_platform{platform.platform_resources};
   UiWindow dynamic{SelectApp, dynamic_platform};
   dynamic.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
   OpenSelect(dynamic);
-  REQUIRE(HasRole(*dynamic.LastCommit().semantic_frame, SemanticRole::List));
+  REQUIRE(HasSemanticRole(*dynamic.LastCommit().semantic_frame, SemanticRole::List));
   select_enabled = false;
   dynamic.BuildCommit();
   const std::shared_ptr<const SemanticFrame> dismissed = dynamic.BuildCommit().semantic_frame;
-  REQUIRE_FALSE(HasRole(*dismissed, SemanticRole::List));
+  REQUIRE_FALSE(HasSemanticRole(*dismissed, SemanticRole::List));
   REQUIRE(FindRole(*dismissed, SemanticRole::ComboBox).expanded == false);
 }
 
@@ -414,13 +410,13 @@ TEST_CASE("SelectUnmountDismissesItsPopup") {
   UiWindow runtime{ConditionalSelectApp, platform};
   runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
   OpenSelect(runtime);
-  REQUIRE(HasRole(*runtime.LastCommit().semantic_frame, SemanticRole::List));
+  REQUIRE(HasSemanticRole(*runtime.LastCommit().semantic_frame, SemanticRole::List));
 
   select_visible = false;
   runtime.BuildCommit();
   const std::shared_ptr<const SemanticFrame> replaced = runtime.BuildCommit().semantic_frame;
-  REQUIRE_FALSE(HasRole(*replaced, SemanticRole::ComboBox));
-  REQUIRE_FALSE(HasRole(*replaced, SemanticRole::List));
+  REQUIRE_FALSE(HasSemanticRole(*replaced, SemanticRole::ComboBox));
+  REQUIRE_FALSE(HasSemanticRole(*replaced, SemanticRole::List));
   REQUIRE(select_events == std::vector<std::string>{"opened"});
 }
 
@@ -521,7 +517,7 @@ TEST_CASE("Select closes a stale popup during resize without relying on unsolici
   finish_requested_frames();
   REQUIRE(select_events == std::vector<std::string>{"opened", "closed"});
   REQUIRE(FindRole(*runtime.LastCommit().semantic_frame, SemanticRole::ComboBox).expanded == false);
-  REQUIRE_FALSE(HasRole(*runtime.LastCommit().semantic_frame, SemanticRole::List));
+  REQUIRE_FALSE(HasSemanticRole(*runtime.LastCommit().semantic_frame, SemanticRole::List));
   OpenSelect(runtime);
   finish_requested_frames();
   REQUIRE(select_events == std::vector<std::string>{"opened", "closed", "opened"});
@@ -557,7 +553,7 @@ TEST_CASE("SelectPointerCancelDoesNotOpenItsPopup") {
   runtime.HandlePointerEvent({PointerEventType::Cancel, 801, position});
   runtime.HandlePointerEvent({PointerEventType::Up, 801, position});
 
-  REQUIRE_FALSE(HasRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
+  REQUIRE_FALSE(HasSemanticRole(*runtime.BuildCommit().semantic_frame, SemanticRole::List));
 }
 
 TEST_CASE("SelectKeyboardSkipsDisabledItemsAndCancelDoesNotChangeSelection") {

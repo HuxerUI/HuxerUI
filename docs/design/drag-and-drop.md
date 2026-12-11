@@ -1,0 +1,87 @@
+# Drag and Drop
+
+HuxerUI provides two distinct drag-and-drop subsystems: in-process typed value transfers owned by `PointerSession`, and host-owned external file drops delivering `FileReference` values. They share only committed hit-route traversal and edge auto-scrolling. For underlying pointer arbitration, see [Gesture Recognition and Arbitration](gestures.md); for scroll transactions, see [Scrolling](scrolling.md); for Layer policies, see [Windowing](windowing.md); for file capabilities, see [Files](files.md).
+
+## Typed in-process drag-and-drop
+
+Public declarations live in [gesture.h](../../include/huxerui/gesture.h): `DragSource`, `DropTarget`, `DragDropScope`, `DropEvent`, `DragDropResult`, `DragSourceEvents`, and `DropEvents<T>`.
+
+`DragSource` is a retained modifier taking an immutable payload value, an optional `std::function<View()>` preview factory, and an optional `DragGesture` configuration. Payloads store as their unqualified value type behind shared immutable ownership (`std::type_index` plus `std::shared_ptr<const void>`), supporting move-only rvalues across View copies. `DropTarget::Accepts<T>([predicate])` matches one exact unqualified non-reference `T` and emits `DropEvents<T>::Entered`, `Moved`, `Exited`, and `Dropped` with `const T&` valid for the callback duration. Target predicates run synchronously during target selection and must be fast and side-effect-free.
+
+```cpp
+struct CardTransfer {
+  std::uint64_t id = 0;
+};
+
+return Row {
+  CardView(card)
+      .With(DragSource(CardTransfer{card.id}, [card] { return CardPreview(card); })),
+  Column {
+    Text("Drop here"),
+  }
+      .With(DropTarget::Accepts<CardTransfer>([column](const CardTransfer& t) {
+        return column.CanAccept(t.id);
+      }))
+      .On<DropEvents<CardTransfer>::Dropped>([=](const CardTransfer& t, const DropEvent&) {
+        MoveCard(t.id, column.id);
+      }),
+};
+```
+
+Reorder interactions inside scrollable content typically set `DragGesture::minimum_press_duration` so scrolling can win immediate drags. Do not attach both `DragSource` and `DragGesture` to the same node to observe one physical gesture.
+
+### Session ownership and application scope
+
+`DragSource` contributes a recognizer to the ordered `PointerSession` recognition list, sharing `DragGesture`'s threshold, deadline, movement, and velocity tracking. On acceptance, `PointerSession` stays sole owner and attaches a private `DragDropSession` holding the frozen source snapshot (payload, gesture config, preview factory, source handle, captured source `Environment`), current target handle, preview `LayerId`, and latest `DragEvent`. Independent `PointerSession`s may run concurrent transfers.
+
+Setting `DragSource::Scope(DragDropScope::Application)` allows primary-button mouse drags to cross windows sharing the same `Runtime` when the receiving `DropTarget` also opts into `Application` scope (same-window drops match either scope). Platforms or pointer devices without cross-window transport stay window-local. Cross-window transport carries one local session ID; the receiver evaluates its own hit route, target declarations, edge scrolling, and receiver-local drop coordinates while mounting the preview with the captured source `Environment`. Closing a receiver clears only that receiver; closing the source cancels the session. On AppKit, completion without an explicit cancellation reason reports an unsuccessful `Ended` event. `DragDropResult::released_outside_application` is `true` only when no drop committed and the platform confirms primary-button release outside the application's windows (Windows checks visible non-minimized application windows including window chrome).
+
+### Target selection, reconciliation, and event order
+
+While the source hit route is frozen at recognition for source-local `DragEvent` coordinates, drop targets resolve from the current committed visual tree at each window position so moving, scrolling, mounting, or changing predicates take effect live. Resolution checks the topmost HuxerUI `Layer` before the application tree, excludes the preview Layer, and walks deepest node to root with reverse modifier order on each node. A target is eligible when it participates in layout, accepts pointer events, is enabled, has an invertible presentation transform, contains the pointer under active clips, matches exact `T`, and passes its predicate. At most one target is active at a time; rejected targets allow ancestor fallback.
+
+Compatible source updates apply only to subsequent drags while resolving handlers from the current mounted source node. Compatible target updates refresh type, predicate, and dispatch without replacing the `NodeExtension`; an already-entered target retains its admitting typed dispatch through `Exited` so a type change cannot reinterpret an active payload. After reconciliation, `UiWindow` revalidates active sources (invalid source cancels) and targets (invalid target emits `Exited` if still mounted, allowing reselection).
+
+All ownership, target, preview, and terminal transitions commit before invoking application callbacks:
+
+- **Accept**: record owner -> cancel competing recognizers and raw target -> create `DragDropSession` and preview -> source `Started` -> target `Entered` (if eligible).
+- **Move**: update preview placement -> source `Changed` -> old target `Exited` (if changed) -> new target `Entered` or current target `Moved`.
+- **Up**: commit terminal state and close preview -> if target eligible, target `Dropped` (no `Exited`), then source `Ended(dropped = true)`; otherwise emit `Exited` if an active target became ineligible, then source `Ended(dropped = false)`.
+- **Cancel / invalid source / device loss / retirement**: commit cancellation and close preview -> current target `Exited` -> source `Canceled`.
+
+### Preview Layer, auto-scroll, and error handling
+
+The preview factory composes inside a dedicated Layer scope with the captured source `Environment` at `Notification` level (below `System`-level `DebugOverlay`), with `PassThrough` pointer policy (excluding it from target hit testing), no focus trap, and hidden semantics. The initial grab point converts to a window-space offset and updates via internal `Positioned` placement without viewport clamping or recomposition on move.
+
+Nested auto-scroll activates only when a compatible target exists along the relevant scroll route and the pointer enters a viewport edge band. Velocity scales continuously with edge penetration and consumes deepest-to-ancestor along the current hit route through the scroll-activity path without creating a `ScrollController`, starting fling momentum, or disabling under reduced motion. Target selection reruns after each consumed scroll frame, and frame requests stop as soon as the pointer exits the edge band or every container reaches its boundary.
+
+`PlatformView` arbitration is unchanged at `Down`, and `PlatformView` is not a `DropTarget`. Drag-and-drop modifiers synthesize no accessibility actions; applications must provide semantic actions or keyboard alternatives for essential operations. An escaping predicate or handler exception quarantines the `PointerSession`, closes the preview, runs single-pass cancellation without masking the original exception, and rethrows.
+
+Implementation lives across [gesture.h](../../include/huxerui/gesture.h), `src/runtime/gesture.cpp`, `src/runtime/gesture_internal.h`, and `src/runtime/runtime_pointer_interaction.cpp`, discovered through private `NodeExtension` capabilities with no concrete component branches in `UiWindow`.
+
+## External file drop
+
+External file drop ([file_drop.h](../../include/huxerui/file_drop.h)) receives ordinary files from the host drag system as `FileReference` values ([file.h](../../include/huxerui/file.h)). For application usage, see [Receiving dropped files](../guide/files.md#receiving-dropped-files).
+
+### Routing, validation, and deferred delivery
+
+`FileDropTarget` is a retained modifier exposing a private `NodeExtension` capability. `UiWindow` forwards normalized host drag input in window DIPs to `FileDropReceiver`, which selects one target along the committed pointer hit route (deepest node first, reverse modifier order on a node), respecting Layer order, clipping, enabled state, and presentation transforms. Coordinates convert to target-local DIPs without fabricating a pointer ID. `PlatformView` regions keep native ownership rather than falling through to an ancestor `FileDropTarget`.
+
+External drag hover is not a `PointerSession` (no HuxerUI source, gesture recognition, capture, or preview); it shares only route traversal and edge auto-scroll (deepest-to-ancestor under `ScrollSource::DragDrop`, no momentum). Stationary hover re-evaluates after layout and scrolling.
+
+Hover rejects only offers known ineligible from advertised metadata. `Entered`, `Moved`, and `Exited` cover hover only; every entered target receives `Exited` when hover ends, including at physical drop, unless its mounted identity has disappeared.
+
+At physical drop, `FileDropReceiver` freezes the selected extension identity, target-local and window coordinates, and acceptance options before ending hover and auto-scroll. The host adapter captures native access within the host callback's lifetime and prepares `FileReference`s asynchronously when required. Final whole-batch validation rejects the entire batch on an empty batch, non-file item, disallowed count, or filter mismatch (unknown final metadata cannot satisfy a configured filter without another matching fact). Completion is always deferred to the UI thread—even when native preparation finishes synchronously—and emits either `Dropped` (`std::vector<FileReference>`) or `Failed` (`IoError`), never both.
+
+One host surface holds at most one active hover session alongside multiple concurrent pending deliveries; a newer hover or drop never cancels an older accepted delivery. Compatible recomposition keeps pending deliveries using current event bindings and the options frozen at drop; post-drop hover-eligibility changes do not reject accepted deliveries. Unmounting, incompatible replacement, or `UiWindow` retirement cancels pending deliveries without invoking stale handlers. State commits before callbacks, and exceptions cannot escape native callback boundaries.
+
+### Native access
+
+Host adapters negotiate `Copy` only when both source and target support it (never `Move` or `Link`) and construct portable `FileReference`s through the same factories as file pickers and activations. References retain native grants or providers past the drop callback wherever the host permits, copying temporary provider files into reference-owned temporary storage only when native lifetimes require it. Unsupported items and unavailable grants fail with `IoError` rather than producing partial or raw-path substitutes.
+
+- **Windows**: one OLE `IDropTarget` per host `HWND`, with balanced OLE initialization and registration, receiving shell file lists.
+- **macOS (AppKit)**: receives file URLs directly from the native drag session.
+- **iOS (UIKit)**: receives asynchronous file representations and secures temporary-file ownership before provider callbacks return.
+- **Android (API 24+)**: retains content URIs through a shared batch permission lease tied to the granting `Activity`. `HuxerUIActivity` supplies the hook automatically; embedded hosts configure `HuxerUIView.setFileDropPermissionRequester` to return an `AutoCloseable` lease and clear it during teardown.
+- **Linux (GTK)**: receives files via its asynchronous drop controller and finishes each accepted native operation once data reception terminates.
+- **Web**: captures browser file capabilities during the drop event's readable data-store lifetime without suppressing unrelated native drops.

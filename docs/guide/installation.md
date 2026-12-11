@@ -1,6 +1,6 @@
 # Installation
 
-Install the SDK for the machine that runs the CLI. The SDK contains the CLI, host tools, headers, CMake helpers, framework resources, and target libraries. Check [Platform Support](platforms.md) for the toolchain and runtime requirements of your application targets.
+Install the SDK on the machine that runs the CLI. The SDK includes the CLI, host tools, headers, CMake helpers, framework resources, and target libraries. See [Platform Support](platforms.md) for target toolchain and runtime requirements.
 
 ## Windows
 
@@ -10,10 +10,7 @@ Run in PowerShell:
 irm https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.ps1 | iex
 ```
 
-The default installation directory is `%LOCALAPPDATA%\HuxerUI`.
-The installer sets the user `HUXERUI_HOME` variable and adds `%HUXERUI_HOME%\bin` to the user `PATH`.
-
-Windows release archives currently target x86_64 hosts.
+The installer uses `%LOCALAPPDATA%\HuxerUI` by default, sets the user `HUXERUI_HOME` environment variable, and adds `%HUXERUI_HOME%\bin` to the user `PATH`. Windows release archives target x86_64 hosts.
 
 ## macOS, Linux, and Android
 
@@ -23,41 +20,36 @@ Run in an interactive shell:
 curl -fsSL https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.sh | sh
 ```
 
-The default installation directory is `~/Library/Developer/HuxerUI` on macOS and `~/.local/share/HuxerUI` on Linux and Android.
-The installer writes `HUXERUI_HOME` and the SDK `bin` directory to the current shell profile.
+The default prefix is `~/Library/Developer/HuxerUI` on macOS and `~/.local/share/HuxerUI` on Linux and Android (Termux). The installer adds `HUXERUI_HOME` and the SDK `bin` directory to your shell profile and selects the matching archive: macOS `arm64`/`x86_64`, Linux `aarch64`/`x86_64` (verifying the [glibc requirement](platforms.md#linux) before running the CLI), or Android `arm64-v8a` for Termux.
 
-The installer selects a macOS arm64 or x86_64 archive, a Linux aarch64 or x86_64 archive, or an Android arm64-v8a archive for Termux. The official Linux installer checks the [glibc requirement](platforms.md#linux) before it runs the installed CLI.
-
-On either Windows or Unix, open a new terminal after installation and verify the SDK:
+On Windows or Unix, open a new terminal after installation and verify the SDK:
 
 ```bash
 huxerui doctor
 ```
 
-## Explicit version or prefix
+## Explicit version, prefix, or local archive
 
-Download an installer before passing options.
-
-Windows:
+Download the installer before passing flags. Omitting the version installs the latest GitHub release, and rerunning against an existing SDK prefix upgrades or replaces it after verifying the directory contains a HuxerUI SDK.
 
 ```powershell
 Invoke-WebRequest https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.ps1 -OutFile install.ps1
 .\install.ps1 -Version 0.6.0 -Prefix D:\Environment\HuxerUI -Yes
+.\install.ps1 -Archive .\huxerui-sdk-0.6.0-windows-x86_64.zip -Yes
 ```
-
-macOS, Linux, or Android:
 
 ```bash
 curl -fsSLO https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.sh
 sh install.sh --version 0.6.0 --prefix "$HOME/Environment/HuxerUI" --yes
+sh install.sh --archive ./huxerui-sdk-0.6.0-linux-x86_64.tar.gz --yes
+sh install.sh --archive ./huxerui-sdk-0.6.0-android-arm64-v8a.tar.gz --yes
 ```
 
-Omitting the version installs the latest GitHub release.
-Running the installer again upgrades or replaces an existing HuxerUI SDK at the same prefix after validating that the directory contains an SDK.
+When using `-Archive` / `--archive`, place the matching `.sha256` file beside the archive. Both files must match the host platform and architecture.
 
 ## SDK versions
 
-Manage SDK versions from any directory:
+Manage installed SDK versions from any directory (requires HuxerUI 0.4.0 or newer):
 
 ```bash
 huxerui sdk list
@@ -66,40 +58,15 @@ huxerui sdk update --check
 huxerui sdk update
 ```
 
-- `sdk list` shows the original SDK and locally installed versions, with `*` beside the default recorded by the installer.
-- `sdk use` selects an installed version without a network request. It asks before downloading a missing version.
-- `sdk update` compares the running SDK with the latest stable GitHub release. It asks before selecting a newer release and retains earlier versions. Add `--check` to show the comparison without downloading or switching.
+- `sdk list` shows the original SDK and locally installed versions, marking the installer default with `*`.
+- `sdk use <version>` switches to an installed version offline, or prompts before downloading a missing version.
+- `sdk update` checks the latest stable GitHub release, prompts before switching, and keeps earlier versions. Pass `--check` to compare without downloading or switching.
 
-Use `--yes` with `sdk use` or `sdk update` to skip confirmation. Version switching requires HuxerUI 0.4.0 or newer with the `sdk` command.
-
-For an installation at `<prefix>`, additional versions are stored at `<prefix>-versions/<version>`. The running CLI must belong to the SDK pointed to by `HUXERUI_HOME`.
-After a successful switch, `HUXERUI_HOME` and the corresponding `bin` entry on `PATH` point to the chosen SDK in new terminals. On Unix, switches reuse the shell profile already managing those SDK versions and print its path.
-To select another SDK for a single build, see [SDK selection](getting-started.md#select-an-sdk-for-one-invocation).
-
-## Local archive
-
-Install an already downloaded archive without querying a release:
-
-```powershell
-.\install.ps1 -Archive .\huxerui-sdk-0.6.0-windows-x86_64.zip -Yes
-```
-
-```bash
-sh install.sh --archive ./huxerui-sdk-0.6.0-linux-x86_64.tar.gz --yes
-```
-
-For Android arm64-v8a:
-
-```bash
-sh install.sh --archive ./huxerui-sdk-0.6.0-android-arm64-v8a.tar.gz --yes
-```
-
-Place the matching `.sha256` file beside the archive.
-The archive and checksum must match the current host platform and architecture.
+Pass `--yes` to `sdk use` or `sdk update` to skip confirmation. Additional versions live under `<prefix>-versions/<version>`, and the running CLI must belong to the `HUXERUI_HOME` SDK. After switching, `HUXERUI_HOME` and `PATH` point to the chosen SDK in new terminals (on Unix, the existing shell profile is reused and printed). To override the SDK for one command, see [Select an SDK for one invocation](getting-started.md#select-an-sdk-for-one-invocation).
 
 ## Uninstall
 
-Use the same prefix used for installation.
+Pass the installation prefix when uninstalling; the installer refuses to remove directories that do not contain a recognizable HuxerUI SDK.
 
 ```powershell
 .\install.ps1 -Uninstall -Yes
@@ -109,8 +76,6 @@ Use the same prefix used for installation.
 sh install.sh --uninstall --yes
 ```
 
-The installer refuses to remove a directory that does not contain a recognizable HuxerUI SDK.
-
 ## Toolchains
 
-After installing HuxerUI, use [environment diagnosis and setup](getting-started.md#diagnose-the-environment) to check and prepare the external toolchain for your target.
+After installing the SDK, follow [Diagnose the environment](getting-started.md#diagnose-the-environment) to verify and install target toolchains.

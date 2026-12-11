@@ -363,20 +363,15 @@ View SemanticClippedTransformApp() {
   };
 }
 
-const SemanticNode& FindSemanticNode(const SemanticFrame& frame, std::string_view label) {
-  const auto found = std::ranges::find(frame.nodes, label, &SemanticNode::label);
-  REQUIRE(found != frame.nodes.end());
+const SemanticNode& RequireSemanticNode(const SemanticFrame& frame, std::string_view label) {
+  const SemanticNode* found = FindSemanticNode(frame, label);
+  REQUIRE(found != nullptr);
   return *found;
 }
 
-const SemanticNode* FindSemanticNodeOrNull(const SemanticFrame& frame, std::string_view label) {
-  const auto found = std::ranges::find(frame.nodes, label, &SemanticNode::label);
-  return found == frame.nodes.end() ? nullptr : &*found;
-}
-
 const SemanticNode& FindSemanticRole(const SemanticFrame& frame, SemanticRole role) {
-  const auto found = std::ranges::find(frame.nodes, role, &SemanticNode::role);
-  REQUIRE(found != frame.nodes.end());
+  const SemanticNode* found = FindSemanticNode(frame, role);
+  REQUIRE(found != nullptr);
   return *found;
 }
 
@@ -412,15 +407,15 @@ TEST_CASE("SemanticFramePublishesBuiltInComponentMeaningAndReusesUnchangedData")
   REQUIRE(first.semantic_frame->root != 0);
   const std::shared_ptr<const SemanticFrame> first_frame = first.semantic_frame;
 
-  const SemanticNode& text = FindSemanticNode(*first_frame, "Status");
+  const SemanticNode& text = RequireSemanticNode(*first_frame, "Status");
   REQUIRE(text.role == SemanticRole::Text);
-  const SemanticNode& button = FindSemanticNode(*first_frame, "Continue");
+  const SemanticNode& button = RequireSemanticNode(*first_frame, "Continue");
   REQUIRE(button.role == SemanticRole::Button);
   REQUIRE((button.actions & SemanticActionMask(SemanticActionKind::Activate)) != 0);
-  const SemanticNode& icon_button = FindSemanticNode(*first_frame, "Play");
+  const SemanticNode& icon_button = RequireSemanticNode(*first_frame, "Play");
   REQUIRE(icon_button.role == SemanticRole::Button);
   REQUIRE((icon_button.actions & SemanticActionMask(SemanticActionKind::Activate)) != 0);
-  const SemanticNode& checkbox = FindSemanticNode(*first_frame, "Remember");
+  const SemanticNode& checkbox = RequireSemanticNode(*first_frame, "Remember");
   REQUIRE(checkbox.checked == SemanticCheckedState::Checked);
 
   REQUIRE(runtime.CoreRuntime().PerformSemanticAction(button.id, {SemanticActionKind::Activate, std::monostate{}}));
@@ -504,9 +499,9 @@ TEST_CASE("TabsPublishAStableAccessibleSelectionGroup") {
   REQUIRE(tab_list.children.size() == 3);
   REQUIRE((tab_list.actions & SemanticActionMask(SemanticActionKind::Focus)) != 0);
 
-  const SemanticNode& overview = FindSemanticNode(*before, "Overview");
-  const SemanticNode& activity = FindSemanticNode(*before, "Activity");
-  const SemanticNode& disabled = FindSemanticNode(*before, "Disabled");
+  const SemanticNode& overview = RequireSemanticNode(*before, "Overview");
+  const SemanticNode& activity = RequireSemanticNode(*before, "Activity");
+  const SemanticNode& disabled = RequireSemanticNode(*before, "Disabled");
   REQUIRE(overview.role == SemanticRole::Tab);
   REQUIRE(overview.selected == true);
   REQUIRE(overview.collection_item == CollectionItem(0));
@@ -530,8 +525,8 @@ TEST_CASE("TabsPublishAStableAccessibleSelectionGroup") {
   REQUIRE(semantic_tabs_selection.Get() == 1);
 
   const std::shared_ptr<const SemanticFrame> after = runtime.BuildCommit().semantic_frame;
-  const SemanticNode& updated_overview = FindSemanticNode(*after, "Overview");
-  const SemanticNode& updated_activity = FindSemanticNode(*after, "Activity");
+  const SemanticNode& updated_overview = RequireSemanticNode(*after, "Overview");
+  const SemanticNode& updated_activity = RequireSemanticNode(*after, "Activity");
   REQUIRE(updated_overview.id == overview_id);
   REQUIRE(updated_activity.id == activity_id);
   REQUIRE(updated_overview.selected == false);
@@ -545,9 +540,9 @@ TEST_CASE("SegmentedButtonPublishesStableRadioButtonItems") {
   runtime.SetWindowMetrics({.viewport = {320.0F, 80.0F}});
 
   const std::shared_ptr<const SemanticFrame> before = runtime.BuildCommit().semantic_frame;
-  const SemanticNode& day = FindSemanticNode(*before, "Day");
-  const SemanticNode& week = FindSemanticNode(*before, "Week");
-  const SemanticNode& month = FindSemanticNode(*before, "Month");
+  const SemanticNode& day = RequireSemanticNode(*before, "Day");
+  const SemanticNode& week = RequireSemanticNode(*before, "Week");
+  const SemanticNode& month = RequireSemanticNode(*before, "Month");
   REQUIRE(day.parent.has_value());
   REQUIRE(day.parent == week.parent);
   REQUIRE(week.parent == month.parent);
@@ -585,8 +580,8 @@ TEST_CASE("SegmentedButtonPublishesStableRadioButtonItems") {
   REQUIRE(semantic_segmented_button_selection.Get() == 1);
 
   const std::shared_ptr<const SemanticFrame> after = runtime.BuildCommit().semantic_frame;
-  const SemanticNode& updated_day = FindSemanticNode(*after, "Day");
-  const SemanticNode& updated_week = FindSemanticNode(*after, "Week");
+  const SemanticNode& updated_day = RequireSemanticNode(*after, "Day");
+  const SemanticNode& updated_week = RequireSemanticNode(*after, "Week");
   REQUIRE(updated_day.id == day_id);
   REQUIRE(updated_week.id == week_id);
   REQUIRE(updated_day.checked == SemanticCheckedState::Unchecked);
@@ -598,7 +593,7 @@ TEST_CASE("SegmentedButtonPublishesStableRadioButtonItems") {
   UiWindow disabled(DisabledSemanticSegmentedButtonApp, disabled_platform);
   disabled.SetWindowMetrics({.viewport = {240.0F, 80.0F}});
   const std::shared_ptr<const SemanticFrame> disabled_frame = disabled.BuildCommit().semantic_frame;
-  const SemanticNode& disabled_week = FindSemanticNode(*disabled_frame, "Week");
+  const SemanticNode& disabled_week = RequireSemanticNode(*disabled_frame, "Week");
   REQUIRE_FALSE(disabled_week.enabled);
   REQUIRE(disabled_week.actions == 0);
   REQUIRE_FALSE(
@@ -618,9 +613,9 @@ TEST_CASE("NavigationSelectorsPublishRealAccessibleItems") {
   REQUIRE(navigation.children.size() == 3);
   REQUIRE((navigation.actions & SemanticActionMask(SemanticActionKind::Focus)) != 0);
 
-  const SemanticNode& home = FindSemanticNode(*before, "Home");
-  const SemanticNode& library = FindSemanticNode(*before, "Library");
-  const SemanticNode& disabled = FindSemanticNode(*before, "Disabled");
+  const SemanticNode& home = RequireSemanticNode(*before, "Home");
+  const SemanticNode& library = RequireSemanticNode(*before, "Library");
+  const SemanticNode& disabled = RequireSemanticNode(*before, "Disabled");
   REQUIRE(home.role == SemanticRole::Button);
   REQUIRE(home.selected == true);
   REQUIRE(home.collection_item == CollectionItem(0));
@@ -641,10 +636,10 @@ TEST_CASE("NavigationSelectorsPublishRealAccessibleItems") {
   REQUIRE(semantic_navigation_selection.Get() == 1);
 
   const std::shared_ptr<const SemanticFrame> after = runtime.BuildCommit().semantic_frame;
-  REQUIRE(FindSemanticNode(*after, "Home").id == home_id);
-  REQUIRE(FindSemanticNode(*after, "Library").id == library_id);
-  REQUIRE(FindSemanticNode(*after, "Home").selected == false);
-  REQUIRE(FindSemanticNode(*after, "Library").selected == true);
+  REQUIRE(RequireSemanticNode(*after, "Home").id == home_id);
+  REQUIRE(RequireSemanticNode(*after, "Library").id == library_id);
+  REQUIRE(RequireSemanticNode(*after, "Home").selected == false);
+  REQUIRE(RequireSemanticNode(*after, "Library").selected == true);
 }
 
 TEST_CASE("NavigationPaneKeepsItsSemanticsAcrossVisualModes") {
@@ -654,8 +649,8 @@ TEST_CASE("NavigationPaneKeepsItsSemanticsAcrossVisualModes") {
 
   const std::shared_ptr<const SemanticFrame> compact = runtime.BuildCommit().semantic_frame;
   const SemanticNode& compact_navigation = FindSemanticRole(*compact, SemanticRole::Navigation);
-  const SemanticNode& compact_home = FindSemanticNode(*compact, "Home");
-  const SemanticNode& compact_library = FindSemanticNode(*compact, "Library");
+  const SemanticNode& compact_home = RequireSemanticNode(*compact, "Home");
+  const SemanticNode& compact_library = RequireSemanticNode(*compact, "Library");
   REQUIRE(compact_navigation.collection == ItemCollection(2));
   REQUIRE(compact_navigation.children.size() == 2);
   REQUIRE(SemanticLabelCount(*compact, "Home") == 1);
@@ -667,8 +662,8 @@ TEST_CASE("NavigationPaneKeepsItsSemanticsAcrossVisualModes") {
   semantic_navigation_expanded = true;
   const std::shared_ptr<const SemanticFrame> expanded = runtime.BuildCommit().semantic_frame;
   REQUIRE(FindSemanticRole(*expanded, SemanticRole::Navigation).id == navigation_id);
-  REQUIRE(FindSemanticNode(*expanded, "Home").id == home_id);
-  REQUIRE(FindSemanticNode(*expanded, "Library").id == library_id);
+  REQUIRE(RequireSemanticNode(*expanded, "Home").id == home_id);
+  REQUIRE(RequireSemanticNode(*expanded, "Library").id == library_id);
   REQUIRE(SemanticLabelCount(*expanded, "Home") == 1);
   REQUIRE(SemanticLabelCount(*expanded, "Library") == 1);
 }
@@ -690,9 +685,9 @@ TEST_CASE("ScrollViewPublishesMetricsAndRoutesScrollAndShowOnScreen") {
   REQUIRE(scroll.scroll == expected_metrics);
   REQUIRE((scroll.actions & SemanticActionMask(SemanticActionKind::Scroll)) != 0);
 
-  const SemanticNode& first = FindSemanticNode(*before, "First");
-  const SemanticNode& second = FindSemanticNode(*before, "Second");
-  const SemanticNode& third = FindSemanticNode(*before, "Third");
+  const SemanticNode& first = RequireSemanticNode(*before, "First");
+  const SemanticNode& second = RequireSemanticNode(*before, "Second");
+  const SemanticNode& third = RequireSemanticNode(*before, "Third");
   REQUIRE(scroll.children == std::vector<SemanticNodeId>{first.id, second.id, third.id});
   REQUIRE(std::ranges::none_of(before->nodes, [&](const SemanticNode& node) {
     return node.id != before->root && node.role == SemanticRole::Generic;
@@ -708,8 +703,8 @@ TEST_CASE("ScrollViewPublishesMetricsAndRoutesScrollAndShowOnScreen") {
   const std::shared_ptr<const SemanticFrame> revealed = runtime.BuildCommit().semantic_frame;
   const SemanticNode& revealed_scroll = FindSemanticRole(*revealed, SemanticRole::ScrollView);
   REQUIRE(revealed_scroll.scroll->offset == 60.0F);
-  REQUIRE_FALSE(FindSemanticNode(*revealed, "Third").offscreen);
-  REQUIRE(FindSemanticNode(*revealed, "First").offscreen);
+  REQUIRE_FALSE(RequireSemanticNode(*revealed, "Third").offscreen);
+  REQUIRE(RequireSemanticNode(*revealed, "First").offscreen);
 
   REQUIRE(runtime.CoreRuntime().PerformSemanticAction(
       revealed_scroll.id,
@@ -753,7 +748,7 @@ TEST_CASE("VirtualListPublishesRealizedCollectionItemsAndRoutesExistingActions")
   REQUIRE(list.children.size() < 100);
   REQUIRE(semantic_virtual_list_factory_calls == static_cast<int>(list.children.size()));
 
-  const SemanticNode& first = FindSemanticNode(*before, "Item 0");
+  const SemanticNode& first = RequireSemanticNode(*before, "Item 0");
   REQUIRE(first.parent == list.id);
   REQUIRE(first.role == SemanticRole::Button);
   REQUIRE((first.collection_item ==
@@ -764,7 +759,7 @@ TEST_CASE("VirtualListPublishesRealizedCollectionItemsAndRoutesExistingActions")
   ));
   REQUIRE(semantic_virtual_list_clicks == 1);
 
-  const SemanticNode& cached = FindSemanticNode(*before, "Item 3");
+  const SemanticNode& cached = RequireSemanticNode(*before, "Item 3");
   REQUIRE(cached.offscreen);
   REQUIRE((cached.actions & SemanticActionMask(SemanticActionKind::ShowOnScreen)) != 0);
   REQUIRE(runtime.CoreRuntime().PerformSemanticAction(
@@ -772,7 +767,7 @@ TEST_CASE("VirtualListPublishesRealizedCollectionItemsAndRoutesExistingActions")
       {SemanticActionKind::ShowOnScreen, std::monostate{}}
   ));
   const std::shared_ptr<const SemanticFrame> revealed = runtime.BuildCommit().semantic_frame;
-  REQUIRE_FALSE(FindSemanticNode(*revealed, "Item 3").offscreen);
+  REQUIRE_FALSE(RequireSemanticNode(*revealed, "Item 3").offscreen);
 
   runtime.HandleScrollInput(ScrollInputEvent{{50.0F, 20.0F}, 0.0F, 1000.0F});
   runtime.BuildCommit();
@@ -783,7 +778,7 @@ TEST_CASE("VirtualListPublishesRealizedCollectionItemsAndRoutesExistingActions")
   REQUIRE(semantic_virtual_list_factory_calls < 100);
 
   runtime.HandleScrollInput(ScrollInputEvent{{50.0F, 20.0F}, 0.0F, -1000.0F});
-  const SemanticNode& returned = FindSemanticNode(*runtime.BuildCommit().semantic_frame, "Item 0");
+  const SemanticNode& returned = RequireSemanticNode(*runtime.BuildCommit().semantic_frame, "Item 0");
   REQUIRE(returned.id != first.id);
 }
 
@@ -796,7 +791,7 @@ TEST_CASE("HorizontalVirtualListPublishesOneSemanticRow") {
   const SemanticNode& list = FindSemanticRole(*frame, SemanticRole::List);
   REQUIRE((list.collection == SemanticCollection{.item_count = 5, .row_count = 1, .column_count = 5}));
   REQUIRE(list.scroll->axis == Axis::Horizontal);
-  const SemanticNode& third = FindSemanticNode(*frame, "Horizontal 2");
+  const SemanticNode& third = RequireSemanticNode(*frame, "Horizontal 2");
   REQUIRE(third.role == SemanticRole::Text);
   REQUIRE((third.collection_item ==
            SemanticCollectionItem{.index = 2, .row_index = 0, .column_index = 2}));
@@ -812,7 +807,7 @@ TEST_CASE("VirtualGridPublishesResolvedCellsAndKeepsRealizedIdentityAcrossReflow
   REQUIRE((grid.collection == SemanticCollection{.item_count = 8, .row_count = 4, .column_count = 3}));
   REQUIRE(grid.children.size() < 8);
 
-  const SemanticNode& first = FindSemanticNode(*before, "Cell 0");
+  const SemanticNode& first = RequireSemanticNode(*before, "Cell 0");
   const SemanticNodeId first_id = first.id;
   REQUIRE(first.parent == grid.id);
   REQUIRE(first.role == SemanticRole::GridCell);
@@ -823,7 +818,7 @@ TEST_CASE("VirtualGridPublishesResolvedCellsAndKeepsRealizedIdentityAcrossReflow
       .column_span = 2,
   };
   REQUIRE(first.collection_item == first_position);
-  const SemanticNode& fourth = FindSemanticNode(*before, "Cell 3");
+  const SemanticNode& fourth = RequireSemanticNode(*before, "Cell 3");
   const SemanticCollectionItem fourth_position{
       .index = 3,
       .row_index = 1,
@@ -836,7 +831,7 @@ TEST_CASE("VirtualGridPublishesResolvedCellsAndKeepsRealizedIdentityAcrossReflow
   const std::shared_ptr<const SemanticFrame> reflowed = runtime.BuildCommit().semantic_frame;
   const SemanticNode& resized_grid = FindSemanticRole(*reflowed, SemanticRole::Grid);
   REQUIRE((resized_grid.collection == SemanticCollection{.item_count = 8, .row_count = 5, .column_count = 2}));
-  const SemanticNode& resized_first = FindSemanticNode(*reflowed, "Cell 0");
+  const SemanticNode& resized_first = RequireSemanticNode(*reflowed, "Cell 0");
   REQUIRE(resized_first.id == first_id);
   REQUIRE(resized_first.collection_item->column_span == 2);
 }
@@ -856,7 +851,7 @@ TEST_CASE("ShowOnScreenRevealsContentThroughNestedScrollContainers") {
   UiWindow runtime(SemanticNestedScrollApp, platform);
   runtime.SetWindowMetrics({.viewport = {100.0F, 80.0F}});
 
-  const SemanticNode& target = FindSemanticNode(*runtime.BuildCommit().semantic_frame, "Inner third");
+  const SemanticNode& target = RequireSemanticNode(*runtime.BuildCommit().semantic_frame, "Inner third");
   REQUIRE(target.offscreen);
   REQUIRE(runtime.CoreRuntime().PerformSemanticAction(
       target.id,
@@ -872,7 +867,7 @@ TEST_CASE("ShowOnScreenRevealsContentThroughNestedScrollContainers") {
     }
   }
   REQUIRE(offsets == std::vector<float>{20.0F, 60.0F});
-  REQUIRE_FALSE(FindSemanticNode(*revealed, "Inner third").offscreen);
+  REQUIRE_FALSE(RequireSemanticNode(*revealed, "Inner third").offscreen);
 }
 
 TEST_CASE("SemanticOffscreenStateHonorsPresentationTransformsAndClipping") {
@@ -880,7 +875,7 @@ TEST_CASE("SemanticOffscreenStateHonorsPresentationTransformsAndClipping") {
   UiWindow runtime(SemanticClippedTransformApp, platform);
   runtime.SetWindowMetrics({.viewport = {100.0F, 80.0F}});
 
-  const SemanticNode& clipped = FindSemanticNode(*runtime.BuildCommit().semantic_frame, "Clipped");
+  const SemanticNode& clipped = RequireSemanticNode(*runtime.BuildCommit().semantic_frame, "Clipped");
   REQUIRE(clipped.bounds == Rect{0.0F, 50.0F, 80.0F, 20.0F});
   REQUIRE(clipped.offscreen);
   REQUIRE((clipped.actions & SemanticActionMask(SemanticActionKind::ShowOnScreen)) == 0);
@@ -891,7 +886,7 @@ TEST_CASE("SemanticsModifierPublishesCustomMeaning") {
   UiWindow runtime(SemanticOverrideApp, platform);
   runtime.SetWindowMetrics({.viewport = {120.0F, 80.0F}});
 
-  const SemanticNode& image = FindSemanticNode(*runtime.BuildCommit().semantic_frame, "Revenue chart");
+  const SemanticNode& image = RequireSemanticNode(*runtime.BuildCommit().semantic_frame, "Revenue chart");
   REQUIRE(image.role == SemanticRole::Image);
   REQUIRE(image.bounds == Rect{0.0F, 0.0F, 120.0F, 80.0F});
 }
@@ -911,7 +906,7 @@ TEST_CASE("AuthorSemanticsOverrideExtensionAndPreserveComponentMeaning") {
   UiWindow runtime(SemanticPrecedenceApp, platform);
   runtime.SetWindowMetrics({.viewport = {120.0F, 80.0F}});
 
-  const SemanticNode& button = FindSemanticNode(*runtime.BuildCommit().semantic_frame, "Author");
+  const SemanticNode& button = RequireSemanticNode(*runtime.BuildCommit().semantic_frame, "Author");
   REQUIRE(button.role == SemanticRole::Button);
   REQUIRE((button.actions & SemanticActionMask(SemanticActionKind::Activate)) != 0);
 }
@@ -922,7 +917,7 @@ TEST_CASE("SecureTextFieldDoesNotPublishItsValue") {
   runtime.SetWindowMetrics({.viewport = {320.0F, 120.0F}});
 
   const std::shared_ptr<const SemanticFrame> before = runtime.BuildCommit().semantic_frame;
-  const SemanticNode& field = FindSemanticNode(*before, "Password");
+  const SemanticNode& field = RequireSemanticNode(*before, "Password");
   REQUIRE(field.role == SemanticRole::TextField);
   REQUIRE(field.secure);
   REQUIRE(field.value.empty());
@@ -935,7 +930,7 @@ TEST_CASE("SecureTextFieldDoesNotPublishItsValue") {
       {SemanticActionKind::SetText, std::string("changed")}
   ));
   REQUIRE(semantic_secure_text_field_value.Get().text == "changed");
-  const SemanticNode& changed = FindSemanticNode(*runtime.BuildCommit().semantic_frame, "Password");
+  const SemanticNode& changed = RequireSemanticNode(*runtime.BuildCommit().semantic_frame, "Password");
   REQUIRE(changed.value.empty());
   REQUIRE_FALSE(changed.text_selection.has_value());
 }
@@ -946,7 +941,7 @@ TEST_CASE("TextFieldPublishesUtf16SelectionAndRoutesAccessibleEditing") {
   runtime.SetWindowMetrics({.viewport = {320.0F, 120.0F}});
 
   const std::shared_ptr<const SemanticFrame> before = runtime.BuildCommit().semantic_frame;
-  const SemanticNode& field = FindSemanticNode(*before, "Editor");
+  const SemanticNode& field = RequireSemanticNode(*before, "Editor");
   REQUIRE(
       field.value == "a\xF0\x9F\x98\x80"
                      "b"
@@ -970,7 +965,7 @@ TEST_CASE("TextFieldPublishesUtf16SelectionAndRoutesAccessibleEditing") {
       {SemanticActionKind::SetText, std::string("longer")}
   ));
   REQUIRE(semantic_text_field_value.Get() == TextEditingValue::FromText("long"));
-  const SemanticNode& changed = FindSemanticNode(*runtime.BuildCommit().semantic_frame, "Editor");
+  const SemanticNode& changed = RequireSemanticNode(*runtime.BuildCommit().semantic_frame, "Editor");
   REQUIRE(changed.value == "long");
   REQUIRE(changed.text_selection == TextRange{4, 4});
 }
@@ -980,7 +975,7 @@ TEST_CASE("ReadOnlyTextFieldAllowsSelectionButRejectsAccessibleReplacement") {
   UiWindow runtime(ReadOnlySemanticTextFieldApp, platform);
   runtime.SetWindowMetrics({.viewport = {320.0F, 120.0F}});
 
-  const SemanticNode& field = FindSemanticNode(*runtime.BuildCommit().semantic_frame, "Read only");
+  const SemanticNode& field = RequireSemanticNode(*runtime.BuildCommit().semantic_frame, "Read only");
   REQUIRE(field.read_only == true);
   REQUIRE((field.actions & SemanticActionMask(SemanticActionKind::SetText)) == 0);
   REQUIRE((field.actions & SemanticActionMask(SemanticActionKind::SetSelection)) != 0);
@@ -1002,7 +997,7 @@ TEST_CASE("SemanticBuilderPublishesStableVirtualChildrenAndRoutesActions") {
   runtime.SetWindowMetrics({.viewport = {120.0F, 80.0F}});
 
   const std::shared_ptr<const SemanticFrame> first = runtime.BuildCommit().semantic_frame;
-  const SemanticNode& child = FindSemanticNode(*first, "April");
+  const SemanticNode& child = RequireSemanticNode(*first, "April");
   REQUIRE(child.role == SemanticRole::Button);
   REQUIRE(child.bounds == Rect{8.0F, 6.0F, 24.0F, 12.0F});
   REQUIRE(runtime.CoreRuntime().PerformSemanticAction(
@@ -1012,7 +1007,7 @@ TEST_CASE("SemanticBuilderPublishesStableVirtualChildrenAndRoutesActions") {
   REQUIRE(virtual_semantic_activations == 1);
 
   const SemanticNodeId child_id = child.id;
-  const SemanticNode& stable_child = FindSemanticNode(*runtime.BuildCommit().semantic_frame, "April");
+  const SemanticNode& stable_child = RequireSemanticNode(*runtime.BuildCommit().semantic_frame, "April");
   REQUIRE(stable_child.id == child_id);
 }
 
@@ -1024,9 +1019,9 @@ TEST_CASE("VirtualSemanticAvailabilityPreservesIdentityAndGatesAllActions") {
   runtime.SetWindowMetrics({.viewport = {120.0F, 80.0F}});
 
   const std::shared_ptr<const SemanticFrame> initial = runtime.BuildCommit().semantic_frame;
-  const SemanticNode& initial_child = FindSemanticNode(*initial, "April");
+  const SemanticNode& initial_child = RequireSemanticNode(*initial, "April");
   const SemanticNodeId child_id = initial_child.id;
-  const SemanticNodeId owner_id = FindSemanticNode(*initial, "Chart").id;
+  const SemanticNodeId owner_id = RequireSemanticNode(*initial, "Chart").id;
   REQUIRE_FALSE(initial_child.enabled);
   REQUIRE(initial_child.actions == 0);
   REQUIRE(initial_child.custom_actions.empty());
@@ -1045,8 +1040,8 @@ TEST_CASE("VirtualSemanticAvailabilityPreservesIdentityAndGatesAllActions") {
     semantic_virtual_owner_enabled = owner_enabled;
     semantic_virtual_enabled = child_enabled;
     const std::shared_ptr<const SemanticFrame> frame = runtime.BuildCommit().semantic_frame;
-    const SemanticNode& owner = FindSemanticNode(*frame, "Chart");
-    const SemanticNode& child = FindSemanticNode(*frame, "April");
+    const SemanticNode& owner = RequireSemanticNode(*frame, "Chart");
+    const SemanticNode& child = RequireSemanticNode(*frame, "April");
     const bool enabled = owner_enabled && child_enabled;
     REQUIRE(owner.id == owner_id);
     REQUIRE(owner.enabled == owner_enabled);
@@ -1082,10 +1077,10 @@ TEST_CASE("ReplacingSemanticExtensionInvalidatesVirtualIdentityAndActionRoute") 
   UiWindow runtime(VirtualSemanticLifecycleApp, platform);
   runtime.SetWindowMetrics({.viewport = {120.0F, 80.0F}});
 
-  const SemanticNodeId first_id = FindSemanticNode(*runtime.BuildCommit().semantic_frame, "April").id;
+  const SemanticNodeId first_id = RequireSemanticNode(*runtime.BuildCommit().semantic_frame, "April").id;
   semantic_virtual_visible = false;
   const std::shared_ptr<const SemanticFrame> fallback = runtime.BuildCommit().semantic_frame;
-  REQUIRE(FindSemanticNodeOrNull(*fallback, "April") == nullptr);
+  REQUIRE(FindSemanticNode(*fallback, "April") == nullptr);
   REQUIRE_FALSE(runtime.CoreRuntime().PerformSemanticAction(
       first_id,
       {SemanticActionKind::Activate, std::monostate{}}
@@ -1095,7 +1090,7 @@ TEST_CASE("ReplacingSemanticExtensionInvalidatesVirtualIdentityAndActionRoute") 
   ));
 
   semantic_virtual_visible = true;
-  const SemanticNode& replacement = FindSemanticNode(*runtime.BuildCommit().semantic_frame, "April");
+  const SemanticNode& replacement = RequireSemanticNode(*runtime.BuildCommit().semantic_frame, "April");
   REQUIRE(replacement.id != first_id);
   REQUIRE(runtime.CoreRuntime().PerformSemanticAction(
       replacement.id,
@@ -1111,9 +1106,9 @@ TEST_CASE("SemanticLifecycleHonorsVisibilityExclusionDisabledStateAndStaleAction
   runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
 
   const std::shared_ptr<const SemanticFrame> first = runtime.BuildCommit().semantic_frame;
-  const SemanticNode& primary = FindSemanticNode(*first, "Primary");
+  const SemanticNode& primary = RequireSemanticNode(*first, "Primary");
   const SemanticNodeId primary_id = primary.id;
-  const SemanticNode& disabled = FindSemanticNode(*first, "Disabled");
+  const SemanticNode& disabled = RequireSemanticNode(*first, "Disabled");
   REQUIRE(disabled.actions == 0);
   REQUIRE_FALSE(runtime.CoreRuntime().PerformSemanticAction(
       disabled.id,
@@ -1121,20 +1116,20 @@ TEST_CASE("SemanticLifecycleHonorsVisibilityExclusionDisabledStateAndStaleAction
   ));
   REQUIRE(semantic_lifecycle_clicks == 0);
 
-  const SemanticNode& owner = FindSemanticNode(*first, "Owner");
+  const SemanticNode& owner = RequireSemanticNode(*first, "Owner");
   REQUIRE(owner.children.empty());
-  REQUIRE(FindSemanticNodeOrNull(*first, "Excluded") == nullptr);
-  REQUIRE(FindSemanticNodeOrNull(*first, "Hidden") == nullptr);
+  REQUIRE(FindSemanticNode(*first, "Excluded") == nullptr);
+  REQUIRE(FindSemanticNode(*first, "Hidden") == nullptr);
 
   REQUIRE(runtime.CoreRuntime().PerformSemanticAction(primary_id, {SemanticActionKind::Focus, std::monostate{}}));
-  const SemanticNode& focused = FindSemanticNode(*runtime.BuildCommit().semantic_frame, "Primary");
+  const SemanticNode& focused = RequireSemanticNode(*runtime.BuildCommit().semantic_frame, "Primary");
   REQUIRE(focused.focused);
 
   semantic_alternate_content = true;
   const std::shared_ptr<const SemanticFrame> replacement_frame = runtime.BuildCommit().semantic_frame;
-  const SemanticNode& replacement = FindSemanticNode(*replacement_frame, "Replacement");
+  const SemanticNode& replacement = RequireSemanticNode(*replacement_frame, "Replacement");
   REQUIRE(replacement.id != primary_id);
-  REQUIRE(FindSemanticNodeOrNull(*replacement_frame, "Primary") == nullptr);
+  REQUIRE(FindSemanticNode(*replacement_frame, "Primary") == nullptr);
   REQUIRE_FALSE(runtime.CoreRuntime().PerformSemanticAction(
       primary_id,
       {SemanticActionKind::Activate, std::monostate{}}
@@ -1147,12 +1142,12 @@ TEST_CASE("CompatibleSemanticUpdatesPreserveIdentityAndAdvanceRevision") {
   runtime.SetWindowMetrics({.viewport = {120.0F, 80.0F}});
 
   const std::shared_ptr<const SemanticFrame> before = runtime.BuildCommit().semantic_frame;
-  const SemanticNodeId id = FindSemanticNode(*before, "Before").id;
+  const SemanticNodeId id = RequireSemanticNode(*before, "Before").id;
 
   semantic_alternate_label = true;
   const std::shared_ptr<const SemanticFrame> after = runtime.BuildCommit().semantic_frame;
   REQUIRE(after->revision > before->revision);
-  REQUIRE(FindSemanticNode(*after, "After").id == id);
+  REQUIRE(RequireSemanticNode(*after, "After").id == id);
 }
 
 TEST_CASE("SemanticsModifierRejectsInvalidSharedValues") {
@@ -1228,17 +1223,17 @@ TEST_CASE("SemanticBuilder hierarchy adopts controls and inherits virtual availa
   UiWindow runtime{HierarchyApp, platform};
   runtime.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
   auto frame = runtime.BuildCommit().semantic_frame;
-  const auto parent = FindSemanticNode(*frame, "Parent");
-  const auto child = FindSemanticNode(*frame, "Child");
-  const auto control = FindSemanticNode(*frame, "Embedded");
+  const auto parent = RequireSemanticNode(*frame, "Parent");
+  const auto child = RequireSemanticNode(*frame, "Child");
+  const auto control = RequireSemanticNode(*frame, "Embedded");
   REQUIRE(child.parent == parent.id);
   REQUIRE(control.parent == child.id);
   REQUIRE(control.enabled == hierarchy_enabled);
-  REQUIRE_FALSE(FindSemanticNodeOrNull(*frame, "Decoration"));
+  REQUIRE_FALSE(FindSemanticNode(*frame, "Decoration"));
   REQUIRE(runtime.CoreRuntime().PerformSemanticAction(child.id, {SemanticActionKind::Focus}) == hierarchy_enabled);
   frame = runtime.BuildCommit().semantic_frame;
-  REQUIRE(FindSemanticNode(*frame, "Child").focused == hierarchy_enabled);
-  REQUIRE_FALSE(FindSemanticNode(*frame, "Owner").focused);
+  REQUIRE(RequireSemanticNode(*frame, "Child").focused == hierarchy_enabled);
+  REQUIRE_FALSE(RequireSemanticNode(*frame, "Owner").focused);
   if (!hierarchy_enabled) {
     REQUIRE(control.actions == 0);
   }
@@ -1252,11 +1247,11 @@ TEST_CASE("SemanticBuilder leaves owner focus visible when its active child is h
   UiWindow runtime{HierarchyApp, platform};
   runtime.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
   auto frame = runtime.BuildCommit().semantic_frame;
-  const auto owner = FindSemanticNode(*frame, "Owner");
+  const auto owner = RequireSemanticNode(*frame, "Owner");
   REQUIRE(std::ranges::none_of(frame->nodes, [](const SemanticNode& node) { return node.label == "Child"; }));
   REQUIRE(runtime.CoreRuntime().PerformSemanticAction(owner.id, {SemanticActionKind::Focus}));
   frame = runtime.BuildCommit().semantic_frame;
-  REQUIRE(FindSemanticNode(*frame, "Owner").focused);
+  REQUIRE(RequireSemanticNode(*frame, "Owner").focused);
 }
 
 TEST_CASE("SemanticBuilder rejects invalid hierarchy and duplicate adoption", "[tree][semantics]") {

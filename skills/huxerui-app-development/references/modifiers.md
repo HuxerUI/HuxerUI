@@ -1,45 +1,35 @@
-# Modifiers, Events, and Keys
+# Modifiers, View Handles, and Node Extensions
 
 ## Keep the APIs distinct
 
-- `.With(modifiers...)` accepts public `ViewModifier` values.
-- `.On<Key>(handler)` binds a typed event; `.OnClick`, `.OnChanged`, and `.OnSubmitted` are conveniences.
-- `.Key(value)` assigns reconciliation identity among siblings.
-- Component-specific fluent methods configure only that component and should not be replaced by generic modifiers.
-
-Modifiers apply from left to right. Property modifiers alter declaration data without wrapper nodes. Retained modifiers own a `NodeExtension` that survives compatible reconciliation.
+- `.With(modifiers...)`: `ViewModifier` values, applied left to right. Property modifiers edit declaration data without wrapper nodes; retained modifiers own a `NodeExtension` that survives compatible reconciliation.
+- `.On<Key>(handler)`: typed event binding (`.OnClick`, `.OnChanged`, `.OnSubmitted` are shorthands).
+- `.Key(value)`: reconciliation identity among siblings.
+- `.LayoutValue<Key>(value)`: typed immediate parent-child metadata for custom `Layout`s only.
+- Component-specific fluent methods configure only that component.
 
 ## Built-in modifier catalog
 
-| Modifier | Main effect |
+| Modifier | Effect |
 | --- | --- |
 | `Enabled`, `Focusable` | Input/focus eligibility and semantics |
-| `ViewHandle` | Binds a remembered target for focus, anchored presentation, and scene transitions |
-| `Padding`, `Frame` | Measurement and layout constraints |
-| `Spacing`, `MainAlign`, `CrossAlign` | Linear and Flow container layout policy |
-| `Align` | `Stack` child-placement policy; unrelated to the component-specific `Text::Align` and `TextField::Align` methods |
-| `Grow` | Immediate parent-child layout metadata |
-| `Backdrop` | [Filters previously painted pixels](canvas-paint-and-images.md#backdrop-filters) within the View's corner shape |
-| `Background`, `Border`, `CornerRadius`, `Shadow`, `Foreground`, `Opacity` | Paint/presentation; some affect clipping or presentation bounds as defined by the active SDK |
-| `FontSize` | Inherited text styling |
-| `ClipChildren` | Descendant clipping without adding a wrapper |
-| `ScrollPhysics`, `ScrollBar` | Scroll behavior and scrollbar appearance |
-| `Indication` | Focus, hover, press, and ripple visual state |
-| `PointerCursor` | Portable mouse or pen cursor declaration; see [gestures-and-drag-drop.md](gestures-and-drag-drop.md) |
+| `ViewHandle` | Binds a remembered target for focus, anchored overlays, scene transitions |
+| `Padding`, `Frame`, `SafeAreaPadding` | Measurement, constraints, safe-area edge consumption |
+| `Spacing`, `MainAlign`, `CrossAlign`, `Align`, `Grow` | Container and child layout (`Align` is `Stack`-only, distinct from `Text::Align`) |
+| `Backdrop` | [Backdrop filter](canvas-paint-and-images.md#backdrop-filters) within corner shape |
+| `Background`, `Border`, `CornerRadius`, `Shadow`, `Foreground`, `Opacity`, `ClipChildren` | Visual decoration and clipping |
+| `FontSize` | Inherited text size |
+| `ScrollPhysics`, `ScrollBar` | Scroll physics and scrollbar presentation |
+| `Indication` | Focus, hover, press, ripple visual state |
+| `PointerCursor` | Portable mouse/pen cursor ([gestures-and-drag-drop.md](gestures-and-drag-drop.md#pointer-cursors)) |
 | `Offset`, `Scale`, `Rotation`, `Transition` | Presentation animation without changing parent measurement |
-| `SafeAreaPadding` | Consumes selected safe-area edges |
-| `Semantics` | Accessibility role, label, state, actions, and collection metadata |
-| `MultiTapGesture`, `LongPressGesture`, `DragGesture`, `TransformGesture` | Shared gesture recognition and typed events |
-| `DragSource`, `DropTarget` | Exact-type in-process drag-and-drop; see [gestures-and-drag-drop.md](gestures-and-drag-drop.md) |
+| `Semantics` | Accessibility role, label, state, actions, collection metadata |
+| `MultiTapGesture`, `LongPressGesture`, `DragGesture`, `TransformGesture`, `DragSource`, `DropTarget`, `FileDropTarget` | Gestures and drag-and-drop ([gestures-and-drag-drop.md](gestures-and-drag-drop.md)) |
 | `Tooltip`, declarative `Dialog` | Presentation integration |
-
-Verify exact fields in the active SDK header. Do not infer a generic modifier from a component-specific style field.
 
 ## Mounted View targets
 
-Create a `ViewHandle` with `UseViewHandle()` during composition and bind it to one View with `.With(target)`. Copies share that binding in its original window. Reconciliation can transfer it to a replacement View, and unmounting disconnects it. Duplicate and cross-window bindings are errors.
-
-Pass the same handle to focus, [anchored presentation, or scene transition](theme-animation-presentation.md) APIs as needed. Built-in control defaults or `Focusable{}` determine whether the bound View can receive focus.
+Create a `ViewHandle` with `UseViewHandle()` during composition and bind it to one View with `.With(target)`. Copies share that binding in its window; unmounting disconnects it; duplicate or cross-window bindings throw.
 
 ```cpp
 auto focus = UseViewHandle();
@@ -49,28 +39,32 @@ return Column {
 };
 ```
 
-Capture the handle in handlers or resumed Tasks and call `RequestFocus()` on the application thread, outside composition. Focus indication is hidden by default. Use `RequestFocus(true)` when the request should show it. Actual focus changes emit `ViewEvents::FocusChanged`.
+- Call `RequestFocus()` (`RequestFocus(true)` to show focus indication) on the app thread outside composition. Actual focus changes emit `ViewEvents::FocusChanged`.
+- Returns `false` without changing focus if unmounted, disabled, non-focusable, modal-excluded, or called reentrantly inside a focus notification. Does not queue for future mounts or realize virtual items.
+- Logical focus is separate from software-keyboard visibility: under `SoftwareKeyboardPolicy::Manual`, call `UseWindow().ShowKeyboard()` after a successful request.
+- Pass the same `ViewHandle` to [anchored Popup/Menu, Dialog initial focus, or SceneTransition](theme-animation-presentation.md).
 
-An unmounted, disabled, non-focusable, or modal-excluded target returns `false` without changing current focus. Requests during focus-change notifications also return `false`. Requests do not queue for a future mount or realize virtual items.
+## Corner radii and shadows
 
-Logical focus is separate from window activation, accessibility focus, and software-keyboard visibility. With `SoftwareKeyboardPolicy::Manual`, capture `UseWindow()` and call `window.ShowKeyboard()` after a successful request when presentation is needed; this also works within one event handler. Keyboard presentation remains subject to platform policy. See [Dialog initial focus](theme-animation-presentation.md#presentation-services) for modal content.
+- `CornerRadius` is a View modifier with constructors (not an aggregate): `CornerRadius(12.0F)`, `CornerRadius(tl, tr, br, bl)`, or `CornerRadius(CornerRadii::Top(16.0F))`.
+- `CornerRadii` is plain geometry used in component styles, not a modifier.
+- Leave `Shadow::offset` at its zero default unless the design calls for a directional shadow.
 
-## Corner radii
+## Node extensions
 
-`CornerRadius` is the View modifier. Construct it with one uniform radius, four radii in top-left, top-right, bottom-right, bottom-left order, or a `CornerRadii` geometry value:
+Use a retained modifier with `NodeExtension` only when behavior needs mounted lifetime, frame progression, pointer/key/focus input, final presentation geometry, extra paint, or custom semantics. Prefer simpler mechanisms first: `Indication`/animation/theme for visuals, typed events for output, built-in or custom `Layout`/`VirtualLayout` for geometry, `Lifecycle` for mount/unmount, `TaskScope` for async work, `PlatformModule` for native services, `PlatformView` for native controls.
 
-```cpp
-CornerRadius(12.0F)
-CornerRadius(16.0F, 4.0F, 16.0F, 4.0F)
-CornerRadius(CornerRadii::Top(16.0F))
-```
+An app-side modifier spec exposes nested `Extension` with `Extension(ViewNode&, const Spec&)` and `Update(ViewNode&, const Spec&)`:
 
-`CornerRadii` is plain geometry used directly by component styles and other APIs that request radii; it is not itself a modifier. `CornerRadius` has constructors and is not an aggregate, so do not use designated initialization for it or invent a `RoundedCorners` alias.
+- `Update`: apply compatible spec changes without resetting unrelated retained state. Make specs equality-comparable so reconciliation skips no-op updates.
+- `OnFrame`: advance animation and return `FrameResult` (`wake_after` for timed wakeups). Schedule frames only while active; returning `needs_frame` does not invalidate cached paint—call protected `InvalidatePaint()` when visual state changes.
+- `PrepareGeometry(ViewNode&, TextMeasurer&)`: runs after final transforms and before paint. Borrow `TextMeasurer` synchronously (store metrics, not the measurer) and return exact changed `PaintInvalidation` phases. Text affecting measurement belongs in `Layout`.
+- `PaintBehindContent` / `PaintAboveContent`: emit platform-neutral paint in node-local coordinates. Use [mounted coordinate APIs](layout-and-ui.md#mounted-coordinate-spaces) for window geometry.
+- Input hooks (`OnInteraction`, hit-test, pointer, `HoverHitTest`/`OnHover`/`HoverWhenDisabled`, focus, `OnKey`, Back, scroll): implement only owned hooks and full cancel/termination paths. Prefer `ViewEvents::Hover` for app hover. `OnKey` runs after `KeyIntercept` and text input, before `KeyDown`/`KeyUp` (return `true` to consume).
+- `BuildSemantics` / `OnSemanticAction`: call `InvalidateSemantics()` when retained semantic state changes; see [SemanticBuilder](text-input-and-semantics.md#semantics) for virtual children.
+- `GetTextInputClient` / `GetTextSelectionClient`: only for genuine custom text editors.
+- Never retain raw `ViewNode*`, child refs, or borrowed native objects past their callback lifetime.
 
-Leave `Shadow::offset` at its default zero value unless the visual design explicitly calls for a directional shadow. Omit an explicit zero `offset`, and do not introduce a directional offset merely to represent theme elevation.
+### Typed output
 
-## Extension choice
-
-Use built-in property modifiers for declarative configuration, and package reusable app UI as an ordinary component function. Use a retained modifier only when behavior needs mounted lifetime, frames, input, geometry, paint, or semantics. Use an event for semantic output and a stable key only for identity.
-
-Application layouts normally configure `Align`, `Grow`, `Frame`, and related modifiers through `.With(...)`. Apply `Align` to the `Stack` whose children it places, and apply `Grow` to the direct child whose share of remaining main-axis space it controls. When implementing a custom `Layout`, `.LayoutValue<Key>(value)` remains available for uncommon typed metadata consumed only by the immediate parent layout.
+Call protected `EmitEvent<Key>(...)` to invoke `.On<Key>()` on the owning View (reads current binding, no bubbling, `void` or `std::optional<Result>`, handler exceptions propagate). Call synchronously on the UI thread only from mounted input, semantic actions, or frame updates—never from ctor, `Update`, dtor, hit-test, `PrepareGeometry`, or paint. Pass an `EventEmitter` when an inner node must emit an outer component's event.

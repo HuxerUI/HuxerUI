@@ -1,11 +1,10 @@
 # HTTP Client
 
-HuxerUI provides `HttpClient` as a per-window root service backed by each platform's networking stack.
-Requests use `Task`, and continuations and progress callbacks run on the owning Runtime UI thread.
+`HttpClient` is a per-window root service backed by each platform's networking stack. Requests run via `Task`, and continuations and progress callbacks execute on the owning Runtime UI thread.
 
 ## Sending requests
 
-`SendAsync()` returns the response when the final headers are available. Read the body separately:
+`SendAsync()` resolves once final response headers arrive; read the body separately:
 
 ```cpp
 Task<HttpResult<HttpResponse>> CreateItem(const std::shared_ptr<HttpClient>& http) {
@@ -18,15 +17,11 @@ Task<HttpResult<HttpResponse>> CreateItem(const std::shared_ptr<HttpClient>& htt
 }
 ```
 
-`HttpResult<T>::Succeeded()` distinguishes a received HTTP response from a transport error.
-Status codes such as 404 and 500 are valid responses. After a successful result, use `result->StatusCode()` to read the status.
-Failures before final headers produce `HttpError`.
-
-Assign `Bytes`, a string literal, `std::string`, or `std::string_view` directly to `HttpRequest::body`. `HttpBody` owns the bytes, including any embedded nulls in a string or string view. The caller specifies the encoding and `Content-Type`.
+`HttpResult<T>::Succeeded()` separates a received HTTP response (including 4xx/5xx, inspected with `result->StatusCode()`) from pre-header transport failures (`HttpError`). Assign `Bytes`, string literals, `std::string`, or `std::string_view` directly to `HttpRequest::body` (`HttpBody` owns its bytes, including embedded nulls; set `Content-Type` yourself).
 
 ## Streaming uploads
 
-Set `HttpRequest::body` with `HttpBody::FromStream()` to send a file or another `AsyncInputStream` incrementally:
+Use `HttpBody::FromStream()` to upload a file or custom `AsyncInputStream` (via `AsyncInputStream::FromReader()`) incrementally without buffering the whole payload:
 
 ```cpp
 Task<HttpResult<HttpResponse>> UploadArchive(const std::shared_ptr<HttpClient>& http, File source) {
@@ -39,15 +34,11 @@ Task<HttpResult<HttpResponse>> UploadArchive(const std::shared_ptr<HttpClient>& 
 }
 ```
 
-The transport opens the stream on the application thread when it needs the data and reads it in bounded chunks. The optional second argument to `FromStream()` declares the exact byte count and supplies the upload progress total. Let the transport set the framing headers. To stream from a custom callback, return an `AsyncInputStream` created with `AsyncInputStream::FromReader()` from the opener.
-
-Each request reads the stream once. If a redirect or authentication challenge requires another copy of the same body, the request fails. A redirect that changes the request to a bodyless GET can still be followed when the platform permits it. Web uploads depend on streamed request support in Fetch and on the browser's transport and redirect rules.
+The transport invokes the opener on the application thread when ready and streams in bounded chunks. Pass the optional exact byte count as the second argument to supply upload `total_bytes`, and let the transport manage framing headers. Streams are read once: redirects or auth challenges that require replaying the body fail (redirects changing to bodyless GET can still follow where supported), and Web uploads depend on browser Fetch streaming support.
 
 ## Reading responses
 
-Read a small response through EOF with `response.ReadBytesAsync()` or `response.ReadStringAsync()`. String reads validate UTF-8 and report `IoErrorCode::InvalidEncoding` for invalid text.
-
-For downloads or an ongoing stream, use `response.Body()` to choose the maximum size of each read or copy buffer:
+Use `response.ReadBytesAsync()` or `response.ReadStringAsync()` (validating UTF-8, reporting `IoErrorCode::InvalidEncoding` on invalid text) for small payloads, or stream from `response.Body()` for downloads:
 
 ```cpp
 Task<bool> DownloadArchive(const std::shared_ptr<HttpClient>& http, File destination) {
@@ -80,22 +71,11 @@ Task<bool> DownloadArchive(const std::shared_ptr<HttpClient>& http, File destina
 }
 ```
 
-All reading methods consume from the current body position. Await each operation before starting another and keep the response alive while reading.
-`ReadAsync(maximum_bytes)` returns between 1 and `maximum_bytes` owned bytes, with empty `Bytes` representing EOF.
-Chunks are arbitrary binary boundaries and do not preserve text, JSON, multipart, or application-record boundaries.
-Sequential reads preserve response byte order, including when the next read starts immediately after the preceding one completes.
-Reading after EOF remains an empty success; reusing a failed stream, overlapping operations, or accessing a moved-from stream throws `std::logic_error`.
-
-Failures before final headers appear in `HttpResult<HttpResponse>`. Body operations return `IoError` after headers, and the response still provides its status and headers.
-Destroying an unfinished response or canceling a suspended body read cancels its transfer.
-
-`max_response_bytes` limits the bytes delivered after platform decoding. A limit of zero allows an empty response. An oversized response cancels the transfer and reports `IoErrorCode::TooLarge` from the body operation.
-
-Web requires a readable Fetch stream for responses with a body.
+Keep `HttpResponse` alive and await each read sequentially (`ReadAsync(maximum_bytes)` returns 1 to `maximum_bytes` arbitrary binary bytes, with empty `Bytes` signaling EOF; reusing a failed stream, overlapping reads, or accessing a moved-from stream throws `std::logic_error`). Post-header read failures return `IoError` while status and headers stay readable; destroying an unfinished response or canceling a pending read cancels the transfer. `max_response_bytes` caps decoded delivered bytes (`0` allows only empty bodies; exceeding cancels with `IoErrorCode::TooLarge`). Web requires a readable Fetch stream for bodies.
 
 ## Transfer progress
 
-`SendAsync()` accepts an optional progress callback:
+Pass an optional progress callback to `SendAsync()`:
 
 ```cpp
 HttpResult<HttpResponse> result = co_await http->SendAsync(
@@ -107,41 +87,12 @@ HttpResult<HttpResponse> result = co_await http->SendAsync(
     });
 ```
 
-Upload progress counts request bytes accepted by the platform transport, not bytes acknowledged by the server.
-An early response such as 401 or 413 may arrive without a final upload callback.
-Redirect replays never make the logical uploaded count exceed the buffered body size. For a streamed request, `total_bytes` is the declared length when supplied.
-
-Download progress counts the exact bytes consumed by the response body operations.
-Those bytes reflect any automatic decoding performed by the current platform transport.
-`total_bytes` is present only when the platform exposes a reliable total for that same delivered representation.
-If delivered bytes contradict a reported total, later progress omits the total instead of reporting an impossible fraction.
-Progress is monotonic, but callback frequency is intentionally unspecified.
-Throwing from a progress callback cancels the operation and rethrows from the current Task.
+Upload progress counts bytes accepted by the platform transport (early responses like 401/413 may omit a final upload callback; redirect replays never exceed the buffered size; streamed requests use the declared length if provided). Download progress counts exact decoded bytes consumed by body reads, supplying `total_bytes` only when reliable (omitted if decoded length disagrees). Progress is monotonic with unspecified cadence; throwing from the callback cancels the transfer and rethrows into the awaiting `Task`.
 
 ## Redirects, decoding, and lifetime
 
-`HttpRedirectPolicy::Follow` is the default. When a redirect changes the scheme, host, or effective port, the SDK removes caller-supplied `Authorization`, `Proxy-Authorization`, and `Cookie` fields for that and subsequent hops. Browser Fetch applies its own rules to credentials and cookies. Transfer progress for followed redirects describes the final response.
+`HttpRedirectPolicy::Follow` (default) strips caller-supplied `Authorization`, `Proxy-Authorization`, and `Cookie` headers across origin changes (scheme, host, or effective port; Web Fetch enforces browser rules). `FollowSameOriginOnly` fails on cross-origin redirects, and `Manual` returns redirect responses directly; both report `Unsupported` on Web. Compression is platform-managed without a second gzip layer.
 
-`FollowSameOriginOnly` fails before following a cross-origin redirect. `Manual` returns the redirect status, headers, and body as the response. Both policies return `Unsupported` on Web because Fetch cannot provide these guarantees for arbitrary request URLs.
+`timeout` bounds the full operation from start through EOF (including redirects and gaps between reads; `std::nullopt` disables the HuxerUI deadline while platform/network limits still apply). `read_idle_timeout` bounds each pending body read waiting for data after headers. `custom_method` accepts a case-sensitive HTTP token (subject to platform stack support), and `proxy` defaults to system routing (native backends also accept direct routing or an HTTP proxy URL such as `http://proxy.example.com:8080`; Web uses the browser).
 
-Compression remains platform-managed.
-HuxerUI does not add a second gzip pipeline, and a download total is omitted when an encoded content length cannot describe the delivered bytes reliably.
-
-The optional request timeout covers the operation from start through body EOF, including redirects and time spent between stream reads.
-`std::nullopt` disables the HuxerUI deadline but cannot disable failures imposed by the operating system, browser, or network stack.
-
-`read_idle_timeout` limits how long each pending body read waits for data after final headers, including when the overall timeout is disabled. Time between reads and reads served from the buffer do not count against it.
-
-`custom_method` accepts a case-sensitive HTTP token. A platform may reject methods its networking stack cannot send. `proxy` defaults to system routing. Native adapters also accept direct routing or an explicit HTTP proxy URL such as `http://proxy.example.com:8080`. Web delegates proxy routing to the browser.
-
-HTTP transports use their native asynchronous facilities or their existing private network executor.
-They do not use `RunWorker`.
-Ordinary Android and iOS requests do not acquire background-execution time; applications that must continue through suspension use an explicit platform background task or background transfer capability.
-macOS requests follow the application's normal process lifetime and system scheduling rather than the mobile suspension contract.
-
-URLs must be absolute HTTP or HTTPS URLs.
-GET and HEAD reject nonempty bodies; header names and values reject invalid protocol characters; specified timeouts must be positive.
-Invalid request configuration throws `std::invalid_argument` synchronously from `SendAsync()`.
-
-Retries, resumable uploads, implicit file transfers, WebSocket, certificate pinning, and a framework-owned cookie jar remain outside this API.
-See [HTTP Client Design](../design/http.md) for transport ownership and concurrency contracts.
+Transports run on native async stacks or private network executors (not `RunWorker`). Mobile requests do not extend background execution across suspension (use system tasks for work that must survive backgrounding); macOS follows normal desktop process lifetime. Invalid request config (non-HTTP/HTTPS URLs, non-empty GET/HEAD bodies, invalid header characters, non-positive timeouts) throws `std::invalid_argument` synchronously from `SendAsync()`. Retries, resumable uploads, WebSockets, certificate pinning, and framework cookie jars are out of scope. See [HTTP Client Design](../design/http.md).

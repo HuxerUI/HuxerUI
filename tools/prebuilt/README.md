@@ -1,30 +1,23 @@
 # HuxerUI Host Tools
 
-Host tools are distributed by operating system and architecture:
+Host tools are distributed by host operating system and architecture:
 
 ```text
 prebuilt/<windows|macos|linux|android>/<architecture>/<hcg|hrc>[.exe]
 ```
 
-These executables run on the build host. Their platform and architecture are independent of the application target and Android ABI. CMake selects the matching executable automatically and stops configuration when that host package is unavailable.
+These executables run on the build host independently of the target platform or Android ABI. CMake selects the matching host binary automatically and fails configuration if the host package is missing.
 
-Current host tools are:
+Current host tools:
 
-- HuxerUI Code Generator (`hcg`) for `[[huxerui::composable]]` transformation and direct composition-call validation
-- HuxerUI Resource Compiler (`hrc`) for typed keys with default or explicitly named generated headers, resource indexes, ordered package merging, and package staging
+- HuxerUI Code Generator (`hcg`): transforms `[[huxerui::composable]]` functions and validates direct composition calls.
+- HuxerUI Resource Compiler (`hrc`): generates typed resource key headers, builds resource indexes, merges ordered packages, and stages output.
 
-Each distributed host and architecture directory must contain every tool required by the project configuration.
+Each host/architecture directory must contain every tool required by the project configuration. Rebuild prebuilt binaries whenever tool sources change; unit tests compile tool sources directly and do not verify checked-in executables. Checked-in packages bootstrap source builds, while SDK release jobs rebuild each host package from source before packaging. The `Update Host Tools` workflow rebuilds and validates all six host packages when tool inputs change on `main` and writes them back in one commit, with manual validation-only dispatch also supported; see [Host-tool updates](../../docs/development/sdk-packaging.md#host-tool-updates).
 
-Prebuilt executables must be rebuilt from the matching tool source whenever that source changes. Tests compile the tool sources directly and therefore do not prove that a distributed executable is current.
-The checked-in packages bootstrap source builds, while SDK release jobs rebuild the matching package from source before using or distributing it.
-The `Update Host Tools` workflow rebuilds and validates all six host packages when tool build inputs change on `main`, then writes the complete set back in one commit.
-Its manual entry point also supports validation without writeback; see [Host-tool updates](../../docs/development/sdk-packaging.md#host-tool-updates) for triggers, credentials, and concurrency behavior.
+Linux `x86_64` and `aarch64` binaries require no GLIBC symbol newer than 2.28 and statically link the GNU C++ runtime. Architecture directory names follow platform conventions: `aarch64` on Linux, `arm64` on Apple platforms, and `arm64-v8a` on Android. Release CI enforces the Linux baseline with `.github/workflows/scripts/check_linux_binary_compatibility.sh`.
 
-Linux x86_64 and aarch64 tools require no GLIBC symbol newer than 2.28 and statically link the GNU C++ runtime.
-Linux uses `aarch64` for 64-bit Arm packages and directories, Apple platforms use `arm64`, and Android uses the ABI name `arm64-v8a`.
-Release CI applies that stricter tool contract through `.github/workflows/scripts/check_linux_binary_compatibility.sh` so a newer build host cannot silently raise their glibc baseline or add a GLIBCXX runtime requirement.
-
-Rebuild a native package or an explicitly selected cross-platform package through the shared scripts:
+Rebuild a native or cross-platform package with the shared scripts:
 
 ```bash
 sh scripts/build_tools.sh -p android
@@ -34,22 +27,16 @@ sh scripts/build_tools.sh -p android
 .\scripts\build_tools.ps1 -p android
 ```
 
-Android tool builds resolve the NDK from `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, or `ANDROID_HOME`, and accept an explicit `--android-ndk` or `-AndroidNdk` path.
-They target Android API 24 and produce native Bionic executables for `arm64-v8a` hosts.
-All platform builds accept an explicit CMake toolchain and output directory.
-Selecting another operating system, or a non-native Linux architecture, requires that toolchain instead of relabeling native output.
-Architecture is inferred from the selected platform and current CPU, with Android fixed to `arm64-v8a` and Windows fixed to `x86_64`.
-It remains explicitly selectable for separate macOS arm64 and x86_64 packages and cross-architecture Linux builds.
+Android host tool builds resolve the NDK from `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `ANDROID_HOME`, or an explicit `--android-ndk` / `-AndroidNdk` argument, targeting Android API 24 for `arm64-v8a` hosts. All builds accept an explicit CMake toolchain and output directory; targeting another OS or non-native Linux architecture requires a matching toolchain rather than relabeling native output. Architecture defaults from the selected platform and CPU (`arm64-v8a` on Android, `x86_64` on Windows) and can be selected explicitly for macOS `arm64`/`x86_64` and cross-architecture Linux builds.
 
 ## macOS distribution
 
-Release binaries must be signed with a Developer ID Application certificate, packaged for distribution, and submitted to Apple's notarization service.
-Use a distribution format supported by Apple's current notarization and ticket-stapling workflow when an offline-verifiable release is required.
+Release binaries must be signed with a Developer ID Application certificate, packaged, and notarized with Apple's notarization service (using a staple-compatible format when offline verification is required).
 
-For a trusted local checkout whose downloaded tools were quarantined by an archive utility, remove that attribute explicitly:
+For a trusted local checkout whose downloaded tools carry an archive quarantine attribute, clear it explicitly:
 
 ```bash
 xattr -dr com.apple.quarantine tools/prebuilt/macos
 ```
 
-This local operation does not replace release signing or notarization and must not run implicitly during CMake configuration.
+This local command does not replace release signing or notarization and must not run implicitly during CMake configuration.

@@ -39,13 +39,13 @@ huxerui doctor
 huxerui run windows
 ```
 
-The project above uses headers (`#include <huxerui/huxerui.h>`) and CMake. For a C++ modules project, whose sources write `import huxerui;` and which mcpp builds:
+The project above uses headers (`#include <huxerui/huxerui.h>`) and CMake. To create a C++ modules project built with mcpp (`import huxerui;`):
 
 ```bash
 huxerui create app hello_modules --build-system mcpp
 ```
 
-A library defaults to, and is recommended with, `--build-system cmake,mcpp`: you maintain its headers, the mcpp build generates its module interface, and consumers can either include or `import` it. See [C++ Modules and mcpp](skills/huxerui-app-development/references/cpp-modules-and-mcpp.md).
+Libraries default to `--build-system cmake,mcpp`: maintain the headers, let mcpp generate the module interface, and consumers can either `#include` or `import` the library. See [C++ Modules and mcpp](docs/guide/cpp-modules.md).
 
 ## Example
 

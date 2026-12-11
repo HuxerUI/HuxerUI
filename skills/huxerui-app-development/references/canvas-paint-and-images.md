@@ -1,35 +1,20 @@
 # Canvas, Paint, and Images
 
-## Colors and fills
+## Colors, fills, and image sources
 
-`Color` stores normalized red, green, blue, and alpha channels. Prefer `Color::Rgb(...)`, `Color::Transparent()`, `Color::Black()`, and `Color::White()` instead of mixing byte and normalized channel conventions. When an external value is already packed, use `Color::Rgba32(0xRRGGBBAA)` or `Color::Argb32(0xAARRGGBB)` so the channel order remains explicit.
+- `Color` stores normalized RGBA (`Color::Rgb(...)`, `Transparent()`, `Black()`, `White()`, `Rgba32(0xRRGGBBAA)`, `Argb32(0xAARRGGBB)`).
+- `Brush` holds `Color`, `LinearGradient`, or `RadialGradient` (stops in `[0, 1]`, geometry normalized to painted bounds, optional `transform`). `VisualFill` wraps `Brush` or `ImageFill` (fit, alignment, sampling, optional tint, opacity).
+- Place static icons/logos under `resources/images` (prefer SVG + `currentColor` for tint; never translate static SVGs into C++ paths) and pass generated `ImageResource` directly to `Image`, icons, or `VisualFill`. Use `UseVectorImage(...)` only when `VectorAsset` is required, `VectorAsset::Create(...)` only for runtime-generated vectors, and `ExternalTexture` for live external frames.
 
-`Brush` is the shared source-paint value for `Color`, `LinearGradient`, and `RadialGradient`. It intentionally excludes geometry, `StrokeStyle`, opacity, blending, filters, images, and platform drawing objects. `VisualFill` accepts a `Brush` or `ImageFill`, with direct Color and gradient construction for concise declarations. Gradient start, end, center, and radius values are normalized to the painted bounds; stops use offsets from `0.0F` to `1.0F`. Set the gradient's `transform` to rotate, scale, skew, or translate that normalized sampling space without moving the painted geometry; leave its identity default when no transform is needed. `ImageFill` adds fit, alignment, sampling, optional tint, and opacity to an `ImageVariant`. The same fill vocabulary is used by `Background` and interaction indication layers.
+## Canvas, paths, and text
 
-## Image sources
+Use `Canvas(painter)` only for dynamic, size-dependent, or interactive drawing (charts, signatures, generated geometry). Give it bounded constraints, draw in local coordinates, and never place `PlatformView` children through `Canvas`.
 
-`ImageVariant` accepts the image forms exposed by the active SDK, including resource-backed and resolved assets. `Image` provides fit, alignment, sampling, and tint.
-
-For a static icon, illustration, or logo, add or preserve an SVG or raster file under `resources/images` and pass its generated `ImageResource` directly to `Image`, an icon-taking component, or `VisualFill`. Prefer SVG for scalable vector artwork and use `currentColor` when the same artwork should follow a component tint. Do not translate static SVG geometry into C++ paths.
-
-Use `UseVectorImage(...)` only when custom drawing or another API actually requires the resolved `VectorAsset`. Use `VectorAsset::Create(...)` for vector content genuinely generated from C++ data or runtime geometry, not as the default way to author application icons. Use `ExternalTexture` only for live frames produced outside HuxerUI.
-
-## Canvas
-
-Use `Image` and packaged assets for static artwork, `Text` for ordinary text, and built-in components and modifiers for normal UI structure. Choose `Canvas` only when drawing is dynamic, size-dependent, or interactive in a way those declarations cannot express, such as charts, signatures, or generated geometry. Do not recreate static icons, standard controls, or layout with Canvas.
-
-`Canvas` receives a `PaintContext` and assigned `Size`. Give it explicit or parent-derived constraints. Draw in local coordinates and do not use Canvas to arbitrarily place `PlatformView` children.
-
-`PaintContext` emits platform-neutral commands for rectangles, text, images, circles, lines, arcs, borders, shadows, paths, clips, and transforms. `DrawRect()`, `FillPath()`, and `StrokePath()` accept a `Brush`, so Color and gradient sources use the same geometry API. Balance every pushed clip or transform with a pop on every path. Call only public drawing methods; `PaintCommand`, `RenderScene`, and renderer integration are framework boundaries rather than application extension points.
-Gradient geometry and its transform are normalized to exact Path bounds unless explicit Brush bounds are supplied; those bounds define coordinates and do not clip the fill or stroke. Use the explicit form when separate Paths must share one continuous gradient. Color Brushes ignore the coordinate bounds.
-
-## Paths and text
-
-Use `Path` and its public builder operations for filled or stroked geometry. `StrokeStyle` is the single stroke configuration accepted by `DrawLine()`, `DrawArc()`, `DrawBorder()`, and `StrokePath()`; do not pass width, cap, or join as parallel arguments. Dash entries alternate painted and skipped lengths in local logical units, an odd entry count repeats to form an even cycle, and each Path contour restarts at `dash_offset`.
-
-`Path::ArcTo()` continues the active contour with an endpoint-based elliptical arc. Supply local x/y radii, x-axis rotation in radians, `ArcSize`, `ArcDirection`, and the endpoint; clockwise follows HuxerUI's downward-Y logical coordinates. Undersized radii scale to reach the endpoint, either zero radius produces a line, and a coincident endpoint adds no segment. Use two endpoint arcs for a complete ellipse. Use `PaintContext::DrawArc()` instead for an independent stroked circular arc that does not join a Path contour.
-
-Use `Path::Contains(point, fill_rule)` to test a local point against the same filled geometry used by custom Canvas interaction. Match the rule passed to `FillPath()` or `PushPathClip()`; open contours close implicitly and their boundaries are included. This query does not test stroke width.
+- `PaintContext` draws rects, paths (`FillPath`/`StrokePath` accept `Brush`), lines, arcs, borders, circles, shadows, images, text, clips, and transforms (balance every push/pop). Gradient geometry normalizes to exact path bounds unless explicit brush bounds are supplied (defines coordinates without clipping; useful for continuous gradients across multiple paths).
+- `StrokeStyle` is the single stroke config for `DrawLine`, `DrawArc`, `DrawBorder`, and `StrokePath` (dash arrays alternate paint/skip in logical units; odd lengths repeat to an even cycle; each contour restarts at `dash_offset`).
+- `Path::ArcTo(rx, ry, rotation_rad, ArcSize, ArcDirection, end)` appends an elliptical arc (clockwise in downward-Y coords; zero radius = line; coincident end = no-op; use 2 arcs for a full ellipse). Use `PaintContext::DrawArc()` for standalone circular arcs.
+- `Path::Contains(point, fill_rule)` hit-tests the filled interior + boundary (matching `FillPath`/`PushPathClip`, not stroke width).
+- `UseTextMeasurer()` provides platform glyph metrics (pass shaping locale); `Canvas` text with an empty shaping locale inherits the node's `Locale` ([resources-files-network.md](resources-files-network.md#locale-and-text-shaping)).
 
 ```cpp
 paint.DrawLine({0.0F, 12.0F}, {120.0F, 12.0F}, Color::Black(),
@@ -38,65 +23,33 @@ paint.StrokePath(path, LinearGradient{.stops = {{0.0F, Color::Black()}, {1.0F, C
                  StrokeStyle{.width = 3.0F, .join = StrokeJoin::Round});
 ```
 
-Respect fill rules when filling, clipping, or querying paths. Text painting uses `TextStyle`, shaping options, and layout options. `UseTextMeasurer()` provides the active platform text measurer during composition; do not invent glyph metrics. Prefer `Text` for ordinary UI text because it owns layout and semantics.
-
-Canvas text with an empty shaping locale inherits the node's Locale, while a TextMeasurer needs explicit locale input. Keep custom measurement and painting consistent using the [locale and shaping contract](resources-files-network.md#locale-and-text-shaping).
-
 ## Backdrop filters
 
-Use `.With(Backdrop(BackdropFilter::GaussianBlur(sigma)))` to filter pixels behind a View within its resolved corner shape, before its background and content are painted. Use `PaintContext::DrawBackdrop(rect, filter, radii)` to place the same effect at a specific point in the paint order. Sigma is the Gaussian standard deviation in logical pixels.
+Attach `.With(Backdrop(BackdropFilter::GaussianBlur(sigma)))` (runs before background/content within corner shape) or call `PaintContext::DrawBackdrop(rect, filter, radii)` (`sigma` in logical px). Samples earlier paint in the current slice/opacity group (`PlatformView` and independent surfaces delimit capture; unreadable backdrops leave pixels unchanged; unsupported custom shaders fall back to Gaussian blur).
 
-Backdrop sampling reads earlier paint in the current drawing slice and opacity group. A `PlatformView` or independently presented surface delimits the capture. A backend may fall back to the requested Gaussian blur when a custom shader is unavailable. An unreadable backdrop leaves the existing pixels intact.
+Custom shaders: compile once via `BackdropShader::FromSources()` and reuse with `BackdropFilter::FromShader()`. Define `huxerui_backdrop(HuxerUIBackdropInput data)` with identical parameter counts/order across variants:
 
-Create a custom program with `BackdropShader::FromSources()` and pass per-draw parameters to `BackdropFilter::FromShader()`. Define `huxerui_backdrop(HuxerUIBackdropInput data)` in each source variant and use the same parameter count and order across variants. Reuse the program when parameters change.
-
-- `data.position`, `data.size`, and `data.corner_radii` use logical pixels. Fragment and sample positions are relative to the destination's top-left corner. The radii are ordered top-left, top-right, bottom-right, bottom-left.
-- `huxerui_sample_backdrop(data, position)` reads the original capture. `huxerui_sample_blurred_backdrop(data, position)` reads the same capture with the Gaussian blur requested by `Sampling::blur_sigma`. When sigma is zero, both read the original capture. Samples and shader return values use premultiplied sRGB RGBA.
-- Both samplers clamp positions to the destination expanded by `Sampling::outsets`. The draw rectangle and clip still determine output coverage.
-- `huxerui_parameter(data, index)` reads a per-draw float by its zero-based index. Use a constant index with GLSL ES 1.00.
+- `data.position`, `data.size`, `data.corner_radii` (TL, TR, BR, BL) are logical pixels relative to destination top-left.
+- `huxerui_sample_backdrop(data, pos)` and `huxerui_sample_blurred_backdrop(data, pos)` (blurred by `Sampling::blur_sigma`) clamp to destination expanded by `Sampling::outsets` and return premultiplied sRGB RGBA.
+- `huxerui_parameter(data, index)` reads a per-draw float (constant index required in GLSL ES 1.00).
 
 ## External textures
 
-`ExternalTexture` is the shared base identity of a retained frame producer displayed through `Image(texture)`. Include the matching `<huxerui/<platform>/external_texture.h>` explicitly and select the concrete type from the producer source:
+Include `<huxerui/<platform>/external_texture.h>`, retain a concrete `ExternalTexture` via `std::shared_ptr`, and display with `Image(texture)`. Intrinsic DIP size is independent of frame pixels. `Finish()` ends production while keeping the last frame. Where supported, `AcquireFrame()` returns the latest read-only frame (keep alive through GPU use; follow platform sync/device rules).
 
 | Source | Concrete texture |
 | --- | --- |
-| CPU RGBA/BGRA rows | `windows::PixelTexture` or `linux::PixelTexture` with explicit PixelFrame dimensions and stride |
-| Windows D3D11 texture | `windows::D3D11Texture` |
-| Linux GL_TEXTURE_2D in a current GdkGLContext | `linux::GlTexture` |
-| Linux immutable GDK texture, including DMA-BUF imports | `linux::GdkTexture` |
-| Android Bitmap, GL_TEXTURE_2D, or producer Surface | `android::BitmapTexture`, `android::GlTexture`, or `android::SurfaceStreamTexture` respectively |
-| Apple CVPixelBuffer or Metal texture | `ios::PixelBufferTexture` / `macos::PixelBufferTexture`, or their `MetalTexture` counterparts |
-| Browser WebCodecs VideoFrame | `web::VideoFrameTexture` with `emscripten::val` |
+| CPU RGBA/BGRA rows | `windows::PixelTexture`, `linux::PixelTexture` (copies rows; set `PixelFrame` dims/stride) |
+| Windows D3D11 | `windows::D3D11Texture` |
+| Linux GL_TEXTURE_2D / immutable GDK | `linux::GlTexture`, `linux::GdkTexture` |
+| Android Bitmap / GL / Surface | `android::BitmapTexture`, `android::GlTexture`, `android::SurfaceStreamTexture` |
+| Apple CVPixelBuffer / Metal | `ios::` / `macos::PixelBufferTexture`, `MetalTexture` |
+| Web WebCodecs VideoFrame | `web::VideoFrameTexture` (`emscripten::val`) |
 
-Retain one concrete texture through `std::shared_ptr` and pass it directly to Image. Its intrinsic DIP size is independent of frame pixel dimensions. `Finish()` ends production while preserving the last frame. Use `PlatformView` instead when a native control needs to own input, IME, or accessibility.
+Platform publication rules (GPU publication has source-specific copy/sync costs—never assume universal zero-copy):
 
-PixelTexture copies its rows; Android Bitmap and Apple pixel-buffer publication retain objects whose contents must remain immutable while HuxerUI may render them. GPU publication has source-specific synchronization and snapshot costs, not a universal zero-copy guarantee.
-
-### Acquire frames for external use
-
-Use the concrete texture's `AcquireFrame()` where its public platform header supports external consumers. It returns the latest published frame or an empty result before publication. Keep the acquired frame or imported resource alive through GPU use, treat its pixels as read-only, and follow the platform contract for synchronization and context or device compatibility. Publication inputs and acquired frames have separate ownership rules.
-
-### Windows GPU input
-
-`D3D11Texture::Publish` synchronously copies into an immutable shared snapshot, allowing source reuse or release afterward. Submit source writes first and externally serialize its device and immediate context. The source must be single-sampled, one-mip, one-slice BGRA8 UNORM with D3D11_USAGE_DEFAULT and no CPU access; row zero is the top edge and alpha is opaque or premultiplied. Producer and renderer must use the same graphics adapter. Rendering consumes the shared snapshot without a second GPU copy or implicit CPU fallback. This type is unavailable in Windows 7 compatibility builds; device removal requires publishing from a valid replacement device.
-
-### Linux GPU input
-
-Use `linux::GlTexture::PublishCurrent` for mutable GL_TEXTURE_2D content with level-zero GL_RGBA8 storage. Submit producer writes before publishing with its GdkGLContext current; the context must support OpenGL 3.2 or OpenGL ES 3.1. Publication synchronously copies an immutable GPU snapshot, allowing source reuse or deletion after return. HuxerUI owns GDK construction, synchronization, and snapshot cleanup. Serialize publications for one GlTexture and keep subsequent producer contexts in the same GL share group. Respect GdkGLContext thread affinity, including final GlTexture release, and supply the correct Origin and Alpha metadata.
-
-Use `linux::GdkTexture::Publish` only when the producer already owns a complete immutable `::GdkTexture`, such as a GdkDmabufTexture. Publication retains the native texture without copying or downloading it; the producer owns synchronization, immutable contents, and backing-resource lifetime. Publish may run on a producer thread, and replacing a frame may release its native texture on that thread, so thread-affine destroy callbacks must dispatch their resource work. The active GSK renderer and driver determine direct import or conversion; do not promise end-to-end zero-copy.
-
-### Android GPU input
-
-Call `GlTexture::PublishCurrent` with the producer EGL context current and without overlapping publications on the same texture. It copies GL_TEXTURE_2D content synchronously, so the source may be reused afterward. The optional acquire-fence fd is borrowed and duplicated; the caller still owns it. Without a fence, publication completes outstanding producer GL work. Supply the source's origin and alpha convention explicitly when they differ from the defaults.
-
-Use `SurfaceStreamTexture::Create` for Camera or MediaCodec producers and obtain their Surface through `Surface(environment)`, which returns a JNI local reference. `SetDefaultBufferSize` changes requested physical dimensions, not intrinsic DIP size. Finish closes the producer Surface and consumer while preserving the last latched frame. GPU-backed Android textures require hardware acceleration and do not silently read back to CPU memory.
-
-### Apple GPU input
-
-Use `ios::MetalTexture` or `macos::MetalTexture`; native C++ publication is available in Objective-C++ where `id<MTLTexture>` can be expressed. Finish producer command buffers before publishing a non-framebuffer-only 2D BGRA8 or RGBA8 texture. Publish copies level zero synchronously; choose the correct Origin and Alpha, then reuse or release the source after return. This GPU snapshot is not a zero-copy handoff. Objective-C and Swift expose PixelBufferTexture and MetalTexture through `HuxerUIPlatform`; these objects can travel in PlatformPayload without a texture-ID registry.
-
-### Web GPU producers
-
-`VideoFrameTexture::Publish` clones an open VideoFrame, allowing the caller to close its original afterward. Construction, publication, finish, and destruction stay on the browser main thread. Canvas2D and WebGL2 producers can create `new VideoFrame(canvas, {timestamp})`; capture WebGL content in the drawing callback before its drawing buffer can be discarded. Raw WebGLTexture and GPUTexture objects are not accepted. Check browser VideoFrame support, and do not promise end-to-end zero-copy merely because application code avoids pixel readback.
+- **Windows `D3D11Texture::Publish`**: sync copies into a shared snapshot (source reusable after). Submit writes and serialize device/immediate context first. Requires single-sampled, 1-mip, 1-slice BGRA8 UNORM, `D3D11_USAGE_DEFAULT`, no CPU access, top-down, opaque/premultiplied alpha, same adapter. Unavailable on Windows 7 compat builds; republish from replacement device after device removal.
+- **Linux `GlTexture::PublishCurrent`**: sync GPU snapshot of level-0 `GL_RGBA8` `GL_TEXTURE_2D` with current `GdkGLContext` (GL 3.2 or GLES 3.1; serialize per texture; keep same share group and context thread affinity through destruction; pass `Origin`/`Alpha`). **`GdkTexture::Publish`**: retains an already immutable `::GdkTexture` (e.g., `GdkDmabufTexture`) without copying; producer owns sync/immutability and thread-affine destroy dispatch.
+- **Android `GlTexture::PublishCurrent`**: current EGL context, no overlapping publishes, sync copies `GL_TEXTURE_2D` (optional acquire-fence fd is borrowed/duped; pass `Origin`/`Alpha`). **`SurfaceStreamTexture::Create`**: Camera/MediaCodec producer via `Surface(env)` (JNI local ref); `SetDefaultBufferSize` sets physical dims, not DIP size; requires HW acceleration (no CPU readback). `BitmapTexture` retains immutable Bitmaps while rendered.
+- **Apple `MetalTexture`**: Objective-C++ `id<MTLTexture>` (non-framebuffer-only 2D BGRA8/RGBA8; finish command buffers first; sync copies level 0; pass `Origin`/`Alpha`). `PixelBufferTexture` retains immutable buffers. Objective-C/Swift expose both via `HuxerUIPlatform` and pass them directly in `PlatformPayload`.
+- **Web `VideoFrameTexture::Publish`**: browser main thread only; clones open `VideoFrame` (close original afterward). Capture WebGL2 with `new VideoFrame(canvas, {timestamp})` inside the draw callback before buffer discard. Raw `WebGLTexture`/`GPUTexture` not accepted.

@@ -2,7 +2,7 @@
 
 ## Package application resources
 
-The generated app registers its `resources` directory with `huxerui_add_app(... RESOURCES resources RESOURCE_NAMESPACE app)`. Put static resources in these directories.
+Register the application's `resources` directory with `huxerui_add_app(... RESOURCES resources RESOURCE_NAMESPACE app)` and organize static files as follows:
 
 ```text
 resources/
@@ -17,9 +17,9 @@ resources/
     zh.properties
 ```
 
-Include the generated `<app_resources.h>` for keys in `app::images`, `app::raw`, and `app::strings`. `Image(app::images::logo)` and `Text(app::strings::welcome)` resolve their resources under the mounted Environment. Apple asset catalogs, Android manifests, and other shell assets stay in their platform projects.
+Include the generated `<app_resources.h>` for typed keys in `app::images`, `app::raw`, and `app::strings`. `Image(app::images::logo)` and `Text(app::strings::welcome)` resolve under the mounted `Environment`, while Apple asset catalogs, Android manifests, and other shell assets stay in their platform projects.
 
-Libraries register a primary resource root through `huxerui_add_library`. For additional roots, call `huxerui_add_resources` on the target in precedence order.
+Libraries register their primary resource root with `huxerui_add_library`; add extra roots to any target in precedence order with `huxerui_add_resources`:
 
 ```cmake
 huxerui_add_resources(my_app
@@ -28,36 +28,34 @@ huxerui_add_resources(my_app
 )
 ```
 
-The namespace identifies both the resource domain and generated C++ namespace. A later root replaces matching variants and keeps the others. Roots on the same target must be distinct and nonoverlapping. Library dependency resources enter the application package through `huxerui_use_library`.
+`NAMESPACE` names both the resource domain and generated C++ namespace. Later roots override matching variants while keeping others, roots on the same target must not overlap, and library resources flow into the application package through `huxerui_use_library`.
 
-Static PNG, JPEG, and SVG files under `images` produce image keys. Name density variants with an `@2x` or `@3x` suffix and give them the same logical size at their declared scales. SVGs use one scale-independent variant. See the [compiled SVG subset](../design/resources.md#vectorasset-and-svg-resources) when preparing vector assets.
+PNG, JPEG, and SVG files under `images/` generate image keys. Name density variants with `@2x` or `@3x` using the same logical size at each declared scale; SVGs provide one scale-independent variant (see the [compiled SVG subset](../design/resources.md#rawresource-raster-and-vector-assets)).
 
 ## Localized strings
 
-Declare keys and their positional formatting arguments in `strings/default.properties`. Add language or regional overrides in files such as `strings/zh.properties` or `strings/zh-TW.properties`.
+Define keys and positional placeholders in `strings/default.properties`, and add language or regional overrides such as `strings/zh.properties` or `strings/zh-TW.properties`:
 
 ```properties
 welcome = Hello, {0}
 file_count = "{0} has {1} files"
 ```
 
-Translations may reorder, repeat, or omit arguments from the default catalog. Callers supply the full default argument list. Use `{{` and `}}` to render literal braces. `Text::Format(app::strings::file_count, user_name, count)` defers resolution until the Text is mounted. Use `UseString()` if a composable needs the resolved string immediately.
+Translations may reorder, repeat, or omit arguments while callers pass the full default argument list (escape literal braces as `{{` and `}}`). `Text::Format(app::strings::file_count, user_name, count)` defers lookup until mount; call `UseString()` when composition needs the resolved string immediately.
 
-To override the locale for a subtree, wrap its content in `ProvideEnvironment(Locale::FromLanguageTag("zh-Hans-CN"), content)`. For application-thread callbacks, capture the service obtained from `UseService<Resources>()` in composition. Its `GetString()`, `GetImage()`, `GetVectorImage()`, and `GetRawResource()` methods resolve values without subscribing to changes.
+Override a subtree's locale with `ProvideEnvironment(Locale::FromLanguageTag("zh-Hans-CN"), content)`. For application-thread callbacks outside composition, capture `UseService<Resources>()` and call `GetString()`, `GetImage()`, `GetVectorImage()`, or `GetRawResource()` without subscribing.
 
 ## Read raw assets and independent packages
 
-`UseRawResource()` returns a lightweight reference without loading its payload. `ReadBytes()` and `ReadString()` return owned contents. Pass `true` to keep successfully read package bytes for reuse across copies of that asset. An existing cache remains available even when the argument is `false`. `ReadString()` preserves bytes, including BOMs and embedded nulls.
+`UseRawResource()` returns a lightweight handle without reading bytes. `ReadBytes(cache)` and `ReadString(cache)` return owned contents (`ReadString()` preserves BOMs and embedded nulls); pass `true` to cache the payload across copies (existing caches stay usable when passing `false`). For incremental reads without populating the whole-asset cache, call `OpenRead()` or `OpenReadAsync()`. Construct in-memory assets with `RawAsset::FromBytes()` (owned), `CopyBytes()` (borrowed), or `FromSharedBytes()` (shared immutable buffer).
 
-Use `OpenRead()` for a synchronous cursor or `OpenReadAsync()` in a task to consume the package incrementally. Each open starts from byte zero, and stream reads do not fill the whole-asset cache. Use `RawAsset::FromBytes()` for owned memory, `CopyBytes()` for borrowed memory, or `FromSharedBytes()` to retain an externally owned immutable range.
-
-`Resources::OpenPackage(File("path/to/package"))` opens the `hrc` output package directory containing `huxerui/resources.bin` and its payloads. The resolver can be shared across threads and used outside Runtime. It uses English and 1x by default. Pass a `ResourceConfiguration` for another locale or display scale. Keep the resolver alive through uncached raw access and keep its package directory stable. Already opened streams own their sources.
+`Resources::OpenPackage(File("path/to/package"))` opens an `hrc` output directory containing `huxerui/resources.bin` for thread-safe use outside `Runtime` (English and 1x by default; pass `ResourceConfiguration` to override). Keep the resolver alive during uncached raw reads and keep its directory intact; opened streams retain their own sources.
 
 ## Display and draw images
 
-Pass an `ImageResource`, `ImageAsset`, `VectorAsset`, or `Bitmap` to `Image`. Use `Fit()` and `Align()` to place the image inside its layout box. `Sampling()` selects raster filtering. `Tint()` applies to vector content. A live `ExternalTexture` uses the separate `Image(std::shared_ptr<ExternalTexture>)` constructor.
+Pass an `ImageResource`, `ImageAsset`, `VectorAsset`, or `Bitmap` to `Image`, configuring placement with `Fit()` and `Align()`, raster filtering with `Sampling()`, and vector recoloring with `Tint()`. Live frames use `Image(std::shared_ptr<ExternalTexture>)`.
 
-Resolve a concrete asset in composition before capturing it for custom drawing. Use `UseImage()` for raster resources or `UseVectorImage()` for vector resources.
+In custom `Canvas` drawing, resolve assets during composition with `UseImage()` or `UseVectorImage()` before capturing them:
 
 ```cpp
 [[huxerui::composable]]
@@ -72,11 +70,9 @@ View LogoCanvas() {
 
 ## Load, edit, and save pixels
 
-`ImageAsset` retains encoded PNG or JPEG bytes. `ImageAsset::FromFile(file)` reads a local `File` synchronously. For a [FileReference](files.md#external-files-and-directories), an asynchronous local read, or a network response, pass the successfully read bytes to `ImageAsset::FromEncoded()`. Use `CopyEncoded()` when the bytes are borrowed.
+`ImageAsset` holds encoded PNG or JPEG bytes: load synchronously from disk with `ImageAsset::FromFile(file)`, or construct from bytes (e.g., an async read, network response, or [FileReference](files.md#external-files-and-directories)) with `ImageAsset::FromEncoded()` or `CopyEncoded()`.
 
-Await `DecodeAsync()` to get a `Bitmap` with upright RGBA8 pixels at the asset's scale. Orientation metadata can swap the pixel axes. `PixelWidth()` and `PixelHeight()` describe the stored grid, while `IntrinsicSize()` divides those dimensions by `Scale()`. A 400 × 200 bitmap at scale 2 has a natural 200 × 100 logical size.
-
-`Crop()`, `Resize()`, and `Transform()` return bitmaps and preserve scale. Use `Bitmap::FromRgba8()` to take ownership of tightly packed pixels or `CopyPixels()` to import borrowed RGBA, BGRA, or ARGB rows with a stride.
+Await `DecodeAsync()` to produce an upright RGBA8 `Bitmap` at the asset's scale (EXIF orientation may swap axes). `PixelWidth()` and `PixelHeight()` report the pixel grid, while `IntrinsicSize()` divides by `Scale()`. Edit bitmaps with `Crop()`, `Resize()`, and `Transform()` (preserving scale), or build one with `Bitmap::FromRgba8()` (owned tightly packed pixels) or `CopyPixels()` (borrowed RGBA/BGRA/ARGB rows with stride):
 
 ```cpp
 Task<bool> SaveSquareThumbnail(ImageAsset image, File destination) {
@@ -86,8 +82,4 @@ Task<bool> SaveSquareThumbnail(ImageAsset image, File destination) {
 }
 ```
 
-`ImageAsset::SaveAsync()` writes the original bytes and metadata. `Bitmap::SaveAsync()` encodes before writing to `File`. PNG preserves transparency. JPEG composites against the opaque background in `ImageEncodeOptions`. Use `EncodeAsync()` to keep the output bytes in memory. For a complete picker, editing, and export flow, see the [Bitmap example](../../examples/bitmap/main.cpp).
-
-Call `ExternalTexture::SnapshotAsync()` on the owning UI thread to capture the current frame. Await the task to receive a scale-1 `Bitmap`, or an empty optional before the first frame. A finished producer can still supply its last frame.
-
-See [Resource and image design](../design/resources.md) for package resolution, cache ownership, and renderer behavior.
+`ImageAsset::SaveAsync()` writes the original encoded bytes, while `Bitmap::SaveAsync()` encodes first (PNG preserves alpha; JPEG composites onto `ImageEncodeOptions`'s opaque background) and `EncodeAsync()` returns encoded bytes in memory; see the [Bitmap example](../../examples/bitmap/main.cpp). Call `ExternalTexture::SnapshotAsync()` on the owning UI thread to capture the latest frame as a scale-1 `Bitmap` (or `std::nullopt` before the first frame). See [Resource and Image Design](../design/resources.md) for package resolution and caching details.

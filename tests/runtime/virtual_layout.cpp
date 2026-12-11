@@ -1,5 +1,7 @@
 #include "runtime_test_support.h"
 
+#include <numeric>
+
 namespace huxerui::test {
 
 int virtual_item_factory_calls = 0;
