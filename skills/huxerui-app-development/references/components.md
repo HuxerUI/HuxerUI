@@ -6,7 +6,7 @@ Decision catalog; verify exact signatures in the active SDK headers.
 
 | Component | Contract |
 | --- | --- |
-| `Text` | Takes `StringVariant` or `AttributedText` + optional `TextRole`. `.Style(TextStyle)`, `.Shaping(TextShapingOptions)`, `.Align(TextAlign)`, `.VerticalAlign(TextVerticalAlign)`, `Text::Format(...)`. See [text-input-and-semantics.md](text-input-and-semantics.md#text-and-selection). |
+| `Text` | Takes `StringVariant` or `AttributedText` + optional `TextRole`. Call `.Style(TextStyle)`, `.Shaping(TextShapingOptions)`, `.Align(TextAlign)`, `.VerticalAlign(TextVerticalAlign)`, `.LineLimit(...)`, `.Overflow(TextOverflow::Clip\|Ellipsis\|StartEllipsis\|MiddleEllipsis)` **before** `.With(...)` (`Text` inherits `View`, not `TypedView`). `Text::Format(...)`. See [text-input-and-semantics.md](text-input-and-semantics.md#text-and-selection). |
 | `Image` | Takes `ImageVariant` or `std::shared_ptr<ExternalTexture>`. Pass generated `ImageResource` directly; configure `.Fit`, `.Align`, `.Sampling`, `.Tint`. |
 | `Canvas` | Takes `CanvasPainter` for dynamic/generated drawing only—not static icons, ordinary `Text`, layout, or standard controls. |
 | `Divider` | Horizontal by default; `Axis::Vertical` requires bounded height. |
@@ -53,8 +53,8 @@ Constructors accepting `State<T>` only read the current value; bind `.OnChanged(
 
 ## TreeView
 
-- `TreeView<Node>(roots, factory, item_info)` takes a root snapshot and app-owned node values/handles. `TreeItemInfo` provides nonempty label, enabled, controlled expanded, and optional controlled selected (absent = nonselectable; at most one selected item in the expanded snapshot).
-- Supply synchronous child snapshots via `.Children(...)`; handle `.OnExpandedChanged`, `.OnSelectionChanged`, and `.OnActivated` (independent of expand/select).
+- `TreeView<Node>(roots, factory, item_info)` takes a root snapshot (`std::vector<Node>`), `View(const Node&)` factory, and `TreeItemInfo(const Node&)` provider. `TreeItemInfo` fields: `label` (nonempty `StringVariant`), `enabled`, `expandable`, `expanded` (`true` requires `expandable`), and `selected` (`std::optional<bool>`; absent = nonselectable; at most one selected item in the expanded snapshot).
+- Supply synchronous children via `.Children([](const Node&) -> std::vector<Node> { ... })`; handle `.OnExpandedChanged([](const Node&, bool expanded) { ... })`, `.OnSelectionChanged([](const Node&) { ... })`, and `.OnActivated([](const Node&) { ... })` (independent of expand/select).
 - Apply stable `.Key(...)` on row roots when siblings insert/remove/reorder (unique per parent). Run async loading from a `TaskScope` above virtual rows so `.Children(...)` returns promptly.
 - Requires bounded vertical constraints and fixed row height (`.ItemExtent(...)` or `TreeViewStyle`). Optional `.CacheExtent`, `.Controller`, `.Style`, `.DisclosureIcon`.
 
@@ -67,4 +67,13 @@ Inline controls (not native dialogs; wrap with `UseDialog()` if needed). Both ta
 
 ## TextField details
 
-Configure `.Label`, `.Placeholder`, icons, `.Variant` (`Filled`, `Outlined`, `Standard`), `.LineLimits`, `.MaxLength`, `.Validation`, `.Secure`, `.Shaping(TextShapingOptions)`, `.Align(TextAlign)`, `.VerticalAlign(TextVerticalAlign)`, and `.InputConfiguration`. Alignment positions the editable paragraph inside its text box, not the `TextField` View itself. `TrailingIcon(icon)` is decorative; `TrailingIcon(icon, semantic_label)` creates an independent action target handled by `.OnTrailingIconClick(...)`. See [text-input-and-semantics.md](text-input-and-semantics.md).
+Configure `.Label`, `.Placeholder`, icons, `.Variant` (`Filled`, `Outlined`, `Standard`), `.LineLimits` (`TextFieldLineLimits::SingleLine()`, `MultiLine(min[, max])`), `.MaxLength`, `.Validation`, `.Secure`, `.Shaping(TextShapingOptions)`, `.Align(TextAlign)`, `.VerticalAlign(TextVerticalAlign)`, and `.InputConfiguration`. Alignment positions the editable paragraph inside its text box, not the `TextField` View itself. `TrailingIcon(icon)` is decorative; `TrailingIcon(icon, semantic_label)` creates an independent action target handled by `.OnTrailingIconClick(...)`. See [text-input-and-semantics.md](text-input-and-semantics.md).
+
+```cpp
+auto query = UseState(TextEditingValue{});
+return TextField(query)
+    .Label("Search")
+    .Placeholder("Type a query")
+    .OnChanged([query](const TextEditingValue& value) { query = value; })
+    .OnSubmitted([query] { RunSearch(query->text); });
+```

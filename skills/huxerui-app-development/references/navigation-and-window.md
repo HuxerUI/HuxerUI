@@ -4,6 +4,15 @@
 
 - `NavigationBar` and `NavigationPane` are controlled destination selectors, not routers. `DrawerLayout` pairs content with `StartDrawer`/`EndDrawer` (controlled `.Open` and `.OnOpenChanged`).
 - `NavigationStack(root_factory)` provides factory-based navigation. Routed navigation uses copyable, equality-comparable `Route` values, `State<NavigationPath<Route>>`, a root factory, a `Route → View` resolver, `UseNavigation<Route>()` (nearest stack), and `UseRootNavigation<Route>()` (root stack). Controller methods: `Push`, `Replace`, `Pop`, `SetPath`, `CanPop`, `Depth`. Keep route parameters in `Route`.
+
+```cpp
+auto path = UseState(NavigationPath<int>{});
+return NavigationStack(
+    [] { return CatalogPage(); },
+    path,
+    [](const int& id) { return ProductPage(id); }
+);
+```
 - Web: include `<huxerui/web/navigation.h>` and use `BrowserNavigationStack` with a URL codec (`Decode(location)` → optional path, `Encode(path)` → same-document location; one per document).
 
 ## Window content, chrome, and lifecycle

@@ -39,9 +39,9 @@ Component styles are typed `Environment` values (verify fields in active SDK hea
 | System bars | `SystemBarsAppearance` | `window.h` |
 
 - Surface types: `VisualFill` (color/gradient/image fill), `Border` / `std::optional<Border>`, and `CornerRadii` (plain geometry, distinct from the `CornerRadius` modifier in [modifiers.md](modifiers.md#corner-radii-and-shadows)). Use `Color` for text, icons, indicators, dividers, scrims, and tracks. Preserve `TimePickerStyle`'s distinct active-field, AM/PM, and dial selection roles.
-- `ThemeDefinition::Set(value)` replaces the entire style (not a partial patch; `Style::Default()` is a generic baseline, not Flat/Material).
+- `ThemeDefinition::Set(value)` replaces the entire style (not a partial patch; `Style::Default()` is a generic light baseline, not Flat/Material). Under `FlatTheme`, most component styles are derived lazily from `ThemeSpec` rather than stored in `Environment`, so `UseEnvironment<XStyle>()` falls back to light `Style::Default()`—whenever you override a style with `ThemeDefinition::Set(style)` in a dark or custom theme, populate its surface, border, and text colors from `UseTheme().colors`.
   - App-wide override: start from `MaterialThemeDefinition(tokens)` or `FlatThemeDefinition(tokens)`, call `.Set(...)`, wrap in `Theme { definition, AppContent() }`.
-  - Local subtree override: create an empty `ThemeDefinition overrides; overrides.Set(...);` and wrap in `Theme { overrides, Subtree() }` (inherits outer `ThemeSpec` and all unset styles).
+  - Local subtree override: create an empty `ThemeDefinition overrides; overrides.Set(style);` and wrap in `Theme { overrides, Subtree() }` (inherits outer `ThemeSpec` and all unset styles). Never chain `.With(...)` or `.On<...>()` onto `Theme { ... }` itself—attach modifiers to the inner View.
 
 ## Indication
 
@@ -67,11 +67,12 @@ Button("Next").OnClick([transition, page] {
 
 ## Presentation services
 
-- `UseToast()`: timed messages.
-- `UseDialog()`: modal dialogs (returns layer ID). Set `DialogOptions::initial_focus` to a bound [ViewHandle](modifiers.md#mounted-view-targets) inside the dialog for one focus attempt (falls back to first eligible control; closing restores prior focus).
+- `UseToast()`: passive timed messages.
+- `UseSnackBar()`: single window-scoped actionable banner (`snack_bar.Show("Item deleted", "Undo", RestoreItem)`); newer calls atomically replace the current request.
+- `UseDialog()`: modal dialogs—standard 1-button `dialogs.Show(title, msg, positive, on_pos)` and 2-button `dialogs.Show(title, msg, positive, negative, on_pos, on_neg)`, or custom `DialogFactory` taking `DialogContext` with `.Dismiss()`. Custom factory dialogs do **not** auto-wrap in a themed card (style the surface with `Background`, `Padding`, `CornerRadius`, `Frame`, `Shadow`) and should call a `[[huxerui::composable]]` function when using `UseState`. Set `DialogOptions::initial_focus` to a bound [ViewHandle](modifiers.md#mounted-view-targets) inside the dialog for one focus attempt (falls back to first eligible control; closing restores prior focus).
 - `UseBottomSheet()`: bottom modal sheet.
 - `UsePopup()`: `Show(target, ...)` tracks a bound `ViewHandle` across layout/scroll/transforms; `ShowAtAnchor(target, local_bounds, ...)` + `UpdateAnchor(id, local_bounds)` tracks a node-local rect (`false` if stale or wrong mode); `ShowAt(window_point, ...)` uses fixed window DIPs. Set `PopupOptions::retain_anchor_focus` when non-focusable popup clicks must keep focus on an anchored editor.
-- `UseMenu()`: anchored menus (`Show(target, ...)` / `ShowAt(window_point, ...)`).
+- `UseMenu()`: anchored menus (`menu.Show(target, {MenuItem("Rename", RenameItem), MenuItem("Delete", DeleteItem)})` or `ShowAt(window_point, ...)`).
 - `Tooltip`: modifier for hover/long-press help.
 
-Layers render outside the main tree but capture live `Environment` (following theme updates and retaining last values if the provider unmounts). Handles are window-bound and cannot present from an app task without a live window context. Style via `ToastStyle`, `DialogStyle`, `BottomSheetStyle`, `MenuStyle`, `TooltipStyle`.
+Layers render outside the main tree but capture live `Environment` (following theme updates and retaining last values if the provider unmounts). Handles are window-bound and cannot present from an app task without a live window context. Style via `ToastStyle`, `SnackBarStyle`, `DialogStyle`, `BottomSheetStyle`, `MenuStyle`, `TooltipStyle`.

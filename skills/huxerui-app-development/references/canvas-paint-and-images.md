@@ -12,15 +12,19 @@ Use `Canvas(painter)` only for dynamic, size-dependent, or interactive drawing (
 
 - `PaintContext` draws rects, paths (`FillPath`/`StrokePath` accept `Brush`), lines, arcs, borders, circles, shadows, images, text, clips, and transforms (balance every push/pop). Gradient geometry normalizes to exact path bounds unless explicit brush bounds are supplied (defines coordinates without clipping; useful for continuous gradients across multiple paths).
 - `StrokeStyle` is the single stroke config for `DrawLine`, `DrawArc`, `DrawBorder`, and `StrokePath` (dash arrays alternate paint/skip in logical units; odd lengths repeat to an even cycle; each contour restarts at `dash_offset`).
-- `Path::ArcTo(rx, ry, rotation_rad, ArcSize, ArcDirection, end)` appends an elliptical arc (clockwise in downward-Y coords; zero radius = line; coincident end = no-op; use 2 arcs for a full ellipse). Use `PaintContext::DrawArc()` for standalone circular arcs.
+- `Path::ArcTo(Size{rx, ry}, rotation_rad, ArcSize, ArcDirection, end)` appends an elliptical arc (clockwise in downward-Y coords; zero radius = line; coincident end = no-op; use 2 arcs for a full ellipse). Use `PaintContext::DrawArc()` for standalone circular arcs.
 - `Path::Contains(point, fill_rule)` hit-tests the filled interior + boundary (matching `FillPath`/`PushPathClip`, not stroke width).
 - `UseTextMeasurer()` provides platform glyph metrics (pass shaping locale); `Canvas` text with an empty shaping locale inherits the node's `Locale` ([resources-files-network.md](resources-files-network.md#locale-and-text-shaping)).
 
 ```cpp
-paint.DrawLine({0.0F, 12.0F}, {120.0F, 12.0F}, Color::Black(),
-               StrokeStyle{.width = 2.0F, .cap = StrokeCap::Round, .dash_pattern = {8.0F, 4.0F}});
-paint.StrokePath(path, LinearGradient{.stops = {{0.0F, Color::Black()}, {1.0F, Color::White()}}},
-                 StrokeStyle{.width = 3.0F, .join = StrokeJoin::Round});
+return Canvas([theme](PaintContext& paint, Size size) {
+  Path area = Path{}.MoveTo({0.0F, size.height}).LineTo({size.width * 0.5F, 12.0F})
+                    .LineTo({size.width, size.height}).Close();
+  paint.FillPath(area, LinearGradient{.start = {0.0F, 0.0F}, .end = {0.0F, 1.0F},
+                                      .stops = {{0.0F, theme.colors.primary}, {1.0F, Color::Transparent()}}});
+  paint.DrawLine({0.0F, size.height - 1.0F}, {size.width, size.height - 1.0F}, theme.colors.outline,
+                 StrokeStyle{.width = 1.0F, .cap = StrokeCap::Round, .dash_pattern = {6.0F, 4.0F}});
+}).With(Frame{.height = 180.0F});
 ```
 
 ## Backdrop filters

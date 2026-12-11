@@ -27,10 +27,12 @@ Create libraries with `--build-system cmake,mcpp` (the library default) so consu
 - Follow [DSL style](references/fundamentals.md#dsl-style) in all UI code and snippets. Prefer built-in layouts, themes, events, modifiers, and services over custom extensions. Use generated `ImageResource` values for static artwork and SVG for scalable in-UI assets.
 - Terminology: use `platform` for platform implementations, windows, objects, capabilities, and bridges; use `system` for OS scheduling, tasks, requests, and assigned IDs. Preserve JNI/NDK, Java `native`, native handles, native libraries, and fixed external names.
 - Confirm public renames before editing, then migrate callers, tests, examples, docs, and bindings together. Preserve threading, ownership, and lifetime. Omit unused callback parameter names.
+- Verify non-trivial UI changes with windowless `HuxerUI::testing` tests (`UiTest`) or `huxerui run <platform>` across light/dark and compact/wide viewports when available.
 
 ## Read by task
 
 - Composition, state, DSL style, tasks, permissions, system tasks: [fundamentals.md](references/fundamentals.md)
+- UI design patterns, theme tokens, screen skeletons, common pitfalls: [ui-patterns.md](references/ui-patterns.md)
 - Built-in controls (`Text`, `Button`, `Select`, `ComboBox`, `TreeView`, pickers, `TextField`): [components.md](references/components.md)
 - Layout, coordinates, scrolling, `VirtualList`/`VirtualGrid`, responsive structure: [layout-and-ui.md](references/layout-and-ui.md)
 - Modifiers, `ViewHandle`, `CornerRadius`, retained `NodeExtension`: [modifiers.md](references/modifiers.md)

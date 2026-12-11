@@ -15,13 +15,13 @@ Layout: `resources/images/` (`logo.png`, `logo@2x.png`, `mark.svg`), `resources/
 
 ## Clipboard
 
-`UseApplication().Clipboard()`: `SupportsSynchronousText()`, `ReadText()`, `WriteText()`, `WriteItem`/`WriteItemAsync`, `ReadItemAsync`, `WriteFiles`, `ReadFilesAsync`. Use `ClipboardItem` for plain text, HTML, encoded pixels, and custom MIME bytes (`FromAttributedText()`, `ToAttributedText()`, `ClipboardReadOptions`). On Web, start `WriteItemAsync()` and reads directly inside the user action before scheduling the Task.
+`UseApplication().Clipboard()` returns `std::shared_ptr<Clipboard>` (use `->`, e.g. `UseApplication().Clipboard()->WriteText(text)`): `SupportsSynchronousText()`, `ReadText()`, `WriteText()`, `WriteItem`/`WriteItemAsync`, `ReadItemAsync`, `WriteFiles`, `ReadFilesAsync`. Use `ClipboardItem` for plain text, HTML, encoded pixels, and custom MIME bytes (`FromAttributedText()`, `ToAttributedText()`, `ClipboardReadOptions`). On Web, start `WriteItemAsync()` and reads directly inside the user action before scheduling the Task.
 
 ## Files, directories, and streams
 
 - `Bytes` (`<huxerui/data.h>`): owned binary buffer; use `std::span<const std::byte>` for borrowed input.
 - `Uri` (`<huxerui/data.h>`): immutable RFC 3986 URI (throwing ctor for trusted input, `Uri::Parse()` for external text; `Scheme()`, `Path()`, optional `Authority()`/`Query()`/`Fragment()`, lexical equality, no raw IRIs).
-- `File`: sync/async stat, read, write, append, list, create, delete, copy, move. Byte reads return `IoResult<Bytes>` (`Result<Bytes, IoError>`); sync writes borrow a span; async writes take `Bytes` by value. Check `IoErrorCode` before accessing values. `File(Uri)` / `File::ToUri()` convert local `file:` URIs only.
+- `File`: sync/async stat, read, write, append, list, create, delete, copy, move. Byte reads return `IoResult<Bytes>` (`Result<Bytes, IoError>`; check `.Succeeded()` before `.Value()` or `.Error()`); sync writes borrow a span; async writes take `Bytes` by value. `File(Uri)` / `File::ToUri()` convert local `file:` URIs only.
 - `UseApplication().Directories()` returns captured `AppDirectories` (data, cache, temp, optional executable; no I/O, usable outside composition and after Runtime destruction; throws `std::logic_error` if unsupported). `ApplicationHandle::CurrentDirectory()` queries live process cwd (not a storage root).
 
 ### Streams

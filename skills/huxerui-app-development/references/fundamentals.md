@@ -35,7 +35,7 @@ return Column {
 
 ## State
 
-- `UseState(initial)` returns copyable `State<T>`. Reads subscribe the current scope; writes invalidate subscribers. Identity depends on scope, source location, and occurrence.
+- `UseState(initial)` returns copyable `State<T>`. Reads subscribe the current scope; writes compare `==` before invalidating subscribers, so custom structs (and nested member structs) stored in `State<T>` or `State<std::vector<T>>` must define `operator==` (`bool operator==(const T&) const = default;`). Identity depends on scope, source location, and occurrence.
 - Pass `State<T>` directly where `T`, `const T&`, or `State<T>` is accepted (including `Text::Format("Count: {}", count)`). Use `state->member` / `state->Method()` for read-only access.
 - When template deduction or overload resolution needs `T`, bind a typed local (`const int value = count;`) or use `.Get()`. Note `auto copy = count;` copies the handle, sharing the cell.
 - Write with `=`, supported compound assignments (`+=`, `-=`, etc.), `++`/`--`, or `state.Update([](T& v) { ... })`. Copy one `State` into another through a typed local.
@@ -53,7 +53,7 @@ Order: `ViewEvents::KeyIntercept` (root-to-target along active focus scope; stop
 
 ## Environment and theme
 
-`UseEnvironment<T>()` reads the nearest `ProvideEnvironment(value, content)` or `T::Default()`. `UseTheme()` reads `ThemeSpec`. `UseViewportClass()` reads compact/medium/expanded classification. Read inside a composable and never retain returned references past composition.
+`UseEnvironment<T>()` reads the nearest `ProvideEnvironment(value, content)` or `T::Default()`. `UseTheme()` reads `ThemeSpec`. `UseViewportClass()` reads compact/medium/expanded classification. Read inside a composable and never retain returned references past composition. Never attach `.With(...)` or `.On<...>()` directly to `ProvideEnvironment` or `Theme`—they are transparent Environment boundaries and throw at runtime if given view behavior; attach modifiers/events to their inner content View instead.
 
 ## Application and window ownership
 

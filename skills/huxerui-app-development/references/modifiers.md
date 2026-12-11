@@ -15,9 +15,9 @@
 | `Enabled`, `Focusable` | Input/focus eligibility and semantics |
 | `ViewHandle` | Binds a remembered target for focus, anchored overlays, scene transitions |
 | `Padding`, `Frame`, `SafeAreaPadding` | Measurement, constraints, safe-area edge consumption |
-| `Spacing`, `MainAlign`, `CrossAlign`, `Align`, `Grow` | Container and child layout (`Align` is `Stack`-only, distinct from `Text::Align`) |
+| `Spacing`, `MainAlign`, `CrossAlign`, `Align`, `Grow`, `LayoutPriority` | Container and child layout (`Align` is `Stack`-only, distinct from `Text::Align`; `LayoutPriority` controls compression order) |
 | `Backdrop` | [Backdrop filter](canvas-paint-and-images.md#backdrop-filters) within corner shape |
-| `Background`, `Border`, `CornerRadius`, `Shadow`, `Foreground`, `Opacity`, `ClipChildren` | Visual decoration and clipping |
+| `Background`, `Border`, `CornerRadius`, `Shadow`, `Foreground`, `Opacity`, `ClipChildren` | Visual decoration and clipping (`ClipChildren()` is a zero-arg tag, not `ClipChildren(bool)`) |
 | `FontSize` | Inherited text size |
 | `ScrollPhysics`, `ScrollBar` | Scroll physics and scrollbar presentation |
 | `Indication` | Focus, hover, press, ripple visual state |
