@@ -734,18 +734,17 @@ jobs:
       - name: Prepare GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
         run: |
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             gh release edit "${RELEASE_TAG}" \
               --prerelease=false \
-              --title "HuxerUI ${RELEASE_VERSION}" \
+              --title "HuxerUI ${RELEASE_TAG}" \
               --verify-tag
           else
             gh release create "${RELEASE_TAG}" \
               --draft \
               --notes "" \
-              --title "HuxerUI ${RELEASE_VERSION}" \
+              --title "HuxerUI ${RELEASE_TAG}" \
               --verify-tag
           fi
           gh release upload "${RELEASE_TAG}" release-assets/* --clobber
