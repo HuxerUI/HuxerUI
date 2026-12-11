@@ -158,7 +158,7 @@ Framework control nodes remain structurally stable but become disabled, semantic
 
 ```cpp
 WindowTitleBar {
-  MainMenu(),
+  MenuBar(EditorMenus()),
   EditorTabs().With(Grow(1.0F)),
   SearchField(...),
   IconButton(Icons::settings, ...),
@@ -171,6 +171,8 @@ WindowTitleBar {
 
 It does not synthesize an icon, visible title, Back action, or application toolbar action.
 Its children retain their own interaction, focus, semantics, and styling.
+
+On Windows and Linux, `MenuBar(menus)` is an ordinary child and its interactive headings participate in the existing hit testing against drag regions. In a macOS top-level window the same declaration updates the application-owned AppKit menu bar and contributes no layout child. See [Menu bar](../guide/themes-and-presentation.md#menu-bar).
 
 In Custom mode, framework-managed standard controls occupy the resolved title-bar insets.
 On Windows and client-decorated Linux this includes framework-rendered minimize, maximize or restore, and close controls.

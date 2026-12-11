@@ -44,6 +44,7 @@ add_subdirectory(buffer_reference)
 add_subdirectory(external_texture)
 
 if (WIN32 OR (APPLE AND NOT IOS) OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_subdirectory(menu_bar)
     add_subdirectory(desktop_lyrics)
 endif ()
 

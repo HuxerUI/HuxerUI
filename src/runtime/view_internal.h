@@ -354,6 +354,7 @@ struct ViewSpec {
   bool pointer_events_enabled = true;
   bool local_enabled = true;
   bool focusable = false;
+  bool preserve_pointer_focus = false;
   std::shared_ptr<ViewHandleBinding> view_handle;
   // The highest painted enabled trap confines keyboard and pointer focus to its subtree.
   bool trap_focus = false;

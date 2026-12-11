@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <any>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -27,6 +28,8 @@
 #include "runtime/task_internal.h"
 #include "runtime/ui_window_internal.h"
 #include "resources/resource_internal.h"
+#include "application/window_internal.h"
+#include "application/application_internal.h"
 #include "tooltip_internal.h"
 
 namespace huxerui {
@@ -2055,6 +2058,9 @@ struct AnchoredPresentation : std::enable_shared_from_this<AnchoredPresentation>
   std::function<bool(LayerId)> dismiss_handler;
 };
 
+// An open menu reads the current declaration when its layer recomposes.
+using MenuEntries = std::function<std::span<const MenuEntry>()>;
+
 struct MenuChainSession : std::enable_shared_from_this<MenuChainSession> {
   struct Level {
     std::weak_ptr<AnchoredPresentation> anchor;
@@ -2092,11 +2098,25 @@ struct MenuChainSession : std::enable_shared_from_this<MenuChainSession> {
     return levels[depth + 1].anchor.lock() == anchor;
   }
 
+  bool Navigate(const KeyEvent& event, std::size_t depth, const std::function<void()>& expand = {}) {
+    if (!navigate || event.modifiers != KeyModifiers{}) return false;
+    if (event.key == Key::ArrowRight && expand) {
+      if (!event.repeat) expand();
+      return true;
+    }
+    if (event.key == Key::ArrowLeft && depth != 0) return DismissFrom(depth);
+    return navigate(event);
+  }
+
   // Layer semantics compare this token without depending on MenuChainSession or its operational menu state.
   std::shared_ptr<const SemanticModalGroupToken> semantic_modal_group = std::make_shared<SemanticModalGroupToken>();
   // Levels contains operationally open menus only. DismissFrom removes them before their retained Layer entries finish
   // exit motion, which lets submenu ownership and expansion state settle immediately.
   std::vector<Level> levels;
+  std::function<bool(const KeyEvent&)> navigate;
+  std::weak_ptr<WindowService> editing_window;
+  std::optional<std::uint64_t> editing_focus;
+  std::array<bool, 4> editing_enabled{};
 };
 
 struct MenuExpansionAction {
@@ -2220,21 +2240,32 @@ public:
       MenuOptions options,
       std::shared_ptr<const Environment> environment
   );
+  LayerId Show(
+      const std::shared_ptr<AnchoredPresentation>& anchor,
+      LayerAnchorTarget target,
+      MenuEntries entries,
+      MenuOptions options,
+      std::shared_ptr<const Environment> environment,
+      std::function<bool(const KeyEvent&)> switch_heading,
+      std::optional<std::uint64_t> original_focus
+  );
 
 private:
   LayerId ShowLevel(
       const std::shared_ptr<AnchoredPresentation>& anchor,
       LayerAnchorTarget target,
-      std::vector<MenuEntry> entries,
+      MenuEntries entries,
       MenuOptions options,
       std::shared_ptr<const Environment> environment,
       const std::shared_ptr<MenuChainSession>& chain,
       std::size_t depth,
       bool submenu
   );
-  static void ValidateEntries(const std::vector<MenuEntry>& entries);
+  static void ValidateEntries(std::span<const MenuEntry> entries);
+  static void PrepareEditingItem(MenuItem& item, const MenuChainSession& chain);
   static View ItemView(
       MenuItem item,
+      MenuEntries submenu_entries,
       const MenuStyle& style,
       const std::shared_ptr<MenuChainSession>& chain,
       std::size_t depth,
@@ -2242,7 +2273,8 @@ private:
   );
   static View SeparatorView(const MenuStyle& style);
   static View Surface(
-      std::vector<MenuEntry> entries,
+      const MenuEntries& entries,
+      std::span<const MenuEntry> items,
       MenuStyle style,
       std::optional<float> width,
       const std::shared_ptr<MenuChainSession>& chain,
@@ -2252,6 +2284,106 @@ private:
 
   LayerController layers_;
 };
+
+MenuBarModel::Item MenuBarModel::Inspect(const MenuItem& item) {
+  const auto* children = std::get_if<std::vector<MenuEntry>>(&item.destination_);
+  const auto* editing_action = std::get_if<TextEditingAction>(&item.destination_);
+  return {
+      item.label_, item.role_, item.enabled_, item.checked_, item.shortcut_,
+      children ? std::span<const MenuEntry>(*children) : std::span<const MenuEntry>{},
+      std::get_if<std::function<void()>>(&item.destination_),
+      editing_action ? std::optional{*editing_action} : std::nullopt,
+  };
+}
+
+const MenuItem* MenuBarModel::AsItem(const MenuEntry& entry) {
+  return std::get_if<MenuItem>(&entry.value_);
+}
+
+Key MenuBarModel::EditingKey(TextEditingAction action) noexcept {
+  switch (action) {
+  case TextEditingAction::Cut: return Key::X;
+  case TextEditingAction::Copy: return Key::C;
+  case TextEditingAction::Paste: return Key::V;
+  case TextEditingAction::SelectAll: return Key::A;
+  }
+  return Key::Unknown;
+}
+
+void MenuBarModel::Validate(std::span<const MenuItem> menus, bool application,
+                            std::span<const MenuItem> application_menus) {
+  std::vector<MenuRole> roles;
+  std::vector<std::pair<Key, KeyModifiers>> shortcuts;
+  const auto validate = [&](const auto& self, const MenuItem& menu, bool top_level) -> void {
+    const auto item = Inspect(menu);
+    if ((top_level || (!item.action && !item.editing_action)) && item.children.empty()) {
+      throw std::invalid_argument("HuxerUI menu bar submenus must contain items");
+    }
+    if (item.role) {
+      if (!top_level || (*item.role == MenuRole::Application && !application) ||
+          std::ranges::find(roles, *item.role) != roles.end()) {
+        throw std::invalid_argument("HuxerUI menu role must be unique and declared at its owning menu bar level");
+      }
+      roles.push_back(*item.role);
+    }
+    if (item.action && !*item.action) {
+      throw std::invalid_argument("HuxerUI menu action item must provide an action");
+    }
+    if (item.shortcut) {
+      const auto [key, modifiers] = *item.shortcut;
+      if (std::ranges::find(shortcuts, *item.shortcut) != shortcuts.end() ||
+          FindShortcut(application_menus, key, modifiers, true)) {
+        throw std::logic_error("HuxerUI menu shortcut is already bound");
+      }
+      shortcuts.push_back(*item.shortcut);
+    }
+    bool previous_was_section = true;
+    for (const auto& entry : item.children) {
+      if (const auto* child = AsItem(entry)) {
+        self(self, *child, false);
+        previous_was_section = false;
+      } else if (std::exchange(previous_was_section, true)) {
+        throw std::invalid_argument("HuxerUI menu section must separate two items");
+      }
+    }
+    if (!item.children.empty() && previous_was_section) {
+      throw std::invalid_argument("HuxerUI menu section must separate two items");
+    }
+  };
+  for (const auto& menu : menus) validate(validate, menu, true);
+}
+
+const MenuItem* MenuBarModel::FindShortcut(std::span<const MenuItem> menus, Key key, KeyModifiers modifiers,
+                                          bool application_only, bool enabled_only) {
+  const auto find = [&](const auto& self, const MenuItem& menu) -> const MenuItem* {
+    const auto item = Inspect(menu);
+    if (enabled_only && !item.enabled) return nullptr;
+    if (item.shortcut == std::pair{key, modifiers}) return &menu;
+    for (const auto& entry : item.children) {
+      if (const auto* child = AsItem(entry)) {
+        if (const auto* match = self(self, *child)) return match;
+      }
+    }
+    return nullptr;
+  };
+  for (const auto& menu : menus) {
+    if (application_only && Inspect(menu).role != MenuRole::Application) continue;
+    if (const auto* match = find(find, menu)) return match;
+  }
+  return nullptr;
+}
+
+bool MenuBarModel::Invoke(const MenuItem& menu, UiWindow* window, const std::shared_ptr<ExecutionContext>& context) {
+  const auto item = Inspect(menu);
+  if (!item.enabled) return false;
+  ExecutionGuard guard(context);
+  if (item.action) {
+    (*item.action)();
+    return true;
+  }
+  return item.editing_action && window && window->CanPerformTextEditingAction(*item.editing_action) &&
+         window->PerformTextEditingAction(*item.editing_action);
+}
 
 Semantics MenuContainerSemantics(std::size_t item_count) {
   Semantics semantics;
@@ -2274,7 +2406,132 @@ Semantics MenuEntrySemantics(const std::string& label, const std::optional<bool>
   return semantics;
 }
 
-void MenuService::ValidateEntries(const std::vector<MenuEntry>& entries) {
+LayerId MenuService::Show(
+    const std::shared_ptr<AnchoredPresentation>& anchor,
+    LayerAnchorTarget target,
+    std::vector<MenuEntry> entries,
+    MenuOptions options,
+    std::shared_ptr<const Environment> environment
+) {
+  return Show(anchor, target, [entries = std::move(entries)] { return std::span<const MenuEntry>(entries); },
+              std::move(options), std::move(environment), {}, std::nullopt);
+}
+
+LayerId MenuService::Show(
+    const std::shared_ptr<AnchoredPresentation>& anchor,
+    LayerAnchorTarget target,
+    MenuEntries entries,
+    MenuOptions options,
+    std::shared_ptr<const Environment> environment,
+    std::function<bool(const KeyEvent&)> switch_heading,
+    std::optional<std::uint64_t> original_focus
+) {
+  auto chain = std::make_shared<MenuChainSession>();
+  const auto* value = FindEnvironmentValue(environment, typeid(WindowService));
+  if (const auto* window = std::any_cast<std::shared_ptr<WindowService>>(value)) {
+    chain->editing_window = *window;
+    chain->editing_focus = original_focus ? original_focus : (*window)->FocusedNodeId();
+    // Navigation moves focus into the menu. Keep the editing target and its command availability from opening.
+    if (chain->editing_focus) {
+      for (std::size_t index = 0; index < chain->editing_enabled.size(); ++index) {
+        chain->editing_enabled[index] = (*window)->CanEditTextFromMenu(static_cast<TextEditingAction>(index));
+      }
+    }
+  }
+  chain->navigate = std::move(switch_heading);
+  return ShowLevel(
+      anchor,
+      target,
+      std::move(entries),
+      std::move(options),
+      std::move(environment),
+      std::move(chain),
+      0,
+      false
+  );
+}
+
+LayerId MenuService::ShowLevel(
+    const std::shared_ptr<AnchoredPresentation>& anchor,
+    LayerAnchorTarget target,
+    MenuEntries entries,
+    MenuOptions options,
+    std::shared_ptr<const Environment> environment,
+    const std::shared_ptr<MenuChainSession>& chain,
+    std::size_t depth,
+    bool submenu
+) {
+  ValidateEntries(entries());
+  const MenuStyle style = ResolveMenuStyle(environment);
+  ValidateMenuStyle(style);
+  if (options.width.has_value() && (!std::isfinite(*options.width) || *options.width <= 0.0F)) {
+    throw std::invalid_argument("HuxerUI menu width must be finite and positive");
+  }
+  const AnchorPlacement preferred_placement = options.placement;
+  const float gap = options.gap;
+  const float viewport_margin = options.viewport_margin;
+  const Point offset = options.offset;
+  const std::optional<float> width = options.width;
+  const bool dismissible = options.dismiss_on_cancel;
+  const std::shared_ptr<detail::LayerTransitionState> transition = PresentationTransition(style.motion);
+  if (submenu) {
+    chain->DismissFrom(depth);
+  }
+  const LayerId attached = anchor->AttachLayer(
+      target,
+      [entries = std::move(entries),
+       width,
+       chain,
+       depth,
+       preferred_placement,
+       transition,
+       dismissible,
+       anchor = std::weak_ptr<AnchoredPresentation>(anchor)]() -> View {
+        const auto items = entries();
+        if (items.empty()) {
+          chain->DismissFrom(depth);
+          return {};
+        }
+        const auto style = ResolveMenuStyle(detail::CurrentEnvironment());
+        ValidateMenuStyle(style);
+        if (transition) UpdatePresentationTransition(transition, style.motion);
+        std::function<bool()> request_dismiss;
+        if (dismissible) {
+          request_dismiss = [anchor] {
+            const std::shared_ptr<AnchoredPresentation> locked = anchor.lock();
+            return locked && locked->RequestDismissActive();
+          };
+        }
+        View result = Stack {
+          Surface(entries, items, style, width, chain, depth, std::move(request_dismiss)),
+        };
+        if (transition) {
+          result = std::move(result).With(
+              PresentationContentMotion{
+                .state = transition,
+                .motion = style.motion.value_or(PresentationMotion{.enter = SnapSpec{}, .exit = SnapSpec{}}),
+                .slide_direction = AnchorMotionDirection(preferred_placement.side),
+                .origin = AnchorMotionOrigin(preferred_placement),
+              }
+          );
+        }
+        return result;
+      },
+      preferred_placement,
+      gap,
+      viewport_margin,
+      offset,
+      false,
+      MenuLayerOptions(std::move(options), submenu),
+      std::move(environment),
+      transition,
+      chain->semantic_modal_group
+  );
+  chain->Register(depth, anchor, attached);
+  return attached;
+}
+
+void MenuService::ValidateEntries(std::span<const MenuEntry> entries) {
   if (entries.empty()) {
     throw std::invalid_argument("HuxerUI menu must contain at least one item");
   }
@@ -2297,8 +2554,8 @@ void MenuService::ValidateEntries(const std::vector<MenuEntry>& entries) {
       if (!*action) {
         throw std::invalid_argument("HuxerUI menu action item must provide an action");
       }
-    } else {
-      ValidateEntries(std::get<std::vector<MenuEntry>>(item.destination_));
+    } else if (const auto* submenu = std::get_if<std::vector<MenuEntry>>(&item.destination_)) {
+      ValidateEntries(*submenu);
     }
     previous_was_section = false;
   }
@@ -2308,8 +2565,57 @@ void MenuService::ValidateEntries(const std::vector<MenuEntry>& entries) {
   }
 }
 
+void MenuService::PrepareEditingItem(MenuItem& item, const MenuChainSession& chain) {
+  const auto* editing = std::get_if<TextEditingAction>(&item.destination_);
+  if (!editing) return;
+  const auto command = *editing;
+  item.enabled_ = item.enabled_ && chain.editing_enabled[static_cast<std::size_t>(command)];
+  item.shortcut_ = std::pair{MenuBarModel::EditingKey(command), KeyModifiers{.control = true}};
+  item.destination_ = std::function<void()>([weak = chain.editing_window, command, focus = chain.editing_focus] {
+    if (const auto window = weak.lock()) window->EditTextFromMenu(command, focus);
+  });
+}
+
+std::string MenuShortcutLabel(Key key, KeyModifiers modifiers) {
+  std::string label;
+  if (modifiers.control) label += "Ctrl+";
+  if (modifiers.alt) label += "Alt+";
+  if (modifiers.shift) label += "Shift+";
+  if (modifiers.meta) label += "Meta+";
+  if (key >= Key::A && key <= Key::Z) {
+    return label + static_cast<char>('A' + static_cast<int>(key) - static_cast<int>(Key::A));
+  }
+  if (key >= Key::Digit0 && key <= Key::Digit9) {
+    return label + static_cast<char>('0' + static_cast<int>(key) - static_cast<int>(Key::Digit0));
+  }
+  if (key >= Key::F1 && key <= Key::F24) {
+    return label + 'F' + std::to_string(1 + static_cast<int>(key) - static_cast<int>(Key::F1));
+  }
+  switch (key) {
+  case Key::Enter: return label + "Enter";
+  case Key::Backspace: return label + "Backspace";
+  case Key::Tab: return label + "Tab";
+  case Key::Escape: return label + "Esc";
+  case Key::Space: return label + "Space";
+  case Key::Delete: return label + "Delete";
+  case Key::Home: return label + "Home";
+  case Key::End: return label + "End";
+  case Key::ArrowLeft: return label + "←";
+  case Key::ArrowRight: return label + "→";
+  case Key::ArrowUp: return label + "↑";
+  case Key::ArrowDown: return label + "↓";
+  case Key::Minus: return label + '-';
+  case Key::Equal: return label + '=';
+  case Key::Comma: return label + ',';
+  case Key::Period: return label + '.';
+  case Key::Slash: return label + '/';
+  default: return {};
+  }
+}
+
 View MenuService::ItemView(
     MenuItem item,
+    MenuEntries submenu_entries,
     const MenuStyle& style,
     const std::shared_ptr<MenuChainSession>& chain,
     std::size_t depth,
@@ -2356,13 +2662,13 @@ View MenuService::ItemView(
 
   const detail::BuiltInSemantics item_semantics{MenuEntrySemantics(label, item.checked_, index)};
 
-  if (std::holds_alternative<std::vector<MenuEntry>>(item.destination_)) {
+  if (submenu_entries) {
     auto submenu = UseMenu();
     auto submenu_target = UseViewHandle();
-    std::vector<MenuEntry> entries = std::get<std::vector<MenuEntry>>(std::move(item.destination_));
     Frame arrow_frame;
     arrow_frame.width = style.icon_size;
-    std::function<void()> expand = [submenu, submenu_target, entries, chain, depth] {
+    std::function<void()> expand = [submenu, submenu_target, entries = std::move(submenu_entries), chain, depth] {
+      if (entries().empty()) return;
       MenuOptions options;
       options.placement = {
           .side = AnchorSide::Right,
@@ -2400,21 +2706,34 @@ View MenuService::ItemView(
                 .expand = expand,
             }
         )
+        .On<ViewEvents::KeyDown>([chain, depth, expand](const KeyEvent& event) {
+          return chain->Navigate(event, depth, expand);
+        })
         .OnClick(std::move(expand));
   }
 
   std::function<void()> action = std::get<std::function<void()>>(std::move(item.destination_));
-  return Row {std::move(content)}
+  View result = Row {std::move(content)}.With(Spacing{style.item_content_spacing}, CrossAlign{CrossAxisAlignment::Center});
+  if (item.shortcut_) {
+    const auto [key, modifiers] = *item.shortcut_;
+    auto shortcut = MenuShortcutLabel(key, modifiers);
+    if (!shortcut.empty()) {
+      result = MenuItemLayout {
+        std::move(result),
+        Text(std::move(shortcut)).With(Foreground{style.foreground}),
+      }.With(Spacing{style.item_content_spacing});
+    }
+  }
+  return std::move(result)
       .With(
           item_frame,
           Padding{style.item_padding},
-          Spacing{style.item_content_spacing},
-          CrossAlign{CrossAxisAlignment::Center},
           Enabled{item.enabled_},
           style.item_indication,
           Focusable{},
           item_semantics
       )
+      .On<ViewEvents::KeyDown>([chain, depth](const KeyEvent& event) { return chain->Navigate(event, depth); })
       .OnClick([chain, action = std::move(action)] {
         chain->DismissFrom(0);
         action();
@@ -2430,7 +2749,8 @@ View MenuService::SeparatorView(const MenuStyle& style) {
 }
 
 View MenuService::Surface(
-    std::vector<MenuEntry> entries,
+    const MenuEntries& entries,
+    std::span<const MenuEntry> items,
     MenuStyle style,
     std::optional<float> width,
     const std::shared_ptr<MenuChainSession>& chain,
@@ -2438,24 +2758,35 @@ View MenuService::Surface(
     std::function<bool()> request_dismiss
 ) {
   std::vector<View> children;
-  const std::size_t item_count = static_cast<std::size_t>(std::ranges::count_if(entries, [](const MenuEntry& entry) {
-    return std::holds_alternative<MenuItem>(entry.value_);
-  }));
   std::size_t item_index = 0;
-  bool has_item = false;
+  bool has_enabled_item = false;
   bool pending_section = false;
-  for (MenuEntry& entry : entries) {
-    if (std::holds_alternative<MenuSection>(entry.value_)) {
+  for (std::size_t position = 0; position < items.size(); ++position) {
+    const auto* source = MenuBarModel::AsItem(items[position]);
+    if (!source) {
       pending_section = true;
       continue;
     }
-    if (has_item && (style.separator_mode == MenuSeparatorMode::BetweenItems ||
-                     (style.separator_mode == MenuSeparatorMode::BetweenSections && pending_section))) {
+    if (item_index != 0 &&
+        (style.separator_mode == MenuSeparatorMode::BetweenItems ||
+         (style.separator_mode == MenuSeparatorMode::BetweenSections && pending_section))) {
       children.push_back(SeparatorView(style));
     }
-    has_item = true;
     pending_section = false;
-    children.push_back(ItemView(std::get<MenuItem>(std::move(entry.value_)), style, chain, depth, item_index++));
+    MenuEntries submenu_entries;
+    if (std::holds_alternative<std::vector<MenuEntry>>(source->destination_)) {
+      submenu_entries = [entries, position, label = source->label_]() -> std::span<const MenuEntry> {
+        const auto parent = entries();
+        if (position >= parent.size()) return {};
+        const auto* item = MenuBarModel::AsItem(parent[position]);
+        if (!item || !item->enabled_ || item->label_ != label) return {};
+        return MenuBarModel::Inspect(*item).children;
+      };
+    }
+    MenuItem item = *source;
+    PrepareEditingItem(item, *chain);
+    has_enabled_item = has_enabled_item || item.enabled_;
+    children.push_back(ItemView(std::move(item), std::move(submenu_entries), style, chain, depth, item_index++));
   }
 
   Frame surface_frame;
@@ -2472,13 +2803,131 @@ View MenuService::Surface(
       CornerRadius{style.corner_radii},
       ClipChildren{},
       style.shadow,
-      detail::BuiltInSemantics{MenuContainerSemantics(item_count)}
+      detail::BuiltInSemantics{MenuContainerSemantics(item_index)}
   );
   if (request_dismiss) {
     result = std::move(result).With(DismissAction{std::move(request_dismiss)});
   }
+  if (chain->navigate && !has_enabled_item) {
+    // The menu still needs a keyboard target when every command is disabled.
+    result = std::move(result).With(Focusable{}).On<ViewEvents::KeyDown>([chain, depth](const KeyEvent& event) {
+      return chain->Navigate(event, depth);
+    });
+  }
   return result;
 }
+
+class MenuBarPresentation final : public std::enable_shared_from_this<MenuBarPresentation> {
+public:
+  MenuBarPresentation(State<std::shared_ptr<const MenuBarModel>> model, std::shared_ptr<WindowService> window,
+                      std::shared_ptr<MenuService> service)
+      : model_(std::move(model)), window_(std::move(window)), service_(std::move(service)),
+        presentation_(service_->CreatePresentation()) {}
+
+  void Update(std::shared_ptr<const MenuBarModel> model, std::vector<ViewHandle> headings,
+              std::shared_ptr<const Environment> environment) {
+    if (presentation_->active_layer) {
+      const bool same_heading = current_ < model->menus.size() && environment_ == environment &&
+          MenuBarModel::Inspect(model->menus[current_]).enabled &&
+          MenuBarModel::Inspect(model->menus[current_]).label ==
+              MenuBarModel::Inspect(model_.Get()->menus[current_]).label;
+      if (!same_heading) Close();
+    }
+    model_ = std::move(model);
+    headings_ = std::move(headings);
+    environment_ = std::move(environment);
+  }
+
+  bool Toggle() {
+    if (presentation_->active_layer) return Close();
+    for (std::size_t index = 0; index < headings_.size(); ++index) {
+      if (Open(index)) return true;
+    }
+    return false;
+  }
+
+  bool Open(std::size_t index, bool switching = false) {
+    const auto& menus = model_.Get()->menus;
+    if (index >= menus.size()) return false;
+    const auto item = MenuBarModel::Inspect(menus[index]);
+    if (!item.enabled) return false;
+    if (!switching) {
+      if (presentation_->active_layer && current_ == index) return Close();
+      original_focus_ = window_->FocusedNodeId();
+    }
+    Close();
+    if (switching) HUXERUI_DISCARD(window_->RestoreMenuFocus(original_focus_));
+    current_ = index;
+    auto navigate = [weak = weak_from_this()](const KeyEvent& event) {
+      const auto self = weak.lock();
+      return self && self->Navigate(event);
+    };
+    MenuOptions options;
+    options.placement = {.side = AnchorSide::Below, .alignment = AnchorAlignment::Start};
+    options.on_dismiss_request = [weak = weak_from_this()] {
+      if (const auto self = weak.lock()) self->DismissOrSwitch();
+    };
+    auto entries = [model = model_, index]() -> std::span<const MenuEntry> {
+      const auto& menus = model.Get()->menus;
+      return index < menus.size() ? MenuBarModel::Inspect(menus[index]).children : std::span<const MenuEntry>{};
+    };
+    service_->Show(presentation_, {.view = headings_[index]}, std::move(entries), std::move(options), environment_,
+                   std::move(navigate), original_focus_);
+    return true;
+  }
+
+  bool Close() {
+    return presentation_->active_layer && presentation_->Dismiss(*presentation_->active_layer);
+  }
+
+private:
+  void DismissOrSwitch() {
+    if (const auto origin = window_->MenuInteractionOrigin()) {
+      for (std::size_t index = 0; index < headings_.size(); ++index) {
+        if (index != current_ && presentation_->ResolveTarget({.view = headings_[index]}).Contains(*origin) &&
+            Open(index, true)) return;
+      }
+    }
+    Close();
+  }
+
+  bool Navigate(const KeyEvent& event) {
+    if (event.type != KeyEventType::Down || event.modifiers != KeyModifiers{}) return false;
+    if (event.key == Key::ArrowDown || event.key == Key::ArrowUp) {
+      window_->MoveMenuFocus(event.key == Key::ArrowUp);
+      return true;
+    }
+    if (event.key != Key::ArrowRight && event.key != Key::ArrowLeft) return false;
+    const std::size_t count = headings_.size();
+    const std::size_t delta = event.key == Key::ArrowRight ? 1 : count - 1;
+    for (std::size_t offset = 1; offset < count; ++offset) {
+      if (Open((current_ + offset * delta) % count, true)) return true;
+    }
+    return false;
+  }
+
+  State<std::shared_ptr<const MenuBarModel>> model_;
+  std::shared_ptr<WindowService> window_;
+  std::shared_ptr<MenuService> service_;
+  std::shared_ptr<AnchoredPresentation> presentation_;
+  std::vector<ViewHandle> headings_;
+  std::shared_ptr<const Environment> environment_;
+  std::optional<std::uint64_t> original_focus_;
+  std::size_t current_ = 0;
+};
+
+struct PreservePointerFocus {
+  static const ModifierDescriptor& Descriptor() {
+    static const ModifierDescriptor descriptor{
+        .compile = [](ViewSpec& spec, ModifierSpec&, const std::shared_ptr<const Environment>&, AppResources&) {
+          spec.preserve_pointer_focus = true;
+        },
+    };
+    return descriptor;
+  }
+
+  bool operator==(const PreservePointerFocus&) const = default;
+};
 
 View DialogService::StandardContent(
     const StringVariant& title,
@@ -2743,6 +3192,16 @@ void ValidateMenuItemDeclaration(const StringVariant& label, const std::optional
 
 } // namespace
 
+MenuItem::MenuItem(TextEditingAction action) : destination_(action) {
+  switch (action) {
+  case TextEditingAction::Cut: label_ = strings::text_selection_cut; break;
+  case TextEditingAction::Copy: label_ = strings::text_selection_copy; break;
+  case TextEditingAction::Paste: label_ = strings::text_selection_paste; break;
+  case TextEditingAction::SelectAll: label_ = strings::text_selection_select_all; break;
+  default: throw std::invalid_argument("HuxerUI menu editing action is invalid");
+  }
+}
+
 MenuItem::MenuItem(StringVariant label, std::function<void()> on_item_click)
     : label_(std::move(label)), destination_(std::move(on_item_click)) {
   ValidateMenuItemDeclaration(label_, icon_);
@@ -2785,6 +3244,23 @@ MenuItem MenuItem::Checked(bool checked) && {
 
 MenuItem MenuItem::IconTint(Color tint) && {
   icon_tint_ = tint;
+  return std::move(*this);
+}
+
+MenuItem MenuItem::Role(MenuRole role) && {
+  if (!std::holds_alternative<std::vector<MenuEntry>>(destination_) ||
+      (role != MenuRole::Application && role != MenuRole::Window && role != MenuRole::Help)) {
+    throw std::invalid_argument("HuxerUI a menu role requires a top-level submenu");
+  }
+  role_ = role;
+  return std::move(*this);
+}
+
+MenuItem MenuItem::Shortcut(Key key, KeyModifiers modifiers) && {
+  if (!std::holds_alternative<std::function<void()>>(destination_) || key <= Key::Unknown || key > Key::NumpadClear) {
+    throw std::invalid_argument("HuxerUI a menu shortcut requires an action and a known key");
+  }
+  shortcut_ = std::pair{key, modifiers};
   return std::move(*this);
 }
 
@@ -3480,100 +3956,6 @@ bool MenuHandle::Dismiss(LayerId id) const {
   return presentation_ && presentation_->Dismiss(id);
 }
 
-LayerId detail::MenuService::Show(
-    const std::shared_ptr<detail::AnchoredPresentation>& anchor,
-    LayerAnchorTarget target,
-    std::vector<MenuEntry> entries,
-    MenuOptions options,
-    std::shared_ptr<const Environment> environment
-) {
-  return ShowLevel(
-      anchor,
-      target,
-      std::move(entries),
-      std::move(options),
-      std::move(environment),
-      std::make_shared<MenuChainSession>(),
-      0,
-      false
-  );
-}
-
-LayerId detail::MenuService::ShowLevel(
-    const std::shared_ptr<detail::AnchoredPresentation>& anchor,
-    LayerAnchorTarget target,
-    std::vector<MenuEntry> entries,
-    MenuOptions options,
-    std::shared_ptr<const Environment> environment,
-    const std::shared_ptr<MenuChainSession>& chain,
-    std::size_t depth,
-    bool submenu
-) {
-  ValidateEntries(entries);
-  const MenuStyle style = ResolveMenuStyle(environment);
-  ValidateMenuStyle(style);
-  if (options.width.has_value() && (!std::isfinite(*options.width) || *options.width <= 0.0F)) {
-    throw std::invalid_argument("HuxerUI menu width must be finite and positive");
-  }
-  const AnchorPlacement preferred_placement = options.placement;
-  const float gap = options.gap;
-  const float viewport_margin = options.viewport_margin;
-  const Point offset = options.offset;
-  const std::optional<float> width = options.width;
-  const bool dismissible = options.dismiss_on_cancel;
-  const std::shared_ptr<detail::LayerTransitionState> transition = PresentationTransition(style.motion);
-  if (submenu) {
-    chain->DismissFrom(depth);
-  }
-  const LayerId attached = anchor->AttachLayer(
-      target,
-      [entries = std::move(entries),
-       width,
-       chain,
-       depth,
-       preferred_placement,
-       transition,
-       dismissible,
-       anchor = std::weak_ptr<AnchoredPresentation>(anchor)]() -> View {
-        const auto style = ResolveMenuStyle(detail::CurrentEnvironment());
-        ValidateMenuStyle(style);
-        if (transition) UpdatePresentationTransition(transition, style.motion);
-        std::function<bool()> request_dismiss;
-        if (dismissible) {
-          request_dismiss = [anchor] {
-            const std::shared_ptr<AnchoredPresentation> locked = anchor.lock();
-            return locked && locked->RequestDismissActive();
-          };
-        }
-        View result = Stack {
-          Surface(entries, style, width, chain, depth, std::move(request_dismiss)),
-        };
-        if (transition) {
-          result = std::move(result).With(
-              PresentationContentMotion{
-                .state = transition,
-                .motion = style.motion.value_or(PresentationMotion{.enter = SnapSpec{}, .exit = SnapSpec{}}),
-                .slide_direction = AnchorMotionDirection(preferred_placement.side),
-                .origin = AnchorMotionOrigin(preferred_placement),
-              }
-          );
-        }
-        return result;
-      },
-      preferred_placement,
-      gap,
-      viewport_margin,
-      offset,
-      false,
-      MenuLayerOptions(std::move(options), submenu),
-      std::move(environment),
-      transition,
-      chain->semantic_modal_group
-  );
-  chain->Register(depth, anchor, attached);
-  return attached;
-}
-
 MenuHandle UseMenu() {
   const std::shared_ptr<detail::MenuService> service = UseService<detail::MenuService>();
   auto presentation = UseState(service->CreatePresentation());
@@ -3582,6 +3964,50 @@ MenuHandle UseMenu() {
       detail::CurrentEnvironment(),
       presentation,
   };
+}
+
+View MenuBar(std::vector<MenuItem> menus) {
+  using detail::MenuBarModel;
+  const auto window = UseService<detail::WindowService>();
+  MenuBarModel::Validate(menus, false, window->ApplicationMenus());
+  auto context = std::make_shared<detail::ExecutionContext>(*detail::CurrentExecutionContext());
+  context->environment = detail::CurrentEnvironment();
+  auto model = std::make_shared<const MenuBarModel>(MenuBarModel{std::move(menus), context});
+  if (window->UsesSystemMenuBar()) {
+    Lifecycle([window, model] { return window->ConnectMenuBar(model); }, model);
+    return {};
+  }
+  return Scope([window, model]() -> View {
+    const auto service = UseService<detail::MenuService>();
+    const auto live_model = UseState(model);
+    const auto menu = UseState(std::make_shared<detail::MenuBarPresentation>(live_model, window, service)).Get();
+    std::vector<ViewHandle> headings;
+    headings.reserve(model->menus.size());
+    for (std::size_t index = 0; index < model->menus.size(); ++index) headings.push_back(UseViewHandle());
+    const auto environment = detail::CurrentEnvironment();
+    Lifecycle([window, model, menu, headings, environment] {
+      menu->Update(model, headings, environment);
+      return window->ConnectMenuBar(model, [weak = std::weak_ptr{menu}] {
+        const auto presentation = weak.lock();
+        return presentation && presentation->Toggle();
+      });
+    }, model, environment);
+    Lifecycle([menu] { return [menu] { HUXERUI_DISCARD(menu->Close()); }; }, menu);
+    if (headings.empty()) return View{};
+
+    std::vector<View> children;
+    children.reserve(headings.size());
+    for (std::size_t index = 0; index < headings.size(); ++index) {
+      const auto item = MenuBarModel::Inspect(model->menus[index]);
+      auto label = UseString(item.label);
+      children.push_back(Button(label).OnClick([menu, index] { HUXERUI_DISCARD(menu->Open(index)); })
+          .With(headings[index], Enabled(item.enabled), Semantics{.role = SemanticRole::MenuItem, .label = label},
+                detail::PreservePointerFocus{}));
+    }
+    return ScrollView(Row{std::move(children)}.With(Spacing(2.0F)))
+        .ScrollAxis(Axis::Horizontal)
+        .With(Semantics{.role = SemanticRole::Menu});
+  });
 }
 
 const detail::ModifierDescriptor& Dialog::Descriptor() {

@@ -4,10 +4,12 @@
 #include <memory>
 #include <map>
 #include <optional>
+#include <span>
 #include <tuple>
 #include <utility>
 
 #include <huxerui/window.h>
+#include <huxerui/presentation.h>
 
 namespace huxerui {
 
@@ -18,6 +20,32 @@ namespace detail {
 
 struct MountedNode;
 struct ApplicationRuntimeState;
+struct ExecutionContext;
+
+struct MenuBarModel {
+  struct Item {
+    const StringVariant& label;
+    std::optional<MenuRole> role;
+    bool enabled;
+    std::optional<bool> checked;
+    std::optional<std::pair<Key, KeyModifiers>> shortcut;
+    std::span<const MenuEntry> children;
+    const std::function<void()>* action;
+    std::optional<TextEditingAction> editing_action;
+  };
+
+  std::vector<MenuItem> menus;
+  std::shared_ptr<ExecutionContext> context;
+
+  static Item Inspect(const MenuItem& item);
+  static const MenuItem* AsItem(const MenuEntry& entry);
+  static Key EditingKey(TextEditingAction action) noexcept;
+  static void Validate(std::span<const MenuItem> menus, bool application,
+                       std::span<const MenuItem> application_menus = {});
+  static const MenuItem* FindShortcut(std::span<const MenuItem> menus, Key key, KeyModifiers modifiers,
+                                      bool application_only = false, bool enabled_only = false);
+  static bool Invoke(const MenuItem& item, UiWindow* window, const std::shared_ptr<ExecutionContext>& context);
+};
 
 void ValidateWindowOptions(const WindowOptions& options);
 void ValidateWindowSupport(const WindowOptions& options, const WindowCapabilities& support);
@@ -81,7 +109,22 @@ public:
   void UpdateFullscreen(bool fullscreen);
 
   bool HandleShortcut(const KeyEvent& event);
+  bool HandleDefaultMenuShortcut(const KeyEvent& event);
   std::function<void()> ConnectShortcut(Key key, KeyModifiers modifiers, std::function<bool()> handler);
+  static bool HasMenuShortcut(const UiWindow& window, const KeyEvent& event);
+
+  bool UsesSystemMenuBar() const noexcept;
+  std::span<const MenuItem> ApplicationMenus() const;
+  static std::shared_ptr<const MenuBarModel> AttachedMenuBar(const UiWindow& window);
+  std::function<void()> ConnectMenuBar(std::shared_ptr<const MenuBarModel> menu, std::function<bool()> open = {});
+  void ValidateFallbackMenuShortcuts() const;
+
+  void MoveMenuFocus(bool reverse);
+  std::optional<std::uint64_t> FocusedNodeId() const noexcept;
+  std::optional<Point> MenuInteractionOrigin() const noexcept;
+  bool RestoreMenuFocus(std::optional<std::uint64_t> focus);
+  bool CanEditTextFromMenu(TextEditingAction action) const;
+  void EditTextFromMenu(TextEditingAction action, std::optional<std::uint64_t> focus);
 
   [[nodiscard]] bool HandleRequest(WindowCommand command);
   [[nodiscard]] std::function<void()>
@@ -118,6 +161,8 @@ private:
   RequestHandler minimize_handler_;
   RequestHandler close_handler_;
   std::map<std::tuple<Key, bool, bool, bool, bool>, std::shared_ptr<std::function<bool()>>> shortcuts_;
+  std::shared_ptr<const MenuBarModel> menu_bar_;
+  std::function<bool()> open_menu_bar_;
   std::uint64_t next_connection_ = 1;
   State<WindowLifecycleState> lifecycle_state_{WindowLifecycleState::Background};
   std::map<std::uint64_t, std::function<void(WindowLifecycleState)>> lifecycle_handlers_;

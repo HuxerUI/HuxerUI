@@ -406,6 +406,34 @@ Set `PopupOptions::retain_anchor_focus` when non-focusable popup content must ac
 
 Menu icons accept `ImageVariant` and use the resolved menu content tint unless their visual source deliberately provides its own color behavior.
 
+## Menu bar
+
+Declare `MenuBar(menus)` in a window's composition to provide its main commands. The top-level items are submenus; reuse `MenuItem` and `MenuSection` inside them. A window can declare one menu bar. Use a C++ function that returns the menu items to share a definition between windows.
+
+```cpp
+return Column {
+  WindowTitleBar {
+    MenuBar({
+        MenuItem("File", {MenuItem("Save", SaveDocument).Shortcut(Key::S, save_modifiers)}),
+        MenuItem("Edit", {MenuItem(TextEditingAction::Copy), MenuItem(TextEditingAction::Paste)}),
+        MenuItem("Help", {MenuItem("Documentation", OpenDocumentation)}).Role(MenuRole::Help),
+    }),
+    Text("Editor"),
+  },
+  EditorContent(),
+};
+```
+
+In a macOS top-level window, `MenuBar(menus)` publishes to the system menu bar and returns an empty `View`. `AppOptions::menu_bar` is available only on macOS. A top-level submenu marked `MenuRole::Application` stays available alongside the active window's menus. The other application groups appear when there is no active window menu, including after the last window closes if the app stays running. `MenuRole::Window` and `MenuRole::Help` identify the groups that AppKit uses for its window and help facilities.
+
+On Windows and Linux, place the menu below the system title bar as the first child of a `Column`, or put it directly inside a custom `WindowTitleBar`. These windows display their own menu independently. Embedded and offscreen content uses the in-view presentation when it declares a menu.
+
+In shared code, apply `Theme` and layout modifiers to a containing `View` such as `WindowTitleBar`. `Theme` requires a nonempty child, so wrapping `MenuBar` directly fails in a macOS top-level window.
+
+`Shortcut()` binds the menu action to an exact key combination while its menu is active. A duplicate binding with another active menu item or `OnShortcut()` is an error. macOS system menus require a key with an AppKit key equivalent. Focused controls retain the first opportunity to handle a key. For an in-window menu bar, an unmodified `F10` opens or closes the menu after application shortcuts have had a chance to handle the key. The standard `TextEditingAction` items act on the editor or selection from which the menu was opened.
+
+Build `example_menu_bar` to try the File and Edit menus, their shortcuts, and dragging the empty part of a custom title bar. The example uses `MenuSection{}` to group commands and themes the containing `WindowTitleBar` with `MenuSeparatorMode::BetweenSections` for the in-window menu. On macOS, close the window and press Command–N to open another one from the application menu bar. [Menu bar example](../../examples/menu_bar/main.cpp)
+
 ## Layer ordering
 
 Application content, non-modal presentation, modal presentation, selection UI, and debug UI have a defined root-owned order.

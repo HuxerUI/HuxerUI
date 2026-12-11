@@ -368,6 +368,7 @@ struct MountedNode final : public huxerui::ViewNode {
   std::shared_ptr<const Indication> foreground_indication;
   std::optional<Color> resolved_foreground;
   bool declared_focusable = false;
+  bool preserve_pointer_focus = false;
   std::shared_ptr<ViewHandleBinding> view_handle;
   bool initial_focus_consumed = false;
   bool trap_focus = false;

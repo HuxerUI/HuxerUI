@@ -1932,9 +1932,11 @@ void detail::PointerInteraction::HandlePointerDown(const PointerEvent& event) {
   if (event.device_kind == PointerDeviceKind::Touch) {
     RecordScrollVelocitySample(session, event.position, timestamp);
   }
-  const std::optional<std::uint64_t> focus_target =
-      primary ? runtime_state_.owner_.ResolvePointerFocusTarget(route) : std::nullopt;
-  if (primary) {
+  std::optional<std::uint64_t> focus_target;
+  if (primary && std::ranges::none_of(route, [](const detail::MountedNode* node) {
+        return node->preserve_pointer_focus;
+      })) {
+    focus_target = runtime_state_.owner_.ResolvePointerFocusTarget(route);
     if (event.device_kind == PointerDeviceKind::Touch) {
       session.focus_pending = true;
       session.pending_focus_identity = focus_target;

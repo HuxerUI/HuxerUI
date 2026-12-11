@@ -156,6 +156,30 @@ NSCursor* MacPointerCursor(huxerui::PointerCursorKind kind) {
 - (void)resourceConfigurationDidChange:(NSNotification*)notification;
 @end
 
+@interface HuxerUIAppKitMenuItem : NSMenuItem <NSMenuItemValidation> {
+@public
+  std::function<bool()> enabledCommand;
+  std::function<void()> invokeCommand;
+}
+- (void)activate:(id)sender;
+@end
+
+@implementation HuxerUIAppKitMenuItem
+- (BOOL)validateMenuItem:(NSMenuItem*)item {
+  return item == self && enabledCommand && enabledCommand();
+}
+
+- (void)activate:(id)sender {
+  NSEvent* event = NSApp.currentEvent;
+  if (event.type == NSEventTypeKeyDown && event.isARepeat) return;
+  if (sender == self && [self validateMenuItem:self] && invokeCommand) {
+    // The command can close its window and replace the menu being tracked by AppKit.
+    const auto invoke = invokeCommand;
+    invoke();
+  }
+}
+@end
+
 @interface HuxerUIFrameScheduler : NSObject
 - (instancetype)initWithView:(HuxerUIView*)view;
 - (void)requestFrameAfter:(double)delaySeconds;
@@ -427,6 +451,88 @@ std::shared_ptr<WindowDrag> LocalApplicationDrag(id<NSDraggingInfo> sender) {
   return ((HuxerUIView*)source)->huxeruiOutgoingDrag;
 }
 
+struct AppKitMenuBar {
+  __strong NSMenu* menu = nil;
+  __weak NSWindow* window = nil;
+  std::shared_ptr<const MenuBarModel> model;
+  std::shared_ptr<int> generation;
+  bool pending = false;
+  bool needs_update = false;
+
+  void Clear() noexcept {
+    generation.reset();
+    model.reset();
+    if (NSApp.mainMenu == menu) {
+      NSApp.windowsMenu = nil;
+      NSApp.helpMenu = nil;
+      NSApp.mainMenu = nil;
+    }
+    menu = nil;
+    window = nil;
+  }
+};
+
+unichar MenuKeyEquivalent(Key key) {
+  if (key >= Key::A && key <= Key::Z) {
+    return static_cast<unichar>('a' + static_cast<int>(key) - static_cast<int>(Key::A));
+  }
+  if (key >= Key::Digit0 && key <= Key::Digit9) {
+    return static_cast<unichar>('0' + static_cast<int>(key) - static_cast<int>(Key::Digit0));
+  }
+  if (key >= Key::F1 && key <= Key::F24) {
+    return static_cast<unichar>(NSF1FunctionKey + static_cast<int>(key) - static_cast<int>(Key::F1));
+  }
+  switch (key) {
+  case Key::Space: return ' ';
+  case Key::Enter: return '\r';
+  case Key::Tab: return '\t';
+  case Key::Escape: return '\x1b';
+  case Key::Backspace: return NSBackspaceCharacter;
+  case Key::Insert: return NSInsertFunctionKey;
+  case Key::Delete: return NSDeleteFunctionKey;
+  case Key::Home: return NSHomeFunctionKey;
+  case Key::End: return NSEndFunctionKey;
+  case Key::PageUp: return NSPageUpFunctionKey;
+  case Key::PageDown: return NSPageDownFunctionKey;
+  case Key::ArrowLeft: return NSLeftArrowFunctionKey;
+  case Key::ArrowRight: return NSRightArrowFunctionKey;
+  case Key::ArrowUp: return NSUpArrowFunctionKey;
+  case Key::ArrowDown: return NSDownArrowFunctionKey;
+  case Key::PrintScreen: return NSPrintScreenFunctionKey;
+  case Key::Pause: return NSPauseFunctionKey;
+  case Key::ContextMenu: return NSMenuFunctionKey;
+  case Key::Help: return NSHelpFunctionKey;
+  case Key::Backquote: return '`';
+  case Key::Minus: return '-';
+  case Key::Equal: return '=';
+  case Key::BracketLeft: return '[';
+  case Key::BracketRight: return ']';
+  case Key::Backslash: return '\\';
+  case Key::Semicolon: return ';';
+  case Key::Quote: return '\'';
+  case Key::Comma: return ',';
+  case Key::Period: return '.';
+  case Key::Slash: return '/';
+  default: return 0;
+  }
+}
+
+NSEventModifierFlags MenuKeyModifiers(KeyModifiers modifiers) {
+  NSEventModifierFlags result = 0;
+  if (modifiers.shift) result |= NSEventModifierFlagShift;
+  if (modifiers.control) result |= NSEventModifierFlagControl;
+  if (modifiers.alt) result |= NSEventModifierFlagOption;
+  if (modifiers.meta) result |= NSEventModifierFlagCommand;
+  return result;
+}
+
+void SetMenuKeyEquivalent(NSMenuItem* item, Key key, KeyModifiers modifiers) {
+  const unichar character = MenuKeyEquivalent(key);
+  if (character == 0) throw std::invalid_argument("HuxerUI menu shortcut has no AppKit key equivalent");
+  item.keyEquivalent = [NSString stringWithCharacters:&character length:1];
+  item.keyEquivalentModifierMask = MenuKeyModifiers(modifiers);
+}
+
 } // namespace
 
 GestureSettings MacGestureDefaults() noexcept {
@@ -462,6 +568,7 @@ public:
 
   ~MacRuntime() override {
     Retire();
+    menu_bar_.Clear();
     if (UNUserNotificationCenter.currentNotificationCenter.delegate == delegate_) {
       UNUserNotificationCenter.currentNotificationCenter.delegate = nil;
     }
@@ -483,6 +590,8 @@ public:
   std::unique_ptr<UiWindow> CreateUiWindow(ViewFactory content, const WindowOptions& options) override;
 
   void UpdateWindows();
+  void ScheduleMenuBarUpdate() noexcept;
+  bool HasSystemMenuBar() const noexcept { return menu_bar_.menu != nil; }
 
   void ReportFailure(std::exception_ptr failure) {
     if (!failure_) failure_ = std::move(failure);
@@ -509,8 +618,11 @@ public:
   /// Initializes application services, delivers queued native activations, and starts locale observation.
   /// @param application Declaration that outlives this Runtime; called on the AppKit main thread.
   void Start(const Application& application) {
+    MenuBarModel::Validate(application.options.menu_bar, true);
     InitializeApplication(application, TakeStartupActivation(), LifecycleState());
     started_ = true;
+    menu_application_ = CurrentApplicationRuntime();
+    UpdateMenuBar();
     for (auto& activation : pending_activations_)
       HandleApplicationActivation(std::move(activation));
     pending_activations_.clear();
@@ -535,7 +647,11 @@ public:
 
   /// Refreshes application resource configuration after native locale/display changes, on the main thread.
   void UpdateResourceConfiguration() {
-    if (IsInitialized() && !stopped_) Runtime::UpdateResourceConfiguration(Configuration());
+    if (IsInitialized() && !stopped_) {
+      Runtime::UpdateResourceConfiguration(Configuration());
+      menu_bar_.needs_update = true;
+      ScheduleMenuBarUpdate();
+    }
   }
 
   NSApplicationTerminateReply ShouldTerminate() {
@@ -719,8 +835,12 @@ public:
   }
 
 private:
+  MacUiWindow* ActiveMenuWindow() const;
+  void UpdateMenuBar();
+
   void OnRuntimeStopped() override {
     stopped_ = true;
+    menu_bar_.Clear();
     if (termination_pending_) {
       [NSApplication.sharedApplication replyToApplicationShouldTerminate:YES];
     } else {
@@ -729,6 +849,8 @@ private:
   }
 
   __strong HuxerUIApplicationDelegate* delegate_ = nil;
+  AppKitMenuBar menu_bar_;
+  std::weak_ptr<ApplicationRuntimeState> menu_application_;
   std::vector<FileReference> clipboard_references_;
   std::vector<ApplicationActivation> pending_activations_;
   bool started_ = false;
@@ -900,6 +1022,12 @@ public:
 
   GestureSettings GestureDefaults() const noexcept override {
     return MacGestureDefaults();
+  }
+
+  bool UsesSystemMenuBar() const noexcept override { return activatable_; }
+
+  void SystemMenuBarChanged() noexcept override {
+    static_cast<MacRuntime&>(ApplicationRuntime()).ScheduleMenuBarUpdate();
   }
 
   void RequestWindowCommand(WindowCommand command) override {
@@ -1397,6 +1525,143 @@ void MacRuntime::UpdateWindows() {
     ExecutionGuard guard(InternalAccess::WindowExecution(*ui));
     ui->ApplicationActiveChanged(NSApplication.sharedApplication.active);
   }
+}
+
+MacUiWindow* MacRuntime::ActiveMenuWindow() const {
+  NSWindow* candidates[] = {NSApp.keyWindow, NSApp.mainWindow};
+  for (NSWindow* window : candidates) {
+    if (!window.visible || window.miniaturized) continue;
+    id<NSWindowDelegate> delegate = window.delegate;
+    if (![(id)delegate isKindOfClass:HuxerUIWindowDelegate.class]) continue;
+    auto* target = ((HuxerUIWindowDelegate*)delegate)->huxeruiWindow;
+    if (target && target->IsInitialized() && target->UsesSystemMenuBar() && &target->ApplicationRuntime() == this) {
+      return target;
+    }
+  }
+  return nullptr;
+}
+
+void MacRuntime::ScheduleMenuBarUpdate() noexcept {
+  const auto application = menu_application_.lock();
+  if (!IsInitialized() || !application || menu_bar_.pending) return;
+  try {
+    menu_bar_.pending = true;
+    application->Post([this] {
+      menu_bar_.pending = false;
+      try {
+        UpdateMenuBar();
+      } catch (...) {
+        ReportFailure(std::current_exception());
+      }
+    });
+  } catch (...) {
+    menu_bar_.pending = false;
+  }
+}
+
+void MacRuntime::UpdateMenuBar() {
+  const auto application = menu_application_.lock();
+  if (!IsInitialized() || !application || !application->declaration) return;
+  auto* window = ActiveMenuWindow();
+  NSWindow* platform_window = window ? window->Window() : nil;
+  auto model = window ? WindowService::AttachedMenuBar(*window) : nullptr;
+  const auto& application_menus = application->declaration->options.menu_bar;
+  if (!model && application_menus.empty()) {
+    menu_bar_.Clear();
+    return;
+  }
+  if (!menu_bar_.needs_update && menu_bar_.menu && menu_bar_.window == platform_window && menu_bar_.model == model) {
+    return;
+  }
+
+  auto generation = std::make_shared<int>();
+  const std::weak_ptr active_generation = generation;
+  __weak NSWindow* original_window = platform_window;
+  const std::weak_ptr original_model = model;
+  NSMenu* main_menu = [[NSMenu alloc] initWithTitle:@""];
+  NSMenu* windows_menu = nil;
+  NSMenu* help_menu = nil;
+
+  const auto title_for = [&](const StringVariant& label, const std::shared_ptr<ExecutionContext>& context) {
+    const auto locale = ResolveResourceLocale(context ? context->environment : nullptr, *application->resources);
+    const auto text = ResolveString(label, *application->resources, locale);
+    if (text.empty()) throw std::invalid_argument("HuxerUI menu item label must not be empty");
+    return [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding];
+  };
+
+  const auto build_item = [&](const auto& self, const MenuItem& source,
+                              const std::shared_ptr<ExecutionContext>& context, bool window_owned) -> NSMenuItem* {
+    const auto entry = MenuBarModel::Inspect(source);
+    NSString* title = title_for(entry.label, context);
+    if (!entry.children.empty()) {
+      NSMenuItem* heading = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+      NSMenu* submenu = [[NSMenu alloc] initWithTitle:title];
+      for (const auto& child : entry.children) {
+        const auto* item = MenuBarModel::AsItem(child);
+        [submenu addItem:item ? self(self, *item, context, window_owned) : NSMenuItem.separatorItem];
+      }
+      heading.submenu = submenu;
+      heading.enabled = entry.enabled;
+      if (entry.role == MenuRole::Window) windows_menu = submenu;
+      if (entry.role == MenuRole::Help) help_menu = submenu;
+      return heading;
+    }
+
+    auto* item = [[HuxerUIAppKitMenuItem alloc] initWithTitle:title action:@selector(activate:) keyEquivalent:@""];
+    item.target = item;
+    item.enabled = entry.enabled;
+    if (entry.checked) item.state = *entry.checked ? NSControlStateValueOn : NSControlStateValueOff;
+    if (entry.shortcut) SetMenuKeyEquivalent(item, entry.shortcut->first, entry.shortcut->second);
+    if (entry.editing_action) SetMenuKeyEquivalent(item, MenuBarModel::EditingKey(*entry.editing_action), {.meta = true});
+    item->enabledCommand = [this, active_generation, original_window, original_model, window_owned, enabled = entry.enabled,
+                            editing_action = entry.editing_action] {
+      if (active_generation.expired() || !IsInitialized() || !enabled) return false;
+      auto* current = ActiveMenuWindow();
+      if (window_owned && (!current || current->Window() != original_window || original_model.expired() ||
+                           WindowService::AttachedMenuBar(*current) != original_model.lock())) return false;
+      return !editing_action || (current && current->CanPerformTextEditingAction(*editing_action));
+    };
+    item->invokeCommand = [this, source, context] {
+      try {
+        HUXERUI_DISCARD(MenuBarModel::Invoke(source, ActiveMenuWindow(), context));
+      } catch (...) {
+        ReportFailure(std::current_exception());
+      }
+    };
+    return item;
+  };
+
+  const auto app_group = std::ranges::find_if(application_menus, [](const MenuItem& item) {
+    return MenuBarModel::Inspect(item).role == MenuRole::Application;
+  });
+  if (app_group != application_menus.end()) {
+    [main_menu addItem:build_item(build_item, *app_group, application->execution, false)];
+  } else {
+    NSString* name = NSProcessInfo.processInfo.processName;
+    NSMenuItem* heading = [[NSMenuItem alloc] initWithTitle:name action:nil keyEquivalent:@""];
+    heading.submenu = [[NSMenu alloc] initWithTitle:name];
+    [heading.submenu addItemWithTitle:[@"About " stringByAppendingString:name]
+                             action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    [heading.submenu addItem:NSMenuItem.separatorItem];
+    [heading.submenu addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
+    [heading.submenu addItemWithTitle:[@"Quit " stringByAppendingString:name] action:@selector(terminate:) keyEquivalent:@"q"];
+    [main_menu addItem:heading];
+  }
+  for (const auto& entry : model ? model->menus : application_menus) {
+    if (MenuBarModel::Inspect(entry).role == MenuRole::Application) continue;
+    const auto context = model ? model->context : window ? InternalAccess::WindowExecution(*window)
+                                                        : application->execution;
+    [main_menu addItem:build_item(build_item, entry, context, model != nullptr)];
+  }
+
+  NSApp.mainMenu = main_menu;
+  NSApp.windowsMenu = windows_menu;
+  NSApp.helpMenu = help_menu;
+  menu_bar_.menu = main_menu;
+  menu_bar_.window = platform_window;
+  menu_bar_.model = std::move(model);
+  menu_bar_.generation = std::move(generation);
+  menu_bar_.needs_update = false;
 }
 
 int RunPlatformApplication(const Application& application) {
@@ -1898,6 +2163,24 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
   [self sendPointerEvent:event type:huxerui::PointerEventType::Up];
 }
 
+- (BOOL)performKeyEquivalent:(NSEvent*)event {
+  if (huxeruiWindow != nullptr && huxeruiWindow->IsInitialized() &&
+      static_cast<huxerui::detail::MacRuntime&>(huxeruiWindow->ApplicationRuntime()).HasSystemMenuBar()) {
+    const auto key = huxerui::detail::MakeMacKeyEvent(event, huxerui::KeyEventType::Down);
+    const bool editing = key.modifiers == huxerui::KeyModifiers{.meta = true} &&
+        (key.key == huxerui::Key::A || key.key == huxerui::Key::C ||
+         key.key == huxerui::Key::V || key.key == huxerui::Key::X);
+    const bool configured = huxerui::detail::WindowService::HasMenuShortcut(*huxeruiWindow, key);
+    if (editing || configured) {
+      huxerui::detail::ExecutionGuard guard(huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
+      const bool handled = huxeruiWindow->IsTextInputActive() ? huxeruiWindow->HandleTextInputEvent(event)
+                                                             : huxeruiWindow->HandleKeyEvent(key);
+      return handled || (configured && key.repeat);
+    }
+  }
+  return [super performKeyEquivalent:event];
+}
+
 - (void)keyDown:(NSEvent*)event {
   huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
       huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
@@ -2183,13 +2466,27 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
 - (void)windowDidBecomeKey:(NSNotification*)notification {
   huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
       huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
-  if (huxeruiWindow != nullptr && huxeruiWindow->IsInitialized()) huxeruiWindow->UpdateWindowLifecycleState();
+  if (huxeruiWindow != nullptr && huxeruiWindow->IsInitialized()) {
+    huxeruiWindow->UpdateWindowLifecycleState();
+    huxeruiWindow->SystemMenuBarChanged();
+  }
 }
 
 - (void)windowDidResignKey:(NSNotification*)notification {
   huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
       huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
-  if (huxeruiWindow != nullptr && huxeruiWindow->IsInitialized()) huxeruiWindow->UpdateWindowLifecycleState();
+  if (huxeruiWindow != nullptr && huxeruiWindow->IsInitialized()) {
+    huxeruiWindow->UpdateWindowLifecycleState();
+    huxeruiWindow->SystemMenuBarChanged();
+  }
+}
+
+- (void)windowDidBecomeMain:(NSNotification*)notification {
+  if (huxeruiWindow != nullptr && huxeruiWindow->IsInitialized()) huxeruiWindow->SystemMenuBarChanged();
+}
+
+- (void)windowDidResignMain:(NSNotification*)notification {
+  if (huxeruiWindow != nullptr && huxeruiWindow->IsInitialized()) huxeruiWindow->SystemMenuBarChanged();
 }
 
 - (void)windowDidMiniaturize:(NSNotification*)notification {

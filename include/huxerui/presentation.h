@@ -11,7 +11,9 @@
 #include <vector>
 
 #include <huxerui/animation.h>
+#include <huxerui/clipboard.h>
 #include <huxerui/color.h>
+#include <huxerui/event.h>
 #include <huxerui/geometry.h>
 #include <huxerui/indication.h>
 #include <huxerui/layer.h>
@@ -31,6 +33,7 @@ class BottomSheetService;
 class DialogExtension;
 class DialogService;
 class MenuService;
+struct MenuBarModel;
 class SystemTrayService;
 class PopupService;
 class SnackBarService;
@@ -870,9 +873,18 @@ class MenuEntry;
 /// The active MenuStyle decides whether a MenuSection paints a separator.
 struct MenuSection {};
 
+/// Identifies a top-level menu with a conventional role in the host's main menu.
+enum class MenuRole {
+  Application, ///< macOS application commands shared across windows. Declare in AppOptions::menu_bar.
+  Window,      ///< Window management commands and, where supported, the host-maintained window list.
+  Help,        ///< Help commands and the host's help-menu facilities.
+};
+
 /// Describes one actionable item or submenu in a Menu model.
 class MenuItem {
 public:
+  /// Creates a localized editing command for the focused editor or selection client.
+  explicit MenuItem(TextEditingAction action);
   MenuItem(StringVariant label, std::function<void()> on_item_click);
   MenuItem(ImageVariant icon, StringVariant label, std::function<void()> on_item_click);
 
@@ -891,9 +903,15 @@ public:
   MenuItem Checked(bool checked) &&;
   /// Returns this item with an icon tint that overrides MenuStyle::icon_tint.
   MenuItem IconTint(Color tint) &&;
+  /// Assigns the role of a top-level submenu in a menu bar.
+  MenuItem Role(MenuRole role) &&;
+  /// Binds a non-repeating shortcut while this action belongs to the active menu bar.
+  /// Modifiers use exact key matching. Conflicting menu or window bindings are configuration errors.
+  /// A shortcut in the macOS system menu bar requires an AppKit key equivalent.
+  MenuItem Shortcut(Key key, KeyModifiers modifiers = {}) &&;
 
 private:
-  using Destination = std::variant<std::function<void()>, std::vector<MenuEntry>>;
+  using Destination = std::variant<std::function<void()>, std::vector<MenuEntry>, TextEditingAction>;
 
   StringVariant label_;
   std::optional<ImageVariant> icon_;
@@ -901,10 +919,13 @@ private:
   bool enabled_ = true;
   std::optional<bool> checked_;
   std::optional<Color> icon_tint_;
+  std::optional<MenuRole> role_;
+  std::optional<std::pair<Key, KeyModifiers>> shortcut_;
 
   friend class MenuEntry;
   friend class detail::MenuService;
   friend class detail::SystemTrayService;
+  friend struct detail::MenuBarModel;
 };
 
 /// Stores either a MenuItem or a MenuSection in an ordered Menu model.
@@ -918,7 +939,15 @@ private:
 
   friend class detail::MenuService;
   friend class detail::SystemTrayService;
+  friend struct detail::MenuBarModel;
 };
+
+/// Declares the menu bar for the current window during composition.
+/// Each element must be a submenu. Declare at most one MenuBar in a window's active composition.
+/// A macOS top-level window publishes these menus alongside the shared application menu and returns an empty View.
+/// Other hosts present the menu at its declared position. In shared code, apply Theme and layout modifiers to a
+/// containing View such as WindowTitleBar.
+View MenuBar(std::vector<MenuItem> menus);
 
 /// Presents a semantic Menu relative to a retained anchor or a window point.
 /// @code

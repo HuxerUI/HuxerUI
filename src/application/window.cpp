@@ -8,10 +8,12 @@
 #include <huxerui/modifier.h>
 
 #include "huxerui_builtin_resources.h"
+#include "runtime/runtime_text_internal.h"
 #include "runtime/ui_window_internal.h"
 #include "window_internal.h"
 #include "application_internal.h"
 #include "internal_access.h"
+#include "macros_internal.h"
 
 namespace huxerui {
 
@@ -287,6 +289,7 @@ void WindowService::Open() {
 
 void WindowService::BeginClose() {
   open_ = false;
+  if (UsesSystemMenuBar()) ui_window_->SystemMenuBarChanged();
 }
 
 WindowLifecycleState WindowService::LifecycleState() const {
@@ -399,12 +402,36 @@ void WindowService::UpdateFullscreen(bool fullscreen) {
 }
 
 bool WindowService::HandleShortcut(const KeyEvent& event) {
-  if (event.type != KeyEventType::Down || event.repeat || shortcuts_.empty()) return false;
+  if (event.type != KeyEventType::Down || event.repeat) return false;
   const auto found = shortcuts_.find(ShortcutKey(event.key, event.modifiers));
-  if (found == shortcuts_.end()) return false;
-  // The callback can unmount its own binding during dispatch.
-  const auto handler = found->second;
-  return (*handler)();
+  if (found != shortcuts_.end()) {
+    // The callback can unmount its own binding during dispatch.
+    const auto handler = found->second;
+    return (*handler)();
+  }
+  const auto menu = menu_bar_;
+  if (menu) {
+    if (const auto* item = MenuBarModel::FindShortcut(menu->menus, event.key, event.modifiers, false, true)) {
+      return MenuBarModel::Invoke(*item, ui_window_, menu->context);
+    }
+  }
+  const auto application_menus = ApplicationMenus();
+  if (application_menus.empty()) return false;
+  if (const auto* action = MenuBarModel::FindShortcut(application_menus, event.key, event.modifiers, true, true)) {
+    const auto application = application_.lock();
+    return application && MenuBarModel::Invoke(*action, ui_window_, application->execution);
+  }
+  const auto* action =
+      menu ? nullptr : MenuBarModel::FindShortcut(application_menus, event.key, event.modifiers, false, true);
+  return action && MenuBarModel::Invoke(*action, ui_window_, ui_window_->state_->execution_);
+}
+
+bool WindowService::HandleDefaultMenuShortcut(const KeyEvent& event) {
+  if (event.type != KeyEventType::Down || event.key != Key::F10 || event.repeat || event.modifiers != KeyModifiers{}) {
+    return false;
+  }
+  const auto open = open_menu_bar_;
+  return open && open();
 }
 
 std::function<void()> WindowService::ConnectShortcut(Key key, KeyModifiers modifiers, std::function<bool()> handler) {
@@ -412,6 +439,10 @@ std::function<void()> WindowService::ConnectShortcut(Key key, KeyModifiers modif
     throw std::logic_error("HuxerUI window shortcuts require a composition in the target window");
   }
   const auto shortcut = ShortcutKey(key, modifiers);
+  if ((menu_bar_ && MenuBarModel::FindShortcut(menu_bar_->menus, key, modifiers)) ||
+      MenuBarModel::FindShortcut(ApplicationMenus(), key, modifiers, true)) {
+    throw std::logic_error("HuxerUI window shortcut is already bound by the menu bar");
+  }
   auto binding = std::make_shared<std::function<bool()>>(
       [source = CurrentExecutionContext(), handler = std::move(handler)] {
         ExecutionGuard guard(source);
@@ -430,6 +461,99 @@ std::function<void()> WindowService::ConnectShortcut(Key key, KeyModifiers modif
     throw std::logic_error("HuxerUI window shortcut is already bound");
   }
   return disconnect;
+}
+
+bool WindowService::HasMenuShortcut(const UiWindow& window, const KeyEvent& event) {
+  if (!window.IsInitialized()) return false;
+  const auto& service = *window.state_->window_service_;
+  return (service.menu_bar_ && MenuBarModel::FindShortcut(service.menu_bar_->menus, event.key, event.modifiers)) ||
+         MenuBarModel::FindShortcut(service.ApplicationMenus(), event.key, event.modifiers, service.menu_bar_ != nullptr);
+}
+
+bool WindowService::UsesSystemMenuBar() const noexcept {
+  return ui_window_ && ui_window_->UsesSystemMenuBar();
+}
+
+std::span<const MenuItem> WindowService::ApplicationMenus() const {
+#if defined(__APPLE__) && TARGET_OS_OSX
+  if (UsesSystemMenuBar()) {
+    if (const auto application = application_.lock(); application && application->declaration) {
+      return application->declaration->options.menu_bar;
+    }
+  }
+#endif
+  return {};
+}
+
+std::shared_ptr<const MenuBarModel> WindowService::AttachedMenuBar(const UiWindow& window) {
+  return window.IsInitialized() ? window.state_->window_service_->menu_bar_ : nullptr;
+}
+
+std::function<void()> WindowService::ConnectMenuBar(std::shared_ptr<const MenuBarModel> menu,
+                                                   std::function<bool()> open) {
+  if (!ui_window_ || !IsOpen() || CurrentUiWindow() != ui_window_) {
+    throw std::logic_error("HuxerUI menu bar requires a composition in the target window");
+  }
+  if (menu_bar_) throw std::logic_error("HuxerUI a window can only declare one menu bar");
+  for (const auto& binding : shortcuts_) {
+    const auto [key, shift, control, alt, meta] = binding.first;
+    if (MenuBarModel::FindShortcut(menu->menus, key, {shift, control, alt, meta})) {
+      throw std::logic_error("HuxerUI window shortcut is already bound");
+    }
+  }
+  menu_bar_ = menu;
+  open_menu_bar_ = std::move(open);
+  ui_window_->SystemMenuBarChanged();
+  return [weak = weak_from_this(), original = std::weak_ptr{menu}] {
+    if (const auto service = weak.lock(); service && service->menu_bar_ == original.lock()) {
+      service->menu_bar_.reset();
+      service->open_menu_bar_ = {};
+      if (service->ui_window_) service->ui_window_->SystemMenuBarChanged();
+    }
+  };
+}
+
+void WindowService::ValidateFallbackMenuShortcuts() const {
+  if (menu_bar_) return;
+  const auto menus = ApplicationMenus();
+  if (menus.empty()) return;
+  for (const auto& binding : shortcuts_) {
+    const auto [key, shift, control, alt, meta] = binding.first;
+    if (MenuBarModel::FindShortcut(menus, key, {shift, control, alt, meta})) {
+      throw std::logic_error("HuxerUI window shortcut is already bound by the fallback menu bar");
+    }
+  }
+}
+
+void WindowService::MoveMenuFocus(bool reverse) {
+  if (ui_window_ && IsOpen()) ui_window_->MoveFocus(reverse);
+}
+
+std::optional<std::uint64_t> WindowService::FocusedNodeId() const noexcept {
+  return ui_window_ ? ui_window_->state_->focused_node_identity_ : std::nullopt;
+}
+
+std::optional<Point> WindowService::MenuInteractionOrigin() const noexcept {
+  return ui_window_ ? ui_window_->state_->current_interaction_origin_ : std::nullopt;
+}
+
+bool WindowService::RestoreMenuFocus(std::optional<std::uint64_t> focus) {
+  if (!ui_window_ || !IsOpen()) return false;
+  auto& window = *ui_window_;
+  ExecutionGuard guard(window.state_->execution_);
+  // The menu has dismissed its layers. Restore the original command target before the next layer rebuild.
+  window.SetFocusedNode(focus);
+  if (FocusedNodeId() != focus || !window.IsInitialized()) return false;
+  window.state_->text_->RefreshTextInputSession();
+  return window.IsInitialized();
+}
+
+bool WindowService::CanEditTextFromMenu(TextEditingAction action) const {
+  return ui_window_ && IsOpen() && ui_window_->CanPerformTextEditingAction(action);
+}
+
+void WindowService::EditTextFromMenu(TextEditingAction action, std::optional<std::uint64_t> focus) {
+  if (focus && RestoreMenuFocus(focus)) HUXERUI_DISCARD(ui_window_->PerformTextEditingAction(action));
 }
 
 bool WindowService::HandleRequest(WindowCommand command) {
@@ -502,6 +626,11 @@ void WindowService::ClearHandlers() noexcept {
   minimize_handler_ = {};
   close_handler_ = {};
   shortcuts_.clear();
+  open_menu_bar_ = {};
+  if (menu_bar_) {
+    menu_bar_.reset();
+    if (ui_window_) ui_window_->SystemMenuBarChanged();
+  }
   lifecycle_handlers_.clear();
 }
 

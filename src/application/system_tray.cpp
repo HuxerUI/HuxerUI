@@ -264,9 +264,10 @@ std::vector<ResolvedSystemTrayMenuEntry> SystemTrayService::ResolveMenu(
       }
       resolved.command = next_command++;
       callbacks.emplace(resolved.command, *action);
+    } else if (const auto* children = std::get_if<std::vector<MenuEntry>>(&item.destination_)) {
+      resolved.children = ResolveMenu(*children, configuration, next_command, callbacks);
     } else {
-      resolved.children =
-          ResolveMenu(std::get<std::vector<MenuEntry>>(item.destination_), configuration, next_command, callbacks);
+      throw std::invalid_argument("HuxerUI tray menu editing actions require an explicit window callback");
     }
     result.emplace_back(std::move(resolved));
     previous_was_section = false;

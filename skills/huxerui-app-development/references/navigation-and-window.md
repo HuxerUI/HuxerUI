@@ -33,6 +33,14 @@ On Web, include `<huxerui/web/navigation.h>` and use `BrowserNavigationStack` wi
 
 System bar background and foreground brightness come from the resolved `SystemBarsAppearance`, which is both a Theme value and a View modifier. Its `Light` and `Dark` foreground choices describe icons and text; `ThemeBrightness` describes theme appearance. See [system appearance](theme-animation-presentation.md#system-appearance). Desktop custom chrome and mobile safe areas share a public window boundary but have different platform behavior.
 
+## Menu bar
+
+Declare at most one `MenuBar(menus)` in each window's composition. Each top-level `MenuItem` must be a submenu. Use `MenuSection{}` between entries inside a submenu. On Windows and Linux, place the bar below the system title bar or inside a custom `WindowTitleBar`.
+
+A macOS top-level window publishes its menus to the system menu bar and `MenuBar(menus)` returns an empty `View`. Apply `Theme` to a containing `View` such as `WindowTitleBar` because `Theme` requires a nonempty child. Declare application menus in the macOS-only `AppOptions::menu_bar`. Its `MenuRole::Application` group stays visible alongside the active window's menus. The other groups appear when no window menu is active, including after the last window closes if `quit_on_last_window_closed` is false.
+
+`MenuItem::Shortcut()` binds an exact key combination while its menu is active. Focused controls handle keys first. Duplicate bindings with another active menu item or the window's `OnShortcut()` are configuration errors. macOS system menus require an AppKit key equivalent.
+
 ## Multiple windows
 
 Check `ApplicationHandle::SupportsMultipleWindows()` before presenting a new-window action. Desktop hosts support framework-owned top-level windows; Android, iOS, and Web UI attachments remain host-owned and do not imply this capability.

@@ -402,6 +402,11 @@ struct AppOptions {
 #else
   bool show_composition_error_details = true;
 #endif
+#if defined(__APPLE__) && TARGET_OS_OSX
+  /// Top-level system menus shown when no window menu is active.
+  /// A submenu with MenuRole::Application stays available alongside each window's own menus.
+  std::vector<MenuItem> menu_bar{};
+#endif
 };
 
 /// Function pointer that creates the application root View.
@@ -923,6 +928,10 @@ public:
   virtual PlatformTextInput* TextInput() noexcept {
     return nullptr;
   }
+  /// Reports whether this top-level window contributes to a host-owned application menu bar.
+  virtual bool UsesSystemMenuBar() const noexcept { return false; }
+  /// Schedules synchronization of the host menu after a window menu declaration changes.
+  virtual void SystemMenuBarChanged() noexcept {}
   /// Asks the native host to perform the operation carried by the WindowCommand argument.
   /// Called on the application thread. Requests may be ignored when the embedded surface does not own a top-level
   /// window;

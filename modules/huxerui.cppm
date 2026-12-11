@@ -268,10 +268,12 @@ export namespace huxerui {
     using huxerui::MaterialLightThemeSpec;
     using huxerui::MaterialTheme;
     using huxerui::MaterialThemeDefinition;
+    using huxerui::MenuBar;
     using huxerui::MenuEntry;
     using huxerui::MenuHandle;
     using huxerui::MenuItem;
     using huxerui::MenuOptions;
+    using huxerui::MenuRole;
     using huxerui::MenuSection;
     using huxerui::MenuSeparatorMode;
     using huxerui::MenuStyle;
