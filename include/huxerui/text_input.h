@@ -37,12 +37,12 @@ struct TextSelection {
   TextAffinity affinity = TextAffinity::Downstream;
 
   /// @return Whether anchor and active are equal; does not validate either offset against text.
-  [[nodiscard]] bool IsCollapsed() const noexcept {
+  bool IsCollapsed() const noexcept {
     return anchor == active;
   }
 
   /// @return The ordered half-open range covering the selection, without direction or text validation.
-  [[nodiscard]] TextRange Range() const noexcept {
+  TextRange Range() const noexcept {
     return anchor <= active ? TextRange{anchor, active} : TextRange{active, anchor};
   }
 
@@ -404,20 +404,24 @@ public:
   virtual ~TextInputClient() = default;
 
   /// @return The current platform input configuration, including whether the client is read-only.
-  [[nodiscard]] virtual TextInputConfiguration Configuration() const = 0;
+  virtual TextInputConfiguration Configuration() const = 0;
+
   /// Returns a snapshot without changing the document or synchronization counters.
   /// @return Current session, revisions, selection, and composition, obeying TextInputState's revision contract.
-  [[nodiscard]] virtual TextInputState State() const = 0;
+  virtual TextInputState State() const = 0;
+
   /// Associates this client with a newly allocated UiWindow session before platform input starts.
   /// @param session_id Nonzero ID supplied by UiWindow; do not generate or replace it in the client.
   /// @return Initial valid state carrying exactly session_id.
   virtual TextInputState BeginTextInput(TextInputSessionId session_id) = 0;
+
   /// Applies the entire batch atomically, publishing at most one resulting change.
   /// @param batch Nonempty ordered commands for the active session.
   /// @return Acceptance and optional platform input synchronization; rejected batches must leave state unchanged.
   /// Check session identity, read-only policy, command fields, UTF-8, and range boundaries before publishing.
   /// Successful changes must be observable through State() with the appropriate increased revisions.
   virtual TextInputApplyResult ApplyTextInput(const TextInputCommandBatch& batch) = 0;
+
   /// Supplies surrounding text without requiring a full-document copy from a large editor.
   /// @param session_id Session to query; stale requests return SessionMismatch.
   /// @param start Nonnegative absolute UTF-16 start of the requested context.
@@ -425,30 +429,35 @@ public:
   /// @return An owning slice and absolute metadata, or a failure code; negative requests are rejected.
   /// A short TextField may return its complete value. Large clients should return bounded context and report its
   /// actual slice_start; adapters must tolerate partial slices and request additional context when needed.
-  [[nodiscard]] virtual TextInputContext
+  virtual TextInputContext
   QueryTextInputContext(TextInputSessionId session_id, TextOffset start, TextOffset length) const = 0;
+
   /// Queries caret and visual range fragments from the client's current text layout.
   /// @param session_id Session to query; stale requests return SessionMismatch.
   /// @param range Ordered, in-bounds absolute UTF-16 range without split surrogate pairs.
   /// @return Node-local logical rectangles, or Rejected when the range or required layout is unavailable.
   /// Return the caret at range.end; preserve the selection's affinity when that is the active endpoint.
-  [[nodiscard]] virtual TextInputGeometry
+  virtual TextInputGeometry
   QueryTextInputGeometry(TextInputSessionId session_id, TextRange range) const = 0;
+
   /// Hit-tests a point using the same layout and local text origin used for drawing.
   /// @param session_id Session to query; stale requests return SessionMismatch.
   /// @param point Finite point in the owning node's local logical coordinates.
   /// @return A valid absolute UTF-16 insertion position with affinity, or a failure code.
   /// For text drawn at local origin (12, 8), hit-test (point.x - 12, point.y - 8) in paragraph coordinates.
-  [[nodiscard]] virtual TextInputPositionResult
+  virtual TextInputPositionResult
   QueryTextInputPosition(TextInputSessionId session_id, Point point) const = 0;
+
   /// Handles focused text keys before ordinary key routing, including navigation and normalized IME actions.
   /// @param event Key event; platform action keys enter this path as Enter.
   /// @return Handled to consume the event, or Unhandled to continue routing.
   /// Keep selection, composition, and synchronization revisions consistent with any resulting edit.
   virtual TextInputKeyResult HandleTextKey(const KeyEvent& event) = 0;
+
   /// Notifies the client that scrolling changed its own or an ancestor viewport geometry.
   /// The default does nothing. An editor may suppress automatic caret reveal after deliberate viewport scrolling.
   virtual void ViewportScrolled() {}
+
   /// Releases session bookkeeping after UiWindow ends focus or input ownership.
   /// @param session_id Session being ended; ignore a stale ID rather than ending a newer session.
   /// @param reason Why the session ended, not a request to cancel composition.
@@ -516,22 +525,26 @@ public:
   /// affinity and publishing the change through their usual controlled editing path. No visible geometry is required.
   /// UiWindow uses this after a confirmed touch tap elsewhere, not when scrolling merely hides the selection UI.
   virtual bool ClearSelection() = 0;
+
   /// Selects the word or selectable text unit at a gesture position.
   /// @param position Point in the owning node's local logical coordinates.
   /// @return Whether selection was handled; false when no selectable content or layout is available.
   virtual bool SelectWord(Point position) = 0;
+
   /// Moves one ordered selection endpoint while retaining the opposite endpoint.
   /// @param position New handle position in node-local logical coordinates.
   /// @param start_handle True for the ordered start, false for the ordered end; not anchor/active direction.
   /// @return Whether the drag was handled, even if clamping left the selection unchanged.
   /// Keep endpoints ordered and use valid caret boundaries. Built-in clients clamp at the opposite endpoint.
   virtual bool ExtendSelection(Point position, bool start_handle) = 0;
+
   /// @return Available node-local anchors, or std::nullopt when no logical selection or editor caret exists.
   /// Return TextSelectionGeometry{} for an existing selection whose geometry is temporarily unavailable, such as
   /// fully virtualized-away text. UiWindow preserves menu intent for that value; std::nullopt ends the old menu.
-  [[nodiscard]] virtual std::optional<TextSelectionGeometry> QuerySelectionGeometry() const = 0;
+  virtual std::optional<TextSelectionGeometry> QuerySelectionGeometry() const = 0;
+
   /// @return The color used to paint the shared selection handles.
-  [[nodiscard]] virtual Color SelectionHandleColor() const noexcept = 0;
+  virtual Color SelectionHandleColor() const noexcept = 0;
 };
 
 /// Optional platform text-input connection supplied by UiWindow::TextInput().
@@ -556,12 +569,14 @@ public:
   /// Use the supplied geometry rather than querying UiWindow again solely to recover the current caret.
   virtual void Start(TextInputSessionId session_id, const TextInputConfiguration& configuration,
       const TextInputState& state, const TextInputGeometry& geometry) = 0;
+
   /// Refreshes the existing platform input connection without restarting its composition.
   /// @param session_id Active session to update; ignore stale IDs.
   /// @param state Current client selection, composition, and revisions.
   /// @param geometry Current host-view geometry from the same snapshot, possibly unavailable.
   virtual void
   Update(TextInputSessionId session_id, const TextInputState& state, const TextInputGeometry& geometry) = 0;
+
   /// Reinitializes platform input while preserving the HuxerUI session identity.
   /// @param session_id Active session to restart; ignore stale IDs.
   /// @param configuration Current configuration, including any changed input policy.
@@ -569,11 +584,14 @@ public:
   /// @param geometry Host-view geometry from the same snapshot, possibly unavailable.
   virtual void Restart(TextInputSessionId session_id, const TextInputConfiguration& configuration,
       const TextInputState& state, const TextInputGeometry& geometry) = 0;
+
   /// Releases the platform input connection for an ended session without affecting a newer one.
   /// @param session_id Session to stop; ignore stale IDs.
   virtual void Stop(TextInputSessionId session_id) = 0;
+
   /// Requests the software keyboard for the active session. Ignore stale session IDs.
   virtual void RequestShowKeyboard(TextInputSessionId) {}
+
   /// Requests dismissal of the software keyboard while keeping the active HuxerUI session and focus.
   /// Ignore stale session IDs. Platforms may leave both keyboard requests as no-ops.
   virtual void RequestHideKeyboard(TextInputSessionId) {}

@@ -70,7 +70,9 @@ class IosRuntime;
 
 @interface HuxerUIIOSFrameScheduler : NSObject
 - (instancetype)initWithView:(HuxerUIView*)view;
+
 - (void)requestFrameAfter:(double)delaySeconds;
+
 - (void)shutdown;
 @end
 
@@ -644,20 +646,27 @@ public:
   ~IosRuntime() override;
 
   int Run();
+
   bool FinishLaunching() noexcept;
+
   void Shutdown();
 
   bool CanOpenWindow() const noexcept;
+
   std::function<void()> RequestOpenWindow(ViewFactory content, WindowOptions options,
                                           CallbackCompletion<WindowHandle> completion, IosUiWindow* source);
 
   void ConnectScene(UIWindowScene* scene, UISceneConnectionOptions* options);
+
   void UpdateSceneLifecycle(UIWindowScene* scene, WindowLifecycleState state);
+
   // Keep the window factory and handle across a temporary disconnect. UIKit discards the session separately.
   void DisconnectScene(UIWindowScene* scene);
+
   void DiscardScene(UISceneSession* session);
 
   void OpenURLs(NSSet<UIOpenURLContext*>* contexts) noexcept;
+
   void HandleNotificationResponse(UNNotificationResponse* response) noexcept;
 
   static IosRuntime* Active() noexcept { return active_runtime_; }
@@ -820,8 +829,11 @@ private:
   };
 
   void RequestSceneCommand(const std::string& id, WindowCommand command);
+
   void UpdateLifecycle();
+
   void ReleaseScenes();
+
   void OnRuntimeStopped() override;
 
   static inline IosRuntime* active_runtime_ = nullptr;

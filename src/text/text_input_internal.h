@@ -35,14 +35,21 @@ struct TextInputReductionResult {
   bool changed = false;
 };
 
-[[nodiscard]] std::optional<TextOffset> Utf16Length(std::string_view text) noexcept;
-[[nodiscard]] std::optional<std::string> Utf8TextInRange(std::string_view text, TextRange range);
-[[nodiscard]] std::optional<TextRange> WordRangeAt(std::string_view text, TextOffset offset);
-[[nodiscard]] std::optional<TextOffset> PreviousWordStart(std::string_view text, TextOffset offset);
-[[nodiscard]] std::optional<TextOffset> NextWordEnd(std::string_view text, TextOffset offset);
-[[nodiscard]] std::optional<TextOffset> NextWordStart(std::string_view text, TextOffset offset);
-[[nodiscard]] bool IsValidTextEditingValue(const TextEditingValue& value) noexcept;
-[[nodiscard]] TextInputReductionResult
+std::optional<TextOffset> Utf16Length(std::string_view text) noexcept;
+
+std::optional<std::string> Utf8TextInRange(std::string_view text, TextRange range);
+
+std::optional<TextRange> WordRangeAt(std::string_view text, TextOffset offset);
+
+std::optional<TextOffset> PreviousWordStart(std::string_view text, TextOffset offset);
+
+std::optional<TextOffset> NextWordEnd(std::string_view text, TextOffset offset);
+
+std::optional<TextOffset> NextWordStart(std::string_view text, TextOffset offset);
+
+bool IsValidTextEditingValue(const TextEditingValue& value) noexcept;
+
+TextInputReductionResult
 ReduceTextInputCommands(const TextFieldEditingState& state, const std::vector<TextInputCommand>& commands);
 
 } // namespace huxerui::detail

@@ -45,7 +45,7 @@ struct ResolvedValidationResult {
   ValidationStatus status = ValidationStatus::None;
   std::string message;
 
-  [[nodiscard]] bool IsInvalid() const noexcept {
+  bool IsInvalid() const noexcept {
     return status == ValidationStatus::Invalid;
   }
 
@@ -70,9 +70,10 @@ struct TextFieldModifier {
   ValidationResult validation;
 
   bool operator==(const TextFieldModifier&) const = default;
+
   static bool LayoutEquals(const TextFieldModifier& left, const TextFieldModifier& right);
 };
 
-[[nodiscard]] Size MeasureTextField(MountedNode& node, UiWindow& ui_window, Constraints constraints);
+Size MeasureTextField(MountedNode& node, UiWindow& ui_window, Constraints constraints);
 
 } // namespace huxerui::detail

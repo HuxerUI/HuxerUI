@@ -596,7 +596,9 @@ public:
   }
 
   GdkClipboard* Clipboard() const noexcept { return clipboard_.get(); }
+
   GdkContentFormats* Formats() const noexcept { return formats_.get(); }
+
   GCancellable* Cancellable() const noexcept { return cancellable_.get(); }
 
   bool changed = false;
@@ -620,7 +622,6 @@ public:
   LinuxClipboardRead(CallbackCompletion<IoResult<LinuxClipboardData>> completion, std::size_t limit,
                      GCancellable* cancellable)
       : completion_(completion), limit_(limit), cancellable_(G_CANCELLABLE(g_object_ref(cancellable))) {}
-
   ~LinuxClipboardRead() {
     if (stream_) g_object_unref(stream_);
     g_object_unref(cancellable_);
@@ -887,7 +888,9 @@ public:
     }
     dispatcher_->Shutdown();
   }
+
   bool SupportsMultipleWindows() const noexcept override { return true; }
+
   WindowCapabilities QueryWindowSupport() const noexcept override {
     GdkDisplay* display = gdk_display_get_default();
     if (!display) return {};
@@ -896,6 +899,7 @@ public:
         .pointer_pass_through = gdk_display_supports_input_shapes(display) != FALSE,
     };
   }
+
   std::unique_ptr<UiWindow> CreateUiWindow(ViewFactory content, const WindowOptions& options) override;
 
   void ApplyTransparentWindowStyle(GtkWidget* widget) {
@@ -950,6 +954,7 @@ public:
     }
     Runtime::UpdateApplicationLifecycleState(lifecycle);
   }
+
   PlatformClipboard* Clipboard() noexcept override {
     return this;
   }
@@ -1148,22 +1153,26 @@ private:
   static void WindowsChanged(GListModel*, guint, guint, guint, gpointer data) {
     static_cast<LinuxRuntime*>(data)->ObserveWindows();
   }
+
   /// Adds native surface-state observation when a GTK window is realized.
   /// @param data Original LinuxRuntime supplied when registering the GTK signal.
   static void WindowRealized(GtkWidget*, gpointer data) {
     static_cast<LinuxRuntime*>(data)->ObserveWindows();
   }
+
   /// Refreshes aggregate lifecycle when a native window is mapped or unmapped.
   /// @param data Original LinuxRuntime supplied when registering the GTK signal.
   static void WindowMappingChanged(GtkWidget*, gpointer data) {
     auto& self = *static_cast<LinuxRuntime*>(data);
     if (self.IsInitialized()) self.UpdateLifecycleState();
   }
+
   /// Forwards GTK focus/minimize property changes to aggregate lifecycle updates.
   /// @param data Original LinuxRuntime supplied when registering the GTK signal.
   static void WindowStateChanged(GObject*, GParamSpec*, gpointer data) {
     WindowMappingChanged(nullptr, data);
   }
+
   /// Disconnects window/surface signals and releases their retained GObjects on the GTK application thread.
   void ClearWindowObservers() {
     for (auto* object : observed_windows_) {
@@ -1172,6 +1181,7 @@ private:
     }
     observed_windows_.clear();
   }
+
   /// Rebuilds observers for current GTK toplevels and immediately refreshes aggregate application lifecycle.
   void ObserveWindows() {
     ClearWindowObservers();
@@ -1190,12 +1200,14 @@ private:
     }
     if (IsInitialized()) UpdateLifecycleState();
   }
+
   /// Stops toplevel and native surface observation before Runtime retirement releases native services.
   void StopObservingLifecycle() {
     if (windows_) g_signal_handlers_disconnect_by_data(windows_, this);
     windows_ = nullptr;
     ClearWindowObservers();
   }
+
   void OnRuntimeStopped() override {
     StopObservingLifecycle();
     stopped_ = true;

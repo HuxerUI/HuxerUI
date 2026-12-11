@@ -41,7 +41,7 @@ public:
   SharedHandle(const SharedHandle&) = delete;
   SharedHandle& operator=(const SharedHandle&) = delete;
 
-  [[nodiscard]] HANDLE* Address() noexcept {
+  HANDLE* Address() noexcept {
     return &value_;
   }
 
@@ -56,7 +56,6 @@ private:
 class KeyedMutexLease final {
 public:
   explicit KeyedMutexLease(ComPtr<IDXGIKeyedMutex> mutex) : mutex_(std::move(mutex)) {}
-
   ~KeyedMutexLease() {
     if (mutex_) {
       HUXERUI_DISCARD(mutex_->ReleaseSync(release_key_));

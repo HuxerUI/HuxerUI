@@ -9,7 +9,7 @@
 
 namespace huxerui::detail {
 
-[[nodiscard]] inline std::optional<TextSelection> AndroidCursorSelection(
+inline std::optional<TextSelection> AndroidCursorSelection(
     const TextInputContext& context, TextRange target, TextOffset inserted_length, TextOffset new_cursor_position
 ) {
   if (target.end > context.total_length || inserted_length < 0) {

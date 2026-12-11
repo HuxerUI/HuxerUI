@@ -137,22 +137,29 @@ public:
   explicit ScrollController(float initial_offset = 0.0F);
 
   /// Returns the latest observable offset and geometry projection.
-  [[nodiscard]] ScrollMetrics Metrics() const;
+  ScrollMetrics Metrics() const;
+
   /// Returns the current clamped content offset.
-  [[nodiscard]] float Offset() const;
+  float Offset() const;
+
   /// Returns the largest valid content offset.
-  [[nodiscard]] float MaxOffset() const;
+  float MaxOffset() const;
+
   /// Returns the current viewport extent along the scrolling axis.
-  [[nodiscard]] float ViewportExtent() const;
+  float ViewportExtent() const;
+
   /// Returns the complete content extent along the scrolling axis.
-  [[nodiscard]] float ContentExtent() const;
+  float ContentExtent() const;
+
   /// Returns whether this controller is connected to a mounted scroll container.
-  [[nodiscard]] bool IsConnected() const noexcept;
+  bool IsConnected() const noexcept;
 
   /// Requests an absolute content offset and returns whether a current connection accepted the request.
   bool ScrollTo(float offset) const;
+
   /// Requests a relative content offset and returns whether a current connection accepted the request.
   bool ScrollBy(float delta) const;
+
   /// Requests item alignment along the bound axis of a connected virtual layout.
   /// Variable-size layouts refine the target after measurement; direct scrolling or a newer request cancels it.
   bool ScrollToItem(std::size_t index, ScrollAlignment alignment = ScrollAlignment::Start) const;

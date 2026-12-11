@@ -258,6 +258,7 @@ struct TreeViewStyle {
   std::optional<Indication> indication;
 
   static TreeViewStyle Default();
+
   bool operator==(const TreeViewStyle&) const = default;
 };
 
@@ -664,14 +665,23 @@ public:
 };
 
 ThemeSpec FlatLightThemeSpec();
+
 ThemeSpec FlatDarkThemeSpec();
+
 ThemeDefinition FlatThemeDefinition(ThemeSpec theme);
+
 ThemeDefinition FlatThemeDefinition();
+
 ThemeDefinition FlatDarkThemeDefinition();
+
 ThemeSpec MaterialLightThemeSpec();
+
 ThemeSpec MaterialDarkThemeSpec();
+
 ThemeDefinition MaterialThemeDefinition(ThemeSpec theme);
+
 ThemeDefinition MaterialThemeDefinition();
+
 ThemeDefinition MaterialDarkThemeDefinition();
 
 class FlatTheme final : public detail::TypedView<FlatTheme> {
@@ -699,26 +709,47 @@ public:
 namespace detail {
 
 const ThemeSpec& ResolveThemeSpec(std::shared_ptr<const Environment> environment);
+
 const std::any* FindThemeStyleValue(std::shared_ptr<const Environment> environment, std::type_index key);
+
 TextStyle DefaultTextStyle(const ThemeSpec& theme, TextRole role = TextRole::Body);
+
 ButtonStyle DefaultButtonStyle(const ThemeSpec& theme);
+
 IconButtonStyle DefaultIconButtonStyle(const ThemeSpec& theme);
+
 ChipStyle DefaultChipStyle(const ThemeSpec& theme);
+
 DividerStyle DefaultDividerStyle(const ThemeSpec& theme);
+
 SegmentedButtonStyle DefaultSegmentedButtonStyle(const ThemeSpec& theme);
+
 TabsStyle DefaultTabsStyle(const ThemeSpec& theme);
+
 SelectStyle DefaultSelectStyle(const ThemeSpec& theme);
+
 TreeViewStyle DefaultTreeViewStyle(const ThemeSpec& theme);
+
 DatePickerStyle DefaultDatePickerStyle(const ThemeSpec& theme);
+
 TimePickerStyle DefaultTimePickerStyle(const ThemeSpec& theme);
+
 TextFieldStyle DefaultTextFieldStyle(const ThemeSpec& theme);
+
 ComboBoxStyle DefaultComboBoxStyle(const ThemeSpec& theme);
+
 CheckboxStyle DefaultCheckboxStyle(const ThemeSpec& theme);
+
 RadioButtonStyle DefaultRadioButtonStyle(const ThemeSpec& theme);
+
 SwitchStyle DefaultSwitchStyle(const ThemeSpec& theme);
+
 ProgressCircleStyle DefaultProgressCircleStyle(const ThemeSpec& theme);
+
 RefreshBoxStyle DefaultRefreshBoxStyle(const ThemeSpec& theme);
+
 ProgressBarStyle DefaultProgressBarStyle(const ThemeSpec& theme);
+
 SliderStyle DefaultSliderStyle(const ThemeSpec& theme);
 
 } // namespace detail

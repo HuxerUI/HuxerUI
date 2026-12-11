@@ -80,12 +80,16 @@ public:
 
   /// Returns the physical width, or zero for a missing bitmap.
   std::uint32_t PixelWidth() const noexcept;
+
   /// Returns the physical height, or zero for a missing bitmap.
   std::uint32_t PixelHeight() const noexcept;
+
   /// Returns pixels per logical unit, or 1 for a missing bitmap.
   float Scale() const noexcept;
+
   /// Returns pixel dimensions divided by Scale(), for use in layout.
   Size IntrinsicSize() const noexcept;
+
   /// Borrows top-down, tightly packed RGBA8 bytes while any copy retains the storage; empty for a missing bitmap.
   std::span<const std::byte> Pixels() const noexcept;
 

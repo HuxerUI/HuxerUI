@@ -57,11 +57,11 @@ public:
     return *this;
   }
 
-  [[nodiscard]] Type* Get() const noexcept {
+  Type* Get() const noexcept {
     return value_;
   }
 
-  [[nodiscard]] Type* ReleaseValue() noexcept {
+  Type* ReleaseValue() noexcept {
     return std::exchange(value_, nullptr);
   }
 
@@ -81,7 +81,6 @@ using VariantHandle = GObjectHandle<GVariant, g_variant_unref>;
 class ErrorHandle final {
 public:
   ErrorHandle() = default;
-
   ~ErrorHandle() {
     if (value_ != nullptr) {
       g_error_free(value_);
@@ -91,7 +90,7 @@ public:
   ErrorHandle(const ErrorHandle&) = delete;
   ErrorHandle& operator=(const ErrorHandle&) = delete;
 
-  [[nodiscard]] GError** Address() noexcept {
+  GError** Address() noexcept {
     return &value_;
   }
 
@@ -177,20 +176,20 @@ public:
   PortalConnection(const PortalConnection&) = delete;
   PortalConnection& operator=(const PortalConnection&) = delete;
 
-  [[nodiscard]] GDBusConnection* Native() const noexcept {
+  GDBusConnection* Native() const noexcept {
     return connection_;
   }
 
-  [[nodiscard]] bool Available() const noexcept {
+  bool Available() const noexcept {
     return available_.load(std::memory_order_acquire);
   }
 
-  [[nodiscard]] bool CanOpenDirectories() const noexcept {
+  bool CanOpenDirectories() const noexcept {
     // Directory selection is a versioned FileChooser capability, not implied by portal availability.
     return Available() && chooser_version_.load() >= 3;
   }
 
-  [[nodiscard]] std::uint64_t ObserveUnavailable(std::function<void()> callback) {
+  std::uint64_t ObserveUnavailable(std::function<void()> callback) {
     if (!Available()) {
       callback();
       return 0;
@@ -220,7 +219,7 @@ public:
     }
   }
 
-  [[nodiscard]] bool Invoke(std::function<void()> callback) noexcept {
+  bool Invoke(std::function<void()> callback) noexcept {
     try {
       {
         std::scoped_lock lock(mutex_);
@@ -620,7 +619,6 @@ public:
                         bool writable = true)
       : portal_(std::move(portal)), parent_window_(std::move(parent_window)), filter_(std::move(filter)),
         multiple_(multiple), directory_(directory), writable_(writable), open_completion_(std::move(completion)) {}
-
   PortalPickerOperation(
       std::shared_ptr<PortalConnection> portal,
       std::string parent_window,
@@ -791,7 +789,7 @@ private:
     );
   }
 
-  [[nodiscard]] bool Finished() const noexcept {
+  bool Finished() const noexcept {
     std::scoped_lock lock(mutex_);
     return finished_;
   }
@@ -987,16 +985,15 @@ class LinuxFilePickerTransport final : public FilePickerTransport {
 public:
   LinuxFilePickerTransport(std::shared_ptr<PortalConnection> portal, std::function<unsigned long()> window_provider)
       : portal_(std::move(portal)), window_provider_(std::move(window_provider)) {}
-
   ~LinuxFilePickerTransport() override {
     portal_->Stop();
   }
 
-  [[nodiscard]] bool CanOpenFiles() const noexcept override {
+  bool CanOpenFiles() const noexcept override {
     return portal_->Available();
   }
 
-  [[nodiscard]] bool CanSaveFiles() const noexcept override {
+  bool CanSaveFiles() const noexcept override {
     return portal_->Available();
   }
 
@@ -1047,7 +1044,7 @@ public:
   }
 
 private:
-  [[nodiscard]] std::string ParentWindow() const noexcept {
+  std::string ParentWindow() const noexcept {
     if (!window_provider_) {
       return {};
     }

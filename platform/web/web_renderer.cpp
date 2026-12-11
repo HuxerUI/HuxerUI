@@ -896,16 +896,16 @@ public:
     context_ = val::undefined();
   }
 
-  [[nodiscard]] bool
+  bool
   Matches(const AttributedText& text, const Font& font, float max_width, const TextLayoutOptions& options) const noexcept {
     return options_ == options && max_width_ == max_width && TextLayoutInputsEqual(text_, font_, text, font);
   }
 
-  [[nodiscard]] Size Measure() const override {
+  Size Measure() const override {
     return metrics_.size;
   }
 
-  [[nodiscard]] TextPosition HitTest(Point point) const override {
+  TextPosition HitTest(Point point) const override {
     if (lines_.empty()) {
       return {};
     }
@@ -933,7 +933,7 @@ public:
     return {line.end, TextAffinity::Upstream};
   }
 
-  [[nodiscard]] Rect CaretRect(TextOffset offset, TextAffinity affinity) const override {
+  Rect CaretRect(TextOffset offset, TextAffinity affinity) const override {
     if (lines_.empty()) {
       return {};
     }
@@ -946,7 +946,7 @@ public:
     return {LineOffset(line) + x, LineTop(line), 1.0F, line.height};
   }
 
-  [[nodiscard]] std::vector<Rect> RangeRects(TextRange range) const override {
+  std::vector<Rect> RangeRects(TextRange range) const override {
     std::vector<Rect> result;
     if (!range.IsValid() || range.IsCollapsed()) {
       return result;
@@ -971,17 +971,17 @@ public:
     return result;
   }
 
-  [[nodiscard]] TextOffset PreviousCaretOffset(TextOffset offset) const override {
+  TextOffset PreviousCaretOffset(TextOffset offset) const override {
     const auto found = std::lower_bound(boundaries_.begin(), boundaries_.end(), offset);
     return found == boundaries_.begin() ? 0 : *std::prev(found);
   }
 
-  [[nodiscard]] TextOffset NextCaretOffset(TextOffset offset) const override {
+  TextOffset NextCaretOffset(TextOffset offset) const override {
     const auto found = std::upper_bound(boundaries_.begin(), boundaries_.end(), offset);
     return found == boundaries_.end() ? boundaries_.back() : *found;
   }
 
-  [[nodiscard]] const std::vector<Line>& Lines() const noexcept {
+  const std::vector<Line>& Lines() const noexcept {
     return lines_;
   }
 
@@ -994,11 +994,11 @@ public:
     return result;
   }
 
-  [[nodiscard]] const TextLayoutMetrics& Metrics() const noexcept {
+  const TextLayoutMetrics& Metrics() const noexcept {
     return metrics_;
   }
 
-  [[nodiscard]] float LineOffset(const Line& line) const noexcept {
+  float LineOffset(const Line& line) const noexcept {
     switch (options_.align) {
     case TextAlign::Leading:
       return direction_ == TextDirection::RightToLeft ? alignment_width_ - line.width : 0.0F;
@@ -1010,12 +1010,12 @@ public:
     return 0.0F;
   }
 
-  [[nodiscard]] TextDirection Direction() const noexcept {
+  TextDirection Direction() const noexcept {
     return direction_;
   }
 
   // This Canvas fallback mirrors whole RTL lines; it does not implement mixed-bidi visual run reordering.
-  [[nodiscard]] Rect FragmentRect(const Line& line, TextRange range) const noexcept {
+  Rect FragmentRect(const Line& line, TextRange range) const noexcept {
     return FragmentRect(line, LineAdvance(line, range.start), LineAdvance(line, range.end));
   }
 
@@ -1025,7 +1025,7 @@ public:
     return FragmentRect(line, left, right);
   }
 
-  [[nodiscard]] std::size_t RetainedBytes() const noexcept {
+  std::size_t RetainedBytes() const noexcept {
     std::size_t bytes = sizeof(*this) + ParagraphCacheCost(text_) + boundaries_.size() * sizeof(TextOffset);
     bytes += font_runs_.size() * sizeof(ResolvedTextRun) + lines_.size() * sizeof(Line);
     // Charge possible advances and vector capacity up front, even when drawing fills only a few offsets.
@@ -1062,7 +1062,7 @@ private:
   }
 
   // Shape each font-run prefix as a unit; adding isolated character widths would lose contextual advances.
-  [[nodiscard]] float Width(val& context, TextOffset start, TextOffset end) const {
+  float Width(val& context, TextOffset start, TextOffset end) const {
     float width = 0.0F;
     ConfigureContext(context);
     auto run = std::lower_bound(font_runs_.begin(), font_runs_.end(), start, [](const auto& item, TextOffset offset) {
@@ -1195,7 +1195,7 @@ private:
     alignment_width_ = constrained ? max_width : metrics_.size.width;
   }
 
-  [[nodiscard]] float LineTop(const Line& line) const noexcept {
+  float LineTop(const Line& line) const noexcept {
     return line.top;
   }
 
@@ -1212,7 +1212,7 @@ private:
     return advance;
   }
 
-  [[nodiscard]] float LineAdvance(const Line& line, TextOffset offset) const noexcept {
+  float LineAdvance(const Line& line, TextOffset offset) const noexcept {
     const auto found =
         std::lower_bound(line.carets.begin(), line.carets.end(), offset, [](const CaretStop& stop, TextOffset target) {
           return stop.offset < target;
@@ -1226,7 +1226,7 @@ private:
     return std::prev(found)->advance;
   }
 
-  [[nodiscard]] const Line& LineForOffset(TextOffset offset, TextAffinity affinity) const {
+  const Line& LineForOffset(TextOffset offset, TextAffinity affinity) const {
     for (std::size_t index = 0; index < lines_.size(); ++index) {
       const Line& line = lines_[index];
       if (offset > line.start && offset < line.end) {

@@ -45,21 +45,23 @@ public:
   /// Returns the immutable logical size used by Image measurement and source rectangles, expressed in DIPs.
   ///
   /// Pixel dimensions may differ from this value. A producer whose logical size changes creates a new texture.
-  [[nodiscard]] Size IntrinsicSize() const noexcept {
+  Size IntrinsicSize() const noexcept {
     return intrinsic_size_;
   }
+
   /// Returns the monotonically increasing publication revision.
   ///
   /// The value advances after each frame has been committed to the concrete texture's mailbox. It does not identify a
   /// platform resource and should only be used to detect a newer publication from the same texture identity.
-  [[nodiscard]] std::uint64_t Revision() const noexcept {
+  std::uint64_t Revision() const noexcept {
     return revision_.load(std::memory_order_acquire);
   }
+
   /// Returns whether at least one live UiWindow currently displays this texture in its committed RenderScene.
   ///
   /// This is a production hint, not an ownership or lifecycle signal. It may change after any frame commit, and the
   /// producer remains responsible for starting, pausing, and finishing its own work.
-  [[nodiscard]] bool IsActive() const noexcept;
+  bool IsActive() const noexcept;
 
   /// Retains the latest published frame at the call site and returns a lazy pixel readback task.
   /// Call from the owning UI thread, including the browser main thread on Web.
@@ -74,6 +76,7 @@ protected:
   ///
   /// Platform subclasses call this once from their constructor. Invalid dimensions throw std::invalid_argument.
   explicit ExternalTexture(Size intrinsic_size);
+
   /// Commits one already-published mailbox frame to the shared revision and schedules every active UiWindow.
   ///
   /// A concrete Publish operation first stores a complete stable frame, then calls this function exactly once. The

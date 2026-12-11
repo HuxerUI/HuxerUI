@@ -22,7 +22,6 @@ struct Changed : Event<void(int)> {
 
 struct Entry {
   Entry() : widget(GTK_WIDGET(g_object_ref_sink(gtk_entry_new()))) {}
-
   ~Entry() {
     g_object_unref(widget);
   }
@@ -121,6 +120,7 @@ struct IdleFrameProbe {
 
     struct Extension final : NodeExtension {
       Extension(ViewNode&, const Modifier& modifier) : probe(modifier.probe) {}
+
       void Update(ViewNode&, const Modifier& modifier) { probe = modifier.probe; }
 
       FrameResult OnFrame(ViewNode&, const FrameInfo&) override {

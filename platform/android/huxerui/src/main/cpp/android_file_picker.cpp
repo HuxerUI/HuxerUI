@@ -69,14 +69,13 @@ public:
 
   JniEnvironment(const JniEnvironment&) = delete;
   JniEnvironment& operator=(const JniEnvironment&) = delete;
-
   ~JniEnvironment() {
     if (attached_) {
       virtual_machine_->DetachCurrentThread();
     }
   }
 
-  [[nodiscard]] JNIEnv* Get() const noexcept {
+  JNIEnv* Get() const noexcept {
     return environment_;
   }
 
@@ -137,20 +136,15 @@ class AndroidReferenceOperationControl final {
 public:
   AndroidReferenceOperationControl(JavaVM* virtual_machine, jmethodID cancel, FileReferenceBytesCompletion completion)
       : virtual_machine_(virtual_machine), cancel_(cancel), bytes_completion_(std::move(completion)) {}
-
   AndroidReferenceOperationControl(JavaVM* virtual_machine, jmethodID cancel, FileReferenceBoolCompletion completion)
       : virtual_machine_(virtual_machine), cancel_(cancel), bool_completion_(std::move(completion)) {}
-
   AndroidReferenceOperationControl(JavaVM* virtual_machine, jmethodID cancel, AndroidDirectoryCompletion completion)
       : virtual_machine_(virtual_machine), cancel_(cancel), directory_completion_(std::move(completion)) {}
-
   AndroidReferenceOperationControl(JavaVM* virtual_machine, jmethodID cancel,
                                    FileReferenceCompletion<std::uint64_t> completion)
       : virtual_machine_(virtual_machine), cancel_(cancel), import_completion_(std::move(completion)) {}
-
   AndroidReferenceOperationControl(JavaVM* virtual_machine, jmethodID cancel, AndroidStreamCompletion completion)
       : virtual_machine_(virtual_machine), cancel_(cancel), stream_completion_(std::move(completion)) {}
-
   ~AndroidReferenceOperationControl() {
     DeleteOperation(TakeOperation());
   }
@@ -431,10 +425,10 @@ public:
     Release(attached.Get());
   }
 
-  [[nodiscard]] static std::vector<FileReference> DecodeReferences(
+  static std::vector<FileReference> DecodeReferences(
       const std::shared_ptr<AndroidFileReferenceBridge>& bridge, JNIEnv* environment, jobjectArray values);
 
-  [[nodiscard]] jobjectArray AllocateFileAccessResult(JNIEnv* environment) const {
+  jobjectArray AllocateFileAccessResult(JNIEnv* environment) const {
     return environment->NewObjectArray(1, metadata_class_, nullptr);
   }
 
@@ -444,7 +438,7 @@ public:
                                             result);
   }
 
-  [[nodiscard]] jobject CreateReference(JNIEnv* environment, std::string_view uri, bool write_allowed) const {
+  jobject CreateReference(JNIEnv* environment, std::string_view uri, bool write_allowed) const {
     android::LocalRef<jstring> java_uri = android::Utf8ToJavaString(environment, uri);
     if (!java_uri) {
       throw std::runtime_error("HuxerUI Android file reference URI could not be allocated");
@@ -462,50 +456,51 @@ public:
     return retained;
   }
 
-  [[nodiscard]] JavaVM* VirtualMachine() const noexcept {
+  JavaVM* VirtualMachine() const noexcept {
     return virtual_machine_;
   }
 
-  [[nodiscard]] AndroidParcelDescriptorMethods ParcelMethods() const noexcept {
+  AndroidParcelDescriptorMethods ParcelMethods() const noexcept {
     return parcel_methods_;
   }
 
-  [[nodiscard]] jmethodID PrepareDirectory() const noexcept {
+  jmethodID PrepareDirectory() const noexcept {
     return prepare_directory_;
   }
-  [[nodiscard]] jmethodID EntryKey() const noexcept {
+
+  jmethodID EntryKey() const noexcept {
     return entry_key_;
   }
 
-  [[nodiscard]] jmethodID PrepareRead() const noexcept {
+  jmethodID PrepareRead() const noexcept {
     return prepare_read_;
   }
 
-  [[nodiscard]] jmethodID PrepareImport() const noexcept {
+  jmethodID PrepareImport() const noexcept {
     return prepare_import_;
   }
 
-  [[nodiscard]] jmethodID PrepareReplace() const noexcept {
+  jmethodID PrepareReplace() const noexcept {
     return prepare_replace_;
   }
 
-  [[nodiscard]] jmethodID PrepareOpenRead() const noexcept {
+  jmethodID PrepareOpenRead() const noexcept {
     return prepare_open_read_;
   }
 
-  [[nodiscard]] jmethodID PrepareOpenWrite() const noexcept {
+  jmethodID PrepareOpenWrite() const noexcept {
     return prepare_open_write_;
   }
 
-  [[nodiscard]] jmethodID PrepareOpenRandomAccess() const noexcept {
+  jmethodID PrepareOpenRandomAccess() const noexcept {
     return prepare_open_random_access_;
   }
 
-  [[nodiscard]] jmethodID Dispatch(bool synchronous) const noexcept {
+  jmethodID Dispatch(bool synchronous) const noexcept {
     return synchronous ? run_ : start_;
   }
 
-  [[nodiscard]] jmethodID Cancel() const noexcept {
+  jmethodID Cancel() const noexcept {
     return cancel_;
   }
 
@@ -576,10 +571,8 @@ class AndroidParcelDescriptor final {
 public:
   AndroidParcelDescriptor(const AndroidFileReferenceBridge& bridge, int fd, bool writing) noexcept
       : virtual_machine_(bridge.VirtualMachine()), methods_(bridge.ParcelMethods()), fd_(fd), writing_(writing) {}
-
   AndroidParcelDescriptor(const AndroidParcelDescriptor&) = delete;
   AndroidParcelDescriptor& operator=(const AndroidParcelDescriptor&) = delete;
-
   ~AndroidParcelDescriptor() {
     Close(writing_);
   }
@@ -651,8 +644,10 @@ public:
       : parcel_(std::move(parcel)) {}
 
   int Get() const noexcept { return parcel_ ? parcel_->Get() : native_.Get(); }
+
   [[nodiscard]] int ReleaseNative() { return native_.Release(); }
-  [[nodiscard]] bool CheckReadStatus() const noexcept { return !parcel_ || parcel_->CheckReadStatus(); }
+
+  bool CheckReadStatus() const noexcept { return !parcel_ || parcel_->CheckReadStatus(); }
 
   bool Close() {
     if (parcel_) {
@@ -938,7 +933,7 @@ public:
     return entry_key_;
   }
 
-  [[nodiscard]] const std::string& Uri() const noexcept {
+  const std::string& Uri() const noexcept {
     return uri_;
   }
 
@@ -1352,10 +1347,8 @@ public:
   )
       : virtual_machine_(virtual_machine), cancel_(cancel), bridge_(std::move(bridge)),
         open_completion_(std::move(completion)) {}
-
   AndroidPickerOperationControl(JavaVM* virtual_machine, jmethodID cancel, FilePickerSaveCompletion completion)
       : virtual_machine_(virtual_machine), cancel_(cancel), save_completion_(std::move(completion)) {}
-
   ~AndroidPickerOperationControl() {
     DeleteOperation(TakeOperation());
   }
@@ -1684,11 +1677,11 @@ public:
     Release(attached.Get());
   }
 
-  [[nodiscard]] bool CanOpenFiles() const noexcept override {
+  bool CanOpenFiles() const noexcept override {
     return Capability(available_);
   }
 
-  [[nodiscard]] bool CanSaveFiles() const noexcept override {
+  bool CanSaveFiles() const noexcept override {
     return Capability(available_);
   }
 

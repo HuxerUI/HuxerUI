@@ -52,11 +52,11 @@ public:
     return std::string(begin, length);
   }
 
-  [[nodiscard]] bool AtEnd() const noexcept {
+  bool AtEnd() const noexcept {
     return Remaining() == 0;
   }
 
-  [[nodiscard]] std::size_t Remaining() const noexcept { return bytes_.size() - offset_; }
+  std::size_t Remaining() const noexcept { return bytes_.size() - offset_; }
 
 private:
   void Require(std::size_t count) const {

@@ -44,8 +44,11 @@ struct SemanticActionRoute {
 class SemanticTree final {
 public:
   explicit SemanticTree(UiWindow::State& runtime_state) : runtime_state_(runtime_state) {}
+
   void BuildSemantics();
+
   bool PerformSemanticAction(SemanticNodeId node_id, const SemanticAction& action);
+
   const std::shared_ptr<const SemanticFrame>& Frame() const noexcept { return frame_; }
 
 private:
@@ -97,6 +100,7 @@ struct BuiltInSemantics {
 SemanticPatch ResolveSemantics(
     const Semantics& semantics, std::shared_ptr<const Environment> environment, AppResources& resources
 );
+
 void ApplySemantics(SemanticPatch& target, const SemanticPatch& source);
 
 struct SemanticBuilderItem {

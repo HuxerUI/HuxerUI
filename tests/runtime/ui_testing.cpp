@@ -33,7 +33,9 @@ struct FrameProbe {
 
   struct Extension final : NodeExtension {
     Extension(ViewNode&, const FrameProbe& value) : frames(value.frames) {}
+
     void Update(ViewNode&, const FrameProbe& value) { frames = value.frames; }
+
     FrameResult OnFrame(ViewNode&, const FrameInfo&) override {
       ++*frames;
       return {.needs_frame = true};
@@ -178,6 +180,7 @@ View UnicodeText() {
 class FixtureResources final : public PlatformResources {
 public:
   ResourceConfiguration Configuration() const override { return {}; }
+
   std::optional<InputStream> OpenRead(std::string_view path) override {
     ++opens;
     auto result = File(std::string(HUXERUI_UI_TEST_PACKAGE) + "/" + std::string(path)).OpenRead();

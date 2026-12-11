@@ -95,6 +95,7 @@ public:
     ~KeyboardDispatch();
     KeyboardDispatch(const KeyboardDispatch&) = delete;
     KeyboardDispatch& operator=(const KeyboardDispatch&) = delete;
+
     void Finish();
 
   private:
@@ -112,39 +113,69 @@ public:
   }
 
   bool BringTextInputIntoView();
+
   void StopTextInputSession(TextInputEndReason reason);
+
   void RefreshTextInputSession();
+
   TextInputApplyResult HandleTextInputCommands(const TextInputCommandBatch& batch);
+
   bool PerformSemanticTextAction(std::uint64_t node, NodeExtension& extension, std::uint64_t local_id,
                                  const SemanticAction& action);
+
   bool HandleFocusedTextInputKey(const KeyEvent& event);
+
   bool PerformTextInputAction(TextInputSessionId session, TextInputAction action);
+
   TextInputContext QueryTextInputContext(TextInputSessionId session, TextOffset start, TextOffset length) const;
+
   TextInputGeometry QueryTextInputGeometry(TextInputSessionId session, TextRange range) const;
+
   TextInputPositionResult QueryTextInputPosition(TextInputSessionId session, Point point) const;
+
   bool CanPerformTextEditingAction(TextEditingAction action) const;
+
   bool PerformTextEditingAction(TextEditingAction action, EditingActionSource source = EditingActionSource::Menu);
+
   bool SelectTextWord(std::uint64_t node, Point position, bool show_overlay);
+
   void HandleTextSelectionTap(std::optional<std::uint64_t> target);
+
   void HideTextSelectionOverlay();
+
   void AdvanceTextSelectionDrag(const FrameInfo& frame);
+
   void AdvanceTextSelectionOverlay(const FrameInfo& frame);
+
   bool HandleTextSelectionOverlayPointer(const PointerEvent& event);
+
   void PaintTextSelectionOverlay();
 
   bool HasSession() const noexcept;
+
   bool HasSessionFor(std::uint64_t node_identity) const noexcept;
+
   bool IsDispatchingKeyboardRequests() const noexcept { return keyboard_dispatch_depth_ != 0; }
+
   void RequestKeyboardForNode(std::uint64_t node, bool show);
+
   void RequestAutomaticKeyboard(std::uint64_t node);
+
   bool SessionBelongsTo(const MountedNode& root) const;
+
   void NotifyScrollActivity(MountedNode& node, const ScrollActivity& activity);
+
   bool OverlayVisible() const noexcept;
+
   void InvalidateOverlay() noexcept;
+
   const RenderNode& Overlay() const noexcept;
+
   void ResetSelectionGesture() noexcept;
+
   std::shared_ptr<GestureRecognizer> CreateSelectionRecognizer(std::uint64_t node, const PointerEvent& event,
                                                               double timestamp, const GestureSettings& settings);
+
   void RememberSelectionTap(const PointerEvent& event, std::uint64_t node, double timestamp);
 
 private:
@@ -165,15 +196,23 @@ private:
   };
 
   void QueueKeyboardRequest(KeyboardRequest request);
+
   void FlushKeyboardRequests();
+
   EditingActionTarget FindEditingActionTarget() const;
+
   TextEditingActionStatus ResolveEditingActionStatus(const EditingActionTarget& target, TextEditingAction action,
                                                     const Clipboard& clipboard) const;
+
   bool PerformDefaultTextEditingAction(const ActiveTextInputSession& session, TextEditingAction action,
                                        const Clipboard& clipboard);
+
   void InvalidateTextInputStateChange(std::uint64_t node, const TextInputState& previous, const TextInputState& current);
+
   bool ExtendFocusedTextSelection(Point position, bool start_handle);
+
   std::optional<TextSelectionGeometry> QueryFocusedTextSelectionGeometry() const;
+
   void ShowTextSelectionOverlay(bool show_handles);
 
   UiWindow::State& runtime_state_;

@@ -28,16 +28,20 @@ struct AndroidFileReferenceProjection {
   std::uintptr_t capability_key = 0;
 };
 
-[[nodiscard]] FileDropPreparation CaptureAndroidFileDrop(JNIEnv* environment, jobject operation);
+FileDropPreparation CaptureAndroidFileDrop(JNIEnv* environment, jobject operation);
 
-[[nodiscard]] AppDirectories CreateAndroidAppDirectories(JNIEnv* environment, jobject context);
+AppDirectories CreateAndroidAppDirectories(JNIEnv* environment, jobject context);
+
 std::shared_ptr<FileAccessStore> CreateAndroidFileAccessStore(JavaVM* vm, jobject context);
-[[nodiscard]] std::shared_ptr<FilePickerTransport>
+
+std::shared_ptr<FilePickerTransport>
 CreateAndroidFilePickerTransport(JavaVM* virtual_machine, JNIEnv* environment, jobject view, jobject context);
-[[nodiscard]] FileReference CreateAndroidFileReference(
+
+FileReference CreateAndroidFileReference(
     JavaVM* virtual_machine, JNIEnv* environment, jobject context, FileReferenceMetadata metadata, std::string_view uri
 );
-[[nodiscard]] AndroidFileReferenceProjection ProjectAndroidFileReference(const FileReference& reference);
+
+AndroidFileReferenceProjection ProjectAndroidFileReference(const FileReference& reference);
 
 using AndroidFileReferenceDecoder = std::function<std::vector<FileReference>(JNIEnv*, jobjectArray)>;
 

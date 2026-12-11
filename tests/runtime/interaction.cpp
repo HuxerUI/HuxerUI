@@ -79,7 +79,7 @@ public:
 
   void Update(ViewNode&, const CapturePointer&) {}
 
-  [[nodiscard]] bool HitTest(ViewNode& node, Point position) const override {
+  bool HitTest(ViewNode& node, Point position) const override {
     return node.Bounds().Contains(position);
   }
 
@@ -102,7 +102,7 @@ public:
 
   void Update(ViewNode&, const ObservePointer&) {}
 
-  [[nodiscard]] bool HitTest(ViewNode& node, Point position) const override {
+  bool HitTest(ViewNode& node, Point position) const override {
     return node.Bounds().Contains(position);
   }
 

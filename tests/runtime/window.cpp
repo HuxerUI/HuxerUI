@@ -919,15 +919,19 @@ public:
     TestPlatform::RequestWindowCommand(command);
     if (command == WindowCommand::Close) huxerui::UiWindow::CloseWindow();
   }
+
   bool SetWindowAlwaysOnTop(bool enabled) override {
     always_on_top_requests.push_back(enabled);
     return true;
   }
+
   bool SetWindowPointerPassThrough(bool enabled) override {
     pass_through_requests.push_back(enabled);
     return true;
   }
+
   bool UsesSystemMenuBar() const noexcept override { return uses_system_menu_bar; }
+
   void Frame() { huxerui::UiWindow::BuildFrame(); }
 
   Result<Bitmap, SnapshotError> CaptureClientFrame(const RenderFrame& frame, Size viewport, float scale) override {
@@ -948,8 +952,11 @@ class OwnedWindowPlatform final : public TestPlatform {
 public:
   using TestPlatform::TestPlatform;
   ~OwnedWindowPlatform() override { huxerui::Runtime::Retire(); }
+
   bool SupportsMultipleWindows() const noexcept override { return true; }
+
   WindowCapabilities QueryWindowSupport() const noexcept override { return window_support; }
+
   std::unique_ptr<huxerui::UiWindow> CreateUiWindow(ViewFactory content, const WindowOptions& options) override {
     ++creations;
     if (before_create) before_create();

@@ -25,7 +25,7 @@ enum class ThemeBrightness {
 /// Hosts without a preference use Light. A local Theme does not override this value.
 /// Does not allocate an ordered State slot and may be read conditionally.
 /// @throws std::logic_error Outside active composition.
-[[nodiscard]] ThemeBrightness UseSystemThemeBrightness();
+ThemeBrightness UseSystemThemeBrightness();
 
 enum class ViewportClass {
   Compact,
@@ -68,13 +68,17 @@ void SetEnvironmentValue(
     std::any value,
     EnvironmentEquals equals = nullptr
 );
+
 void MergeEnvironment(Environment& target, const Environment& source);
+
 const std::any* FindLocalEnvironmentValue(const Environment& environment, std::type_index key);
+
 /// Reads only one Environment level without adding entries or composition subscriptions.
 /// @param environment Level to inspect; parent traversal is left to the caller.
 /// @param key Exact stored C++ type key.
 /// @return Borrowed local value or null when absent; valid only while the environment/value remains alive.
 const std::any* PeekLocalEnvironmentValue(const Environment& environment, std::type_index key);
+
 const std::shared_ptr<const Environment>& EnvironmentParent(const Environment& environment) noexcept;
 } // namespace detail
 
@@ -137,11 +141,13 @@ namespace detail {
 /// @return Retained environment, possibly null for application-only work.
 /// This internal lookup does not make composition-only UseEnvironment calls valid outside composition.
 std::shared_ptr<const Environment> CurrentEnvironment();
+
 /// Searches an explicit Environment chain for a typed value.
 /// @param environment Starting level, possibly null; its parents are searched in order.
 /// @param key Exact C++ type key.
 /// @return Borrowed value or null; this overload supports internal event/service lookups with explicit provenance.
 const std::any* FindEnvironmentValue(std::shared_ptr<const Environment> environment, std::type_index key);
+
 /// Resolves a typed value from the currently composing scope.
 /// @param key Exact Environment type key.
 /// @return Borrowed value or null for the caller's default-value fallback.

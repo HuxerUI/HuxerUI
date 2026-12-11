@@ -1187,7 +1187,9 @@ struct HierarchySemantics {
 class HierarchyExtension final : public NodeExtension {
 public:
   HierarchyExtension(ViewNode&, const HierarchySemantics&) {}
+
   void Update(ViewNode&, const HierarchySemantics&) {}
+
   void BuildSemantics(SemanticBuilder& builder) const override {
     builder.SetOwner(Semantics{.label = "Owner"});
     builder.AddChild(1, {0.0F, 0.0F, 200.0F, 50.0F}, Semantics{.label = "Parent"}, hierarchy_enabled);
@@ -1201,6 +1203,7 @@ public:
       builder.AdoptChild(1, 0);
     }
   }
+
   bool OnSemanticAction(std::uint64_t local_id, const SemanticAction& action) override {
     return local_id == 2 && action.kind == SemanticActionKind::Focus;
   }

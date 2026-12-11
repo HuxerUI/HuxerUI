@@ -287,7 +287,7 @@ enum class SemanticActionKind : std::uint8_t {
 /// @code
 /// const bool can_activate = (node.actions & SemanticActionMask(SemanticActionKind::Activate)) != 0;
 /// @endcode
-[[nodiscard]] constexpr std::uint64_t SemanticActionMask(SemanticActionKind action) noexcept {
+constexpr std::uint64_t SemanticActionMask(SemanticActionKind action) noexcept {
   const std::uint8_t index = static_cast<std::uint8_t>(action);
   return index <= static_cast<std::uint8_t>(SemanticActionKind::Custom) ? std::uint64_t{1} << index : 0;
 }

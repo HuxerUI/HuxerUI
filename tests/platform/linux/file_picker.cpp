@@ -84,7 +84,7 @@ public:
     fs::remove_all(path_, error);
   }
 
-  [[nodiscard]] File Child(std::string_view name) const {
+  File Child(std::string_view name) const {
     return File(Utf8Path(path_)).Child(name);
   }
 
@@ -167,7 +167,7 @@ public:
   FakePortal(const FakePortal&) = delete;
   FakePortal& operator=(const FakePortal&) = delete;
 
-  [[nodiscard]] const std::string& Address() const noexcept {
+  const std::string& Address() const noexcept {
     return address_;
   }
 

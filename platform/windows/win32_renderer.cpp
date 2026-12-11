@@ -574,9 +574,11 @@ public:
     AddRef();
     return S_OK;
   }
+
   ULONG STDMETHODCALLTYPE AddRef() override {
     return ++references_;
   }
+
   ULONG STDMETHODCALLTYPE Release() override {
     const auto remaining = --references_;
     if (!remaining)
@@ -594,6 +596,7 @@ private:
 class Win32FontStream final : public ComObject<IDWriteFontFileStream> {
 public:
   explicit Win32FontStream(std::shared_ptr<const FontFaceData> face) : face_(std::move(face)) {}
+
   HRESULT STDMETHODCALLTYPE ReadFileFragment(const void** data, UINT64 offset, UINT64 size, void** context) override {
     if (!data || !context)
       return E_POINTER;
@@ -604,13 +607,16 @@ public:
     *data = face_->bytes.data() + static_cast<std::size_t>(offset);
     return S_OK;
   }
+
   void STDMETHODCALLTYPE ReleaseFileFragment(void*) override {}
+
   HRESULT STDMETHODCALLTYPE GetFileSize(UINT64* size) override {
     if (!size)
       return E_POINTER;
     *size = face_->bytes.size();
     return S_OK;
   }
+
   HRESULT STDMETHODCALLTYPE GetLastWriteTime(UINT64*) override {
     return E_NOTIMPL;
   }
@@ -622,6 +628,7 @@ private:
 class Win32FontFileLoader final : public ComObject<IDWriteFontFileLoader> {
 public:
   explicit Win32FontFileLoader(std::shared_ptr<const FontFaceData> face) : face_(std::move(face)) {}
+
   HRESULT STDMETHODCALLTYPE CreateStreamFromKey(const void* key, UINT32 size, IDWriteFontFileStream** stream) override {
     if (!stream)
       return E_POINTER;
@@ -639,6 +646,7 @@ private:
 class Win32FontEnumerator final : public ComObject<IDWriteFontFileEnumerator> {
 public:
   explicit Win32FontEnumerator(IDWriteFontFile* file) : file_(file) {}
+
   HRESULT STDMETHODCALLTYPE MoveNext(BOOL* current) override {
     if (!current)
       return E_POINTER;
@@ -647,6 +655,7 @@ public:
     visited_ = true;
     return S_OK;
   }
+
   HRESULT STDMETHODCALLTYPE GetCurrentFontFile(IDWriteFontFile** file) override {
     if (!file)
       return E_POINTER;
@@ -663,6 +672,7 @@ private:
 class Win32FontCollectionLoader final : public ComObject<IDWriteFontCollectionLoader> {
 public:
   explicit Win32FontCollectionLoader(IDWriteFontFile* file) : file_(file) {}
+
   HRESULT STDMETHODCALLTYPE CreateEnumeratorFromKey(IDWriteFactory*, const void*, UINT32,
                                                     IDWriteFontFileEnumerator** enumerator) override {
     if (!enumerator)
@@ -944,14 +954,17 @@ public:
   HRESULT STDMETHODCALLTYPE Draw(void*, IDWriteTextRenderer*, FLOAT, FLOAT, BOOL, BOOL, IUnknown*) override {
     return S_OK;
   }
+
   HRESULT STDMETHODCALLTYPE GetMetrics(DWRITE_INLINE_OBJECT_METRICS* metrics) override {
     *metrics = metrics_;
     return S_OK;
   }
+
   HRESULT STDMETHODCALLTYPE GetOverhangMetrics(DWRITE_OVERHANG_METRICS* metrics) override {
     *metrics = {};
     return S_OK;
   }
+
   HRESULT STDMETHODCALLTYPE GetBreakConditions(DWRITE_BREAK_CONDITION* before, DWRITE_BREAK_CONDITION* after) override {
     *before = DWRITE_BREAK_CONDITION_CAN_BREAK;
     *after = DWRITE_BREAK_CONDITION_CAN_BREAK;
@@ -1604,7 +1617,7 @@ struct Win32Renderer::Impl {
     ));
   }
 
-  [[nodiscard]] float DpiScale() const noexcept {
+  float DpiScale() const noexcept {
     return std::max(dpi_, 1.0F) / kDipsPerInch;
   }
 

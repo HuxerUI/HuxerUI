@@ -120,7 +120,7 @@ public:
   Brush(RadialGradient gradient) : value_(std::move(gradient)) {}
 
   /// Returns the stored source paint without copying it.
-  [[nodiscard]] const Value& Get() const noexcept {
+  const Value& Get() const noexcept {
     return value_;
   }
 
@@ -176,7 +176,7 @@ public:
   VisualFill(ImageFill image) : value_(std::move(image)) {}
 
   /// Returns the stored fill alternative without resolving resources or copying it.
-  [[nodiscard]] const Value& Get() const noexcept {
+  const Value& Get() const noexcept {
     return value_;
   }
 
@@ -533,37 +533,37 @@ struct PopTransformCommand {
 class PlacePlatformViewCommand final {
 public:
   /// Returns the stable mounted PlatformView identity.
-  [[nodiscard]] std::uint64_t Identity() const noexcept {
+  std::uint64_t Identity() const noexcept {
     return identity_;
   }
 
   /// Returns the stable registered PlatformView type name.
-  [[nodiscard]] std::string_view Type() const noexcept {
+  std::string_view Type() const noexcept {
     return type_;
   }
 
   /// Returns the current type-erased C++ properties value.
-  [[nodiscard]] const PlatformValue& Properties() const noexcept {
+  const PlatformValue& Properties() const noexcept {
     return properties_;
   }
 
   /// Returns the current optional type-erased C++ controller value.
-  [[nodiscard]] const PlatformValue& Controller() const noexcept {
+  const PlatformValue& Controller() const noexcept {
     return controller_;
   }
 
   /// Returns the monotonically changing revision for Properties().
-  [[nodiscard]] std::uint64_t PropertiesRevision() const noexcept {
+  std::uint64_t PropertiesRevision() const noexcept {
     return properties_revision_;
   }
 
   /// Returns the monotonically changing revision for Controller().
-  [[nodiscard]] std::uint64_t ControllerRevision() const noexcept {
+  std::uint64_t ControllerRevision() const noexcept {
     return controller_revision_;
   }
 
   /// Returns final host-window logical placement bounds.
-  [[nodiscard]] Rect Bounds() const noexcept {
+  Rect Bounds() const noexcept {
     return bounds_;
   }
 
@@ -626,22 +626,22 @@ enum class SnapshotError {
 class PaintSequence {
 public:
   /// Returns commands in renderer replay order.
-  [[nodiscard]] const std::vector<PaintCommand>& Commands() const noexcept {
+  const std::vector<PaintCommand>& Commands() const noexcept {
     return commands_;
   }
 
   /// Returns conservative transformed and clipped bounds for visible recorded output.
-  [[nodiscard]] Rect Bounds() const noexcept {
+  Rect Bounds() const noexcept {
     return bounds_;
   }
 
   /// Returns the revision incremented each time a PaintContext successfully finishes recording this sequence.
-  [[nodiscard]] std::uint64_t Revision() const noexcept {
+  std::uint64_t Revision() const noexcept {
     return revision_;
   }
 
   /// Returns whether the sequence contains at least one live ExternalTexture draw command.
-  [[nodiscard]] bool HasExternalTextureCommands() const noexcept {
+  bool HasExternalTextureCommands() const noexcept {
     return has_external_texture_commands_;
   }
 
@@ -686,25 +686,27 @@ private:
 class PaintContext {
 public:
   PaintContext(PaintSequence& sequence, Rect bounds);
-
   PaintContext(const PaintContext&) = delete;
   PaintContext& operator=(const PaintContext&) = delete;
   PaintContext(PaintContext&&) = delete;
   PaintContext& operator=(PaintContext&&) = delete;
 
   /// Returns the logical bounds supplied at construction.
-  [[nodiscard]] Rect Bounds() const noexcept {
+  Rect Bounds() const noexcept {
     return bounds_;
   }
 
   /// Fills rect with a Brush evaluated relative to rect and optional outer corner radii.
   void DrawRect(Rect rect, Brush brush, CornerRadii corner_radii = {});
+
   /// Records a platform-laid-out paragraph inside rect.
   ///
   /// paragraph_offset moves the resolved paragraph within rect without changing its layout width.
   void DrawText(Rect rect, std::string text, TextStyle style, TextLayoutOptions options = {}, Point paragraph_offset = {});
+
   /// Records an attributed paragraph using the same layout and paint boundary as plain text.
   void DrawText(Rect rect, AttributedText text, TextStyle style, TextLayoutOptions options = {}, Point paragraph_offset = {});
+
   /// Records a paragraph using the style and shaping options captured in its layout.
   /// @param origin Top-left origin of the paragraph in this context's logical coordinates.
   /// @param layout Text layout prepared using the font environment for this drawing.
@@ -712,10 +714,12 @@ public:
   /// @throws std::invalid_argument If origin or the base foreground color contains a non-finite value.
   /// @throws std::logic_error If recording has already finished.
   void DrawText(Point origin, const TextLayout& layout);
+
   /// Records one positioned text run and coalesces it with an adjacent DrawTextRunsCommand when possible.
   ///
   /// text must not contain a line break. Empty text or empty bounds produces no command.
   void DrawTextRun(Rect bounds, Point baseline_origin, std::string text, TextStyle style, TextShapingOptions shaping = {});
+
   /// Records positioned text runs and coalesces them with an adjacent DrawTextRunsCommand when possible.
   ///
   /// Each run must contain no line break. Runs with empty text or bounds are omitted.
@@ -724,6 +728,7 @@ public:
   /// Draws a complete raster image into destination.
   void DrawImage(ImageAsset image, Rect destination, ImageSampling sampling = ImageSampling::Linear,
                  float opacity = 1.0F);
+
   /// Draws source, expressed in intrinsic logical image coordinates, into destination.
   void DrawImageRect(ImageAsset image, Rect source, Rect destination, ImageSampling sampling = ImageSampling::Linear,
                      float opacity = 1.0F);
@@ -731,6 +736,7 @@ public:
   /// Draws a complete bitmap into destination.
   void DrawImage(Bitmap bitmap, Rect destination, ImageSampling sampling = ImageSampling::Linear,
                  float opacity = 1.0F);
+
   /// Draws source, expressed in intrinsic logical bitmap coordinates, into destination.
   void DrawImageRect(Bitmap bitmap, Rect source, Rect destination, ImageSampling sampling = ImageSampling::Linear,
                      float opacity = 1.0F);
@@ -738,34 +744,42 @@ public:
   /// Draws a complete live external texture into destination.
   void DrawImage(std::shared_ptr<ExternalTexture> texture, Rect destination,
                  ImageSampling sampling = ImageSampling::Linear, float opacity = 1.0F);
+
   /// Draws source, expressed in intrinsic logical texture coordinates, into destination.
   void DrawImageRect(std::shared_ptr<ExternalTexture> texture, Rect source, Rect destination,
                      ImageSampling sampling = ImageSampling::Linear, float opacity = 1.0F);
 
   /// Draws a complete vector asset into destination with optional color tint and opacity.
   void DrawImage(VectorAsset image, Rect destination, std::optional<Color> tint = {}, float opacity = 1.0F);
+
   /// Draws source, expressed in intrinsic logical vector coordinates, into destination.
   void DrawImageRect(VectorAsset image, Rect source, Rect destination, std::optional<Color> tint = {},
                      float opacity = 1.0F);
+
   /// Fills a circle with color.
   void DrawCircle(Point center, float radius, Color color);
+
   /// Draws a directed line from start to end.
   ///
   /// The dash pattern begins at start and advances toward end. Equal endpoints produce no visible output.
   void DrawLine(Point start, Point end, Color color, StrokeStyle style);
+
   /// Draws an arc whose angles are expressed in radians.
   ///
   /// The dash pattern begins at start_angle and advances in the direction of sweep_angle.
   void DrawArc(Point center, float radius, float start_angle, float sweep_angle, Color color, StrokeStyle style);
+
   /// Draws a border inside rect using the supplied outer corner radii.
   ///
   /// Dashed borders begin on the top edge after the top-left corner and proceed clockwise.
   void DrawBorder(Rect rect, Color color, StrokeStyle style, CornerRadii corner_radii = {});
+
   /// Draws a rounded rectangular shadow translated by offset.
   ///
   /// blur_radius is the non-negative outer falloff around the spread caster; a negative spread contracts the caster.
   void DrawShadow(Rect rect, Color color, Point offset, float blur_radius, float spread = 0.0F,
                   CornerRadii corner_radii = {});
+
   /// Filters pixels already composited in this drawing slice and opacity group.
   ///
   /// The active transform, clip and corner radii constrain the output. Sampling outsets may extend beyond rect.
@@ -773,14 +787,18 @@ public:
   /// @throws std::invalid_argument If the rectangle or corner radii are invalid.
   /// @throws std::logic_error If recording has finished.
   void DrawBackdrop(Rect rect, BackdropFilter filter, CornerRadii corner_radii = {});
+
   /// Fills path with a Brush evaluated relative to the path bounds.
   void FillPath(Path path, Brush brush, PathFillRule fill_rule = PathFillRule::NonZero);
+
   /// Fills path with a Brush evaluated relative to brush_bounds without clipping to that rectangle.
   void FillPath(Path path, Brush brush, Rect brush_bounds, PathFillRule fill_rule = PathFillRule::NonZero);
+
   /// Strokes every contour in path with the same normalized style.
   ///
   /// Each contour independently restarts the dash pattern at dash_offset.
   void StrokePath(Path path, Brush brush, StrokeStyle style);
+
   /// Strokes path with a Brush evaluated relative to brush_bounds without clipping to that rectangle.
   ///
   /// @code
@@ -788,21 +806,28 @@ public:
   ///                  {0.0F, 0.0F, 240.0F, 120.0F}, StrokeStyle{.width = 3.0F, .join = StrokeJoin::Round});
   /// @endcode
   void StrokePath(Path path, Brush brush, Rect brush_bounds, StrokeStyle style);
+
   /// Draws a filled path shadow translated by offset.
   ///
   /// blur_radius is the non-negative outer falloff. Arbitrary path shadows do not support spread.
   void DrawPathShadow(Path path, Color color, Point offset, float blur_radius,
                       PathFillRule fill_rule = PathFillRule::NonZero);
+
   /// Restricts subsequent commands to rect and optional outer corner radii.
   void PushClip(Rect rect, CornerRadii corner_radii = {});
+
   /// Restricts subsequent commands to the filled region of path.
   void PushPathClip(Path path, PathFillRule fill_rule = PathFillRule::NonZero);
+
   /// Restores the clip active before the matching PushClip() or PushPathClip().
   void PopClip();
+
   /// Concatenates transform onto the coordinate transform for subsequent commands.
   void PushTransform(Transform2D transform);
+
   /// Restores the transform active before the matching PushTransform().
   void PopTransform();
+
   /// Completes recording, verifies balanced stacks, and increments the sequence revision.
   ///
   /// Recording or finishing again after success throws std::logic_error.
@@ -818,9 +843,13 @@ private:
 
   void DrawRasterImage(decltype(DrawImageCommand::image) image, Rect source, Rect destination,
                        ImageSampling sampling, float opacity);
+
   void Include(Rect rect) noexcept;
+
   void PlacePlatformView(PlacePlatformViewCommand command);
+
   void RequireOpen() const;
+
   void RetainTextLayout(std::shared_ptr<const detail::TextLayoutBackend> layout);
 
   PaintSequence& sequence_;

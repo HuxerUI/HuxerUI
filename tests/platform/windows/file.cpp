@@ -39,7 +39,7 @@ public:
     fs::remove_all(path_, error);
   }
 
-  [[nodiscard]] const fs::path& Path() const noexcept {
+  const fs::path& Path() const noexcept {
     return path_;
   }
 

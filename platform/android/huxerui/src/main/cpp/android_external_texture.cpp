@@ -66,6 +66,7 @@ public:
   }
   BitmapEnvironment(const BitmapEnvironment&) = delete;
   BitmapEnvironment& operator=(const BitmapEnvironment&) = delete;
+
   JNIEnv* Get() const noexcept { return environment_; }
 
 private:

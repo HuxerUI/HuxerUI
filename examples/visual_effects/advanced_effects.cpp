@@ -116,7 +116,7 @@ public:
     InvalidatePaint(PaintInvalidation::Both);
   }
 
-  [[nodiscard]] PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
+  PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
     const Size next = node.LayoutSize();
     if (next == size_) {
       return PaintInvalidation::None;
@@ -166,7 +166,7 @@ public:
   }
 
 private:
-  [[nodiscard]] Path Outline() const {
+  Path Outline() const {
     const float inset = value_.stroke_width * 0.5F + 1.0F;
     if (size_.width <= inset * 2.0F || size_.height <= inset * 2.0F) {
       return {};
@@ -269,7 +269,7 @@ public:
     InvalidatePaint(PaintInvalidation::Content);
   }
 
-  [[nodiscard]] PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
+  PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
     const Size next = node.LayoutSize();
     if (next == size_) {
       return PaintInvalidation::None;
@@ -278,7 +278,7 @@ public:
     return PaintInvalidation::Content;
   }
 
-  [[nodiscard]] bool HoverHitTest(ViewNode& node, Point position) const override {
+  bool HoverHitTest(ViewNode& node, Point position) const override {
     const Size size = node.LayoutSize();
     return node.IsEnabled() && Rect{0.0F, 0.0F, size.width, size.height}.Contains(position);
   }
@@ -409,7 +409,7 @@ private:
     }
   }
 
-  [[nodiscard]] Point ToLocal(Point point) const {
+  Point ToLocal(Point point) const {
     return {point.x * size_.width, point.y * size_.height};
   }
 
@@ -445,7 +445,7 @@ public:
     InvalidatePaint(PaintInvalidation::Content);
   }
 
-  [[nodiscard]] PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
+  PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
     const Size next = node.LayoutSize();
     if (next == size_) {
       return PaintInvalidation::None;

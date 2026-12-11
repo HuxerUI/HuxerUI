@@ -132,16 +132,22 @@ class TaskState final {
 public:
   /// Reads the current lifecycle status. Unknown means the platform request could not be established.
   TaskStatus Status() const noexcept { return status_; }
+
   /// Returns true for Pending, Running, and Stopping.
   bool IsActive() const noexcept;
+
   /// Returns true for Completed, Stopped, Failed, and Interrupted.
   bool IsTerminal() const noexcept;
+
   /// Borrows the last accepted progress from this snapshot, if any.
   const std::optional<TaskProgress>& Progress() const noexcept { return progress_; }
+
   /// Borrows the resolved presentation from this snapshot, if any.
   const std::optional<TaskPresentation>& Presentation() const noexcept { return presentation_; }
+
   /// Reads the first known stop cause.
   std::optional<TaskStopReason> StopReason() const noexcept { return stop_reason_; }
+
   /// Borrows the latest recorded operation or execution error, if any; an update error need not make status Failed.
   const std::optional<SystemTaskError>& Error() const noexcept { return error_; }
 
@@ -202,15 +208,19 @@ public:
     /// Retains the attempt's cooperative stop signal. The copied token is safe to check on a worker thread.
     /// The token remains usable after this Context or its attempt ends.
     std::stop_token StopToken() const noexcept { return stop_token_; }
+
     /// Reads the first stop cause on the application thread, if this attempt has one.
     /// @return The recorded cause while active, or nullopt before stopping or after the attempt ends.
     std::optional<TaskStopReason> StopReason() const;
+
     /// Reads the earliest known platform or cleanup deadline on the application thread.
     /// @return An absolute steady-clock deadline, or nullopt when none is known or the attempt has ended.
     std::optional<std::chrono::steady_clock::time_point> Deadline() const;
+
     /// Throws TaskStopped if this attempt's stop token has been signaled.
     /// @throws TaskStopped If cooperative stop was requested, including during cleanup when checked explicitly.
     void ThrowIfStopRequested() const;
+
     /// Awaits one cleanup task from the handler's own Task chain within its remaining execution budget.
     /// Normal completion may also await cleanup. It preserves the stop token and shields framework stop exceptions.
     /// The earliest platform or AppOptions::system_task_stop_timeout deadline applies; expiration may cancel cleanup.
@@ -242,8 +252,10 @@ public:
   /// Borrows the stable identifier used in AppOptions and platform configuration.
   /// The returned view borrows declaration-owned storage shared by its copies; no Runtime is needed.
   std::string_view Identifier() const noexcept;
+
   /// Queries platform support and cold activation on the application thread.
   SystemTaskCapabilities GetCapabilities() const;
+
   /// Creates a lazy submission bound to the current Runtime.
   /// Platform submission starts when consumed by a running Task. Cancellation before that skips submission;
   /// cancellation after submission starts does not withdraw accepted work. Use RequestStop() for explicit withdrawal.
@@ -253,18 +265,22 @@ public:
   /// @throws std::logic_error For an invalid calling context, or if consumed during installation, composition, cleanup,
   /// shutdown, or in a different or retired Runtime.
   Task<SystemTaskResult<SubmissionStatus>> ScheduleAsync(Schedule schedule) const;
+
   /// Creates a lazy submission with no additional scheduling constraints.
   /// Has the same Runtime, result, and cancellation rules as ScheduleAsync(Schedule).
   Task<SystemTaskResult<SubmissionStatus>> ScheduleAsync() const;
+
   /// Withdraws pending work or signals cooperative stop for the current attempt.
   /// A running handler may remain Stopping while it performs bounded cleanup. Failed withdrawal keeps its active state.
   /// @return Requested, NoChange when no further stop is needed, or an operational error.
   /// @throws std::logic_error For an invalid calling context or a call during composition.
   SystemTaskResult<StopRequestStatus> RequestStop() const;
+
   /// Copies the current request state and subscribes the active composition, if any.
   /// @return An owned snapshot, including Unknown during platform reconciliation or Idle when no request is known.
   /// Outside composition this is an immediate read without a retained subscription.
   TaskState GetState() const;
+
   /// Selects the current request now and observes its terminal snapshot when awaited, including system retries.
   /// Later submissions never replace this selection. Canceling the observer leaves the platform request running.
   /// @return A Task yielding the selected snapshot, Idle when there was no request, or Unsupported/Unavailable when
@@ -311,15 +327,19 @@ public:
     /// Retains the attempt's cooperative stop signal. The copied token is safe to check on a worker thread.
     /// The token remains usable after this Context or its attempt ends.
     std::stop_token StopToken() const noexcept { return stop_token_; }
+
     /// Reads the first stop cause on the application thread, if this attempt has one.
     /// @return The recorded cause while active, or nullopt before stopping or after the attempt ends.
     std::optional<TaskStopReason> StopReason() const;
+
     /// Reads the earliest known platform or cleanup deadline on the application thread.
     /// @return An absolute steady-clock deadline, or nullopt when none is known or the attempt has ended.
     std::optional<std::chrono::steady_clock::time_point> Deadline() const;
+
     /// Throws TaskStopped if this attempt's stop token has been signaled.
     /// @throws TaskStopped If cooperative stop was requested, including during cleanup when checked explicitly.
     void ThrowIfStopRequested() const;
+
     /// Awaits one cleanup task from the handler's own task chain within its remaining execution budget.
     /// Shares the single-use, stop-shielding, and deadline rules of BackgroundTask::Context::Cleanup().
     /// @param task Lazy cleanup work, which may await multiple operations and retains the original stop token.
@@ -330,12 +350,14 @@ public:
     /// Copies the business instance identifier supplied to Start.
     /// This value remains available after the attempt ends and never selects a replacement execution.
     std::string InstanceId() const { return instance_id_; }
+
     /// Publishes the attempt's nondecreasing completed units on the application thread.
     /// @param progress Completed units and, when known, a positive total at least that large.
     /// @return Success when accepted, Unavailable after the attempt ends, or a platform update error.
     /// A returned error is also recorded in TaskState; application code decides whether to end its handler.
     /// @throws std::invalid_argument If completed or total decreases, total is invalid, or a known total is removed.
     SystemTaskResult<void> ReportProgress(TaskProgress progress) const;
+
     /// Updates this attempt's platform presentation on the application thread.
     /// @param presentation Application-localized title and subtitle. The resolved title must be nonempty.
     /// @return Success when updated, Unavailable after the attempt ends, or a platform update error.
@@ -360,8 +382,10 @@ public:
   /// Borrows the stable identifier used in AppOptions and platform configuration.
   /// The returned view borrows declaration-owned storage shared by its copies; no Runtime is needed.
   std::string_view Identifier() const noexcept;
+
   /// Queries platform continued processing support on the application thread.
   SystemTaskCapabilities GetCapabilities() const;
+
   /// Submits finite work directly from a foreground user action.
   /// Platform submission occurs before return; the handler is dispatched only after platform admission.
   /// @param instance_id Nonempty UTF-8 business identifier, unique among active instances of this declaration.
@@ -374,6 +398,7 @@ public:
   SystemTaskResult<SubmissionStatus> Start(
       std::string instance_id, TaskPresentation presentation,
       SubmissionPolicy policy = SubmissionPolicy::RequireImmediate) const;
+
   /// Withdraws or stops the current request for the given business instance identifier.
   /// @param instance_id Identifier originally passed to Start.
   /// @return Requested, NoChange for an absent/inactive/already-stopping instance, or an operational error.
@@ -381,12 +406,14 @@ public:
   /// @throws std::invalid_argument If instance_id is empty, invalid UTF-8, or contains a null character.
   /// @throws std::logic_error For an invalid calling context or a call during composition.
   SystemTaskResult<StopRequestStatus> RequestStop(std::string_view instance_id) const;
+
   /// Copies the current instance state, if present, and observes its presence during composition.
   /// @param instance_id Identifier originally passed to Start.
   /// @return An owned snapshot or nullopt when absent; composition also observes later appearance and removal.
   /// Outside composition this is an immediate read without a retained subscription.
   /// @throws std::invalid_argument If instance_id is empty, invalid UTF-8, or contains a null character.
   std::optional<TaskState> GetState(std::string_view instance_id) const;
+
   /// Selects the current instance request now and observes its terminal state when awaited.
   /// @param instance_id Identifier originally passed to Start.
   /// @return A lazy observer yielding the selected request's terminal snapshot, or Unsupported/Unavailable.
@@ -395,6 +422,7 @@ public:
   /// @throws std::invalid_argument If instance_id is empty, invalid UTF-8, or contains a null character.
   /// @throws std::logic_error For an invalid context or Runtime, or an attempt waiting for its own completion.
   Task<SystemTaskResult<TaskState>> WaitAsync(std::string_view instance_id) const;
+
   /// Removes a terminal record only if it still matches the observed request identity.
   /// @param instance_id Identifier originally passed to Start.
   /// @param observed_state Terminal snapshot previously returned by GetState or WaitAsync.
@@ -440,15 +468,19 @@ public:
     /// Retains the attempt's cooperative stop signal. The copied token is safe to check on a worker thread.
     /// The token remains usable after this Context or its attempt ends.
     std::stop_token StopToken() const noexcept { return stop_token_; }
+
     /// Reads the first stop cause on the application thread, if this attempt has one.
     /// @return The recorded cause while active, or nullopt before stopping or after the attempt ends.
     std::optional<TaskStopReason> StopReason() const;
+
     /// Reads the earliest known platform or cleanup deadline on the application thread.
     /// @return An absolute steady-clock deadline, or nullopt when none is known or the attempt has ended.
     std::optional<std::chrono::steady_clock::time_point> Deadline() const;
+
     /// Throws TaskStopped if this attempt's stop token has been signaled.
     /// @throws TaskStopped If cooperative stop was requested, including during cleanup when checked explicitly.
     void ThrowIfStopRequested() const;
+
     /// Awaits one cleanup task from the handler's own task chain within its remaining execution budget.
     /// Shares the single-use, stop-shielding, and deadline rules of BackgroundTask::Context::Cleanup().
     /// @param task Lazy cleanup work, which may await multiple operations and retains the original stop token.
@@ -479,8 +511,10 @@ public:
   /// Borrows the stable identifier used in AppOptions and platform configuration.
   /// The returned view borrows declaration-owned storage shared by its copies; no Runtime is needed.
   std::string_view Identifier() const noexcept;
+
   /// Queries platform ongoing execution support on the application thread.
   SystemTaskCapabilities GetCapabilities() const;
+
   /// Submits the session directly from a foreground user action.
   /// Platform submission occurs before return; the handler is dispatched only after platform admission.
   /// @param presentation Initial application-localized title and subtitle.
@@ -489,14 +523,17 @@ public:
   /// @throws std::invalid_argument If resolved text is invalid UTF-8, contains nulls, or has an empty title.
   /// @throws std::logic_error For an invalid context, or during installation, composition, cleanup, or shutdown.
   SystemTaskResult<SubmissionStatus> Start(TaskPresentation presentation) const;
+
   /// Withdraws the pending session or signals cooperative stop.
   /// @return Requested, NoChange when absent/inactive/already stopping, or an operational error.
   /// A handler may remain Stopping; failed withdrawal keeps the request active. Use WaitAsync() for the outcome.
   /// @throws std::logic_error For an invalid calling context or a call during composition.
   SystemTaskResult<StopRequestStatus> RequestStop() const;
+
   /// Copies the current session state and subscribes the active composition, if any.
   /// @return An owned snapshot, or Idle when no request is known. Outside composition no subscription is retained.
   TaskState GetState() const;
+
   /// Selects the current session request now and observes its terminal state when awaited.
   /// @return A lazy observer yielding the selected snapshot, Idle for no request, or Unsupported/Unavailable.
   /// Uses BackgroundTask::WaitAsync()'s request-selection, observer-cancellation, and execution-status rules.

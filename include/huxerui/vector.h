@@ -72,6 +72,7 @@ public:
   /// @return This path for chaining.
   /// @throws std::invalid_argument If point is not finite.
   Path& MoveTo(Point point);
+
   /// Adds a straight segment from the current point to point.
   ///
   /// An active contour is required, and point must be finite.
@@ -80,6 +81,7 @@ public:
   /// @throws std::invalid_argument If point is not finite.
   /// @throws std::logic_error If there is no active contour.
   Path& LineTo(Point point);
+
   /// Adds a quadratic Bezier segment from the current point through control to end.
   ///
   /// An active contour is required, and both points must be finite.
@@ -89,6 +91,7 @@ public:
   /// @throws std::invalid_argument If either point is not finite.
   /// @throws std::logic_error If there is no active contour.
   Path& QuadraticTo(Point control, Point end);
+
   /// Adds a cubic Bezier segment from the current point through both controls to end.
   ///
   /// An active contour is required, and all points must be finite.
@@ -99,6 +102,7 @@ public:
   /// @throws std::invalid_argument If any point is not finite.
   /// @throws std::logic_error If there is no active contour.
   Path& CubicTo(Point first_control, Point second_control, Point end);
+
   /// Adds an endpoint-based elliptical arc from the current point to end.
   ///
   /// radii contains the non-negative local x- and y-axis radii before x_axis_rotation, which is expressed in radians.
@@ -118,12 +122,14 @@ public:
   /// arch.MoveTo({0.0F, 10.0F}).ArcTo({10.0F, 10.0F}, 0.0F, ArcSize::Small, ArcDirection::Clockwise, {20.0F, 10.0F});
   /// @endcode
   Path& ArcTo(Size radii, float x_axis_rotation, ArcSize size, ArcDirection direction, Point end);
+
   /// Closes the active contour with a segment back to its starting point.
   ///
   /// A subsequent contour must begin with MoveTo().
   /// @return This path for chaining.
   /// @throws std::logic_error If there is no active contour.
   Path& Close();
+
   /// Removes every contour and returns the path to its default empty state.
   void Reset();
 
@@ -138,12 +144,14 @@ public:
 
   /// Returns whether the path contains no drawable line or curve segment.
   /// @return True when no drawable segments have been recorded.
-  [[nodiscard]] bool IsEmpty() const noexcept;
+  bool IsEmpty() const noexcept;
+
   /// Returns the axis-aligned bounds of the recorded geometry before any stroke is applied.
   ///
   /// Curve extrema are included. An empty path returns an empty rectangle.
   /// @return Unstroked geometry bounds in local logical coordinates.
-  [[nodiscard]] Rect Bounds() const noexcept;
+  Rect Bounds() const noexcept;
+
   /// Returns whether point lies inside the local filled geometry under fill_rule.
   ///
   /// Open contours are implicitly closed as they are during filling. Points on a contour boundary are contained within
@@ -152,7 +160,7 @@ public:
   /// @param fill_rule Winding rule used to resolve overlapping contours.
   /// @return True when point belongs to the filled region, including its boundary.
   /// @throws std::invalid_argument If point or fill_rule is invalid.
-  [[nodiscard]] bool Contains(Point point, PathFillRule fill_rule) const;
+  bool Contains(Point point, PathFillRule fill_rule) const;
 
   bool operator==(const Path& other) const noexcept;
 
@@ -177,23 +185,27 @@ class ClipShape {
 public:
   /// Constructs an empty clipping region. An absent optional clip means no additional clipping instead.
   ClipShape() = default;
+
   /// Creates an axis-aligned rectangular clip.
   /// @param bounds Finite local rectangle with non-negative dimensions.
   /// @return A rectangular clip; zero area clips all affected content.
   /// @throws std::invalid_argument If bounds are invalid.
   static ClipShape Rectangle(Rect bounds);
+
   /// Creates a rectangle with one uniform corner radius, clamped to half its shorter dimension.
   /// @param bounds Finite local rectangle with non-negative dimensions.
   /// @param radius Finite non-negative corner radius in logical units.
   /// @return A rounded rectangular clip.
   /// @throws std::invalid_argument If bounds or radius are invalid.
   static ClipShape RoundedRectangle(Rect bounds, float radius);
+
   /// Creates a circular clip represented by a closed cubic path.
   /// @param center Finite center in local logical coordinates.
   /// @param radius Finite non-negative radius in logical units.
   /// @return A circular clip; zero radius clips all affected content.
   /// @throws std::invalid_argument If the center, radius, or resulting bounds are not representable.
   static ClipShape Circle(Point center, float radius);
+
   /// Creates a clip from the filled region of a path, preserving its value independently of subsequent edits.
   /// @param path Local contour geometry; open contours are implicitly closed when filled.
   /// @param fill_rule Winding rule for overlapping contours.
@@ -291,6 +303,7 @@ public:
   /// @throws std::invalid_argument If intrinsic_size or build is invalid.
   /// @throws std::logic_error If the callback leaves clip or transform operations unbalanced.
   static VectorAsset Create(Size intrinsic_size, const std::function<void(VectorBuilder&)>& build);
+
   /// Records an asset with an explicit source-coordinate view box and independent intrinsic size.
   ///
   /// The view box and intrinsic dimensions must be finite and positive, and build must not be empty.
@@ -304,13 +317,15 @@ public:
 
   /// Returns the source-coordinate rectangle mapped when the vector is drawn.
   /// @return The source view box, or an empty rectangle for an empty asset.
-  [[nodiscard]] Rect ViewBox() const noexcept;
+  Rect ViewBox() const noexcept;
+
   /// Returns the asset's default logical drawing size.
   /// @return The default drawing size, or an empty size for an empty asset.
-  [[nodiscard]] Size IntrinsicSize() const noexcept;
+  Size IntrinsicSize() const noexcept;
+
   /// Returns whether the asset owns valid recorded vector data.
   /// @return True when this value owns a recorded asset, even if it contains no drawing commands.
-  [[nodiscard]] bool HasValue() const noexcept;
+  bool HasValue() const noexcept;
 
   bool operator==(const VectorAsset& other) const noexcept;
 
@@ -350,12 +365,14 @@ public:
   /// @param brush Fill paint; include <huxerui/paint.h> when constructing a Brush.
   /// @param fill_rule Winding rule for overlapping contours.
   void FillPath(Path path, Brush brush, PathFillRule fill_rule = PathFillRule::NonZero);
+
   /// Records a path fill using a Brush evaluated relative to brush_bounds without clipping to that rectangle.
   /// @param path Local path geometry retained by value.
   /// @param brush Fill paint evaluated in brush_bounds.
   /// @param brush_bounds Finite non-negative reference rectangle for brush coordinates.
   /// @param fill_rule Winding rule for overlapping contours.
   void FillPath(Path path, Brush brush, Rect brush_bounds, PathFillRule fill_rule = PathFillRule::NonZero);
+
   /// Records a path stroke using one normalized stroke style for every contour.
   ///
   /// Each contour restarts the dash pattern at dash_offset. For example, a rounded dashed stroke can use
@@ -364,23 +381,28 @@ public:
   /// @param brush Stroke paint evaluated relative to path bounds.
   /// @param style Width, cap, join, and dash description; see StrokeStyle validation rules.
   void StrokePath(Path path, Brush brush, StrokeStyle style);
+
   /// Records a path stroke using a Brush evaluated relative to brush_bounds without clipping to that rectangle.
   /// @param path Local contour geometry retained by value.
   /// @param brush Stroke paint evaluated in brush_bounds.
   /// @param brush_bounds Finite non-negative reference rectangle for brush coordinates.
   /// @param style Width, cap, join, and dash description; see StrokeStyle validation rules.
   void StrokePath(Path path, Brush brush, Rect brush_bounds, StrokeStyle style);
+
   /// Restricts subsequent vector commands to the filled area of path.
   /// @param path Clip geometry in the current coordinate space.
   /// @param fill_rule Winding rule for the filled clipping region.
   void PushClip(Path path, PathFillRule fill_rule = PathFillRule::NonZero);
+
   /// Restores the clip active before the matching PushClip().
   /// @throws std::logic_error If the most recent unmatched operation is not PushClip().
   void PopClip();
+
   /// Concatenates transform onto the coordinate transform for subsequent commands.
   /// @param transform Finite affine transform composed with the current transform.
   /// @throws std::invalid_argument If any transform coefficient is not finite.
   void PushTransform(Transform2D transform);
+
   /// Restores the transform active before the matching PushTransform().
   /// @throws std::logic_error If the most recent unmatched operation is not PushTransform().
   void PopTransform();

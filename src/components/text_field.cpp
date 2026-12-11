@@ -373,12 +373,12 @@ public:
     }
   }
 
-  [[nodiscard]] bool HasTrailingIconAction() const noexcept {
+  bool HasTrailingIconAction() const noexcept {
     return trailing_icon_.has_value() && trailing_icon_semantic_label_.has_value() &&
            detail::HasEventBinding<TextFieldEvents::TrailingIconClick>(event_bindings_);
   }
 
-  [[nodiscard]] Rect TrailingIconActionBounds(const detail::MountedNode& node) const {
+  Rect TrailingIconActionBounds(const detail::MountedNode& node) const {
     const Rect frame = EditorFrame(node);
     const Rect icon = IconBounds(node, false);
     const float minimum_size = std::max(0.0F, trailing_icon_action_style_.minimum_interactive_size);
@@ -2444,6 +2444,7 @@ public:
 
   void Accepted(detail::MountedNode& node, NodeExtension& extension,
                 const detail::GestureRecognizerInput& input) override;
+
   void Canceled(detail::MountedNode& node, NodeExtension& extension,
                 const detail::GestureRecognizerInput& input) override;
 

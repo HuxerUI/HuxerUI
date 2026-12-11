@@ -35,7 +35,7 @@ public:
     bool canceled = false;
   };
 
-  [[nodiscard]] LocalNotificationCapabilities Capabilities() const noexcept override {
+  LocalNotificationCapabilities Capabilities() const noexcept override {
     return capabilities;
   }
 

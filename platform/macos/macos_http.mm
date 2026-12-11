@@ -36,7 +36,9 @@ class MacHttpRequest;
 
 - (instancetype)initWithReader:(huxerui::detail::HttpUploadRead)reader
                          error:(std::function<void(huxerui::IoError)>)error;
+
 - (NSInputStream*)openInput;
+
 - (void)stop;
 
 @end
@@ -99,7 +101,6 @@ class MacHttpRequest final : public HttpTransportOperation, public std::enable_s
 public:
   MacHttpRequest(HttpRequest request, HttpTransportCallbacks callbacks)
       : request_(std::move(request)), callbacks_(std::move(callbacks)) {}
-
   ~MacHttpRequest() override {
     Cancel();
   }

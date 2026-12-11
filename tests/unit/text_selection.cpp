@@ -26,12 +26,16 @@ public:
       indexes_.emplace(blocks_[index].id, index);
     }
   }
+
   std::size_t Count() const noexcept override { return blocks_.size(); }
+
   TextBlockId IdAt(std::size_t index) const override { return blocks_.at(index).id; }
+
   std::optional<std::size_t> IndexOf(TextBlockId id) const override {
     const auto found = indexes_.find(id);
     return found == indexes_.end() ? std::nullopt : std::optional(found->second);
   }
+
   TextSelectionBlock BlockAt(std::size_t index) const override {
     ++reads;
     const auto& block = blocks_.at(index);

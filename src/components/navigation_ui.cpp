@@ -129,7 +129,9 @@ Value ResolveNavigationEnvironmentValue(const std::shared_ptr<const Environment>
 }
 
 void ApplyTopAppBarDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment);
+
 void ApplyTopAppBarTitleDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment);
+
 void ApplyTopAppBarActionsDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment);
 
 template <class Layout>

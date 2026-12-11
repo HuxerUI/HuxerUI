@@ -441,7 +441,7 @@ public:
     }
   }
 
-  [[nodiscard]] bool AboutToShow(int parent) {
+  bool AboutToShow(int parent) {
     GVariant* reply = Call(menu_path, menu_interface, "AboutToShow", g_variant_new("(i)", parent));
     gboolean result = FALSE;
     g_variant_get(reply, "(b)", &result);
@@ -449,7 +449,7 @@ public:
     return result != FALSE;
   }
 
-  [[nodiscard]] std::pair<std::vector<int>, std::vector<int>> AboutToShowGroup(std::span<const int> parents) {
+  std::pair<std::vector<int>, std::vector<int>> AboutToShowGroup(std::span<const int> parents) {
     GVariantBuilder builder;
     g_variant_builder_init(&builder, G_VARIANT_TYPE("ai"));
     for (int id : parents) {
@@ -475,7 +475,7 @@ public:
     return result;
   }
 
-  [[nodiscard]] MenuLayoutResult GetLayout(int parent, int depth) {
+  MenuLayoutResult GetLayout(int parent, int depth) {
     GVariantBuilder properties;
     g_variant_builder_init(&properties, G_VARIANT_TYPE("as"));
     GVariant* reply = Call(
@@ -501,7 +501,7 @@ public:
     std::vector<std::uint8_t> argb;
   };
 
-  [[nodiscard]] PixmapData ReadIconPixmap() {
+  PixmapData ReadIconPixmap() {
     GVariant* reply = Call(
         item_path,
         "org.freedesktop.DBus.Properties",
@@ -542,15 +542,15 @@ public:
     }
   }
 
-  [[nodiscard]] const std::vector<std::string>& ItemSignals() const noexcept {
+  const std::vector<std::string>& ItemSignals() const noexcept {
     return item_signals_;
   }
 
-  [[nodiscard]] const std::vector<LayoutUpdatedEvent>& LayoutSignals() const noexcept {
+  const std::vector<LayoutUpdatedEvent>& LayoutSignals() const noexcept {
     return layout_signals_;
   }
 
-  [[nodiscard]] const std::vector<ItemsPropertiesUpdatedEvent>& PropertySignals() const noexcept {
+  const std::vector<ItemsPropertiesUpdatedEvent>& PropertySignals() const noexcept {
     return property_signals_;
   }
 

@@ -89,7 +89,7 @@ public:
     return std::string(begin, length);
   }
 
-  [[nodiscard]] bool AtEnd() const noexcept {
+  bool AtEnd() const noexcept {
     return offset_ == bytes_.size();
   }
 

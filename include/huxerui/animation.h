@@ -31,13 +31,17 @@ class SharedTransitionCoordinator;
 
 struct SharedBoundsEvaluator {
   virtual ~SharedBoundsEvaluator() = default;
+
   virtual Rect Evaluate(Rect from, Rect to, float progress) const = 0;
+
   virtual bool Equals(const SharedBoundsEvaluator& other) const = 0;
 };
 
 template <class T> struct SharedBoundsEvaluatorValue final : SharedBoundsEvaluator {
   explicit SharedBoundsEvaluatorValue(T value) : value(std::move(value)) {}
+
   Rect Evaluate(Rect from, Rect to, float progress) const override { return value.Evaluate(from, to, progress); }
+
   bool Equals(const SharedBoundsEvaluator& other) const override {
     const auto* typed = dynamic_cast<const SharedBoundsEvaluatorValue*>(&other);
     return typed && value == typed->value;
@@ -88,16 +92,19 @@ public:
 
   /// Returns the first control point's x coordinate.
   /// @return The first control point's normalized time coordinate.
-  [[nodiscard]] float X1() const noexcept;
+  float X1() const noexcept;
+
   /// Returns the first control point's y coordinate.
   /// @return The first control point's progress coordinate, which may overshoot.
-  [[nodiscard]] float Y1() const noexcept;
+  float Y1() const noexcept;
+
   /// Returns the second control point's x coordinate.
   /// @return The second control point's normalized time coordinate.
-  [[nodiscard]] float X2() const noexcept;
+  float X2() const noexcept;
+
   /// Returns the second control point's y coordinate.
   /// @return The second control point's progress coordinate, which may overshoot.
-  [[nodiscard]] float Y2() const noexcept;
+  float Y2() const noexcept;
 
   /// Compares both control points.
   bool operator==(const CubicBezierCurve&) const = default;
@@ -183,10 +190,11 @@ public:
 
   /// Returns the positive duration in seconds.
   /// @return The positive duration in seconds.
-  [[nodiscard]] double Duration() const noexcept;
+  double Duration() const noexcept;
+
   /// Returns the validated keyframes in increasing fraction order.
   /// @return A reference valid for the lifetime of this unmodified description.
-  [[nodiscard]] const std::vector<ProgressKeyframe>& Keyframes() const noexcept;
+  const std::vector<ProgressKeyframe>& Keyframes() const noexcept;
 
   /// Compares duration and keyframes.
   bool operator==(const KeyframeSpec&) const = default;
@@ -260,21 +268,25 @@ public:
 
   /// Returns the current visible value.
   /// @return The current scalar value, including finite spring overshoot.
-  [[nodiscard]] float Value() const noexcept;
+  float Value() const noexcept;
+
   /// Returns the most recently requested target, which may differ from Value() while running.
   /// @return The scalar destination of the most recent accepted animation.
-  [[nodiscard]] float Target() const noexcept;
+  float Target() const noexcept;
+
   /// Returns the current value velocity in units per second.
   /// @return Current scalar velocity in value units per second.
-  [[nodiscard]] float Velocity() const noexcept;
+  float Velocity() const noexcept;
+
   /// Returns true while motion is pending, delayed, or actively advancing.
   /// @return True for pending, delayed, or advancing motion; false after completion or Set().
-  [[nodiscard]] bool IsRunning() const noexcept;
+  bool IsRunning() const noexcept;
 
   /// Resolves immediately to a finite value, clears velocity, and stops existing motion.
   /// @param value Finite scalar value to publish immediately.
   /// @throws std::invalid_argument If value is not finite.
   void Set(float value);
+
   /// Resolves immediately to a finite value and establishes a finite velocity for gesture handoff or retargeting.
   /// @param value Finite scalar value established by an external driver, such as a gesture.
   /// @param velocity Finite initial velocity in value units per second; zero stops existing momentum.
@@ -284,6 +296,7 @@ public:
   /// motion.AnimateTo(1.0F, SpringSpec{});
   /// @endcode
   void Seek(float value, float velocity = 0.0F);
+
   /// Retargets from the current value and velocity using a validated animation and playback description.
   ///
   /// Throws `std::invalid_argument` for non-finite targets or invalid animation and playback combinations. SnapSpec and
@@ -313,6 +326,7 @@ public:
 
 private:
   void Resolve(float value) noexcept;
+
   void Finish(float value) noexcept;
 
   AnimationSpec animation_ = SnapSpec{};
@@ -494,12 +508,14 @@ public:
   /// @return The configured modifier; replaces an existing opacity track.
   /// @throws std::invalid_argument If either endpoint is invalid.
   Transition Opacity(float from, float to) &&;
+
   /// Adds a finite translation track in logical units.
   /// @param from Finite logical translation at progress zero.
   /// @param to Finite logical translation at progress one.
   /// @return The configured modifier; replaces an existing offset track.
   /// @throws std::invalid_argument If either endpoint is not finite.
   Transition Offset(Point from, Point to) &&;
+
   /// Adds a finite non-negative uniform scale track around an origin.
   /// @param from Finite non-negative uniform scale at progress zero.
   /// @param to Finite non-negative uniform scale at progress one.
@@ -507,6 +523,7 @@ public:
   /// @return The configured modifier; replaces an existing scale track.
   /// @throws std::invalid_argument If scale endpoints or origin are invalid.
   Transition Scale(float from, float to, TransformOrigin origin = {}) &&;
+
   /// Adds a finite rotation track in degrees around an origin.
   /// @param from_degrees Finite angle in degrees at progress zero.
   /// @param to_degrees Finite angle in degrees at progress one.
@@ -626,7 +643,8 @@ struct FadeTransition {
   /// Samples this effect without advancing time or retaining execution state.
   /// @param context Container geometry and finite progress to sample.
   /// @return Both side samples with incoming content drawn above outgoing content.
-  [[nodiscard]] TransitionFrame Evaluate(const TransitionContext& context) const;
+  TransitionFrame Evaluate(const TransitionContext& context) const;
+
   bool operator==(const FadeTransition&) const = default;
 };
 
@@ -647,7 +665,8 @@ struct SlideTransition {
   /// @param context Container geometry and finite progress to sample.
   /// @return Both side samples with incoming content drawn above outgoing content.
   /// @throws std::invalid_argument If the effect's configured geometry is invalid.
-  [[nodiscard]] TransitionFrame Evaluate(const TransitionContext& context) const;
+  TransitionFrame Evaluate(const TransitionContext& context) const;
+
   bool operator==(const SlideTransition&) const = default;
 };
 
@@ -668,7 +687,8 @@ struct ScaleFadeTransition {
   /// @param context Container geometry and finite progress to sample.
   /// @return Both side samples with incoming content drawn above outgoing content.
   /// @throws std::invalid_argument If the effect's configured geometry is invalid.
-  [[nodiscard]] TransitionFrame Evaluate(const TransitionContext& context) const;
+  TransitionFrame Evaluate(const TransitionContext& context) const;
+
   bool operator==(const ScaleFadeTransition&) const = default;
 };
 
@@ -685,7 +705,8 @@ struct CircularRevealTransition {
   /// @return Both side samples with incoming content drawn above outgoing content.
   /// @throws std::logic_error If context.origin is absent.
   /// @throws std::invalid_argument If the origin or computed clipping geometry is invalid.
-  [[nodiscard]] TransitionFrame Evaluate(const TransitionContext& context) const;
+  TransitionFrame Evaluate(const TransitionContext& context) const;
+
   bool operator==(const CircularRevealTransition&) const = default;
 };
 
@@ -721,6 +742,7 @@ public:
              requires(const std::remove_cvref_t<Effect>& effect, const TransitionContext& context) {
                { effect.Evaluate(context) } -> std::same_as<TransitionFrame>;
              }
+
   TransitionSpec(Effect effect, AnimationSpec animation, double delay = 0.0)
       : effect_(std::make_shared<EffectValue<std::remove_cvref_t<Effect>>>(std::move(effect))),
         animation_(std::move(animation)), delay_(delay) {
@@ -729,20 +751,24 @@ public:
 
   /// Borrows the immutable timing description.
   /// @return Timing valid while this TransitionSpec remains alive and unmodified.
-  [[nodiscard]] const AnimationSpec& Animation() const noexcept { return animation_; }
+  const AnimationSpec& Animation() const noexcept { return animation_; }
+
   /// Reports the configured start delay.
   /// @return Finite non-negative delay in seconds.
-  [[nodiscard]] double Delay() const noexcept { return delay_; }
+  double Delay() const noexcept { return delay_; }
+
   /// Returns whether the timing completes immediately without a start delay.
   /// @return True for SnapSpec or a zero-duration TweenSpec with zero delay; independent of reduced-motion policy.
-  [[nodiscard]] bool IsImmediate() const noexcept;
+  bool IsImmediate() const noexcept;
+
   /// Evaluates and validates both sides atomically. Custom effects must be pure.
   /// @param context Finite progress, finite non-negative bounds, and optional finite local origin.
   /// @return A fully validated frame with clamped opacity; no partial output is published on failure.
   /// @throws std::invalid_argument If context or sampled output is invalid.
   /// @throws std::logic_error If the selected effect requires an unavailable origin.
   /// @note Exceptions raised by a custom effect propagate to the caller.
-  [[nodiscard]] TransitionFrame Evaluate(const TransitionContext& context) const;
+  TransitionFrame Evaluate(const TransitionContext& context) const;
+
   /// Records optional effect decorations above both sides using the same input as Evaluate().
   /// Effects may define void Paint(PaintContext&, const TransitionContext&) const; absence records nothing.
   /// Reversed descriptions supply one minus progress. Recording must not mutate application state or advance time.
@@ -751,37 +777,48 @@ public:
   /// @param context The exact progress, bounds, and origin used to sample the accompanying frame.
   /// @throws std::invalid_argument If context is invalid. Exceptions raised by the effect propagate to the caller.
   void Paint(PaintContext& paint, const TransitionContext& context) const;
+
   /// Exchanges sides, including their fragments, and drawing order while evaluating at one minus progress.
   /// @return A reversed description preserving timing and delay; reversing twice restores the original description.
-  [[nodiscard]] TransitionSpec Reversed() const;
+  TransitionSpec Reversed() const;
+
   /// Reverses the effect while replacing its timing and preserving the configured delay.
   /// @param animation Valid one-shot timing, with positive damping for springs.
   /// @return A reversed description using animation and the original delay.
   /// @throws std::invalid_argument If animation is invalid.
-  [[nodiscard]] TransitionSpec Reversed(AnimationSpec animation) const;
+  TransitionSpec Reversed(AnimationSpec animation) const;
+
   bool operator==(const TransitionSpec& other) const;
 
 private:
   struct EffectBase {
     virtual ~EffectBase() = default;
+
     virtual TransitionFrame Evaluate(const TransitionContext& context) const = 0;
+
     virtual void Paint(PaintContext& paint, const TransitionContext& context) const = 0;
+
     virtual bool HasPaint() const noexcept = 0;
+
     virtual bool Equals(const EffectBase& other) const = 0;
   };
   template <class Effect> struct EffectValue final : EffectBase {
     explicit EffectValue(Effect value) : value(std::move(value)) {}
+
     TransitionFrame Evaluate(const TransitionContext& context) const override { return value.Evaluate(context); }
+
     void Paint(PaintContext& paint, const TransitionContext& context) const override {
       if constexpr (requires { { value.Paint(paint, context) } -> std::same_as<void>; }) {
         value.Paint(paint, context);
       }
     }
+
     bool HasPaint() const noexcept override {
       return requires(PaintContext& paint, const TransitionContext& context) {
         { value.Paint(paint, context) } -> std::same_as<void>;
       };
     }
+
     bool Equals(const EffectBase& other) const override {
       const auto* typed = dynamic_cast<const EffectValue*>(&other);
       return typed != nullptr && value == typed->value;
@@ -822,9 +859,11 @@ public:
     data_.bounds_transform = std::make_shared<detail::SharedBoundsEvaluatorValue<T>>(std::move(effect));
     return std::move(*this);
   }
+
   /// Returns the modifier descriptor used by View::With().
   /// @return The framework descriptor for a shared-element marker.
   static const detail::ModifierDescriptor& Descriptor();
+
   bool operator==(const SharedElement&) const = default;
 private:
   detail::SharedMarkerData data_;
@@ -855,9 +894,11 @@ public:
     data_.bounds_transform = std::make_shared<detail::SharedBoundsEvaluatorValue<T>>(std::move(effect));
     return std::move(*this);
   }
+
   /// Returns the modifier descriptor used by View::With().
   /// @return The framework descriptor for a shared-bounds marker.
   static const detail::ModifierDescriptor& Descriptor();
+
   bool operator==(const SharedBounds&) const = default;
 private:
   detail::SharedMarkerData data_;
@@ -872,6 +913,7 @@ public:
   /// Returns the modifier descriptor used by View::With().
   /// @return The retained descriptor that binds the local operation owner.
   static const detail::ModifierDescriptor& Descriptor();
+
   bool operator==(const SharedTransitionScope&) const = default;
 private:
   explicit SharedTransitionScope(std::shared_ptr<detail::SharedTransitionCoordinator> coordinator)
@@ -888,7 +930,8 @@ class SharedTransitionHandle {
 public:
   /// Returns the modifier that attaches this handle to its participating container.
   /// @return A scope modifier; its mounted identity must survive Run's mutation.
-  [[nodiscard]] SharedTransitionScope Scope() const;
+  SharedTransitionScope Scope() const;
+
   /// Captures committed shared visuals, executes mutation once, and matches the next prepared layout.
   /// @param animation One-shot timing; repetition and non-convergent springs are unsupported.
   /// @param mutation Non-empty synchronous state update; already-performed writes are not rolled back on failure.

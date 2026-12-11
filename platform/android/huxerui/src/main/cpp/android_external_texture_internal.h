@@ -15,6 +15,7 @@
 namespace huxerui::detail {
 
 android::LocalRef<jobject> CreateAndroidBitmap(JNIEnv* environment, const Bitmap& bitmap);
+
 Bitmap ReadAndroidPixels(JNIEnv* environment, jobject bitmap, jint width, jint height, float scale);
 
 class AndroidBitmapFrame final {
@@ -24,15 +25,18 @@ public:
       JavaVM* virtual_machine, jobject bitmap, jint pixel_width, jint pixel_height, jint generation
   ) noexcept;
   ~AndroidBitmapFrame();
-
   AndroidBitmapFrame(const AndroidBitmapFrame&) = delete;
   AndroidBitmapFrame& operator=(const AndroidBitmapFrame&) = delete;
 
-  [[nodiscard]] explicit operator bool() const noexcept;
-  [[nodiscard]] jobject Bitmap() const noexcept;
-  [[nodiscard]] jint PixelWidth() const noexcept;
-  [[nodiscard]] jint PixelHeight() const noexcept;
-  [[nodiscard]] jint Generation() const noexcept;
+  explicit operator bool() const noexcept;
+
+  jobject Bitmap() const noexcept;
+
+  jint PixelWidth() const noexcept;
+
+  jint PixelHeight() const noexcept;
+
+  jint Generation() const noexcept;
 
 private:
   JavaVM* virtual_machine_ = nullptr;
@@ -56,17 +60,20 @@ class AndroidTextureLayers final {
 public:
   AndroidTextureLayers(JNIEnv* environment, jobject root, AndroidRenderer& renderer);
   ~AndroidTextureLayers();
-
   AndroidTextureLayers(const AndroidTextureLayers&) = delete;
   AndroidTextureLayers& operator=(const AndroidTextureLayers&) = delete;
 
   void Commit(JNIEnv* environment, const RenderFrame& frame);
+
   void Draw(
       JNIEnv* environment, jobject canvas, const AndroidTextureLayerKey& key, const DrawExternalTextureCommand& command,
       const std::shared_ptr<const android::GlFrame>& frame
   );
+
   void SetSurface(JNIEnv* environment, std::uint64_t identity, jobject surface, int pixel_width, int pixel_height);
+
   void ClearSurface(std::uint64_t identity) noexcept;
+
   void Shutdown(JNIEnv* environment) noexcept;
 
 private:

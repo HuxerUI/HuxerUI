@@ -240,11 +240,14 @@ public:
   }
 
   std::size_t Count() const noexcept override { return blocks_.size(); }
+
   TextBlockId IdAt(std::size_t index) const override { return blocks_.at(index).first; }
+
   std::optional<std::size_t> IndexOf(TextBlockId id) const override {
     const auto found = indexes_.find(id);
     return found == indexes_.end() ? std::nullopt : std::optional(found->second);
   }
+
   TextSelectionBlock BlockAt(std::size_t index) const override { return {blocks_.at(index).second, "\n"}; }
 
 private:

@@ -82,11 +82,11 @@ public:
   Win32HttpSession(const Win32HttpSession&) = delete;
   Win32HttpSession& operator=(const Win32HttpSession&) = delete;
 
-  [[nodiscard]] HINTERNET Handle() const noexcept {
+  HINTERNET Handle() const noexcept {
     return handle_;
   }
 
-  [[nodiscard]] DWORD Error() const noexcept {
+  DWORD Error() const noexcept {
     return error_;
   }
 
@@ -170,7 +170,6 @@ class Win32HttpRequest final : public HttpTransportOperation, public std::enable
 public:
   Win32HttpRequest(std::shared_ptr<Win32HttpSession> session, HttpRequest request, HttpTransportCallbacks callbacks)
       : session_(std::move(session)), request_(std::move(request)), callbacks_(std::move(callbacks)) {}
-
   ~Win32HttpRequest() {
     if (request_handle_ != nullptr) {
       WinHttpCloseHandle(request_handle_);

@@ -363,11 +363,11 @@ std::vector<ProcessCommand> LibraryGraphConfigureCommands(const PlatformCommandC
 
 /// The mcpp target triple of a canonical Android ABI.
 /// @throws std::invalid_argument for an ABI the mcpp integration does not build.
-[[nodiscard]] std::string AndroidMcppTriple(std::string_view abi);
+std::string AndroidMcppTriple(std::string_view abi);
 
 /// Plans the command that writes the library graph before the Gradle shell runs, for an explicit host: the CMake
 /// graph-only configure, or for the mcpp integration the build of the first ABI, whose build program writes it.
-[[nodiscard]] std::vector<ProcessCommand>
+std::vector<ProcessCommand>
 AndroidLibraryGraphCommands(const PlatformCommandContext& context, std::string_view host_id);
 
 /// Plans Android Gradle commands for an explicit host and optional Termux `aapt2` path.
@@ -382,14 +382,19 @@ std::vector<ProcessCommand> WebRunCommands(const PlatformCommandContext& context
 
 /// Returns the Android driver singleton.
 const PlatformDriver& AndroidPlatformDriver() noexcept;
+
 /// Returns the Windows driver singleton.
 const PlatformDriver& WindowsPlatformDriver() noexcept;
+
 /// Returns the Linux driver singleton.
 const PlatformDriver& LinuxPlatformDriver() noexcept;
+
 /// Returns the macOS driver singleton.
 const PlatformDriver& MacOSPlatformDriver() noexcept;
+
 /// Returns the iOS driver singleton.
 const PlatformDriver& IosPlatformDriver() noexcept;
+
 /// Returns the Web driver singleton.
 const PlatformDriver& WebPlatformDriver() noexcept;
 

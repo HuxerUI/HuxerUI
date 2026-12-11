@@ -14,7 +14,6 @@ namespace {
 struct TextFieldInstance {
   explicit TextFieldInstance(PlatformEventEmitter emitter)
       : entry(GTK_WIDGET(g_object_ref_sink(gtk_entry_new()))), events(std::move(emitter)) {}
-
   ~TextFieldInstance() {
     g_object_unref(entry);
   }

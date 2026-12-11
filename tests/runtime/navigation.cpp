@@ -1019,6 +1019,7 @@ struct PageClipEffect {
     result.order = TransitionOrder::OutgoingAbove;
     return result;
   }
+
   bool operator==(const PageClipEffect&) const = default;
 };
 }
@@ -1156,9 +1157,11 @@ struct SplitPageEffect {
     };
     return frame;
   }
+
   void Paint(PaintContext& paint, const TransitionContext& context) const {
     paint.DrawCircle({context.progress * 100.0F, 100.0F}, 3.0F, Color::Rgb(241, 3, 7));
   }
+
   bool operator==(const SplitPageEffect&) const = default;
 };
 
@@ -1252,14 +1255,17 @@ struct ManyFragmentPageEffect {
     frame.outgoing.fragments.assign(2, fragment);
     return frame;
   }
+
   void Paint(PaintContext& paint, const TransitionContext& context) const {
     SplitPageEffect{}.Paint(paint, context);
   }
+
   bool operator==(const ManyFragmentPageEffect&) const = default;
 };
 
 struct UndecoratedManyFragmentPageEffect {
   TransitionFrame Evaluate(const TransitionContext& context) const { return ManyFragmentPageEffect{}.Evaluate(context); }
+
   bool operator==(const UndecoratedManyFragmentPageEffect&) const = default;
 };
 
@@ -1269,6 +1275,7 @@ struct InvisibleFragmentPageEffect {
     for (auto& fragment : frame.incoming.fragments) { fragment.opacity = 0.0F; }
     return frame;
   }
+
   bool operator==(const InvisibleFragmentPageEffect&) const = default;
 };
 

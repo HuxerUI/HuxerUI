@@ -16,6 +16,6 @@ struct WebFileReferenceProjection {
   bool is_file = false;
 };
 
-[[nodiscard]] WebFileReferenceProjection ProjectWebFileReference(const FileReference& reference);
+WebFileReferenceProjection ProjectWebFileReference(const FileReference& reference);
 
 } // namespace huxerui::detail

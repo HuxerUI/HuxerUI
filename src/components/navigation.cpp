@@ -119,7 +119,6 @@ class NavigationCoordinator {
 public:
   explicit NavigationCoordinator(std::function<View()> root)
       : owner_thread_(std::this_thread::get_id()), entries_{{1, std::move(root)}} {}
-
   NavigationCoordinator(std::function<View()> root, std::vector<NavigationRouteDescriptor> routes,
                         NavigationRouteBinding binding)
       : owner_thread_(std::this_thread::get_id()), entries_{{1, std::move(root)}}, requested_routes_(std::move(routes)),
@@ -233,33 +232,33 @@ public:
     Invalidate();
   }
 
-  [[nodiscard]] bool CanPop() const {
+  bool CanPop() const {
     CheckThread();
     return factory_depth_ > 1;
   }
 
-  [[nodiscard]] std::size_t Depth() const {
+  std::size_t Depth() const {
     CheckThread();
     return factory_depth_;
   }
 
-  [[nodiscard]] const std::vector<NavigationEntry>& Entries() const noexcept {
+  const std::vector<NavigationEntry>& Entries() const noexcept {
     return entries_;
   }
 
-  [[nodiscard]] const std::optional<NavigationTransition>& Transition() const noexcept {
+  const std::optional<NavigationTransition>& Transition() const noexcept {
     return transition_;
   }
 
-  [[nodiscard]] const NavigationStyle& Style() const noexcept {
+  const NavigationStyle& Style() const noexcept {
     return style_;
   }
 
-  [[nodiscard]] std::uint64_t Revision() const noexcept {
+  std::uint64_t Revision() const noexcept {
     return revision_;
   }
 
-  [[nodiscard]] std::uint64_t ActiveEntryId() const noexcept {
+  std::uint64_t ActiveEntryId() const noexcept {
     if (!transition_.has_value()) {
       return entries_.empty() ? 0 : entries_.back().id;
     }
@@ -269,7 +268,7 @@ public:
     return transition_->destination_id;
   }
 
-  [[nodiscard]] bool BeginPredictivePop() {
+  bool BeginPredictivePop() {
     CheckThread();
     if (route_type_.has_value()) {
       return BeginRoutedPredictivePop();
@@ -304,7 +303,7 @@ public:
     return true;
   }
 
-  [[nodiscard]] bool UpdatePredictivePop(float progress) {
+  bool UpdatePredictivePop(float progress) {
     CheckThread();
     if (route_type_.has_value() && queued_routed_predictive_pop_) {
       return true;
@@ -319,7 +318,7 @@ public:
     return true;
   }
 
-  [[nodiscard]] bool CancelPredictivePop() {
+  bool CancelPredictivePop() {
     CheckThread();
     if (route_type_.has_value()) {
       if (queued_routed_predictive_pop_) {
@@ -359,7 +358,7 @@ public:
     return true;
   }
 
-  [[nodiscard]] bool CommitPredictivePop() {
+  bool CommitPredictivePop() {
     CheckThread();
     if (route_type_.has_value()) {
       if (queued_routed_predictive_pop_) {
@@ -855,8 +854,11 @@ struct NavigationContainerModifier {
 class PageTransitionRootCheck final : public NodeExtension {
 public:
   PageTransitionRootCheck(huxerui::ViewNode&, const PageTransition&) {}
+
   void Update(huxerui::ViewNode&, const PageTransition&) {}
+
   void Accept() noexcept { accepted_ = true; }
+
   FrameResult OnFrame(huxerui::ViewNode&, const FrameInfo&) override {
     if (!accepted_) {
       throw std::invalid_argument("HuxerUI PageTransition must be declared on a NavigationStack page root");

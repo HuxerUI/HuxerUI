@@ -144,7 +144,7 @@ public:
   ///
   /// The text measurer is borrowed for this callback and must not be retained. Return every paint phase whose recorded
   /// inputs changed.
-  [[nodiscard]] virtual PaintInvalidation PrepareGeometry(ViewNode&, TextMeasurer&) {
+  virtual PaintInvalidation PrepareGeometry(ViewNode&, TextMeasurer&) {
     return PaintInvalidation::None;
   }
 
@@ -155,7 +155,7 @@ public:
   ///
   /// UiWindow calls this only when the extension is attached to a scroll container participating in the transaction.
   /// The returned value must be finite, follow the direction of `available`, and not exceed its magnitude.
-  [[nodiscard]] virtual float OnPreScroll(ViewNode&, Axis, float /*available*/, ScrollSource) {
+  virtual float OnPreScroll(ViewNode&, Axis, float /*available*/, ScrollSource) {
     return 0.0F;
   }
 
@@ -163,17 +163,17 @@ public:
   ///
   /// `consumed` is the amount already consumed by this transaction. The returned value follows the same invariants as
   /// OnPreScroll().
-  [[nodiscard]] virtual float OnPostScroll(ViewNode&, Axis, float /*consumed*/, float /*available*/, ScrollSource) {
+  virtual float OnPostScroll(ViewNode&, Axis, float /*consumed*/, float /*available*/, ScrollSource) {
     return 0.0F;
   }
 
   /// Consumes part of release velocity before retained momentum starts.
-  [[nodiscard]] virtual float OnPreFling(ViewNode&, Axis, float /*available_velocity*/) {
+  virtual float OnPreFling(ViewNode&, Axis, float /*available_velocity*/) {
     return 0.0F;
   }
 
   /// Consumes velocity remaining after this node's retained momentum ends or reaches a boundary.
-  [[nodiscard]] virtual float OnPostFling(ViewNode&, Axis, float /*consumed_velocity*/, float /*available_velocity*/) {
+  virtual float OnPostFling(ViewNode&, Axis, float /*consumed_velocity*/, float /*available_velocity*/) {
     return 0.0F;
   }
 
@@ -184,17 +184,17 @@ public:
   ///
   /// UiWindow may call this more than once while routing an event, so the implementation must be deterministic and
   /// free of side effects.
-  [[nodiscard]] virtual bool HitTest(ViewNode&, Point) const {
+  virtual bool HitTest(ViewNode&, Point) const {
     return false;
   }
 
   /// Returns whether a node-local position participates in this extension's hover affordance.
-  [[nodiscard]] virtual bool HoverHitTest(ViewNode&, Point) const {
+  virtual bool HoverHitTest(ViewNode&, Point) const {
     return false;
   }
 
   /// Returns whether hover callbacks remain available while the node is disabled.
-  [[nodiscard]] virtual bool HoverWhenDisabled() const noexcept {
+  virtual bool HoverWhenDisabled() const noexcept {
     return false;
   }
 
@@ -210,22 +210,22 @@ public:
   virtual void OnFocusChanged(ViewNode&, bool /*focused*/, bool /*reverse*/) {}
 
   /// Delivers a keyboard event routed to the focused node and returns whether the extension consumed it.
-  [[nodiscard]] virtual bool OnKey(ViewNode&, const KeyEvent&) {
+  virtual bool OnKey(ViewNode&, const KeyEvent&) {
     return false;
   }
 
   /// Handles a platform back request and returns whether the extension consumed it.
-  [[nodiscard]] virtual bool OnBack(ViewNode&, const BackEvent&) {
+  virtual bool OnBack(ViewNode&, const BackEvent&) {
     return false;
   }
 
   /// Returns the text-input client owned by this extension, or an empty pointer when none is active.
-  [[nodiscard]] virtual std::shared_ptr<TextInputClient> GetTextInputClient() noexcept {
+  virtual std::shared_ptr<TextInputClient> GetTextInputClient() noexcept {
     return {};
   }
 
   /// Returns the active text-selection client owned by this extension, or nullptr when unavailable.
-  [[nodiscard]] virtual TextSelectionClient* GetTextSelectionClient() noexcept {
+  virtual TextSelectionClient* GetTextSelectionClient() noexcept {
     return nullptr;
   }
 
@@ -240,7 +240,7 @@ public:
   /// Performs an accessibility action addressed to an extension-local semantics identifier.
   ///
   /// Returns true when the action was handled.
-  [[nodiscard]] virtual bool OnSemanticAction(std::uint64_t /*local_id*/, const SemanticAction&) {
+  virtual bool OnSemanticAction(std::uint64_t /*local_id*/, const SemanticAction&) {
     return false;
   }
 
@@ -318,11 +318,11 @@ private:
       Transform2D frozen_node_to_window
   );
 
-  [[nodiscard]] virtual const detail::DragSourceCapability* GetDragSourceCapability() const noexcept;
+  virtual const detail::DragSourceCapability* GetDragSourceCapability() const noexcept;
 
-  [[nodiscard]] virtual const detail::DropTargetCapability* GetDropTargetCapability() const noexcept;
+  virtual const detail::DropTargetCapability* GetDropTargetCapability() const noexcept;
 
-  [[nodiscard]] virtual const detail::FileDropTargetCapability* GetFileDropTargetCapability() const noexcept;
+  virtual const detail::FileDropTargetCapability* GetFileDropTargetCapability() const noexcept;
 
   void BindEvents(const detail::EventBindings& bindings) {
     event_bindings_ = &bindings;
@@ -527,6 +527,7 @@ private:
   explicit ModifierContext(detail::ModifierCompiler& compiler) : compiler_(compiler) {}
 
   void ApplyModifier(detail::ModifierSpec modifier);
+
   const std::any* FindEnvironment(std::type_index type) const;
 
   detail::ModifierCompiler& compiler_;

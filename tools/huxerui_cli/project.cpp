@@ -21,7 +21,6 @@ namespace {
 class TemporaryTree final {
 public:
   explicit TemporaryTree(std::filesystem::path path) : path_(std::move(path)) {}
-
   ~TemporaryTree() {
     if (!committed_) {
       std::error_code error;

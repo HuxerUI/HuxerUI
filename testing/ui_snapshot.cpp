@@ -62,15 +62,19 @@ public:
   SnapshotNode Value(std::string name, std::string_view value) {
     return {std::move(name), Escaped(value)};
   }
+
   SnapshotNode Value(std::string name, const std::string& value) {
     return Value(std::move(name), std::string_view(value));
   }
+
   SnapshotNode Value(std::string name, const char* value) {
     return Value(std::move(name), std::string_view(value));
   }
+
   SnapshotNode Value(std::string name, bool value) {
     return {std::move(name), value ? "true" : "false"};
   }
+
   template <class T>
     requires std::is_arithmetic_v<T>
   SnapshotNode Value(std::string name, T value) {
@@ -90,9 +94,11 @@ public:
   SnapshotNode Value(std::string name, T value) {
     return Value(std::move(name), static_cast<long long>(value));
   }
+
   template <class T> SnapshotNode Value(std::string name, const std::optional<T>& value) {
     return value ? Value(std::move(name), *value) : SnapshotNode{std::move(name), "null"};
   }
+
   template <class T> SnapshotNode Value(std::string name, const std::vector<T>& values) {
     SnapshotNode result{std::move(name)};
     result.sequence = true;
@@ -100,6 +106,7 @@ public:
       result.children.push_back(Value("item", value));
     return result;
   }
+
   template <class... T>
   SnapshotNode Fields(std::string name, const std::array<const char*, sizeof...(T)>& names, const T&... values) {
     SnapshotNode result{std::move(name)};
@@ -107,61 +114,78 @@ public:
     (result.children.push_back(Value(*field++, values)), ...);
     return result;
   }
+
   SnapshotNode Value(std::string name, Point v) {
     return Fields(std::move(name), {"x", "y"}, v.x, v.y);
   }
+
   SnapshotNode Value(std::string name, Size v) {
     return Fields(std::move(name), {"width", "height"}, v.width, v.height);
   }
+
   SnapshotNode Value(std::string name, Rect v) {
     return Fields(std::move(name), {"x", "y", "width", "height"}, v.x, v.y, v.width, v.height);
   }
+
   SnapshotNode Value(std::string name, CornerRadii v) {
     return Fields(std::move(name), {"top_left", "top_right", "bottom_right", "bottom_left"},
                   v.top_left, v.top_right, v.bottom_right, v.bottom_left);
   }
+
   SnapshotNode Value(std::string name, EdgeInsets v) {
     return Fields(std::move(name), {"left", "top", "right", "bottom"}, v.left, v.top, v.right, v.bottom);
   }
+
   SnapshotNode Value(std::string name, Color v) {
     return Fields(std::move(name), {"red", "green", "blue", "alpha"}, v.red, v.green, v.blue, v.alpha);
   }
+
   SnapshotNode Value(std::string name, Transform2D v) {
     return Fields(std::move(name), {"m11", "m12", "m21", "m22", "translate_x", "translate_y"}, v.m11, v.m12, v.m21,
                   v.m22, v.translate_x, v.translate_y);
   }
+
   SnapshotNode Value(std::string name, TextRange v) {
     return Fields(std::move(name), {"start", "end"}, v.start, v.end);
   }
+
   SnapshotNode Value(std::string name, const SemanticRange& v) {
     return Fields(std::move(name), {"minimum", "maximum", "current", "step"}, v.minimum, v.maximum, v.current, v.step);
   }
+
   SnapshotNode Value(std::string name, const SemanticCollection& v) {
     return Fields(std::move(name), {"item_count", "row_count", "column_count"}, v.item_count, v.row_count,
                   v.column_count);
   }
+
   SnapshotNode Value(std::string name, const SemanticCollectionItem& v) {
     return Fields(std::move(name), {"index", "row_index", "column_index", "row_span", "column_span"}, v.index,
                   v.row_index, v.column_index, v.row_span, v.column_span);
   }
+
   SnapshotNode Value(std::string name, const ScrollMetrics& v) {
     return Fields(std::move(name), {"axis", "offset", "maximum_offset", "viewport_extent", "content_extent"}, v.axis,
                   v.offset, v.maximum_offset, v.viewport_extent, v.content_extent);
   }
+
   SnapshotNode Value(std::string name, const Font& v) {
     return Fields(std::move(name), {"family_kind", "family", "size", "weight", "slant"}, v.FamilyKind(), v.FamilyName(),
                   v.Size(), v.Weight(), v.Slant());
   }
+
   SnapshotNode Value(std::string name, const TextStyle& v) {
     return Fields(std::move(name), {"font", "foreground", "decoration"}, v.font, v.foreground, v.decoration);
   }
+
   SnapshotNode Value(std::string name, const TextShapingOptions& v) {
     return Fields(std::move(name), {"direction", "locale"}, v.direction, v.locale);
   }
+
   SnapshotNode Value(std::string name, const TextLayoutOptions& v) {
     return Fields(std::move(name), {"shaping", "align", "vertical_align", "wrap"}, v.shaping, v.align, v.vertical_align,
                   v.wrap);
   }
+
   SnapshotNode Value(std::string name, const AttributedText& v) {
     auto result = Fields(std::move(name), {"text"}, v.PlainText());
     SnapshotNode styles{"styles"}, links{"links"};
@@ -179,10 +203,12 @@ public:
     result.children.push_back(std::move(links));
     return result;
   }
+
   SnapshotNode Value(std::string name, const StrokeStyle& v) {
     return Fields(std::move(name), {"width", "cap", "join", "miter_limit", "dash_pattern", "dash_offset"}, v.width,
                   v.cap, v.join, v.miter_limit, v.dash_pattern, v.dash_offset);
   }
+
   SnapshotNode Value(std::string name, const Path& v) {
     SnapshotNode result{std::move(name)};
     result.sequence = true;
@@ -198,6 +224,7 @@ public:
     }
     return result;
   }
+
   SnapshotNode Value(std::string name, const Brush& v) {
     return std::visit(
         [&](const auto& brush) {
@@ -221,13 +248,16 @@ public:
         },
         v.Get());
   }
+
   SnapshotNode Command(const DrawRectCommand& c) {
     return Fields("rect", {"bounds", "brush", "corner_radius"}, c.rect, c.brush, c.corner_radius);
   }
+
   SnapshotNode Command(const DrawTextCommand& c) {
     return Fields("text", {"bounds", "content", "style", "options", "paragraph_offset"}, c.rect, c.text, c.style,
                   c.options, c.paragraph_offset);
   }
+
   SnapshotNode Command(const DrawTextRunsCommand& c) {
     SnapshotNode result{"text-runs"};
     result.sequence = true;
@@ -236,33 +266,41 @@ public:
                                        run.baseline_origin, run.text, run.style, run.shaping));
     return result;
   }
+
   SnapshotNode Command(const DrawImageCommand& c) {
     auto result = Fields("image", {"source", "destination", "sampling", "opacity", "scale"}, c.source, c.destination,
                          c.sampling, c.opacity, RasterImageScale(c.image));
     std::visit([&](const auto& image) { AppendImageContent(result, image); }, c.image);
     return result;
   }
+
   SnapshotNode Command(const DrawExternalTextureCommand& c) {
     return Fields("external-texture", {"content", "intrinsic_size", "source", "destination", "sampling", "opacity"},
                   "uncaptured", c.texture->IntrinsicSize(), c.source, c.destination, c.sampling, c.opacity);
   }
+
   SnapshotNode Command(const DrawCircleCommand& c) {
     return Fields("circle", {"center", "radius", "color"}, c.center, c.radius, c.color);
   }
+
   SnapshotNode Command(const DrawLineCommand& c) {
     return Fields("line", {"start", "end", "color", "style"}, c.start, c.end, c.color, c.style);
   }
+
   SnapshotNode Command(const DrawArcCommand& c) {
     return Fields("arc", {"center", "radius", "start_angle", "sweep_angle", "color", "style"}, c.center, c.radius,
                   c.start_angle, c.sweep_angle, c.color, c.style);
   }
+
   SnapshotNode Command(const DrawBorderCommand& c) {
     return Fields("border", {"bounds", "color", "style", "corner_radius"}, c.rect, c.color, c.style, c.corner_radius);
   }
+
   SnapshotNode Command(const DrawShadowCommand& c) {
     return Fields("shadow", {"bounds", "color", "offset", "blur_radius", "spread", "corner_radius"}, c.rect, c.color,
                   c.offset, c.blur_radius, c.spread, c.corner_radius);
   }
+
   SnapshotNode Command(const DrawBackdropCommand& c) {
     const auto& sampling = BackdropAccess::Sampling(c.filter);
     auto result = Fields("backdrop", {"bounds", "corner_radii", "outsets", "blur_sigma"}, c.rect, c.corner_radii,
@@ -279,35 +317,45 @@ public:
     result.children.push_back(std::move(sources));
     return result;
   }
+
   SnapshotNode Command(const FillPathCommand& c) {
     return Fields("fill-path", {"path", "brush", "brush_bounds", "fill_rule"}, c.path, c.brush, c.brush_bounds,
                   c.fill_rule);
   }
+
   SnapshotNode Command(const StrokePathCommand& c) {
     return Fields("stroke-path", {"path", "brush", "brush_bounds", "style"}, c.path, c.brush, c.brush_bounds, c.style);
   }
+
   SnapshotNode Command(const DrawPathShadowCommand& c) {
     return Fields("path-shadow", {"path", "color", "offset", "blur_radius", "fill_rule"}, c.path, c.color, c.offset,
                   c.blur_radius, c.fill_rule);
   }
+
   SnapshotNode Command(const PushClipCommand& c) {
     return Fields("push-clip", {"bounds", "corner_radius"}, c.rect, c.corner_radius);
   }
+
   SnapshotNode Command(const PushPathClipCommand& c) {
     return Fields("push-path-clip", {"path", "fill_rule"}, c.path, c.fill_rule);
   }
+
   SnapshotNode Command(const PopClipCommand&) {
     return {"pop-clip"};
   }
+
   SnapshotNode Command(const PushTransformCommand& c) {
     return Fields("push-transform", {"transform"}, c.transform);
   }
+
   SnapshotNode Command(const PopTransformCommand&) {
     return {"pop-transform"};
   }
+
   SnapshotNode Command(const PlacePlatformViewCommand& c) {
     return Fields("platform-view", {"content", "type", "bounds"}, "uncaptured", c.Type(), c.Bounds());
   }
+
   SnapshotNode Sequence(std::string name, const PaintSequence& sequence) {
     SnapshotNode result{std::move(name)};
     result.sequence = true;
@@ -315,6 +363,7 @@ public:
       result.children.push_back(std::visit([&](const auto& value) { return Command(value); }, command));
     return result;
   }
+
   SnapshotNode Render(const RenderNode* node) {
     if (!node)
       return {"node", "null"};
@@ -333,6 +382,7 @@ public:
     result.children.push_back(Sequence("foreground", node->foreground));
     return result;
   }
+
   SnapshotNode Semantics(const UiSemanticIndex& index, SemanticNodeId id) {
     const auto& n = SemanticNodeAt(index, id);
     auto result = Fields("semantic", {"role",      "identifier",        "label",           "value",     "placeholder",
@@ -362,6 +412,7 @@ private:
   void AppendImageContent(SnapshotNode& node, const ImageAsset& image) {
     node.children.push_back(ImageBytes("encoded_bytes", image.EncodedBytes()));
   }
+
   void AppendImageContent(SnapshotNode& node, const Bitmap& bitmap) {
     node.children.push_back(Value("pixel_width", bitmap.PixelWidth()));
     node.children.push_back(Value("pixel_height", bitmap.PixelHeight()));
@@ -410,6 +461,7 @@ public:
       out << text << '\n';
     ++changes;
   }
+
   void Compare(const SnapshotNode& expected, const SnapshotNode& actual, const std::string& path) {
     if (expected == actual)
       return;
@@ -482,6 +534,7 @@ public:
       }
     }
   }
+
   std::string Result() {
     if (changes > diff_change_limit)
       out << "... additional structural changes omitted\n";
@@ -523,9 +576,11 @@ std::string UiSnapshot::ToString() const {
   detail::Serialize(data_->root, out);
   return out.str();
 }
+
 bool UiSnapshot::operator==(const UiSnapshot& other) const {
   return data_ == other.data_ || data_->root == other.data_->root;
 }
+
 std::string UiSnapshot::Diff(const UiSnapshot& expected) const {
   detail::SnapshotDiff diff;
   diff.Compare(expected.data_->root, data_->root, "ui");

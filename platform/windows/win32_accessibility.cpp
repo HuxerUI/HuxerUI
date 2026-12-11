@@ -354,75 +354,112 @@ public:
   ) noexcept
       : accessibility_(std::move(accessibility)), id_(id), interfaces_(interfaces) {}
 
-  [[nodiscard]] std::uint16_t Interfaces() const noexcept {
+  std::uint16_t Interfaces() const noexcept {
     return interfaces_;
   }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override;
+
   ULONG STDMETHODCALLTYPE AddRef() override;
+
   ULONG STDMETHODCALLTYPE Release() override;
 
   HRESULT STDMETHODCALLTYPE get_ProviderOptions(ProviderOptions* options) override;
+
   HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID pattern_id, IUnknown** provider) override;
+
   HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID property_id, VARIANT* value) override;
+
   HRESULT STDMETHODCALLTYPE get_HostRawElementProvider(IRawElementProviderSimple** provider) override;
 
   HRESULT STDMETHODCALLTYPE Navigate(NavigateDirection direction, IRawElementProviderFragment** provider) override;
+
   HRESULT STDMETHODCALLTYPE GetRuntimeId(SAFEARRAY** runtime_id) override;
+
   HRESULT STDMETHODCALLTYPE get_BoundingRectangle(UiaRect* rectangle) override;
+
   HRESULT STDMETHODCALLTYPE GetEmbeddedFragmentRoots(SAFEARRAY** roots) override;
+
   HRESULT STDMETHODCALLTYPE SetFocus() override;
+
   HRESULT STDMETHODCALLTYPE get_FragmentRoot(IRawElementProviderFragmentRoot** root) override;
 
   HRESULT STDMETHODCALLTYPE
   ElementProviderFromPoint(double x, double y, IRawElementProviderFragment** provider) override;
+
   HRESULT STDMETHODCALLTYPE GetFocus(IRawElementProviderFragment** provider) override;
 
   HRESULT STDMETHODCALLTYPE Invoke() override;
 
   HRESULT STDMETHODCALLTYPE Toggle() override;
+
   HRESULT STDMETHODCALLTYPE get_ToggleState(ToggleState* state) override;
 
   HRESULT STDMETHODCALLTYPE SetValue(LPCWSTR value) override;
+
   HRESULT STDMETHODCALLTYPE get_Value(BSTR* value) override;
+
   HRESULT STDMETHODCALLTYPE get_IsReadOnly(BOOL* read_only) override;
 
   HRESULT STDMETHODCALLTYPE SetValue(double value) override;
+
   HRESULT STDMETHODCALLTYPE get_Value(double* value) override;
+
   HRESULT STDMETHODCALLTYPE get_Maximum(double* value) override;
+
   HRESULT STDMETHODCALLTYPE get_Minimum(double* value) override;
+
   HRESULT STDMETHODCALLTYPE get_LargeChange(double* value) override;
+
   HRESULT STDMETHODCALLTYPE get_SmallChange(double* value) override;
 
   HRESULT STDMETHODCALLTYPE Select() override;
+
   HRESULT STDMETHODCALLTYPE AddToSelection() override;
+
   HRESULT STDMETHODCALLTYPE RemoveFromSelection() override;
+
   HRESULT STDMETHODCALLTYPE get_IsSelected(BOOL* selected) override;
+
   HRESULT STDMETHODCALLTYPE get_SelectionContainer(IRawElementProviderSimple** provider) override;
 
   HRESULT STDMETHODCALLTYPE GetSelection(SAFEARRAY** selection) override;
+
   HRESULT STDMETHODCALLTYPE get_CanSelectMultiple(BOOL* multiple) override;
+
   HRESULT STDMETHODCALLTYPE get_IsSelectionRequired(BOOL* required) override;
 
   HRESULT STDMETHODCALLTYPE Expand() override;
+
   HRESULT STDMETHODCALLTYPE Collapse() override;
+
   HRESULT STDMETHODCALLTYPE get_ExpandCollapseState(ExpandCollapseState* state) override;
 
   HRESULT STDMETHODCALLTYPE ScrollIntoView() override;
 
   HRESULT STDMETHODCALLTYPE Scroll(ScrollAmount horizontal, ScrollAmount vertical) override;
+
   HRESULT STDMETHODCALLTYPE SetScrollPercent(double horizontal, double vertical) override;
+
   HRESULT STDMETHODCALLTYPE get_HorizontalScrollPercent(double* percent) override;
+
   HRESULT STDMETHODCALLTYPE get_VerticalScrollPercent(double* percent) override;
+
   HRESULT STDMETHODCALLTYPE get_HorizontalViewSize(double* percent) override;
+
   HRESULT STDMETHODCALLTYPE get_VerticalViewSize(double* percent) override;
+
   HRESULT STDMETHODCALLTYPE get_HorizontallyScrollable(BOOL* scrollable) override;
+
   HRESULT STDMETHODCALLTYPE get_VerticallyScrollable(BOOL* scrollable) override;
 
 private:
   std::shared_ptr<Win32Accessibility::Impl> LockAccessibility() const noexcept;
+
   SemanticNodeSnapshot Node() const;
+
   HRESULT Perform(SemanticAction action) const;
+
   HRESULT Provider(SemanticNodeId id, IRawElementProviderFragment** provider) const;
 
   std::atomic<ULONG> reference_count_{1};

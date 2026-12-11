@@ -15,8 +15,11 @@
 using namespace huxerui;
 
 View RoutedNavigationDemo();
+
 View FactoryDetailsPage(int section);
+
 View FactoryFinalPage();
+
 View FactoryReplacementPage();
 
 [[huxerui::composable]]

@@ -45,7 +45,7 @@ struct ValidationResult {
     };
   }
 
-  [[nodiscard]] bool IsInvalid() const noexcept {
+  bool IsInvalid() const noexcept {
     return status == ValidationStatus::Invalid;
   }
 

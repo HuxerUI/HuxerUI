@@ -193,14 +193,13 @@ private:
 class ComApartment final {
 public:
   ComApartment() : result_(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)) {}
-
   ~ComApartment() {
     if (SUCCEEDED(result_)) {
       CoUninitialize();
     }
   }
 
-  [[nodiscard]] HRESULT Result() const noexcept {
+  HRESULT Result() const noexcept {
     return result_;
   }
 

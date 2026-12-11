@@ -61,9 +61,11 @@ public:
     for (const auto& line : lines_) width = std::max(width, line.points.back().x);
     return {std::min(width, maximum_width_), lines_.back().top + lines_.back().Height()};
   }
+
   TextLayoutMetrics Metrics() const {
     return {Measure(), lines_.front().ascent, lines_.back().top + lines_.back().ascent, lines_.size()};
   }
+
   std::vector<TextLineMetrics> LineMetrics() const override {
     std::vector<TextLineMetrics> result;
     result.reserve(lines_.size());
@@ -73,6 +75,7 @@ public:
     }
     return result;
   }
+
   TextPosition HitTest(Point point) const override {
     std::size_t index = 0;
     while (index + 1 < lines_.size() && point.y >= lines_[index + 1].top) {
@@ -86,6 +89,7 @@ public:
     return {line.points.back().offset, index + 1 < lines_.size() && !line.hard_break
                                           ? TextAffinity::Upstream : TextAffinity::Downstream};
   }
+
   Rect CaretRect(TextOffset offset, TextAffinity affinity) const override {
     std::size_t line = 0;
     for (; line + 1 < lines_.size(); ++line) {
@@ -94,6 +98,7 @@ public:
     }
     return {Position(lines_[line], offset), lines_[line].top, 1.0F, lines_[line].Height()};
   }
+
   std::vector<Rect> RangeRects(TextRange range) const override {
     std::vector<Rect> result;
     for (const auto& line : lines_) {
@@ -104,10 +109,12 @@ public:
     }
     return result;
   }
+
   TextOffset PreviousCaretOffset(TextOffset offset) const override {
     const auto found = std::lower_bound(offsets_.begin(), offsets_.end(), offset);
     return found == offsets_.begin() ? 0 : *std::prev(found);
   }
+
   TextOffset NextCaretOffset(TextOffset offset) const override {
     const auto found = std::upper_bound(offsets_.begin(), offsets_.end(), offset);
     return found == offsets_.end() ? offsets_.back() : *found;
@@ -215,13 +222,16 @@ void TestingWindow::Start(TextInputSessionId id, const TextInputConfiguration& c
   input_state->session_id = id;
   input_action = config.action;
 }
+
 void TestingWindow::Update(TextInputSessionId id, const TextInputState& state, const TextInputGeometry&) {
   if (input_state && input_state->session_id == id) input_state = state;
 }
+
 void TestingWindow::Restart(TextInputSessionId id, const TextInputConfiguration& config,
                                      const TextInputState& state, const TextInputGeometry& geometry) {
   if (input_state && id == input_state->session_id) Start(id, config, state, geometry);
 }
+
 void TestingWindow::Stop(TextInputSessionId id) {
   if (input_state && id == input_state->session_id) {
     input_state.reset();

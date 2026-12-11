@@ -69,11 +69,13 @@ struct TextRange {
   TextOffset end = 0;
 
   /// @return Whether the offsets are nonnegative and ordered; does not check text bounds or Unicode boundaries.
-  [[nodiscard]] bool IsValid() const noexcept { return start >= 0 && end >= start; }
+  bool IsValid() const noexcept { return start >= 0 && end >= start; }
+
   /// @return Whether both offsets are equal, without validating the range.
-  [[nodiscard]] bool IsCollapsed() const noexcept { return start == end; }
+  bool IsCollapsed() const noexcept { return start == end; }
+
   /// @return end - start in UTF-16 units. The caller must provide a valid range.
-  [[nodiscard]] TextOffset Length() const noexcept { return end - start; }
+  TextOffset Length() const noexcept { return end - start; }
 
   bool operator==(const TextRange&) const = default;
 };
@@ -98,10 +100,13 @@ class FontFamily {
 public:
   /// Constructs a system-family request.
   FontFamily() = default;
+
   /// Requests the platform's default proportional UI family.
   static FontFamily System();
+
   /// Requests the platform's default fixed-width family.
   static FontFamily Monospace();
+
   /// Requests an installed family, with platform fallback when unavailable.
   /// @throws std::invalid_argument If name is empty.
   static FontFamily Named(std::string name);
@@ -114,6 +119,7 @@ public:
   /// @throws std::runtime_error If an opened resource stream reports a read failure.
   /// @see FromBytes() for shared font-format and family-validation rules.
   static FontFamily FromResources(std::vector<RawResource> resources);
+
   /// Synchronously reads files into an immutable custom-family snapshot.
   /// No Runtime is required; this may run on a worker thread.
   /// Use File::ReadBytesAsync() followed by FromBytes() when blocking is inappropriate.
@@ -122,6 +128,7 @@ public:
   /// @throws std::runtime_error If a file cannot be read.
   /// @see FromBytes() for shared font-format and family-validation rules.
   static FontFamily FromFiles(std::vector<File> files);
+
   /// Retains owned font bytes and validates metadata, without needing a Runtime or loading native fonts.
   /// This may run on a worker thread. File order does not affect value equality.
   /// @param files Nonempty list of complete static, single-face OpenType/TrueType file contents.
@@ -130,10 +137,12 @@ public:
   static FontFamily FromBytes(std::vector<Bytes> files);
 
   /// Returns the requested family category, independent of native fallback.
-  [[nodiscard]] FontFamilyKind Kind() const noexcept { return kind_; }
+  FontFamilyKind Kind() const noexcept { return kind_; }
+
   /// Returns the requested name for Named, or an empty view for all other kinds.
   /// The view remains valid only while this family's name storage is alive and unchanged.
-  [[nodiscard]] std::string_view Name() const noexcept { return name_; }
+  std::string_view Name() const noexcept { return name_; }
+
   /// Compares kind and, for Named, the requested name.
   /// Custom families compare complete face bytes, independent of source paths, input order, or native registration.
   bool operator==(const FontFamily& other) const noexcept;
@@ -194,11 +203,13 @@ public:
   /// @return A regular, upright system font request.
   /// @throws std::invalid_argument If size is not finite and positive.
   static Font System(float size = 14.0F);
+
   /// Requests the platform's default fixed-width font.
   /// @param size Finite, positive font size in logical units.
   /// @return A regular, upright monospace font request.
   /// @throws std::invalid_argument If size is not finite and positive.
   static Font Monospace(float size = 14.0F);
+
   /// Requests a named family without loading or bundling a font asset.
   /// @param family Nonempty platform font-family name.
   /// @param size Finite, positive font size in logical units.
@@ -210,16 +221,19 @@ public:
   /// @param size Finite, positive font size in logical units, not physical pixels.
   /// @throws std::invalid_argument If size is not finite and positive.
   static Font FromFamily(FontFamily family, float size = 14.0F);
+
   /// Constructs a regular, upright request from one raw resource.
   /// @param size Finite, positive font size in logical units, not physical pixels.
   /// @throws std::invalid_argument If size is not finite and positive.
   /// @see FontFamily::FromResources() for loading, caching, thread requirements, and source errors.
   static Font FromResource(RawResource resource, float size = 14.0F);
+
   /// Constructs a regular, upright request from a snapshot of one file.
   /// @param size Finite, positive font size in logical units, not physical pixels.
   /// @throws std::invalid_argument If size is not finite and positive.
   /// @see FontFamily::FromFiles() for synchronous loading, thread requirements, and source errors.
   static Font FromFile(const File& file, float size = 14.0F);
+
   /// Constructs a regular, upright request from one owned font byte buffer.
   /// @param size Finite, positive font size in logical units, not physical pixels.
   /// @throws std::invalid_argument If size is not finite and positive.
@@ -227,48 +241,51 @@ public:
   static Font FromBytes(Bytes bytes, float size = 14.0F);
 
   /// Returns a copy with the supplied family, preserving size, weight, and slant.
-  [[nodiscard]] Font WithFamily(FontFamily family) const;
+  Font WithFamily(FontFamily family) const;
+
   /// Returns this request's family by reference.
   /// The reference is valid only while this Font is alive; copy the family to retain it independently.
-  [[nodiscard]] const FontFamily& Family() const noexcept { return family_; }
+  const FontFamily& Family() const noexcept { return family_; }
 
   /// Returns a resized request, preserving family, weight, and slant.
   /// @param size Finite, positive font size in logical units.
   /// @return The modified font value.
   /// @throws std::invalid_argument If size is not finite and positive.
-  [[nodiscard]] Font WithSize(float size) const;
+  Font WithSize(float size) const;
+
   /// Changes the requested weight without changing other font properties.
   /// @param weight One of the declared FontWeight values.
   /// @return The modified font value.
-  [[nodiscard]] Font WithWeight(FontWeight weight) const;
+  Font WithWeight(FontWeight weight) const;
+
   /// Changes the requested slant without changing other font properties.
   /// @param slant One of the declared FontSlant values.
   /// @return The modified font value.
-  [[nodiscard]] Font WithSlant(FontSlant slant) const;
+  Font WithSlant(FontSlant slant) const;
 
   /// @return The requested family category, not the platform's resolved fallback.
-  [[nodiscard]] FontFamilyKind FamilyKind() const noexcept {
+  FontFamilyKind FamilyKind() const noexcept {
     return family_.Kind();
   }
 
   /// @return The requested name for Named fonts, or an empty view for all other kinds.
   /// The view remains valid only while this Font's family-name storage remains alive and unchanged.
-  [[nodiscard]] std::string_view FamilyName() const noexcept {
+  std::string_view FamilyName() const noexcept {
     return family_.Name();
   }
 
   /// @return The requested baseline font size in logical units, before platform text scaling.
-  [[nodiscard]] float Size() const noexcept {
+  float Size() const noexcept {
     return size_;
   }
 
   /// @return The requested font weight.
-  [[nodiscard]] FontWeight Weight() const noexcept {
+  FontWeight Weight() const noexcept {
     return weight_;
   }
 
   /// @return The requested upright or italic slant.
-  [[nodiscard]] FontSlant Slant() const noexcept {
+  FontSlant Slant() const noexcept {
     return slant_;
   }
 
@@ -391,11 +408,12 @@ public:
   /// @param style Overrides resolved against the containing paragraph's base style.
   /// @return The modified fragment for further chaining or AttributedText construction.
   /// @throws std::invalid_argument If a supplied attribute is invalid.
-  [[nodiscard]] TextSpan Style(TextSpanStyle style) &&;
+  TextSpan Style(TextSpanStyle style) &&;
+
   /// Associates this fragment with one link; it does not open the target automatically.
   /// @param target Application-owned navigation target.
   /// @return The modified fragment; a previous link target is replaced.
-  [[nodiscard]] TextSpan Link(Uri target) &&;
+  TextSpan Link(Uri target) &&;
 
 private:
   friend class AttributedText;
@@ -449,14 +467,14 @@ public:
   /// const auto message = AttributedText::FromRanges("Build completed",
   ///     {TextStyleRange{.range = {6, 15}, .style = {.font_weight = FontWeight::Bold}}});
   /// @endcode
-  [[nodiscard]] static AttributedText
+  static AttributedText
   FromRanges(std::string text, std::vector<TextStyleRange> styles, std::vector<TextLinkRange> links = {});
 
   /// Replaces visual attributes while sharing the body and preserving logical links and inline objects.
   /// @param styles Ordered, non-overlapping UTF-16 style ranges; an empty list removes all explicit styles.
   /// @return A new value preserving the other paragraph attributes.
   /// @throws std::invalid_argument For invalid attributes or ranges.
-  [[nodiscard]] AttributedText WithStyles(std::vector<TextStyleRange> styles) const;
+  AttributedText WithStyles(std::vector<TextStyleRange> styles) const;
 
   /// Replaces inline object annotations while sharing the existing body and preserving styles and links.
   /// @param objects Annotations in strictly increasing offset order. An empty list clears all annotations.
@@ -467,24 +485,29 @@ public:
 
   /// @return The resolved UTF-8 body, not markup. The reference borrows this value's shared text storage.
   /// Keep an owning AttributedText alive while using the reference; do not borrow from a temporary.
-  [[nodiscard]] const std::string& PlainText() const noexcept;
+  const std::string& PlainText() const noexcept;
+
   /// @return The cached UTF-16 length, not the UTF-8 byte length.
-  [[nodiscard]] TextOffset Length() const noexcept;
+  TextOffset Length() const noexcept;
+
   /// @return Normalized visual ranges; gaps inherit the paragraph's base style.
   /// The span borrows this value's shared attribute storage and does not retain it.
-  [[nodiscard]] std::span<const TextStyleRange> StyleRanges() const noexcept;
+  std::span<const TextStyleRange> StyleRanges() const noexcept;
+
   /// @return Logical links, without merging adjacent equal targets.
   /// The span borrows this value's shared attribute storage and does not retain it.
-  [[nodiscard]] std::span<const TextLinkRange> LinkRanges() const noexcept;
+  std::span<const TextLinkRange> LinkRanges() const noexcept;
+
   /// @return The annotated objects in logical order. The span borrows this value's shared attribute storage.
   std::span<const TextInlineObject> InlineObjects() const noexcept;
+
   /// Copies a UTF-16 range without rescanning the body from its beginning.
   /// @param range In-bounds range whose endpoints do not split surrogate pairs.
   /// @return An owning UTF-8 substring, or an empty string for a collapsed range.
   /// @throws std::invalid_argument For invalid range boundaries.
-  [[nodiscard]] std::string TextInRange(TextRange range) const;
+  std::string TextInRange(TextRange range) const;
 
-  [[nodiscard]] bool operator==(const AttributedText& other) const noexcept;
+  bool operator==(const AttributedText& other) const noexcept;
 
 private:
   friend struct detail::InternalAccess;
@@ -537,19 +560,22 @@ public:
   virtual ~TextSelectionSource() = default;
 
   /// @return The number of logical blocks, including blocks outside the viewport.
-  [[nodiscard]] virtual std::size_t Count() const noexcept = 0;
+  virtual std::size_t Count() const noexcept = 0;
+
   /// Returns the stable, unique identity at a logical index.
   /// @param index Index smaller than Count().
   /// @return The block's ID, whose IndexOf() lookup must return index.
-  [[nodiscard]] virtual TextBlockId IdAt(std::size_t index) const = 0;
+  virtual TextBlockId IdAt(std::size_t index) const = 0;
+
   /// Looks up a stable identity without scanning all block contents.
   /// @param id Identity within this selection owner.
   /// @return Current logical index, or no value if the ID is not present in this snapshot.
-  [[nodiscard]] virtual std::optional<std::size_t> IndexOf(TextBlockId id) const = 0;
+  virtual std::optional<std::size_t> IndexOf(TextBlockId id) const = 0;
+
   /// Returns an inexpensive shared paragraph snapshot and its following separator.
   /// @param index Index smaller than Count().
   /// @return The immutable block content and separator, independent of its mounted state.
-  [[nodiscard]] virtual TextSelectionBlock BlockAt(std::size_t index) const = 0;
+  virtual TextSelectionBlock BlockAt(std::size_t index) const = 0;
 };
 
 /// Paragraph base direction used by shaping and semantic leading/trailing alignment.
@@ -639,7 +665,7 @@ struct FontMetrics {
   float strike_through_thickness = 0.0F;
 
   /// @return ascent + descent + leading, not the measured height of a particular paragraph.
-  [[nodiscard]] float LineHeight() const noexcept {
+  float LineHeight() const noexcept {
     return ascent + descent + leading;
   }
 
@@ -742,6 +768,7 @@ public:
 private:
   struct Data;
   explicit TextLayout(std::shared_ptr<const Data> data);
+
   TextPosition SnapCaret(TextPosition position) const;
 
   std::shared_ptr<const Data> data_;
@@ -793,6 +820,7 @@ public:
   /// @param font Platform-neutral font request.
   /// @return Metrics in logical units for the resolved font.
   virtual FontMetrics Metrics(const Font& font) = 0;
+
   /// Shapes one exact run without paragraph wrapping; the caller owns line breaking and baseline placement.
   /// @param text Valid UTF-8 containing no line breaks.
   /// @param style Complete font, foreground, and decoration style.
@@ -800,6 +828,7 @@ public:
   /// @return Advance and conservative painted bounds relative to baseline (0, 0), plus font metrics.
   virtual TextRunMetrics MeasureRun(
       std::string_view text, const TextStyle& style, const TextShapingOptions& options = {}) = 0;
+
   /// Measures a complete attributed paragraph, including explicit breaks and optional automatic wrapping.
   /// @param text Immutable paragraph with UTF-16 character ranges.
   /// @param style Base style inherited by character attributes that are not overridden.

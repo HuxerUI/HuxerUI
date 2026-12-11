@@ -75,14 +75,13 @@ public:
 
   JniEnvironment(const JniEnvironment&) = delete;
   JniEnvironment& operator=(const JniEnvironment&) = delete;
-
   ~JniEnvironment() {
     if (attached_) {
       virtual_machine_->DetachCurrentThread();
     }
   }
 
-  [[nodiscard]] JNIEnv* Get() const noexcept {
+  JNIEnv* Get() const noexcept {
     return environment_;
   }
 
@@ -110,7 +109,6 @@ public:
       JavaVM* virtual_machine, jmethodID read, jmethodID cancel, HttpTransportCallbacks callbacks
   )
       : virtual_machine_(virtual_machine), read_(read), cancel_(cancel), callbacks_(std::move(callbacks)) {}
-
   ~AndroidHttpRequestControl() override {
     jobject request = nullptr;
     {

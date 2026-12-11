@@ -25,7 +25,7 @@ struct PlatformEnv {
 /// @return The current thread's JNIEnv and the window's Android Context; do not retain either borrowed reference.
 /// @throws std::logic_error If the backend or calling thread does not match.
 /// Use a JNI global reference when a created instance needs the Context after the factory returns.
-[[nodiscard]] PlatformEnv GetPlatformEnv(UiWindow& ui_window);
+PlatformEnv GetPlatformEnv(UiWindow& ui_window);
 
 /// Borrows application JNI facilities without requiring an attached HuxerUI window.
 /// @param runtime Live original Android Runtime, accessed on its application thread.
@@ -37,7 +37,7 @@ struct PlatformEnv {
 ///   return CreateDeviceService(env.jni, env.context);
 /// });
 /// @endcode
-[[nodiscard]] PlatformEnv GetPlatformEnv(Runtime& runtime);
+PlatformEnv GetPlatformEnv(Runtime& runtime);
 
 /// Describes the direct C++/JNI lifecycle of one registered Android PlatformView type.
 ///
@@ -99,8 +99,10 @@ class JavaPlatformViewInstance;
 /// @return Prepared factory bound to the original application's channel endpoint.
 std::shared_ptr<PreparedJavaPlatformModuleFactory>
 PrepareJavaPlatformModuleFactory(Runtime& runtime, std::string class_name);
+
 PlatformChannel CreateJavaPlatformModule(const std::shared_ptr<PreparedJavaPlatformModuleFactory>& factory,
                                          PlatformPayload options, jobject window = nullptr);
+
 /// Creates a fresh Java WindowFactory instance and binds its channel to this invocation's original UiWindow.
 PlatformChannel CreateJavaWindowPlatformModule(UiWindow& ui_window, std::string class_name, PlatformPayload options);
 
@@ -116,13 +118,18 @@ struct AndroidViewFactory {
 
 std::shared_ptr<PreparedJavaPlatformViewFactory>
 PrepareJavaPlatformViewFactory(UiWindow& ui_window, std::string class_name);
+
 std::shared_ptr<JavaPlatformViewInstance>
 CreateJavaPlatformView(const std::shared_ptr<PreparedJavaPlatformViewFactory>& factory, PlatformPayload properties,
                        PlatformEventEmitter events, bool channel_required);
+
 jobject GetJavaPlatformView(JNIEnv* environment, const std::shared_ptr<JavaPlatformViewInstance>& instance);
+
 void UpdateJavaPlatformView(JNIEnv* environment, const std::shared_ptr<JavaPlatformViewInstance>& instance,
                             PlatformPayload properties);
+
 void DisposeJavaPlatformView(JNIEnv* environment, const std::shared_ptr<JavaPlatformViewInstance>& instance) noexcept;
+
 PlatformChannel GetJavaPlatformViewChannel(const std::shared_ptr<JavaPlatformViewInstance>& instance);
 
 template <class Properties> PlatformPayload EncodeJavaPlatformViewProperties(const PlatformValue& value) {

@@ -16,15 +16,20 @@ namespace huxerui::detail {
 class LocalNotificationTransport;
 class PermissionTransport;
 
-[[nodiscard]] std::shared_ptr<LocalNotificationTransport> CreateIosLocalNotificationTransport();
-[[nodiscard]] std::shared_ptr<PermissionTransport> CreateIosPermissionTransport();
+std::shared_ptr<LocalNotificationTransport> CreateIosLocalNotificationTransport();
+
+std::shared_ptr<PermissionTransport> CreateIosPermissionTransport();
+
 std::shared_ptr<SystemTaskTransport> CreateIosSystemTaskTransport();
 
 #ifdef __OBJC__
-[[nodiscard]] PlatformPayload DecodeIosLocalNotificationData(UNNotificationContent* content);
-[[nodiscard]] std::optional<ApplicationActivation>
+PlatformPayload DecodeIosLocalNotificationData(UNNotificationContent* content);
+
+std::optional<ApplicationActivation>
 DecodeIosApplicationActivation(NSURL* url, bool copy_file_before_use);
+
 UNNotificationPresentationOptions IosLocalNotificationPresentationOptions(UNNotificationRequest* request) noexcept;
+
 std::optional<NotificationActivation>
 DecodeIosLocalNotificationActivation(UNNotificationRequest* request, NSString* action_identifier) noexcept;
 #endif

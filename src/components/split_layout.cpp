@@ -33,9 +33,11 @@ constexpr float geometry_tolerance = 0.001F;
 float Main(Size size, Axis axis) {
   return axis == Axis::Horizontal ? size.width : size.height;
 }
+
 float Main(Point point, Axis axis) {
   return axis == Axis::Horizontal ? point.x : point.y;
 }
+
 Size Oriented(float main, float cross, Axis axis) {
   return axis == Axis::Horizontal ? Size{main, cross} : Size{cross, main};
 }
@@ -43,13 +45,16 @@ Size Oriented(float main, float cross, Axis axis) {
 float Minimum(const Pane& pane, Axis axis) {
   return (axis == Axis::Horizontal ? pane.frame.min_width : pane.frame.min_height).value_or(0.0F);
 }
+
 float Maximum(const Pane& pane, Axis axis) {
   return (axis == Axis::Horizontal ? pane.frame.max_width : pane.frame.max_height)
       .value_or(std::numeric_limits<float>::max());
 }
+
 std::optional<float>& Preferred(Pane& pane, Axis axis) {
   return axis == Axis::Horizontal ? pane.frame.width : pane.frame.height;
 }
+
 float Preferred(const Pane& pane, Axis axis) {
   return (axis == Axis::Horizontal ? pane.frame.width : pane.frame.height).value_or(pane.natural);
 }
@@ -330,6 +335,7 @@ public:
   ~SplitOwnerExtension() override {
     session_->geometry.enabled = false;
   }
+
   PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
     detail::CommitSplitGeometry(*session_, node.Cache<SplitGeometry>(), node);
     return PaintInvalidation::None;
@@ -360,6 +366,7 @@ struct SeparatorBehavior {
 class SeparatorExtension final : public NodeExtension {
 public:
   explicit SeparatorExtension(SeparatorBehavior behavior) : behavior_(std::move(behavior)) {}
+
   void Update(const SeparatorBehavior& behavior) {
     if (behavior_.index != behavior.index || behavior_.session != behavior.session) {
       drag_.reset();
@@ -381,9 +388,11 @@ public:
     }
     return PaintInvalidation::None;
   }
+
   bool HitTest(ViewNode& node, Point point) const override {
     return node.IsEnabled() && Adjustable() && node.Bounds().Contains(point);
   }
+
   bool HoverHitTest(ViewNode& node, Point point) const override {
     return HitTest(node, point);
   }
@@ -462,6 +471,7 @@ public:
       builder.AddAction(0, SemanticActionKind::Decrement);
     }
   }
+
   bool OnSemanticAction(std::uint64_t local_id, const SemanticAction& action) override {
     if (local_id != 0 || drag_ || !Adjustable()) {
       return false;
@@ -485,6 +495,7 @@ public:
     Propose(Geometry(), value);
     return true;
   }
+
   void PaintAboveContent(const ViewNode& node, PaintContext& context) const override {
     Rect line = node.Bounds();
     if (Geometry().axis == Axis::Horizontal) {
@@ -509,10 +520,12 @@ private:
   const SplitGeometry& Geometry() const {
     return behavior_.session->geometry;
   }
+
   bool Adjustable() const {
     const auto range = ResizeRange(Geometry(), behavior_.index);
     return range.second > range.first;
   }
+
   void ValidateDrag() {
     if (!drag_) {
       return;
@@ -529,6 +542,7 @@ private:
       drag_->observed = geometry.panes;
     }
   }
+
   void Propose(const SplitGeometry& geometry, float value, bool finish = false) {
     const auto range = ResizeRange(geometry, behavior_.index);
     const float requested = std::clamp(value, range.first, range.second);

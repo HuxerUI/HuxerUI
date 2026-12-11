@@ -20,7 +20,9 @@ struct DefaultIndication {
 };
 
 bool IsDefaultIndicationDescriptor(const ModifierDescriptor* descriptor) noexcept;
+
 bool IsExplicitIndicationDescriptor(const ModifierDescriptor* descriptor) noexcept;
+
 std::optional<Color> ResolveIndicationForeground(const Indication& indication, const InteractionState& state);
 
 struct IndicationRippleState {
@@ -37,14 +39,21 @@ struct IndicationRippleState {
 class IndicationController {
 public:
   void Update(Indication spec);
+
   void Reset();
+
   void SetInteraction(const InteractionState& state, const std::optional<InteractionEvent>& event, Rect frame);
+
   std::optional<Color> Foreground() const;
-  [[nodiscard]] MotionAdvanceResult Advance(const FrameInfo& frame);
+
+  MotionAdvanceResult Advance(const FrameInfo& frame);
+
   void Paint(PaintContext& context, Rect frame, CornerRadii corner_radii, IndicationPlacement placement,
              float opacity = 1.0F) const;
-  [[nodiscard]] NodeExtension::PaintInvalidation ActivePaintPhases() const noexcept;
-  [[nodiscard]] bool HasVisuals() const noexcept;
+
+  NodeExtension::PaintInvalidation ActivePaintPhases() const noexcept;
+
+  bool HasVisuals() const noexcept;
 
 private:
   void RetargetLayer(MotionController& controller, bool visible, const std::optional<IndicationLayer>& layer);

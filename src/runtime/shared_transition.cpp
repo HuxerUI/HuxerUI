@@ -40,8 +40,11 @@ struct SharedTransitionSession::Pair {
 class SharedTransitionCoordinator {
 public:
   void Mount(MountedNode& owner);
+
   void Unmount() noexcept;
+
   void Run(AnimationSpec animation, std::function<void()> mutation);
+
   NodeExtension::FrameResult Advance(MountedNode& owner, const FrameInfo& frame);
   SharedTransitionSession session;
 private:
@@ -197,6 +200,7 @@ const SharedMarkerData* Marker(const NodeExtensionEntry& entry, bool& crossfade)
 template <class T> class SharedMarkerExtension final : public NodeExtension {
 public:
   SharedMarkerExtension(ViewNode&, const T&) {}
+
   void Update(ViewNode&, const T&) {}
 };
 
@@ -204,6 +208,7 @@ class SharedScopeExtension final : public NodeExtension {
 public:
   SharedScopeExtension(ViewNode& node, const SharedTransitionScope& scope) { Update(node, scope); }
   ~SharedScopeExtension() override { if (coordinator_) { coordinator_->Unmount(); } }
+
   void Update(ViewNode& node, const SharedTransitionScope& scope) {
     const auto& next = InternalAccess::SharedScope(scope);
     if (next == coordinator_) { return; }
@@ -211,6 +216,7 @@ public:
     if (coordinator_) { coordinator_->Unmount(); }
     coordinator_ = next;
   }
+
   FrameResult OnFrame(ViewNode& node, const FrameInfo& frame) override {
     return coordinator_->Advance(static_cast<MountedNode&>(node), frame);
   }
@@ -626,7 +632,9 @@ bool PrepareSharedTransitions(MountedNode& node, bool participating) {
 }
 
 const SharedMarkerData& InternalAccess::SharedMarker(const SharedElement& marker) noexcept { return marker.data_; }
+
 const SharedMarkerData& InternalAccess::SharedMarker(const SharedBounds& marker) noexcept { return marker.data_; }
+
 const std::shared_ptr<SharedTransitionCoordinator>&
 InternalAccess::SharedScope(const SharedTransitionScope& scope) noexcept {
   return scope.coordinator_;
@@ -642,19 +650,25 @@ SharedElement::SharedElement(const char* key) : SharedElement(std::string(key ? 
 SharedBounds::SharedBounds(const char* key) : SharedBounds(std::string(key ? key : "")) {
   if (!key) { throw std::invalid_argument("HuxerUI shared key must not be null"); }
 }
+
 const detail::ModifierDescriptor& SharedElement::Descriptor() {
   return detail::ModifierDescriptorFor<SharedElement, detail::SharedMarkerExtension<SharedElement>>();
 }
+
 const detail::ModifierDescriptor& SharedBounds::Descriptor() {
   return detail::ModifierDescriptorFor<SharedBounds, detail::SharedMarkerExtension<SharedBounds>>();
 }
+
 const detail::ModifierDescriptor& SharedTransitionScope::Descriptor() {
   return detail::ModifierDescriptorFor<SharedTransitionScope, detail::SharedScopeExtension>();
 }
+
 SharedTransitionScope SharedTransitionHandle::Scope() const { return SharedTransitionScope{coordinator_}; }
+
 void SharedTransitionHandle::Run(AnimationSpec animation, std::function<void()> mutation) const {
   coordinator_->Run(std::move(animation), std::move(mutation));
 }
+
 SharedTransitionHandle UseSharedTransition() {
   auto coordinator_state = UseState(std::make_shared<detail::SharedTransitionCoordinator>());
   return SharedTransitionHandle{coordinator_state.Get()};

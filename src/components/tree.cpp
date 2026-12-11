@@ -226,11 +226,14 @@ public:
       : maximum_interval_(maximum_interval), maximum_movement_(maximum_movement) {}
 
   bool SharesTap() const noexcept override { return true; }
+
   detail::GestureDecision Update(const detail::GestureRecognizerInput&) override {
     return detail::GestureDecision::Continue;
   }
+
   void Canceled(detail::MountedNode&, NodeExtension& extension,
                 const detail::GestureRecognizerInput&) override;
+
   void TapAccepted(detail::MountedNode&, NodeExtension& extension,
                    const detail::GestureRecognizerInput& input) override;
 
@@ -242,6 +245,7 @@ private:
 class TreeRowExtension final : public NodeExtension {
 public:
   TreeRowExtension(ViewNode& node, const TreeRowBehavior& value) { Update(node, value); }
+
   void Update(ViewNode&, const TreeRowBehavior& value) {
     value_ = value;
     InvalidatePaint(PaintInvalidation::Content);
@@ -467,6 +471,7 @@ struct TreeBehavior {
 class TreeExtension final : public NodeExtension {
 public:
   TreeExtension(ViewNode& node, const TreeBehavior& value) { Update(node, value); }
+
   void Update(ViewNode& node, const TreeBehavior& value) {
     session_ = value.session;
     for (ViewNode& child : node.Children()) {

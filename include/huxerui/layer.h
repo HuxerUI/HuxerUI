@@ -163,6 +163,7 @@ private:
       std::optional<ViewHandle> retained_focus_target = std::nullopt,
       std::optional<ViewHandle> initial_focus = std::nullopt
   ) const;
+
   bool UpdateCaptured(
       LayerId id,
       LayerOptions options,
@@ -171,6 +172,7 @@ private:
       detail::LayerPlacement placement,
       std::shared_ptr<detail::LayerTransitionState> transition
   ) const;
+
   LayerId AttachCapturedReplacing(
       std::optional<LayerId> replaced,
       LayerOptions options,
@@ -182,20 +184,28 @@ private:
       std::optional<ViewHandle> retained_focus_target = std::nullopt,
       std::optional<ViewHandle> initial_focus = std::nullopt
   ) const;
+
   bool UpdateEntry(
       LayerId id,
       std::optional<LayerOptions> options,
       ViewFactory content,
       std::optional<std::shared_ptr<const Environment>> environment
   ) const;
+
   bool UpdatePlacement(LayerId id, detail::LayerPlacement placement) const;
+
   bool RefreshAnchors(bool update_geometry) const;
+
   std::optional<LayerOptions> EntryOptions(LayerId id) const;
+
   std::shared_ptr<detail::LayerTransitionState> Transition(LayerId id) const;
+
   DismissRequestResult RequestDismiss(LayerId id) const;
+
   void BindTransitionCompletion(LayerId id, const std::shared_ptr<detail::LayerTransitionState>& transition) const;
 
   explicit LayerController(UiWindow& ui_window);
+
   void Disconnect() noexcept;
 
   std::shared_ptr<State> state_;

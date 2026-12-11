@@ -48,6 +48,7 @@ struct LinuxUploadStream {
 using LinuxUploadStreamClass = GInputStreamClass;
 
 void LinuxUploadPollableInit(GPollableInputStreamInterface* interface);
+
 G_DEFINE_TYPE_WITH_CODE(LinuxUploadStream, linux_upload_stream, G_TYPE_INPUT_STREAM,
                         G_IMPLEMENT_INTERFACE(G_TYPE_POLLABLE_INPUT_STREAM, LinuxUploadPollableInit))
 
@@ -227,6 +228,7 @@ public:
   }
 
   void Queue(std::shared_ptr<LinuxHttpRequest> request);
+
   void Remove(LinuxHttpRequest* request) noexcept;
 
   void Stop() noexcept {
@@ -301,12 +303,11 @@ public:
   )
       : worker_(std::move(worker)), request_(std::move(request)), callbacks_(std::move(callbacks)),
         cancellable_(g_cancellable_new()) {}
-
   ~LinuxHttpRequest() override {
     g_object_unref(cancellable_);
   }
 
-  [[nodiscard]] bool Finished() const noexcept {
+  bool Finished() const noexcept {
     std::scoped_lock lock(mutex_);
     return finished_;
   }
@@ -410,7 +411,7 @@ public:
   }
 
 private:
-  [[nodiscard]] bool SuppressCompletion() noexcept {
+  bool SuppressCompletion() noexcept {
     std::scoped_lock lock(mutex_);
     if (finished_) {
       return false;
@@ -891,7 +892,6 @@ void LinuxHttpWorker::StopOnNetworkThread() noexcept {
 class LinuxHttpTransport final : public HttpTransport {
 public:
   LinuxHttpTransport() : worker_(LinuxHttpWorker::Create()) {}
-
   ~LinuxHttpTransport() override {
     worker_->Stop();
   }

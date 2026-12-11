@@ -62,6 +62,7 @@ struct ArcBounds {
     return {from.x + (to.x - from.x) * p, from.y + (to.y - from.y) * p + height * 4.0F * p * (1.0F - p),
             from.width + (to.width - from.width) * p, from.height + (to.height - from.height) * p};
   }
+
   bool operator==(const ArcBounds&) const = default;
 };
 
@@ -536,6 +537,7 @@ struct SharedFragmentEffect {
     frame.incoming.fragments = frame.outgoing.fragments;
     return frame;
   }
+
   bool operator==(const SharedFragmentEffect&) const = default;
 };
 struct InvalidSharedBounds {
@@ -544,6 +546,7 @@ struct InvalidSharedBounds {
     if (p == 1.0F) { return to; }
     return {0.0F, 0.0F, std::numeric_limits<float>::quiet_NaN(), 40.0F};
   }
+
   bool operator==(const InvalidSharedBounds&) const = default;
 };
 }
@@ -683,6 +686,7 @@ namespace {
 struct RetainedSharedBounds {
   std::shared_ptr<int> lifetime;
   Rect Evaluate(Rect from, Rect to, float p) const { return ArcBounds{0.0F}.Evaluate(from, to, p); }
+
   bool operator==(const RetainedSharedBounds&) const = default;
 };
 }

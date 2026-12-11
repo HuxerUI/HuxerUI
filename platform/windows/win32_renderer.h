@@ -27,28 +27,41 @@ public:
   Win32Renderer();
   explicit Win32Renderer(Offscreen);
   ~Win32Renderer();
-
   Win32Renderer(const Win32Renderer&) = delete;
   Win32Renderer& operator=(const Win32Renderer&) = delete;
 
   void Initialize(bool transparent_background = false);
+
   void Discard() noexcept;
+
   void ResetDeviceResources() noexcept;
+
   void UpdateTextLocale();
+
   void Resize(HWND window, float dpi);
+
   void DpiChanged(HWND window, float dpi);
-  [[nodiscard]] bool EnablePlatformComposition(HWND window);
-  [[nodiscard]] FontMetrics Metrics(const Font& font);
-  [[nodiscard]] TextRunMetrics
+
+  bool EnablePlatformComposition(HWND window);
+
+  FontMetrics Metrics(const Font& font);
+
+  TextRunMetrics
   MeasureRun(std::string_view text, const TextStyle& style, const TextShapingOptions& options);
-  [[nodiscard]] TextLayoutMetrics
+
+  TextLayoutMetrics
   MeasureText(std::string_view text, const TextStyle& style, float max_width, const TextLayoutOptions& options);
-  [[nodiscard]] TextLayoutMetrics
+
+  TextLayoutMetrics
   MeasureText(const AttributedText& text, const TextStyle& style, float max_width, const TextLayoutOptions& options);
+
   std::unique_ptr<TextLayoutBackend> CreatePlatformTextLayout(
       const AttributedText& text, const TextStyle& style, float max_width, const TextLayoutOptions& options);
-  [[nodiscard]] Win32RenderResult Render(HWND window, float dpi, const RenderFrame& frame, const RECT& paint_rect);
+
+  Win32RenderResult Render(HWND window, float dpi, const RenderFrame& frame, const RECT& paint_rect);
+
   Bitmap Rasterize(const RenderFrame& frame, Rect bounds, float scale);
+
   // Copies the last rendered scene into a CPU-readable bitmap, including for a hidden window.
   Bitmap ReadScene(float scale) const;
 

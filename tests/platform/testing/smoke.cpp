@@ -14,7 +14,9 @@ using namespace huxerui::testing;
 class PackageResources final : public PlatformResources {
 public:
   explicit PackageResources(std::string root) : root_(std::move(root)) {}
+
   ResourceConfiguration Configuration() const override { return {}; }
+
   std::optional<InputStream> OpenRead(std::string_view path) override {
     auto result = File(root_ + "/" + std::string(path)).OpenRead();
     if (!result.Succeeded()) return std::nullopt;

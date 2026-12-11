@@ -39,12 +39,15 @@ struct LinuxAppDirectoryEnvironment {
   uid_t effective_user_id = 0;
 };
 
-[[nodiscard]] std::string ResolveLinuxExecutablePath();
-[[nodiscard]] AppDirectories
+std::string ResolveLinuxExecutablePath();
+
+AppDirectories
 ResolveLinuxAppDirectories(std::string_view executable_path, const LinuxAppDirectoryEnvironment& environment);
-[[nodiscard]] AppDirectories
+
+AppDirectories
 CreateLinuxAppDirectories(std::string_view executable_path, LinuxAppDirectoryEnvironment environment);
-[[nodiscard]] AppDirectories CreateLinuxAppDirectories();
+
+AppDirectories CreateLinuxAppDirectories();
 
 } // namespace detail
 } // namespace huxerui

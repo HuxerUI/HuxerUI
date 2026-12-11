@@ -39,6 +39,7 @@ void InstallSystemTray(ApplicationContext&) {
       .menu = {MenuItem("Run", [] { ++tray_commands; })},
   });
 }
+
 View ApplicationOnlyApp() {
   UseApplication();
   return {};

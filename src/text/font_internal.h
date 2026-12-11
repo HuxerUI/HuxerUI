@@ -25,7 +25,8 @@ struct FontFamilyData {
   std::size_t hash = 0;
 };
 
-[[nodiscard]] std::shared_ptr<const FontFaceData> ResolveFontFace(const Font& font);
-[[nodiscard]] std::size_t HashFontFamily(const FontFamily& family) noexcept;
+std::shared_ptr<const FontFaceData> ResolveFontFace(const Font& font);
+
+std::size_t HashFontFamily(const FontFamily& family) noexcept;
 
 } // namespace huxerui::detail

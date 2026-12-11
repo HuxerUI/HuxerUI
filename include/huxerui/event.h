@@ -162,12 +162,12 @@ enum class PointerButton : std::uint32_t {
 };
 
 /// Combines pointer-button flags.
-[[nodiscard]] constexpr PointerButton operator|(PointerButton left, PointerButton right) noexcept {
+constexpr PointerButton operator|(PointerButton left, PointerButton right) noexcept {
   return static_cast<PointerButton>(static_cast<std::uint32_t>(left) | static_cast<std::uint32_t>(right));
 }
 
 /// Intersects pointer-button flags.
-[[nodiscard]] constexpr PointerButton operator&(PointerButton left, PointerButton right) noexcept {
+constexpr PointerButton operator&(PointerButton left, PointerButton right) noexcept {
   return static_cast<PointerButton>(static_cast<std::uint32_t>(left) & static_cast<std::uint32_t>(right));
 }
 
@@ -223,7 +223,7 @@ struct PointerEvent {
   ///   BeginChord();
   /// }
   /// @endcode
-  [[nodiscard]] constexpr bool IsButtonPressed(PointerButton button) const noexcept {
+  constexpr bool IsButtonPressed(PointerButton button) const noexcept {
     return button != PointerButton::None && (pressed_buttons & button) == button;
   }
 
@@ -848,7 +848,7 @@ public:
   /// Returns whether the originating composition scope is still alive.
   ///
   /// A connected emitter may still have no handler for a particular event key.
-  [[nodiscard]] bool IsConnected() const noexcept {
+  bool IsConnected() const noexcept {
     return !hub_.expired();
   }
 

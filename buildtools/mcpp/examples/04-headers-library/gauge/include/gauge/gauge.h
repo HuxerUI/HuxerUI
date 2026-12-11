@@ -10,7 +10,7 @@ namespace gauge {
 // generated interface exports it like any other name.
 inline constexpr int max_level = 10;
 
-[[nodiscard]] constexpr int Clamp(int level) noexcept {
+constexpr int Clamp(int level) noexcept {
   return level < 0 ? 0 : (level > max_level ? max_level : level);
 }
 

@@ -12,13 +12,13 @@ class LinuxUiThreadDispatcher final {
 public:
   LinuxUiThreadDispatcher();
   ~LinuxUiThreadDispatcher();
-
   LinuxUiThreadDispatcher(const LinuxUiThreadDispatcher&) = delete;
   LinuxUiThreadDispatcher& operator=(const LinuxUiThreadDispatcher&) = delete;
 
   /// Acquires an asynchronous posting callback for the retained default GLib main context.
   /// @return An any-thread callback retaining the dispatch gate without retaining a Runtime or GTK window.
-  [[nodiscard]] UiThreadDispatcher Bind() const;
+  UiThreadDispatcher Bind() const;
+
   /// Closes the dispatch gate before application facilities retire; pending GLib sources skip their callbacks.
   void Shutdown() noexcept;
 

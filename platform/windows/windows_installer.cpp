@@ -287,7 +287,6 @@ public:
   InstallerNativeWindow()
       : window_(CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"HuxerUI installer", WS_POPUP,
                                 0, 0, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr)) {}
-
   ~InstallerNativeWindow() {
     if (window_ != nullptr) {
       DestroyWindow(window_);
@@ -297,9 +296,9 @@ public:
   InstallerNativeWindow(const InstallerNativeWindow&) = delete;
   InstallerNativeWindow& operator=(const InstallerNativeWindow&) = delete;
 
-  [[nodiscard]] HWND Handle() const { return window_; }
+  HWND Handle() const { return window_; }
 
-  [[nodiscard]] DWORD Run() const {
+  DWORD Run() const {
     MSG message{};
     for (;;) {
       const BOOL result = GetMessageW(&message, nullptr, 0, 0);
@@ -314,7 +313,7 @@ public:
     }
   }
 
-  [[nodiscard]] static bool RequestExit(HWND window, DWORD exit_code) {
+  static bool RequestExit(HWND window, DWORD exit_code) {
     return PostMessageW(window, exit_message, exit_code, 0) != FALSE;
   }
 
@@ -342,7 +341,7 @@ public:
   WindowsInstallerSession()
       : status_cell_(std::make_shared<StateCell<windows::InstallerStatus>>(windows::InstallerStatus{})) {}
 
-  [[nodiscard]] windows::InstallerStatus Status() const {
+  windows::InstallerStatus Status() const {
     ObserveState(status_cell_);
     return status_cell_->value;
   }
@@ -367,8 +366,11 @@ public:
   }
 
   void Install(windows::InstallerInstallOptions options);
-  [[nodiscard]] std::optional<std::filesystem::path> ChooseDestination(const std::filesystem::path& initial) const;
+
+  std::optional<std::filesystem::path> ChooseDestination(const std::filesystem::path& initial) const;
+
   void Repair();
+
   void Uninstall();
 
   // Captures the engine command once at application creation, before detection starts.
@@ -378,11 +380,11 @@ public:
     command_relation_ = command.relationType;
   }
 
-  [[nodiscard]] bool CommandPreemptsInteraction() const {
+  bool CommandPreemptsInteraction() const {
     return RunsHeadless() || command_display_ == BOOTSTRAPPER_DISPLAY_PASSIVE;
   }
 
-  [[nodiscard]] bool RunsHeadless() const {
+  bool RunsHeadless() const {
     return command_display_ == BOOTSTRAPPER_DISPLAY_EMBEDDED || command_display_ == BOOTSTRAPPER_DISPLAY_NONE;
   }
 
@@ -586,7 +588,7 @@ public:
     }
   }
 
-  [[nodiscard]] bool UiLoopExited() const {
+  bool UiLoopExited() const {
     std::lock_guard lock(mutex_);
     return ui_closed_;
   }
@@ -610,6 +612,7 @@ public:
 
 private:
   void Start(windows::InstallerAction action, windows::InstallerInstallOptions options);
+
   void Quit(DWORD exit_code);
 
   void FinishRun(DWORD exit_code) {

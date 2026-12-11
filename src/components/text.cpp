@@ -36,6 +36,7 @@ struct TextLinkModifier {
 class TextLinkExtension final : public NodeExtension {
 public:
   TextLinkExtension(huxerui::ViewNode&, const TextLinkModifier& modifier) : focus_ring_(modifier.focus_ring) {}
+
   void Update(huxerui::ViewNode&, const TextLinkModifier& modifier) {
     if (focus_ring_ != modifier.focus_ring) {
       focus_ring_ = modifier.focus_ring;

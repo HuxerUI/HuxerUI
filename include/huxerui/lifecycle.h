@@ -44,6 +44,7 @@ private:
   class Concept {
   public:
     virtual ~Concept() = default;
+
     virtual void Run() noexcept = 0;
   };
 
@@ -82,7 +83,7 @@ public:
   LifecycleSetup(LifecycleSetup&&) noexcept = default;
   LifecycleSetup& operator=(LifecycleSetup&&) noexcept = default;
 
-  [[nodiscard]] const std::source_location& Location() const noexcept {
+  const std::source_location& Location() const noexcept {
     return location_;
   }
 
@@ -94,6 +95,7 @@ private:
   class Concept {
   public:
     virtual ~Concept() = default;
+
     virtual LifecycleCleanup Run() = 0;
   };
 
@@ -132,7 +134,7 @@ public:
     );
   }
 
-  [[nodiscard]] bool operator==(const LifecycleDependency& other) const {
+  bool operator==(const LifecycleDependency& other) const {
     return value_.type() == other.value_.type() && equals_(value_, other.value_);
   }
 
@@ -202,6 +204,7 @@ template <class... Dependencies>
   requires requires(Dependencies&&... dependencies) {
     (detail::CaptureLifecycleDependency(std::forward<Dependencies>(dependencies)), ...);
   }
+
 void Lifecycle(detail::LifecycleSetup setup, Dependencies&&... dependencies) {
   std::vector<detail::LifecycleDependency> captured;
   captured.reserve(sizeof...(Dependencies));

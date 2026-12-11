@@ -434,7 +434,7 @@ public:
   /// On iOS, a temporarily disconnected scene session remains open.
   /// Reads on the application thread and observes changes during composition. Hidden/minimized windows remain open.
   /// A handle outliving its original window or Runtime reports false. A reconnected iOS scene uses the same handle.
-  [[nodiscard]] bool IsOpen() const;
+  bool IsOpen() const;
 
   /// Reads the host-confirmed fullscreen state on the application thread.
   /// @return Whether the window is fullscreen. Unsupported and closed windows report false.
@@ -444,7 +444,7 @@ public:
   /// Reads this window's current native foreground state on the application thread.
   /// @return The latest state; reading during composition subscribes the current scope to changes.
   /// The returned value describes only this window, not the aggregate ApplicationHandle lifecycle.
-  [[nodiscard]] WindowLifecycleState LifecycleState() const;
+  WindowLifecycleState LifecycleState() const;
 
   /// Captures the latest committed client frame at its display density when the task runs on the application thread.
   /// Its pixels must match that frame. A missing or stale drawing target returns SnapshotError::Unavailable.

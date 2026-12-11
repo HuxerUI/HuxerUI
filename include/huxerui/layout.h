@@ -82,7 +82,7 @@ struct ErasedLayoutValue {
   std::any value;
   bool (*equals)(const std::any&, const std::any&) = nullptr;
 
-  [[nodiscard]] bool EquivalentForReconciliation(const ErasedLayoutValue& other) const {
+  bool EquivalentForReconciliation(const ErasedLayoutValue& other) const {
     return equals != nullptr && other.equals != nullptr && value.type() == other.value.type() &&
            equals(value, other.value);
   }
@@ -176,12 +176,12 @@ public:
     }
 
     /// Returns the current number of children, without copying them.
-    [[nodiscard]] std::size_t Size() const noexcept {
+    std::size_t Size() const noexcept {
       return owner_->ChildCount();
     }
 
     /// Returns whether the node currently has no direct children.
-    [[nodiscard]] bool Empty() const noexcept {
+    bool Empty() const noexcept {
       return Size() == 0;
     }
 
@@ -196,102 +196,102 @@ public:
   virtual ~ViewNode() = default;
 
   /// Returns a borrowed range for measuring or inspecting the current direct children.
-  [[nodiscard]] ChildrenRange Children() noexcept {
+  ChildrenRange Children() noexcept {
     return ChildrenRange{*this};
   }
 
   /// Returns the number of current direct children.
-  [[nodiscard]] virtual std::size_t ChildCount() const noexcept = 0;
+  virtual std::size_t ChildCount() const noexcept = 0;
 
   /// Returns a direct child by its position in the current mounted order.
   /// @param index Zero-based child index, less than ChildCount().
   /// @return A borrowed child reference valid for the current callback.
   /// @throws std::out_of_range if index is outside the current child range.
-  [[nodiscard]] virtual ViewNode& ChildAt(std::size_t index) = 0;
+  virtual ViewNode& ChildAt(std::size_t index) = 0;
 
   /// Returns a read-only direct child by its position in the current mounted order.
   /// @param index Zero-based child index, less than ChildCount().
   /// @return A borrowed child reference valid for the current callback.
   /// @throws std::out_of_range if index is outside the current child range.
-  [[nodiscard]] virtual const ViewNode& ChildAt(std::size_t index) const = 0;
+  virtual const ViewNode& ChildAt(std::size_t index) const = 0;
 
   /// Returns the latest measured outer size in DIPs, including this node's resolved Padding.
   ///
   /// LayoutContext::Measure() updates this value for a child before returning. It may differ from Bounds() until the
   /// corresponding layout pass completes.
-  [[nodiscard]] virtual Size LayoutSize() const noexcept = 0;
+  virtual Size LayoutSize() const noexcept = 0;
 
   /// Returns the complete layout rectangle in node-local DIPs, with a zero origin and including Padding.
   ///
   /// Use this rectangle for a full-node background, border, or hit area. It does not clip painting or include overflow
   /// from shadows and descendants.
-  [[nodiscard]] virtual Rect Bounds() const noexcept = 0;
+  virtual Rect Bounds() const noexcept = 0;
 
   /// Returns Bounds() inset by the node's resolved Padding, with width and height clamped to at least zero.
   ///
   /// The rectangle stays in node-local DIPs; its origin is the left/top content inset, not necessarily zero. Resolved
   /// Padding includes safe-area edges consumed by this node's SafeAreaPadding. Use it for padding-aware content drawing
   /// or hit testing. It is neither a visible clip nor the union of child bounds, and does not subtract Border width.
-  [[nodiscard]] virtual Rect ContentBounds() const noexcept = 0;
+  virtual Rect ContentBounds() const noexcept = 0;
 
   /// Returns the node's layout origin in its parent's local DIPs, before presentation transforms.
-  [[nodiscard]] virtual Point LayoutOffset() const noexcept = 0;
+  virtual Point LayoutOffset() const noexcept = 0;
 
   /// Returns the axis-aligned window-space bound of Bounds() after the resolved presentation transform.
   ///
   /// This is a layout-geometry query, not the clipped visible region or the extent of all painted pixels.
-  [[nodiscard]] virtual Rect PresentationBounds() const noexcept = 0;
+  virtual Rect PresentationBounds() const noexcept = 0;
 
   /// Maps a node-local point into window logical coordinates using the resolved presentation transform.
   /// @param point Position in this node's local DIPs; it may lie outside Bounds().
   /// @return The corresponding position in window DIPs, not screen coordinates or physical pixels.
-  [[nodiscard]] virtual Point LocalToWindow(Point point) const noexcept = 0;
+  virtual Point LocalToWindow(Point point) const noexcept = 0;
 
   /// Maps a window-logical point into node-local coordinates when the resolved transform is invertible.
   /// @param point Position in window DIPs, not screen coordinates or physical pixels.
   /// @return The node-local position, or std::nullopt when the resolved transform is non-invertible.
-  [[nodiscard]] virtual std::optional<Point> WindowToLocal(Point point) const noexcept = 0;
+  virtual std::optional<Point> WindowToLocal(Point point) const noexcept = 0;
 
   /// Maps a node-local rectangle to its axis-aligned bounds in window logical coordinates.
   ///
   /// All four corners are transformed, so rotation can make the returned rectangle larger than the transformed shape.
   /// @param bounds Rectangle in this node's local DIPs; it may extend outside Bounds().
   /// @return A conservative axis-aligned rectangle in window DIPs, without clipping.
-  [[nodiscard]] virtual Rect LocalToWindowBounds(Rect bounds) const noexcept = 0;
+  virtual Rect LocalToWindowBounds(Rect bounds) const noexcept = 0;
 
   /// Returns the resolved effective opacity, including ancestor opacity, in the inclusive range from zero to one.
-  [[nodiscard]] virtual float PresentationOpacity() const noexcept = 0;
+  virtual float PresentationOpacity() const noexcept = 0;
 
   /// Returns whether this node and its interaction ancestors are enabled.
-  [[nodiscard]] virtual bool IsEnabled() const noexcept = 0;
+  virtual bool IsEnabled() const noexcept = 0;
 
   /// Returns whether this node itself currently owns keyboard focus.
-  [[nodiscard]] virtual bool IsFocused() const noexcept = 0;
+  virtual bool IsFocused() const noexcept = 0;
 
   /// Returns the borrowed effective enabled, hover, focus, and press state for this node.
-  [[nodiscard]] virtual const InteractionState& Interaction() const noexcept = 0;
+  virtual const InteractionState& Interaction() const noexcept = 0;
 
   /// Returns the configured inter-child spacing in DIPs, or zero when no Spacing modifier was supplied.
   ///
   /// Custom layouts decide how to apply this value; querying it does not insert gaps automatically.
-  [[nodiscard]] virtual float Spacing() const noexcept = 0;
+  virtual float Spacing() const noexcept = 0;
 
   /// Returns this child's main-axis growth weight for a compatible parent layout, or zero when absent.
   ///
   /// Built-in Row and Column divide remaining bounded main-axis space in proportion to positive growth weights.
-  [[nodiscard]] virtual float GrowFactor() const noexcept = 0;
+  virtual float GrowFactor() const noexcept = 0;
 
   /// Returns the configured main-axis alignment for this node's children, defaulting to MainAxisAlignment::Start.
-  [[nodiscard]] virtual MainAxisAlignment MainAlignment() const noexcept = 0;
+  virtual MainAxisAlignment MainAlignment() const noexcept = 0;
 
   /// Returns the configured cross-axis alignment for this node's children, defaulting to CrossAxisAlignment::Start.
-  [[nodiscard]] virtual CrossAxisAlignment CrossAlignment() const noexcept = 0;
+  virtual CrossAxisAlignment CrossAlignment() const noexcept = 0;
 
   /// Returns the configured horizontal alignment, used by layouts such as Stack and defaulting to Start.
-  [[nodiscard]] virtual HorizontalAlignment HorizontalAlignmentValue() const noexcept = 0;
+  virtual HorizontalAlignment HorizontalAlignmentValue() const noexcept = 0;
 
   /// Returns the configured vertical alignment, used by layouts such as Stack and defaulting to Start.
-  [[nodiscard]] virtual VerticalAlignment VerticalAlignmentValue() const noexcept = 0;
+  virtual VerticalAlignment VerticalAlignmentValue() const noexcept = 0;
 
   /// Looks up typed parent-child layout metadata applied with View::LayoutValue().
   ///
@@ -306,7 +306,7 @@ public:
   /// @endcode
   /// @tparam Key Semantic key type declaring a nested Value type.
   /// @return A borrowed value pointer, or nullptr when the key is absent. Do not retain it across reconciliation.
-  template <class Key> [[nodiscard]] const typename Key::Value* LayoutValue() const noexcept {
+  template <class Key> const typename Key::Value* LayoutValue() const noexcept {
     const std::any* value = FindLayoutValue(typeid(Key));
     return value == nullptr ? nullptr : std::any_cast<typename Key::Value>(value);
   }
@@ -315,7 +315,7 @@ public:
   /// @tparam Key Semantic key type declaring a nested Value type.
   /// @param fallback Value returned when this node has no metadata for Key.
   /// @return A copy of the stored value, or fallback.
-  template <class Key> [[nodiscard]] typename Key::Value LayoutValueOr(typename Key::Value fallback) const {
+  template <class Key> typename Key::Value LayoutValueOr(typename Key::Value fallback) const {
     if (const auto* value = LayoutValue<Key>()) {
       return *value;
     }
@@ -347,6 +347,7 @@ public:
 
 protected:
   virtual const std::any* FindLayoutValue(std::type_index key) const noexcept = 0;
+
   virtual std::any& EnsureCacheEntry(std::type_index key) = 0;
 };
 
@@ -367,7 +368,7 @@ public:
   }
 
   /// Returns the remaining safe-area insets in DIPs after already-consumed SafeAreaPadding edges are removed.
-  [[nodiscard]] EdgeInsets SafeAreaInsets() const noexcept {
+  EdgeInsets SafeAreaInsets() const noexcept {
     return safe_area_;
   }
 
@@ -376,7 +377,7 @@ public:
   /// Include `<huxerui/window.h>` to inspect the returned fields. This is frame-local measurement input, not persistent
   /// application state.
   /// @return The current title-bar metrics, or nullptr when title-bar content geometry is unavailable.
-  [[nodiscard]] const WindowTitleBarMetrics* TitleBarMetrics() const noexcept {
+  const WindowTitleBarMetrics* TitleBarMetrics() const noexcept {
     return title_bar_metrics_;
   }
 
@@ -453,12 +454,12 @@ public:
   }
 
   /// Returns the recorded content size, or a zero size before SetSize() is called.
-  [[nodiscard]] huxerui::Size MeasuredSize() const noexcept {
+  huxerui::Size MeasuredSize() const noexcept {
     return size_;
   }
 
   /// Returns the recorded placements in insertion order without copying them.
-  [[nodiscard]] const std::vector<Placement>& Placements() const noexcept {
+  const std::vector<Placement>& Placements() const noexcept {
     return placements_;
   }
 

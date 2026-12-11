@@ -466,6 +466,7 @@ public final class HuxerUIView extends ViewGroup {
         HuxerUIApplication owner = HuxerUIApplication.current();
         return owner != null && owner.dispatchPermissionResult(requestCode, permissions, grantResults);
     }
+
     /**
      * Supplies input once on attachment: startup for a new Runtime, a later activation for an existing Runtime.
      * @param intent Initial Intent, or null; do not replay it for an Activity recreation.

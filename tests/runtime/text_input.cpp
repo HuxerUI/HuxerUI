@@ -145,14 +145,18 @@ public:
   }
 
   bool ClearSelection() override { return false; }
+
   bool SelectWord(Point) override {
     SetSelection({0, 2});
     return true;
   }
+
   bool ExtendSelection(Point, bool) override { return false; }
+
   std::optional<TextSelectionGeometry> QuerySelectionGeometry() const override {
     return TextSelectionGeometry{.toolbar_anchor = Rect{0.0F, 0.0F, 30.0F, 20.0F}};
   }
+
   Color SelectionHandleColor() const noexcept override { return {}; }
 
   TextEditingActionStatus status = TextEditingActionStatus::Handle;
@@ -169,6 +173,7 @@ private:
 class EditingActionClipboard final : public PlatformClipboard {
 public:
   std::optional<std::string> ReadText() override { return "clipboard"; }
+
   bool WriteText(std::string_view text) override {
     written_text = text;
     return true;

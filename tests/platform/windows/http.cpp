@@ -89,11 +89,11 @@ public:
   LoopbackHttpServer(const LoopbackHttpServer&) = delete;
   LoopbackHttpServer& operator=(const LoopbackHttpServer&) = delete;
 
-  [[nodiscard]] std::string Url(std::string_view path) const {
+  std::string Url(std::string_view path) const {
     return "http://127.0.0.1:" + std::to_string(port_) + std::string(path);
   }
 
-  [[nodiscard]] std::string WaitForRequest() {
+  std::string WaitForRequest() {
     std::unique_lock lock(mutex_);
     if (!condition_.wait_for(lock, std::chrono::seconds{5}, [this] { return request_ready_; })) {
       throw std::runtime_error("HuxerUI test timed out waiting for a loopback request");
@@ -199,7 +199,7 @@ private:
 
 class HttpCompletion final {
 public:
-  [[nodiscard]] detail::HttpTransportCallbacks Callbacks() {
+  detail::HttpTransportCallbacks Callbacks() {
     return {
         .response = [this](detail::HttpTransportResponse response) {
           {
@@ -254,34 +254,34 @@ public:
     }
   }
 
-  [[nodiscard]] bool WaitForAny(std::chrono::milliseconds timeout) {
+  bool WaitForAny(std::chrono::milliseconds timeout) {
     std::unique_lock lock(mutex_);
     return condition_.wait_for(lock, timeout, [this] {
       return response_.has_value() || body_events_ != 0 || complete_ || error_.has_value();
     });
   }
 
-  [[nodiscard]] std::size_t BodyEvents() const {
+  std::size_t BodyEvents() const {
     std::scoped_lock lock(mutex_);
     return body_events_;
   }
 
-  [[nodiscard]] bool Complete() const {
+  bool Complete() const {
     std::scoped_lock lock(mutex_);
     return complete_;
   }
 
-  [[nodiscard]] std::optional<HttpError> Error() const {
+  std::optional<HttpError> Error() const {
     std::scoped_lock lock(mutex_);
     return error_;
   }
 
-  [[nodiscard]] detail::HttpTransportResponse Response() const {
+  detail::HttpTransportResponse Response() const {
     std::scoped_lock lock(mutex_);
     return *response_;
   }
 
-  [[nodiscard]] Bytes Body() const {
+  Bytes Body() const {
     std::scoped_lock lock(mutex_);
     return response_body_;
   }

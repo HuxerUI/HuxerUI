@@ -28,9 +28,12 @@ class PlatformChannelEndpoint final {
 public:
   PlatformChannelEndpoint() = default;
 
-  [[nodiscard]] PlatformChannel Channel() const;
-  [[nodiscard]] PlatformEventEmitter Events() const;
+  PlatformChannel Channel() const;
+
+  PlatformEventEmitter Events() const;
+
   void Connect(PlatformChannelTransport transport) const;
+
   void Close() const noexcept;
 
 private:

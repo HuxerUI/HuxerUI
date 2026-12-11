@@ -36,10 +36,12 @@ public:
     completion(IoResult<Bytes>(Bytes{}));
     return {};
   }
+
   std::function<void()> ImportTo(File, bool, detail::FileReferenceCompletion<std::uint64_t> completion) override {
     completion(IoResult<std::uint64_t>(0));
     return {};
   }
+
   std::function<void()> ReplaceWith(File, detail::FileReferenceBoolCompletion completion) override {
     completion(false);
     return {};

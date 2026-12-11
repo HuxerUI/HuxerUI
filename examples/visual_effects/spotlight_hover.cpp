@@ -30,7 +30,7 @@ public:
     InvalidatePaint(PaintInvalidation::Content);
   }
 
-  [[nodiscard]] PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
+  PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
     const Size next = node.LayoutSize();
     if (next == size_) {
       return PaintInvalidation::None;
@@ -42,7 +42,7 @@ public:
     return PaintInvalidation::Content;
   }
 
-  [[nodiscard]] bool HoverHitTest(ViewNode& node, Point position) const override {
+  bool HoverHitTest(ViewNode& node, Point position) const override {
     const Size size = node.LayoutSize();
     return node.IsEnabled() && Rect{0.0F, 0.0F, size.width, size.height}.Contains(position);
   }

@@ -36,7 +36,9 @@ class IosHttpRequest;
 
 - (instancetype)initWithReader:(huxerui::detail::HttpUploadRead)reader
                          error:(std::function<void(huxerui::IoError)>)error;
+
 - (NSInputStream*)openInput;
+
 - (void)stop;
 
 @end
@@ -99,7 +101,6 @@ class IosHttpRequest final : public HttpTransportOperation, public std::enable_s
 public:
   IosHttpRequest(HttpRequest request, HttpTransportCallbacks callbacks)
       : request_(std::move(request)), callbacks_(std::move(callbacks)) {}
-
   ~IosHttpRequest() override {
     Cancel();
   }

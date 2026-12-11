@@ -49,6 +49,7 @@ public:
   OverflowPaintExtension(ViewNode& node, const OverflowPaint& modifier);
 
   void Update(ViewNode& node, const OverflowPaint& modifier);
+
   void PaintAboveContent(const ViewNode& node, PaintContext& context) const override;
 
 private:
@@ -87,7 +88,7 @@ public:
 
   void Update(ViewNode& node, const GeometryMeasurement& modifier);
 
-  [[nodiscard]] PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer& text_measurer) override;
+  PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer& text_measurer) override;
 
   void PaintAboveContent(const ViewNode& node, PaintContext& context) const override;
 

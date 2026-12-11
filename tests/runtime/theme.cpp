@@ -11,6 +11,7 @@ State<bool> alternate_theme;
 Color observed_theme_color;
 Color observed_nested_theme_color;
 View NestedThemeReader();
+
 View TestButtonTheme(std::function<View()> content);
 
 View ThemedReader() {

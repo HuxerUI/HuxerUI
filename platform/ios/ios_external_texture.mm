@@ -16,7 +16,9 @@
 @private
   std::shared_ptr<huxerui::ExternalTexture> texture_;
 }
+
 - (instancetype)initForHuxerUIWithTexture:(std::shared_ptr<huxerui::ExternalTexture>)texture;
+
 - (std::shared_ptr<huxerui::ExternalTexture>)textureForHuxerUI;
 @end
 

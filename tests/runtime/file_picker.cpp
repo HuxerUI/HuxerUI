@@ -95,11 +95,11 @@ public:
     std::shared_ptr<std::atomic<bool>> canceled;
   };
 
-  [[nodiscard]] bool CanOpenFiles() const noexcept override {
+  bool CanOpenFiles() const noexcept override {
     return can_open_files;
   }
 
-  [[nodiscard]] bool CanSaveFiles() const noexcept override {
+  bool CanSaveFiles() const noexcept override {
     return can_save_files;
   }
 

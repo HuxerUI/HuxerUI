@@ -37,7 +37,6 @@ struct AppleColorStreamService : huxerui::example::ColorStreamService,
   explicit AppleColorStreamService(huxerui::UiWindow& window_value)
       : ui_window(&window_value),
         texture(std::make_shared<huxerui_apple::PixelBufferTexture>(huxerui::Size{320.0F, 180.0F})) {}
-
   ~AppleColorStreamService() override {
     Stop();
   }

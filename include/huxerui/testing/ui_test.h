@@ -106,26 +106,33 @@ public:
   /// Nodes without an own text observation never match, including when text is empty.
   /// @param text UTF-8 content to match, owned by the resulting expression.
   static UiSelector Text(std::string text);
+
   /// Matches non-secure built-in editor content without focusing the editor.
   /// Nodes without a value observation, including secure editors, never match an empty value either.
   /// @param value Exact UTF-8 content to match.
   static UiSelector Value(std::string value);
+
   /// Matches a reconciliation key using the same alternative as View::Key.
   /// @param key Stable sibling identity; use descendant scope when keys repeat.
   static UiSelector Key(std::string key);
+
   /// Matches a string key, copying the supplied view into owned storage.
   /// @param key Exact string identity; the source need not outlive the expression.
   static UiSelector Key(std::string_view key);
+
   /// Matches a null-terminated string key, copying its content into owned storage.
   /// @param key Non-null string identity.
   /// @throws std::invalid_argument If key is null.
   static UiSelector Key(const char* key);
+
   /// Matches only the signed integer key alternative.
   /// @param key Exact signed identity, distinct from an equal unsigned or string key.
   static UiSelector Key(std::int64_t key);
+
   /// Matches only the unsigned integer key alternative.
   /// @param key Exact unsigned identity, distinct from an equal signed or string key.
   static UiSelector Key(std::uint64_t key);
+
   /// Converts an integral key using the same signedness-preserving rule as View::Key.
   /// @tparam T Integral type other than bool.
   /// @param key Identity converted to std::int64_t or std::uint64_t according to T's signedness.
@@ -134,21 +141,26 @@ public:
     if constexpr (std::is_signed_v<T>) return Key(static_cast<std::int64_t>(key));
     else return Key(static_cast<std::uint64_t>(key));
   }
+
   /// Matches an enum key through its underlying integral type, as View::Key does.
   /// @tparam T Enumeration whose underlying signedness selects the integer alternative.
   /// @param key Enum value identifying the node, not its enumerator name.
   template <class T> requires std::is_enum_v<T>
   static UiSelector Key(T key) { return Key(static_cast<std::underlying_type_t<T>>(key)); }
+
   /// Matches effective inherited enabled state.
   /// @param enabled Expected state.
   static UiSelector Enabled(bool enabled);
+
   /// Matches UiWindow input focus.
   /// @param focused Expected state.
   static UiSelector Focused(bool focused);
+
   /// Matches every supplied expression. Empty conjunctions are invalid.
   /// @param selectors Nonempty list of predicates.
   /// @throws std::invalid_argument If selectors is empty.
   static UiSelector AllOf(std::initializer_list<UiSelector> selectors);
+
   /// Matches a nonempty conjunction written as separate arguments.
   /// @tparam Rest Additional UiSelector argument types; an empty pack is allowed.
   /// @param first Required first predicate.
@@ -157,6 +169,7 @@ public:
   static UiSelector AllOf(UiSelector first, Rest... rest) {
     return AllOf({std::move(first), std::move(rest)...});
   }
+
   /// Matches a supported retained primitive; custom View-producing functions are not retained types.
   /// Unsupported types are rejected at compile time. This does not match a custom function by its return type.
   /// @tparam T Text, Button, IconButton, TextField, Checkbox, RadioButton, Switch, Slider, Image, or Canvas.
@@ -179,6 +192,7 @@ public:
 
 private:
   UiSelector(std::string description, std::function<bool(const UiNodeInfo&)> matches);
+
   static UiSelector Kind(std::string type);
   std::string description_;
   std::function<bool(const UiNodeInfo&)> matches_;
@@ -200,31 +214,40 @@ public:
   /// Matches an author-provided semantic identifier, not a View::Key or runtime node ID.
   /// @param identifier Exact Semantics identifier; use query scoping if it is not unique.
   static UiSemanticSelector Identifier(std::string identifier);
+
   /// Matches the resolved accessible label, which may differ from visible text.
   /// @param label Exact resolved accessibility label.
   static UiSemanticSelector Label(std::string label);
+
   /// Matches an accessible value while excluding secure semantic nodes.
   /// @param value Exact accessible value; secure content never matches, even for an empty string.
   static UiSemanticSelector Value(std::string value);
+
   /// Matches the published shared accessibility role.
   /// @param role Expected shared semantic role.
   static UiSemanticSelector Role(SemanticRole role);
+
   /// Matches effective enabled state in the semantic tree.
   /// @param enabled Expected effective availability.
   static UiSemanticSelector Enabled(bool enabled);
+
   /// Matches UiWindow input focus, not a screen reader's independent accessibility focus.
   /// @param focused Expected UiWindow input focus.
   static UiSemanticSelector Focused(bool focused);
+
   /// Matches an explicitly published selection state.
   /// @param selected Expected state; an absent state does not match false.
   static UiSemanticSelector Selected(bool selected);
+
   /// Matches an explicitly published checked, unchecked, or mixed state.
   /// @param checked Expected state; absent state does not match.
   static UiSemanticSelector Checked(SemanticCheckedState checked);
+
   /// Matches every supplied expression against the same semantic node.
   /// @param selectors Nonempty conjunction of semantic predicates.
   /// @throws std::invalid_argument If selectors is empty.
   static UiSemanticSelector AllOf(std::initializer_list<UiSemanticSelector> selectors);
+
   /// Matches a nonempty conjunction written as separate arguments.
   /// @tparam Rest Additional UiSemanticSelector argument types; an empty pack is allowed.
   /// @param first Required first predicate.
@@ -345,20 +368,25 @@ public:
   /// is excluded from the next search. Scopes are resolved again on each operation, not frozen by this call.
   /// @param selector Expression to match beneath the current query's unique target.
   /// @return A new scoped query sharing the same fixture lifetime.
-  [[nodiscard]] UiNodeQuery Find(UiSelector selector) const;
+  UiNodeQuery Find(UiSelector selector) const;
+
   /// Returns whether the final expression has any mounted matches, without pumping.
   /// @return False for no final matches; true for one or more, even if those matches are disabled or offscreen.
-  [[nodiscard]] bool Exists() const;
+  bool Exists() const;
+
   /// Returns match count; this does not imply visibility or interactability.
   /// @return Number of final matches in the last completed frame; zero is valid.
-  [[nodiscard]] std::size_t Count() const;
+  std::size_t Count() const;
+
   /// Returns an owning observation; throws UiTestFailure unless exactly one node matches.
   /// @return A value independent of later frames and fixture destruction.
   /// @throws UiTestFailure If the final target is missing or ambiguous.
-  [[nodiscard]] UiNodeInfo One() const;
+  UiNodeInfo One() const;
+
   /// Returns owning observations in mounted preorder.
   /// @return All final matches, or an empty vector when none match. Returned values are not live handles.
-  [[nodiscard]] std::vector<UiNodeInfo> All() const;
+  std::vector<UiNodeInfo> All() const;
+
   /// Sends Down/Up at the transformed local center, or the visible-bounds center when the former is clipped.
   /// Pumps after each event; never retries or activates directly.
   /// UiWindow hit testing, clipping, and modal routing still decide the event recipient. A successful call does not
@@ -367,11 +395,13 @@ public:
   /// @param options Pointer device and identity, which must not collide with an active raw pointer.
   /// @throws UiTestFailure If the target is not unique/enabled, lacks visible geometry, or the pointer is active.
   void Tap(UiPointerOptions options = {}) const;
+
   /// Sends a wheel update at the selected visible region and pumps once without advancing time.
   /// @param delta Finite logical content-offset delta. Touch scrolling uses UiTest::Drag instead.
   /// @return Delta consumed by normal UiWindow routing, which may include nested scroll ancestors.
   /// @throws UiTestFailure If the target is missing, ambiguous, disabled, or outside the viewport.
   Point ScrollBy(Point delta) const;
+
   /// Repeatedly sends real wheel input until a unique descendant has visible geometry.
   /// Mounted overscan outside the viewport does not satisfy the search. No virtual item is created directly.
   /// @param target Selector scoped to strict descendants of this query's unique container.
@@ -379,7 +409,8 @@ public:
   /// @return A reusable descendant query, resolved again by subsequent operations.
   /// @throws UiTestFailure On ambiguity, container replacement, or exhaustion of the step bound.
   /// @throws std::invalid_argument If delta, interval, resulting time, or step count is invalid.
-  [[nodiscard]] UiNodeQuery ScrollUntil(UiSelector target, UiScrollOptions options = {}) const;
+  UiNodeQuery ScrollUntil(UiSelector target, UiScrollOptions options = {}) const;
+
   /// Commits text through the selected active input client and pumps once.
   /// Does not focus the editor automatically. Uses the current selection/composition through the ordinary editing
   /// protocol; controlled applications decide the resulting value instead of receiving a direct State assignment.
@@ -393,6 +424,7 @@ public:
   /// editor.EnterText("X");
   /// @endcode
   void EnterText(std::string text) const;
+
   /// Replaces the selected active client's complete text through the ordinary editing protocol.
   /// Finishes composition, queries the total UTF-16 extent, submits replacement intent, and pumps once if accepted.
   /// Like EnterText(), this requires an already active editor and respects controlled application updates.
@@ -404,6 +436,7 @@ public:
   /// editor.ReplaceText("Ada");
   /// @endcode
   void ReplaceText(std::string text) const;
+
   /// Requests a selection change through the uniquely selected active editor and pumps once if accepted.
   /// Does not focus the editor or modify text directly; the application remains authoritative over editing state.
   /// @param selection Selection endpoints in UTF-16 code units, not UTF-8 bytes or Unicode scalar indices,
@@ -411,6 +444,7 @@ public:
   /// @throws UiTestFailure If the target does not own the active session or the editing command is rejected.
   /// @see EnterText
   void SetSelection(TextSelection selection) const;
+
   /// Performs the active client's configured input action and pumps once.
   /// Requires the unique target to own the input session. Does not synthesize an Enter key or force submission
   /// when the client's configured action has another meaning.
@@ -447,21 +481,26 @@ public:
   /// The current target is excluded from descendant matching and must resolve uniquely on subsequent operations.
   /// @param selector Expression to match below the current semantic scope.
   /// @return A new scoped query sharing the same fixture lifetime.
-  [[nodiscard]] UiSemanticQuery Find(UiSemanticSelector selector) const;
+  UiSemanticQuery Find(UiSemanticSelector selector) const;
+
   /// Reports whether the final semantic expression matches, without requiring final-target uniqueness.
   /// @return True for one or more matches, including retained offscreen nodes; false for no final matches.
-  [[nodiscard]] bool Exists() const;
+  bool Exists() const;
+
   /// Counts final matches without pumping or filtering by visibility or enabled state.
   /// @return Number of semantic matches; zero is valid.
-  [[nodiscard]] std::size_t Count() const;
+  std::size_t Count() const;
+
   /// Returns a value copy, independent of later semantic publications.
   /// Node and child IDs belong to that publication; the copy is not a live subtree or a persistent action target.
   /// @return The single matching SemanticNode.
   /// @throws UiTestFailure If the final target is missing or ambiguous.
-  [[nodiscard]] SemanticNode One() const;
+  SemanticNode One() const;
+
   /// Returns owning copies of all final matches in semantic tree preorder.
   /// @return Matching SemanticNode values, or an empty vector. IDs retain their original publication meaning.
-  [[nodiscard]] std::vector<SemanticNode> All() const;
+  std::vector<SemanticNode> All() const;
+
   /// Uses UiWindow's accessibility path, not physical input, then pumps once.
   /// Resolves the target again before dispatch. Normal semantic action availability, payload validation, and
   /// controlled component behavior apply; it does not synthesize pointer or key events.
@@ -495,9 +534,10 @@ public:
   /// This is a locale-independent structural format, not JSON or an image. Equal strings do not establish
   /// native rendering equality, especially for explicitly uncaptured external or native content.
   /// @return An owning versioned string, independent of the snapshot's lifetime. No text export is cached.
-  [[nodiscard]] std::string ToString() const;
+  std::string ToString() const;
 
   bool operator==(const UiSnapshot& other) const;
+
   /// Reports named structural field changes, grouping inserted or removed subtrees.
   /// Does not compare serialized lines. Geometry follows the export's six-decimal canonical precision.
   /// @param expected Baseline snapshot; changes are reported from expected to this snapshot.
@@ -506,7 +546,7 @@ public:
   /// INFO(actual.Diff(expected));
   /// REQUIRE(actual == expected);
   /// @endcode
-  [[nodiscard]] std::string Diff(const UiSnapshot& expected) const;
+  std::string Diff(const UiSnapshot& expected) const;
 private:
   explicit UiSnapshot(std::shared_ptr<const huxerui::detail::UiSnapshotData> data) : data_(std::move(data)) {}
   std::shared_ptr<const huxerui::detail::UiSnapshotData> data_;
@@ -550,12 +590,14 @@ public:
   /// Does not pump, require a match, or require Semantics declarations on application Views.
   /// @param selector Mounted-node expression, independent of Semantics.
   /// @return A query tied to this fixture, not to the lifetime of any particular mounted node.
-  [[nodiscard]] UiNodeQuery Find(UiSelector selector) const;
+  UiNodeQuery Find(UiSelector selector) const;
+
   /// Creates an unresolved query over the last committed semantic tree.
   /// Unlike Find(), this observes accessibility merging, virtual semantic children, and descendant exclusion.
   /// @param selector Accessibility-output expression.
   /// @return A semantic query tied to this fixture; no publication or input action is triggered.
-  [[nodiscard]] UiSemanticQuery FindSemantics(UiSemanticSelector selector) const;
+  UiSemanticQuery FindSemantics(UiSemanticSelector selector) const;
+
   /// Advances time once, runs the entry queue batch, and commits exactly one frame.
   /// Queued callbacks observe the advanced time. Work posted while the entry batch runs waits for a later Pump.
   /// State changes made since the previous frame become queryable after this call completes successfully.
@@ -569,6 +611,7 @@ public:
   /// UiSnapshot intermediate = ui.CaptureSnapshot();
   /// @endcode
   void Pump(std::chrono::duration<double> duration = {});
+
   /// Checks a read-only condition, then advances bounded virtual steps until it holds.
   /// Checks immediately, then after each Pump. Success does not establish global idleness. A timeout leaves the
   /// last completed frame available; it does not reset the clock or invalidate an otherwise healthy fixture.
@@ -583,6 +626,7 @@ public:
   ///              {.timeout = std::chrono::seconds(1), .step = std::chrono::milliseconds(16)});
   /// @endcode
   void PumpUntil(const std::function<bool()>& predicate, UiPumpOptions options = {});
+
   /// Commits an initial frame, then follows known frame requests and queued callbacks until none remain.
   /// Continuous frames advance by at least options.step; isolated later deadlines may be reached directly.
   /// Includes timers and caret blinking, not just animations; does not wait for external workers or network work.
@@ -593,6 +637,7 @@ public:
   /// ui.PumpAndSettle({.timeout = std::chrono::seconds(2)});
   /// @endcode
   void PumpAndSettle(UiPumpOptions options = {});
+
   /// Returns the most recent state delivered to the testing text-input adapter, or nullopt when inactive.
   /// Unlike completed-frame queries, this protocol observation may change immediately after raw input.
   /// @return An owning state with session, revisions, selection, and composition; no text content or native handle.
@@ -600,10 +645,12 @@ public:
   /// auto session = ui.ActiveTextInput();
   /// if (session) ui.SendTextInput({session->session_id, commands});
   /// @endcode
-  [[nodiscard]] std::optional<TextInputState> ActiveTextInput() const;
+  std::optional<TextInputState> ActiveTextInput() const;
+
   /// Returns virtual seconds since construction.
   /// @return The current deterministic clock value; reading it does not advance time or commit a frame.
-  [[nodiscard]] double Now() const;
+  double Now() const;
+
   /// Updates metrics; observations remain unchanged until Pump.
   /// @param metrics Native-style logical metrics for this test surface.
   /// @throws std::invalid_argument If ordinary UiWindow window-metric validation rejects the values.
@@ -612,6 +659,7 @@ public:
   /// ui.Pump();
   /// @endcode
   void SetWindowMetrics(WindowMetrics metrics);
+
   /// Updates locale/density through the ordinary resource service; query observations change on Pump.
   /// Does not replace the payload provider. The configuration overrides the provider's locale and density.
   /// @param configuration Valid resource configuration for subsequent resolution.
@@ -620,6 +668,7 @@ public:
   /// ui.Pump();
   /// @endcode
   void UpdateResourceConfiguration(ResourceConfiguration configuration);
+
   /// Injects this window's native-style lifecycle state without pumping; query observations change on Pump.
   /// Application lifecycle is unchanged, and no native window operation is performed.
   /// @param state Foreground state of this test window.
@@ -629,6 +678,7 @@ public:
   /// ui.Pump();
   /// @endcode
   void UpdateWindowLifecycleState(WindowLifecycleState state);
+
   /// Forwards a raw pointer event without pumping, preserving normal hit testing, capture, and cancellation.
   /// Use complete pointer sequences with stable identities; no missing Down, Up, or Cancel is synthesized.
   /// @param event Normalized event with finite window-local logical coordinates and the intended button state.
@@ -644,6 +694,7 @@ public:
   /// ui.Pump();
   /// @endcode
   void SendPointer(const PointerEvent& event);
+
   /// Forwards scroll without pumping and returns the consumed delta.
   /// @param event Normalized scroll intent in logical coordinates.
   /// @return Delta consumed by UiWindow's normal nested-scroll routing, not the remaining delta.
@@ -652,11 +703,13 @@ public:
   /// ui.Pump();
   /// @endcode
   Point SendScroll(const ScrollInputEvent& event);
+
   /// Forwards a key without pumping and reports whether UiWindow handled it.
   /// @param event Normalized portable key event; this does not synthesize text.
   /// @return True if UiWindow handled the event; false if it remained unhandled.
   /// @see PressKey
   bool SendKey(const KeyEvent& event);
+
   /// Forwards an editing-command batch without pumping or focusing an editor.
   /// Session and command validation follow the ordinary UiWindow protocol; a rejected result is returned, not
   /// converted into UiTestFailure. Use query editing helpers when manual session management is unnecessary.
@@ -668,6 +721,7 @@ public:
   /// if (result.result_code == TextInputResultCode::Ok) ui.Pump();
   /// @endcode
   TextInputApplyResult SendTextInput(const TextInputCommandBatch& batch);
+
   /// Sends Down/Up at a fixed point, pumping after each event without advancing virtual time.
   /// Uses normal hit testing with no semantic-action fallback; no control is required to occupy the point.
   /// Failure attempts best-effort Cancel without hiding the original exception.
@@ -677,6 +731,7 @@ public:
   /// @throws UiTestFailure If the point is outside the viewport or the pointer identity is already active.
   /// @see UiPointerOptions
   void TapAt(Point position, UiPointerOptions options = {});
+
   /// Sends Down, linearly interpolated Move events, and Up, pumping after each event.
   /// Advances virtual time before each Move; Down and Up do not advance time. Endpoints are not automatically
   /// clipped to the viewport, allowing capture and boundary tests. This does not directly change a scroll offset
@@ -688,6 +743,7 @@ public:
   /// @throws UiTestFailure If the pointer identity is already active.
   /// @see UiDragOptions
   void Drag(Point start, Point end, UiDragOptions options = {});
+
   /// Sends one key Down/Up pair, pumping after each event without advancing virtual time.
   /// Uses current UiWindow focus and traversal; it neither focuses a selected query nor synthesizes text.
   /// Individual handled/unhandled results are ignored; use SendKey() to inspect them or control frame boundaries.
@@ -698,11 +754,12 @@ public:
   /// ui.PressKey(Key::Space);
   /// @endcode
   void PressKey(Key key, KeyModifiers modifiers = {});
+
   /// Captures owning semantic/render intent at the current completed frame without pumping.
   /// Raw input or State changes since that frame are not reflected until a successful Pump.
   /// @return An independent UiSnapshot that remains valid after later frames and fixture destruction.
   /// @see UiSnapshot
-  [[nodiscard]] UiSnapshot CaptureSnapshot() const;
+  UiSnapshot CaptureSnapshot() const;
 
 private:
   std::shared_ptr<huxerui::detail::UiTestSession> session_;

@@ -155,7 +155,6 @@ public:
 
   LoopbackHttpServer(const LoopbackHttpServer&) = delete;
   LoopbackHttpServer& operator=(const LoopbackHttpServer&) = delete;
-
   ~LoopbackHttpServer() {
     stopping_ = true;
     if (listen_socket_ >= 0) {
@@ -167,17 +166,17 @@ public:
     CloseSocket(std::exchange(listen_socket_, -1));
   }
 
-  [[nodiscard]] std::string Url(std::string_view path) const {
+  std::string Url(std::string_view path) const {
     return "http://127.0.0.1:" + std::to_string(port_) + std::string(path);
   }
 
-  [[nodiscard]] bool WaitForRequests(std::size_t count, std::chrono::milliseconds timeout = 2s) {
+  bool WaitForRequests(std::size_t count, std::chrono::milliseconds timeout = 2s) {
     std::unique_lock lock(mutex_);
     return condition_.wait_for(lock, timeout, [this, count] { return requests_.size() >= count || failure_; }) &&
            requests_.size() >= count;
   }
 
-  [[nodiscard]] std::string Request(std::size_t index) const {
+  std::string Request(std::size_t index) const {
     std::scoped_lock lock(mutex_);
     if (failure_) {
       std::rethrow_exception(failure_);

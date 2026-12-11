@@ -210,7 +210,7 @@ template <huxerui::EnvironmentValue Value> Value ThemeDefinitionValue(const Them
 
 class FlattenedScene {
 public:
-  [[nodiscard]] const std::vector<PaintCommand>& Commands() const noexcept {
+  const std::vector<PaintCommand>& Commands() const noexcept {
     return commands_;
   }
 
@@ -275,12 +275,17 @@ public:
     detail::InternalAccess::InitializeRuntime(runtime_, application, std::move(startup), true, lifecycle);
   }
   ~RuntimeLifetime() { detail::InternalAccess::RetireRuntime(runtime_); }
+
   operator huxerui::Runtime&() const { return runtime_; }
+
   huxerui::Runtime& Get() const { return runtime_; }
+
   void RequestShutdown() { runtime_.RequestShutdown(); }
+
   void HandleApplicationActivation(ApplicationActivation activation) {
     runtime_.HandleApplicationActivation(std::move(activation));
   }
+
   void UpdateApplicationLifecycleState(ApplicationLifecycleState state) {
     runtime_.UpdateApplicationLifecycleState(state);
   }
@@ -321,6 +326,7 @@ public:
   }
 
   operator huxerui::UiWindow&() const { return runtime_; }
+
   void UpdateWindowLifecycleState(WindowLifecycleState state) { runtime_.UpdateWindowLifecycleState(state); }
 
   void SetWindowMetrics(huxerui::WindowMetrics metrics) {
@@ -353,7 +359,7 @@ public:
     return *last_commit_;
   }
 
-  [[nodiscard]] const FrameCommit& LastCommit() const {
+  const FrameCommit& LastCommit() const {
     if (last_commit_ == nullptr) {
       throw std::logic_error("HuxerUI test UiWindow has not built a frame");
     }
@@ -442,7 +448,7 @@ private:
 
 class TestSystemTrayTransport : public huxerui::detail::SystemTrayTransport {
 public:
-  [[nodiscard]] bool IsAvailable() const noexcept override {
+  bool IsAvailable() const noexcept override {
     return available;
   }
 
@@ -568,14 +574,12 @@ class TestPlatform : public huxerui::UiWindow, public huxerui::Runtime {
 public:
   TestPlatform()
       : TestPlatform([this](std::function<void()> task) { platform_module_tasks_.push_back(std::move(task)); }) {}
-
   explicit TestPlatform(huxerui::PlatformResources* resources) : TestPlatform() {
     platform_resources = resources;
   }
 
   explicit TestPlatform(huxerui::UiThreadDispatcher dispatch_to_ui_thread)
       : Runtime(std::move(dispatch_to_ui_thread)) {}
-
   ~TestPlatform() override { huxerui::UiWindow::Retire(); huxerui::Runtime::Retire(); }
 
   void OnRuntimeStopped() override { ++application_quit_requests; }

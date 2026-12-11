@@ -64,7 +64,6 @@ private:
 
 struct LinuxGlReleaseContext {
   explicit LinuxGlReleaseContext(GdkGLContext* value) : context(GDK_GL_CONTEXT(g_object_ref(value))) {}
-
   ~LinuxGlReleaseContext() {
     g_object_unref(context);
   }
@@ -153,7 +152,6 @@ public:
 
   PendingGlObjects(const PendingGlObjects&) = delete;
   PendingGlObjects& operator=(const PendingGlObjects&) = delete;
-
   PendingGlObjects() = default;
 
   GLuint texture = 0;

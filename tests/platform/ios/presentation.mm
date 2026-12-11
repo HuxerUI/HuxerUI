@@ -34,7 +34,9 @@ public:
   ModuleRuntime() : Runtime([](std::function<void()> callback) {
     dispatch_async(dispatch_get_main_queue(), ^{ callback(); });
   }) {}
+
   ~ModuleRuntime() override { Retire(); }
+
   void Start(const huxerui::Application& application) { InitializeApplication(application); }
   using Runtime::Retire;
 private:
@@ -47,9 +49,12 @@ public:
   using UiWindow::InitializeWindow;
   using UiWindow::Retire;
   void RequestFrameAt(double) override {}
+
   huxerui::FontMetrics Metrics(const huxerui::Font&) override { return {}; }
+
   huxerui::TextRunMetrics MeasureRun(std::string_view, const huxerui::TextStyle&,
                                     const huxerui::TextShapingOptions&) override { return {}; }
+
   huxerui::TextLayoutMetrics MeasureText(const huxerui::AttributedText&, const huxerui::TextStyle&, float,
                                        const huxerui::TextLayoutOptions&) override { return {}; }
 };
@@ -78,6 +83,7 @@ public:
   [result complete:arguments];
   return nil;
 }
+
 - (void)dispose { self.factory.disposals += 1; }
 @end
 
@@ -91,6 +97,7 @@ public:
   module.factory = self;
   return module;
 }
+
 - (id<HUXPlatformModule>)createWithViewController:(UIViewController*)owner options:(HUXPlatformPayload*)options
                                           events:(id<HUXPlatformEventEmitter>)events {
   self.owner = owner;
@@ -121,8 +128,11 @@ public:
 @implementation HUXTestDocumentPicker
 - (id<UIViewControllerTransitionCoordinator>)transitionCoordinator { return (id)self.testTransition; }
 - (BOOL)isBeingPresented { return self.presenting; }
+
 - (BOOL)isBeingDismissed { return self.dismissing; }
+
 - (UIViewController*)presentingViewController { return self.attached ? self : nil; }
+
 - (void)dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion {
   (void)animated;
   if (self.dismissals == nil) self.dismissals = [NSMutableArray new];
@@ -148,6 +158,7 @@ public:
   _coordinator = [[HUXPresentationCoordinator alloc] initWithOwner:_owner];
   [_coordinator setActive:YES];
 }
+
 - (void)tearDown {
   [_coordinator close];
   [_owner dismissViewControllerAnimated:NO completion:nil];

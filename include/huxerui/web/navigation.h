@@ -26,12 +26,13 @@ class BrowserNavigationCoordinator final {
 public:
   BrowserNavigationCoordinator();
   ~BrowserNavigationCoordinator();
-
   BrowserNavigationCoordinator(const BrowserNavigationCoordinator&) = delete;
   BrowserNavigationCoordinator& operator=(const BrowserNavigationCoordinator&) = delete;
 
   void Update(BrowserNavigationBinding binding);
+
   void Commit(huxerui::detail::NavigationHistoryAction action, std::string location);
+
   void LocationChanged();
 
 private:
@@ -58,6 +59,7 @@ template <huxerui::detail::NavigationRouteValue Route, class RootFactory, class 
            detail::BrowserRouteCodec<Codec, Route> && requires(std::decay_t<Resolver>& resolver, const Route& route) {
              { std::invoke(resolver, route) } -> std::convertible_to<View>;
            }
+
 View BrowserNavigationStack(RootFactory&& root, State<NavigationPath<Route>> path, Resolver&& resolver, Codec&& codec) {
   std::function<View()> root_factory = huxerui::detail::BindViewFactory(std::forward<RootFactory>(root));
   using StoredResolver = std::decay_t<Resolver>;

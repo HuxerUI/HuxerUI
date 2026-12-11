@@ -464,37 +464,48 @@ std::shared_ptr<huxerui::detail::UiTestSession> Session(const std::weak_ptr<huxe
 
 UiSelector::UiSelector(std::string description, std::function<bool(const UiNodeInfo&)> matches)
     : description_(std::move(description)), matches_(std::move(matches)) {}
+
 UiSelector UiSelector::Text(std::string text) {
   auto description = "Text(" + detail::Quote(text) + ")";
   return {std::move(description), [text = std::move(text)](const auto& node) { return node.text == text; }};
 }
+
 UiSelector UiSelector::Value(std::string value) {
   return {"Value(<redacted>)", [value = std::move(value)](const auto& node) { return node.value == value; }};
 }
+
 UiSelector UiSelector::Kind(std::string type) {
   return {"Type(" + type + ")", [type](const auto& node) { return node.type == type; }};
 }
+
 UiSelector UiSelector::Key(std::string key) {
   auto description = "Key(" + detail::Quote(key) + ")";
   return {std::move(description), [key = UiKey(std::move(key))](const auto& node) { return node.key == key; }};
 }
+
 UiSelector UiSelector::Key(std::string_view key) { return Key(std::string(key)); }
+
 UiSelector UiSelector::Key(const char* key) {
   if (!key) throw std::invalid_argument("HuxerUI testing key must not be null");
   return Key(std::string(key));
 }
+
 UiSelector UiSelector::Key(std::int64_t key) {
   return {"Key(signed " + std::to_string(key) + ")", [key = UiKey(key)](const auto& node) { return node.key == key; }};
 }
+
 UiSelector UiSelector::Key(std::uint64_t key) {
   return {"Key(unsigned " + std::to_string(key) + ")", [key = UiKey(key)](const auto& node) { return node.key == key; }};
 }
+
 UiSelector UiSelector::Enabled(bool value) {
   return {value ? "Enabled(true)" : "Enabled(false)", [value](const auto& n) { return n.enabled == value; }};
 }
+
 UiSelector UiSelector::Focused(bool value) {
   return {value ? "Focused(true)" : "Focused(false)", [value](const auto& n) { return n.focused == value; }};
 }
+
 UiSelector UiSelector::AllOf(std::initializer_list<UiSelector> values) {
   if (!values.size()) throw std::invalid_argument("HuxerUI testing conjunction must not be empty");
   std::string description = "AllOf(";
@@ -506,32 +517,41 @@ UiSelector UiSelector::AllOf(std::initializer_list<UiSelector> values) {
 
 UiSemanticSelector::UiSemanticSelector(std::string description, std::function<bool(const SemanticNode&)> matches)
     : description_(std::move(description)), matches_(std::move(matches)) {}
+
 UiSemanticSelector UiSemanticSelector::Identifier(std::string value) {
   auto description = "Identifier(" + detail::Quote(value) + ")";
   return {std::move(description), [value = std::move(value)](const auto& n) { return n.identifier == value; }};
 }
+
 UiSemanticSelector UiSemanticSelector::Label(std::string value) {
   auto description = "Label(" + detail::Quote(value) + ")";
   return {std::move(description), [value = std::move(value)](const auto& n) { return n.label == value; }};
 }
+
 UiSemanticSelector UiSemanticSelector::Value(std::string value) {
   return {"Value(<redacted>)", [value = std::move(value)](const auto& n) { return !n.secure && n.value == value; }};
 }
+
 UiSemanticSelector UiSemanticSelector::Role(SemanticRole value) {
   return {"Role(" + std::to_string(static_cast<int>(value)) + ")", [value](const auto& n) { return n.role == value; }};
 }
+
 UiSemanticSelector UiSemanticSelector::Enabled(bool value) {
   return {value ? "Enabled(true)" : "Enabled(false)", [value](const auto& n) { return n.enabled == value; }};
 }
+
 UiSemanticSelector UiSemanticSelector::Focused(bool value) {
   return {value ? "Focused(true)" : "Focused(false)", [value](const auto& n) { return n.focused == value; }};
 }
+
 UiSemanticSelector UiSemanticSelector::Selected(bool value) {
   return {value ? "Selected(true)" : "Selected(false)", [value](const auto& n) { return n.selected == value; }};
 }
+
 UiSemanticSelector UiSemanticSelector::Checked(SemanticCheckedState value) {
   return {"Checked(" + std::to_string(static_cast<int>(value)) + ")", [value](const auto& n) { return n.checked == value; }};
 }
+
 UiSemanticSelector UiSemanticSelector::AllOf(std::initializer_list<UiSemanticSelector> values) {
   if (!values.size()) throw std::invalid_argument("HuxerUI testing conjunction must not be empty");
   std::string description = "AllOf(";
@@ -543,24 +563,31 @@ UiSemanticSelector UiSemanticSelector::AllOf(std::initializer_list<UiSemanticSel
 
 UiNodeQuery::UiNodeQuery(std::weak_ptr<huxerui::detail::UiTestSession> session, std::vector<UiSelector> selectors)
     : session_(std::move(session)), selectors_(std::move(selectors)) {}
+
 UiNodeQuery UiNodeQuery::Find(UiSelector selector) const {
   auto chain = selectors_;
   chain.push_back(std::move(selector));
   return {session_, std::move(chain)};
 }
+
 bool UiNodeQuery::Exists() const { return Count() != 0; }
+
 std::size_t UiNodeQuery::Count() const { return Session(session_)->Resolve(selectors_).size(); }
+
 UiNodeInfo UiNodeQuery::One() const { return Session(session_)->One(selectors_).info; }
+
 std::vector<UiNodeInfo> UiNodeQuery::All() const {
   auto session = Session(session_);
   std::vector<UiNodeInfo> result;
   for (auto index : session->Resolve(selectors_)) result.push_back(session->nodes[index].info);
   return result;
 }
+
 void UiNodeQuery::Tap(UiPointerOptions options) const {
   auto session = Session(session_);
   session->Tap(session->TargetPoint(selectors_, "Tap"), options);
 }
+
 Point UiNodeQuery::ScrollBy(Point delta) const {
   auto session = Session(session_);
   session->Check(true);
@@ -572,6 +599,7 @@ Point UiNodeQuery::ScrollBy(Point delta) const {
   session->Pump(0);
   return consumed;
 }
+
 UiNodeQuery UiNodeQuery::ScrollUntil(UiSelector target, UiScrollOptions options) const {
   auto session = Session(session_);
   session->Check(true);
@@ -595,21 +623,25 @@ UiNodeQuery UiNodeQuery::ScrollUntil(UiSelector target, UiScrollOptions options)
     session->Pump(options.interval.count());
   }
 }
+
 void UiNodeQuery::EnterText(std::string text) const {
   Session(session_)->Edit(selectors_, {
     .kind = TextInputCommandKind::CommitText, .target = {}, .selection_after = {}, .text = std::move(text),
   });
 }
+
 void UiNodeQuery::ReplaceText(std::string text) const {
   Session(session_)->Edit(selectors_, {
     .kind = TextInputCommandKind::CommitText, .target = {}, .selection_after = {}, .text = std::move(text),
   }, true);
 }
+
 void UiNodeQuery::SetSelection(TextSelection selection) const {
   Session(session_)->Edit(selectors_, {
     .kind = TextInputCommandKind::SetSelection, .target = {}, .selection_after = selection, .text = {},
   });
 }
+
 void UiNodeQuery::Submit() const {
   auto session = Session(session_);
   const auto id = session->RequireEditor(selectors_);
@@ -623,20 +655,26 @@ void UiNodeQuery::Submit() const {
 UiSemanticQuery::UiSemanticQuery(std::weak_ptr<huxerui::detail::UiTestSession> session,
                                  std::vector<UiSemanticSelector> selectors)
     : session_(std::move(session)), selectors_(std::move(selectors)) {}
+
 UiSemanticQuery UiSemanticQuery::Find(UiSemanticSelector selector) const {
   auto chain = selectors_;
   chain.push_back(std::move(selector));
   return {session_, std::move(chain)};
 }
+
 bool UiSemanticQuery::Exists() const { return Count() != 0; }
+
 std::size_t UiSemanticQuery::Count() const { return Session(session_)->Resolve(selectors_).size(); }
+
 SemanticNode UiSemanticQuery::One() const { return Session(session_)->One(selectors_); }
+
 std::vector<SemanticNode> UiSemanticQuery::All() const {
   auto session = Session(session_);
   std::vector<SemanticNode> result;
   for (const auto* node : session->Resolve(selectors_)) result.push_back(*node);
   return result;
 }
+
 void UiSemanticQuery::PerformSemanticAction(const SemanticAction& action) const {
   auto session = Session(session_);
   const auto node = session->One(selectors_, "PerformSemanticAction");
@@ -648,15 +686,19 @@ void UiSemanticQuery::PerformSemanticAction(const SemanticAction& action) const 
 UiTest::UiTest(const Application& application, UiTestOptions options)
     : session_(std::make_shared<huxerui::detail::UiTestSession>(application, options)) {}
 UiTest::~UiTest() = default;
+
 UiNodeQuery UiTest::Find(UiSelector selector) const {
   session_->Check();
   return {session_, {std::move(selector)}};
 }
+
 UiSemanticQuery UiTest::FindSemantics(UiSemanticSelector selector) const {
   session_->Check();
   return {session_, {std::move(selector)}};
 }
+
 void UiTest::Pump(std::chrono::duration<double> duration) { session_->Pump(duration.count()); }
+
 void UiTest::PumpUntil(const std::function<bool()>& predicate, UiPumpOptions options) {
   session_->Check(true);
   huxerui::detail::ValidatePumpOptions(options, Now());
@@ -681,6 +723,7 @@ void UiTest::PumpUntil(const std::function<bool()>& predicate, UiPumpOptions opt
     Pump(std::chrono::duration<double>(step));
   }
 }
+
 void UiTest::PumpAndSettle(UiPumpOptions options) {
   session_->Check(true);
   detail::ValidatePumpOptions(options, Now());
@@ -712,43 +755,55 @@ void UiTest::PumpAndSettle(UiPumpOptions options) {
     ++frames;
   }
 }
+
 std::optional<TextInputState> UiTest::ActiveTextInput() const {
   session_->Check();
   return session_->window.input_state;
 }
+
 double UiTest::Now() const { session_->Check(); return session_->window.time; }
+
 void UiTest::SetWindowMetrics(WindowMetrics metrics) {
   session_->Mutate([&] {
     session_->window.SetWindowMetrics(metrics);
     session_->metrics = metrics;
   });
 }
+
 void UiTest::UpdateResourceConfiguration(ResourceConfiguration configuration) {
   session_->Mutate([&] {
     session_->window.UiWindow::UpdateResourceConfiguration(configuration);
     session_->window.configuration = std::move(configuration);
   });
 }
+
 void UiTest::UpdateWindowLifecycleState(WindowLifecycleState state) {
   session_->Mutate([&] { session_->window.UpdateWindowLifecycleState(state); });
 }
+
 void UiTest::SendPointer(const PointerEvent& event) { session_->Pointer(event); }
+
 Point UiTest::SendScroll(const ScrollInputEvent& event) {
   return session_->Mutate([&] { return session_->window.HandleScrollInput(event); });
 }
+
 bool UiTest::SendKey(const KeyEvent& event) {
   return session_->Mutate([&] { return session_->window.HandleKeyEvent(event); });
 }
+
 TextInputApplyResult UiTest::SendTextInput(const TextInputCommandBatch& batch) {
   return session_->Mutate([&] { return session_->window.HandleTextInputCommands(batch); });
 }
+
 void UiTest::TapAt(Point position, UiPointerOptions options) { session_->Tap(position, options); }
+
 void UiTest::PressKey(Key key, KeyModifiers modifiers) {
   SendKey({.type = KeyEventType::Down, .key = key, .modifiers = modifiers});
   Pump();
   SendKey({.type = KeyEventType::Up, .key = key, .modifiers = modifiers});
   Pump();
 }
+
 void UiTest::Drag(Point start, Point end, UiDragOptions options) {
   session_->Check(true);
   huxerui::detail::ValidatePoint(start);
@@ -781,6 +836,7 @@ void UiTest::Drag(Point start, Point end, UiDragOptions options) {
     Pump();
   });
 }
+
 UiSnapshot UiTest::CaptureSnapshot() const {
   session_->Check();
   return UiSnapshot(session_->structure);

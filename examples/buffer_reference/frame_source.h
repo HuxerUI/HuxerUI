@@ -35,6 +35,7 @@ struct Analysis {
 };
 
 Analysis Analyze(const GrayFrame& frame);
+
 void Fill(std::span<std::byte> storage, std::int64_t sequence);
 
 // UI-thread, pull-only source. Finish reading a returned frame before calling Next again.
@@ -43,10 +44,12 @@ class FrameSource {
 public:
   using Completion = std::function<void(PlatformResult<GrayFrame>)>;
   virtual ~FrameSource() = default;
+
   virtual void Next(Completion completion) = 0;
 };
 
 std::shared_ptr<FrameSource> CreateBridgeSource(PlatformChannel channel);
+
 void Install(ApplicationContext& root);
 
 } // namespace huxerui::example::buffer_reference

@@ -17,6 +17,7 @@
   std::function<void(std::uint64_t)> huxeruiCommand;
 }
 - (void)activate:(id)sender;
+
 - (void)invokeCommand:(NSMenuItem*)sender;
 @end
 

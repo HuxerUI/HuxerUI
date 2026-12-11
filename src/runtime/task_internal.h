@@ -25,15 +25,18 @@ struct SystemTaskStopState {
 
 /// Queues the current participating wait so it can observe a requested stop.
 void WakeStoppedTask(const SystemTaskStopState& stop) noexcept;
+
 /// Checks whether this exact system execution is running on the current thread.
 bool IsCurrentSystemTask(const SystemTaskStopState& stop) noexcept;
+
 /// Indicates that the current system task is executing its bounded cleanup.
 bool IsSystemTaskCleaningUp() noexcept;
+
 /// Launches admitted work under the application context with cooperative stop enabled.
 TaskHandle LaunchSystemTask(const std::shared_ptr<TaskScopeImpl>& scope, Task<void> task,
                             std::shared_ptr<SystemTaskStopState> stop);
 
-[[nodiscard]] std::size_t WorkerConcurrency() noexcept;
+std::size_t WorkerConcurrency() noexcept;
 
 /// Creates ordinary task ownership with explicit dispatch and callback provenance.
 /// @param dispatcher Queued application-thread posting function, weakly bound to the original application.
@@ -41,6 +44,7 @@ TaskHandle LaunchSystemTask(const std::shared_ptr<TaskScopeImpl>& scope, Task<vo
 /// @return Shared scope state whose closure invalidates pending resumes and externally posted callbacks.
 std::shared_ptr<TaskScopeImpl>
 MakeTaskScopeState(UiThreadDispatcher dispatcher, std::shared_ptr<ExecutionContext> execution);
+
 /// Idempotently closes a scope and cancels its retained executions before its owner retires.
 /// @param scope Scope to close on its owning application thread; a null scope is harmless.
 void CloseTaskScope(const std::shared_ptr<TaskScopeImpl>& scope) noexcept;

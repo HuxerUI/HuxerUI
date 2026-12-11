@@ -2160,6 +2160,7 @@ int RunMcppCommand(const Project& project, BuildOptions& options, std::string_vi
 
 void PublishPackageArtifacts(std::span<const PackageArtifact> artifacts, const std::filesystem::path& destination,
                              std::ostream& output);
+
 void PackagePlatform(const PlatformDriver& platform, std::span<const PlatformCommandContext> contexts,
                      const BuildOptions& options, std::ostream& output);
 

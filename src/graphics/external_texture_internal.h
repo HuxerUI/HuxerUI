@@ -14,9 +14,12 @@ public:
   ExternalTextureFrameRequester(UiWindow& ui_window, UiThreadDispatcher dispatch_to_ui_thread)
       : ui_window_(&ui_window), dispatch_to_ui_thread_(std::move(dispatch_to_ui_thread)) {}
 
-  [[nodiscard]] bool CanRequestFrames();
+  bool CanRequestFrames();
+
   void RequestFrame();
+
   void SetActive(const std::shared_ptr<ExternalTexture>& texture, bool active);
+
   void Close() noexcept;
 
 private:

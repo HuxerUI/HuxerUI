@@ -41,11 +41,11 @@ public:
     [NSFileManager.defaultManager removeItemAtURL:url_ error:nil];
   }
 
-  [[nodiscard]] File Child(std::string_view name) const {
+  File Child(std::string_view name) const {
     return File(File(url_.path.UTF8String), name);
   }
 
-  [[nodiscard]] NSURL* ChildURL(NSString* name) const {
+  NSURL* ChildURL(NSString* name) const {
     return [url_ URLByAppendingPathComponent:name isDirectory:NO];
   }
 

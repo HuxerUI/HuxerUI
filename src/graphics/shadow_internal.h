@@ -12,7 +12,7 @@ struct ResolvedShadow {
   float corner_radius = 0.0F;
   float standard_deviation = 0.0F;
 
-  [[nodiscard]] bool IsEmpty() const noexcept {
+  bool IsEmpty() const noexcept {
     return caster.IsEmpty();
   }
 };

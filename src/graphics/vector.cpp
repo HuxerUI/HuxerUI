@@ -42,11 +42,11 @@ public:
     return std::bit_cast<float>(U32());
   }
 
-  [[nodiscard]] bool AtEnd() const noexcept {
+  bool AtEnd() const noexcept {
     return offset_ == bytes_.size();
   }
 
-  [[nodiscard]] std::size_t RemainingBytes() const noexcept {
+  std::size_t RemainingBytes() const noexcept {
     return bytes_.size() - offset_;
   }
 

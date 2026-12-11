@@ -682,7 +682,6 @@ class ApplicationTimerQueue final : public std::enable_shared_from_this<Applicat
 public:
   explicit ApplicationTimerQueue(UiThreadDispatcher dispatcher)
       : dispatcher_(std::move(dispatcher)), owner_thread_(std::this_thread::get_id()) {}
-
   ~ApplicationTimerQueue() {
     Close();
   }
@@ -881,9 +880,13 @@ std::optional<AppDirectories> Runtime::CreateAppDirectories() { return {}; }
 std::shared_ptr<detail::FileAccessStore> Runtime::CreateFileAccessStore(const AppDirectories&) { return {}; }
 
 std::shared_ptr<detail::HttpTransport> Runtime::CreateHttpTransport() { return {}; }
+
 std::shared_ptr<detail::LocalNotificationTransport> Runtime::CreateLocalNotificationTransport() { return {}; }
+
 std::shared_ptr<detail::PermissionTransport> Runtime::CreatePermissionTransport() { return {}; }
+
 std::shared_ptr<detail::SystemTrayTransport> Runtime::CreateSystemTrayTransport() { return {}; }
+
 std::shared_ptr<detail::SystemTaskTransport> Runtime::CreateSystemTaskTransport() { return {}; }
 
 } // namespace huxerui

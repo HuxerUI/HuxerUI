@@ -654,7 +654,7 @@ class FileInputStreamBackend final : public InputStreamBackend {
 public:
   explicit FileInputStreamBackend(const fs::path& path) : stream_(path, std::ios::binary) {}
 
-  [[nodiscard]] bool IsOpen() const noexcept {
+  bool IsOpen() const noexcept {
     return stream_.is_open();
   }
 
@@ -690,7 +690,7 @@ public:
                 std::ios::binary | std::ios::out | (mode == FileWriteMode::Append ? std::ios::app : std::ios::trunc)),
         persist_(persist) {}
 
-  [[nodiscard]] bool IsOpen() const noexcept {
+  bool IsOpen() const noexcept {
     return stream_.is_open();
   }
 
@@ -1238,7 +1238,9 @@ public:
     }
     return *this;
   }
-  [[nodiscard]] HANDLE Get() const { return value_; }
+
+  HANDLE Get() const { return value_; }
+
   [[nodiscard]] HANDLE Release() { return std::exchange(value_, INVALID_HANDLE_VALUE); }
 
 private:
@@ -1458,47 +1460,76 @@ public:
   LocalFileReferenceBackend(File file, bool writable, FileReferenceCoordination coordination = {},
                             FileReferenceBookmark bookmark = {});
   ~LocalFileReferenceBackend() override;
-  [[nodiscard]] FileReference Reference(std::optional<std::string> content_type = {});
-  [[nodiscard]] FileReferenceMetadata Metadata(std::string* entry_key = nullptr, int parent_descriptor = -1) const;
-  [[nodiscard]] std::string EntryKey() const override;
-  [[nodiscard]] std::optional<File> AsFile() const override;
+
+  FileReference Reference(std::optional<std::string> content_type = {});
+
+  FileReferenceMetadata Metadata(std::string* entry_key = nullptr, int parent_descriptor = -1) const;
+
+  std::string EntryKey() const override;
+
+  std::optional<File> AsFile() const override;
+
   IoResult<Bytes> MakeBookmark() override;
+
   IoResult<InputStream> OpenReadSync() override;
+
   IoResult<OutputStream> OpenWriteSync() override;
+
   IoResult<RandomAccessStream> OpenRandomAccessSync(FileAccessMode access, FileOpenMode mode) override;
+
   IoResult<Bytes> ReadBytesSync() override;
+
   IoResult<std::vector<FileReference>> ListChildrenSync() override;
+
   IoResult<FileReference> CreateDirectorySync(std::string_view name) override;
+
   std::function<void()> OpenRead(FileReferenceInputStreamCompletion completion) override;
+
   std::function<void()> OpenWrite(FileReferenceOutputStreamCompletion completion) override;
+
   std::function<void()> ReadBytes(FileReferenceBytesCompletion completion) override;
+
   std::function<void()> ImportTo(File destination, bool overwrite,
                                  FileReferenceCompletion<std::uint64_t> completion) override;
+
   std::function<void()> ReplaceWith(File source, FileReferenceBoolCompletion completion) override;
+
   std::function<void()> ListChildren(FileReferenceCompletion<std::vector<FileReference>> completion) override;
+
   std::function<void()> FindChild(std::string name,
                                   FileReferenceCompletion<std::optional<FileReference>> completion) override;
+
   std::function<void()> CreateDirectory(std::string name,
                                         FileReferenceCompletion<FileReferenceWriteResult> completion) override;
+
   std::function<void()> CopyFileFrom(FileReferenceSource source, std::string name, bool overwrite,
                                      std::optional<FileReference> existing,
                                      FileReferenceCompletion<FileReferenceWriteResult> completion) override;
+
   std::function<void()> CheckCopyDestination(FileReferenceSource destination,
                                              FileReferenceCompletion<bool> completion) override;
 
 private:
   friend Task<IoResult<std::shared_ptr<FileReferenceBackend>>> MakeLocalDirectoryBackend(File directory);
+
   LocalFileReferenceBackend(const LocalFileReferenceBackend& parent, std::string name, int parent_descriptor);
-  [[nodiscard]] std::shared_ptr<LocalFileReferenceBackend> ChildBackend(std::string name, int parent_descriptor = -1);
+
+  std::shared_ptr<LocalFileReferenceBackend> ChildBackend(std::string name, int parent_descriptor = -1);
+
   void Coordinate(const File& item, bool writing, const std::function<void()>& operation);
 
-  [[nodiscard]] InputStream OpenInput(const std::atomic<bool>& canceled);
-  [[nodiscard]] std::shared_ptr<ReferenceOutputStreamBackend> OpenOutput(const std::atomic<bool>& canceled);
-  [[nodiscard]] std::vector<FileReference> ReadChildren(const std::atomic<bool>& canceled);
-  [[nodiscard]] FileReferenceWriteResult CreateChildDirectory(const std::string& name,
+  InputStream OpenInput(const std::atomic<bool>& canceled);
+
+  std::shared_ptr<ReferenceOutputStreamBackend> OpenOutput(const std::atomic<bool>& canceled);
+
+  std::vector<FileReference> ReadChildren(const std::atomic<bool>& canceled);
+
+  FileReferenceWriteResult CreateChildDirectory(const std::string& name,
                                                               const std::atomic<bool>& canceled);
-  [[nodiscard]] Bytes ReadAll(const std::atomic<bool>& canceled);
-  [[nodiscard]] ReferenceStreamCoordination StreamCoordination(bool writing);
+
+  Bytes ReadAll(const std::atomic<bool>& canceled);
+
+  ReferenceStreamCoordination StreamCoordination(bool writing);
 
   struct Anchor;
   File file_;
@@ -1510,12 +1541,14 @@ private:
   std::string entry_key_;
   FileReferenceMetadata metadata_;
 #if defined(_WIN32)
-  [[nodiscard]] ReferenceHandle OpenNative(ACCESS_MASK access = FILE_READ_ATTRIBUTES) const;
+  ReferenceHandle OpenNative(ACCESS_MASK access = FILE_READ_ATTRIBUTES) const;
 #else
-  [[nodiscard]] int OpenDirectory() const;
+  int OpenDirectory() const;
 #endif
-  [[nodiscard]] int OpenFile(FileAccessMode access = FileAccessMode::ReadOnly) const;
-  [[nodiscard]] FileReferenceWriteResult CopyFromLocal(LocalFileReferenceBackend& source, const std::string& name,
+
+  int OpenFile(FileAccessMode access = FileAccessMode::ReadOnly) const;
+
+  FileReferenceWriteResult CopyFromLocal(LocalFileReferenceBackend& source, const std::string& name,
                                                        bool overwrite, const std::atomic<bool>& canceled);
 };
 
@@ -1568,9 +1601,11 @@ LocalFileReferenceBackend::LocalFileReferenceBackend(const LocalFileReferenceBac
 }
 
 LocalFileReferenceBackend::~LocalFileReferenceBackend() = default;
+
 std::string LocalFileReferenceBackend::EntryKey() const {
   return entry_key_;
 }
+
 std::optional<File> LocalFileReferenceBackend::AsFile() const {
   return file_;
 }
@@ -1816,6 +1851,7 @@ FileReference LocalFileReferenceBackend::Reference(std::optional<std::string> co
   }
   return MakeFileReference(std::move(metadata), shared_from_this());
 }
+
 std::shared_ptr<LocalFileReferenceBackend>
 LocalFileReferenceBackend::ChildBackend(std::string name, int parent_descriptor) {
   CheckReferenceChildName(name);

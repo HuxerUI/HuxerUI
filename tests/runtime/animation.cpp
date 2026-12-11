@@ -269,6 +269,7 @@ struct ClippedSceneEffect {
     frame.incoming.transform.translate_x = 30.0F * (1.0F - context.progress);
     return frame;
   }
+
   bool operator==(const ClippedSceneEffect&) const = default;
 };
 
@@ -277,6 +278,7 @@ struct RecursiveSceneEffect {
     interaction_scene_transition->Run(TransitionSpec{}, [] {});
     return {};
   }
+
   bool operator==(const RecursiveSceneEffect&) const = default;
 };
 
@@ -285,6 +287,7 @@ struct FailingSceneEffect {
     if (context.progress > 0.0F) { throw std::invalid_argument("HuxerUI test effect failure"); }
     return FadeTransition{}.Evaluate(context);
   }
+
   bool operator==(const FailingSceneEffect&) const = default;
 };
 }
@@ -395,6 +398,7 @@ struct TestNodePresentation {
   std::vector<ClipShape> clips;
 
   static const detail::ModifierDescriptor& Descriptor();
+
   bool operator==(const TestNodePresentation&) const = default;
 };
 
@@ -555,9 +559,11 @@ struct SplitSceneEffect {
 struct FailingScenePainter {
   bool preflight = true;
   TransitionFrame Evaluate(const TransitionContext& context) const { return FadeTransition{}.Evaluate(context); }
+
   void Paint(PaintContext&, const TransitionContext& context) const {
     if (preflight || context.progress > 0.0F) { throw std::invalid_argument("HuxerUI test paint failure"); }
   }
+
   bool operator==(const FailingScenePainter&) const = default;
 };
 
@@ -750,6 +756,7 @@ struct ThemedSurface {
   class Extension final : public NodeExtension {
   public:
     Extension(ViewNode&, const ThemedSurface&) {}
+
     void Update(ViewNode&, const ThemedSurface&) {}
   };
 
@@ -768,6 +775,7 @@ struct ThemedSurface {
 struct InvalidExtensionConstructor {
   struct Extension : NodeExtension {
     explicit Extension(ViewNode&) {}
+
     void Update(ViewNode&, const InvalidExtensionConstructor&) {}
   };
 
@@ -777,6 +785,7 @@ struct InvalidExtensionConstructor {
 struct InvalidExtensionUpdate {
   struct Extension : NodeExtension {
     Extension(ViewNode&, const InvalidExtensionUpdate&) {}
+
     void Update(ViewNode&, InvalidExtensionUpdate&) {}
   };
 
@@ -821,6 +830,7 @@ struct SwipeOffset {
   class Extension final : public NodeExtension {
   public:
     Extension(ViewNode& node, const SwipeOffset& value) { Update(node, value); }
+
     void Update(ViewNode&, const SwipeOffset& value) { motion_ = value.motion; }
 
     FrameResult OnFrame(ViewNode&, const FrameInfo& frame) override {

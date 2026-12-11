@@ -714,8 +714,11 @@ struct detail::DockConfiguration {
   std::optional<DockWorkspaceAssignment> workspace{};
 
   static const ModifierDescriptor& Descriptor();
+
   static std::shared_ptr<ViewSpec> MakeSpec(const std::vector<DockItem>& items, const DockTree& tree);
+
   static View DefaultBar(const DockTabBarBinding& binding);
+
   View Compose(bool accepts_transfers, bool can_detach) const;
 };
 

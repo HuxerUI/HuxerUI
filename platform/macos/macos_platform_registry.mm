@@ -63,7 +63,9 @@ static NSString* ToNSString(std::string_view value) {
   std::optional<FileReference> reference_;
   __strong NSURL* file_url_;
 }
+
 - (instancetype)initForHuxerUIWithReference:(FileReference)reference fileURL:(NSURL*)file_url;
+
 - (FileReference)referenceForHuxerUI;
 @end
 
@@ -91,7 +93,9 @@ static FileReference UnwrapFileReference(HUXFileReference* reference) {
 @private
   BufferReference reference_;
 }
+
 - (instancetype)initForHuxerUIWithReference:(BufferReference)reference;
+
 - (BufferReference)referenceForHuxerUI;
 @end
 
@@ -114,7 +118,9 @@ static BufferReference UnwrapBufferReference(HUXBufferReference* reference) {
   __strong NSArray<HUXFileReference*>* file_references_;
   __strong NSArray<HUXBufferReference*>* buffer_references_;
 }
+
 - (instancetype)initForHuxerUIWithEnvelope:(PlatformPayload::Envelope)envelope;
+
 - (PlatformPayload)platformPayloadForHuxerUI;
 @end
 
@@ -164,6 +170,7 @@ static HUXPlatformPayloadKind ToObjectiveCKind(PlatformPayloadKind kind) {
   bool active_;
 }
 - (instancetype)initWithEvents:(PlatformEventEmitter)events;
+
 - (void)close;
 @end
 
@@ -212,7 +219,9 @@ static HUXPlatformPayloadKind ToObjectiveCKind(PlatformPayloadKind kind) {
   std::function<void(PlatformResult<PlatformPayload>)> completion_;
 }
 - (instancetype)initWithCompletion:(std::function<void(PlatformResult<PlatformPayload>)>)completion;
+
 - (std::function<void(PlatformResult<PlatformPayload>)>)takeCompletion;
+
 - (void)close;
 @end
 
@@ -278,7 +287,6 @@ class ObjectiveCPlatformInstanceBridge final {
 public:
   ObjectiveCPlatformInstanceBridge(id instance, HUXMacPlatformEventEmitter* events)
       : instance_(instance), events_(events) {}
-
   ~ObjectiveCPlatformInstanceBridge() {
     Dispose();
   }
@@ -328,11 +336,11 @@ public:
     events_ = nil;
   }
 
-  [[nodiscard]] id Instance() const noexcept {
+  id Instance() const noexcept {
     return instance_;
   }
 
-  [[nodiscard]] bool Disposed() const noexcept {
+  bool Disposed() const noexcept {
     return disposed_;
   }
 

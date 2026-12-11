@@ -45,6 +45,7 @@ struct ArcBounds {
         from.height + (to.height - from.height) * progress,
     };
   }
+
   bool operator==(const ArcBounds&) const = default;
 };
 

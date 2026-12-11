@@ -21,7 +21,6 @@ class LinuxDropPreparation final : public std::enable_shared_from_this<LinuxDrop
 public:
   LinuxDropPreparation(GdkDrop* drop, UiThreadDispatcher dispatcher)
       : drop_(GDK_DROP(g_object_ref(drop))), dispatcher_(std::move(dispatcher)) {}
-
   ~LinuxDropPreparation() {
     g_object_unref(cancellable_);
     g_object_unref(drop_);

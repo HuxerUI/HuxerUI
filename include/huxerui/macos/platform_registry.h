@@ -15,6 +15,7 @@ NS_SWIFT_NAME(FileReference)
 @property(nonatomic, readonly) NSURL* fileURL;
 
 - (instancetype)init NS_UNAVAILABLE;
+
 + (instancetype)new NS_UNAVAILABLE;
 
 @end
@@ -27,6 +28,7 @@ NS_SWIFT_NAME(BufferReference)
 
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
+
 - (instancetype)initWithBytes:(const void* _Nullable)bytes length:(NSUInteger)length owner:(id)owner
     NS_SWIFT_NAME(init(bytes:length:owner:));
 
@@ -63,30 +65,51 @@ NS_SWIFT_NAME(PlatformPayload)
 @property(nonatomic, readonly) HUXPlatformPayloadKind kind;
 
 - (instancetype)init NS_UNAVAILABLE;
+
 + (instancetype)new NS_UNAVAILABLE;
 
 + (instancetype)nullValue NS_SWIFT_NAME(null());
+
 + (instancetype)booleanValue:(BOOL)value NS_SWIFT_NAME(boolean(_:));
+
 + (instancetype)integerValue:(int64_t)value NS_SWIFT_NAME(integer(_:));
+
 + (instancetype)doubleValue:(double)value NS_SWIFT_NAME(double(_:));
+
 + (instancetype)stringValue:(NSString*)value NS_SWIFT_NAME(string(_:));
+
 + (instancetype)bytesValue:(NSData*)value NS_SWIFT_NAME(bytes(_:));
+
 + (instancetype)listValue:(NSArray<HUXPlatformPayload*>*)value NS_SWIFT_NAME(list(_:));
+
 + (instancetype)objectValue:(NSDictionary<NSString*, HUXPlatformPayload*>*)value NS_SWIFT_NAME(object(_:));
+
 + (instancetype)externalTextureValue:(HUXExternalTexture*)texture NS_SWIFT_NAME(externalTexture(_:));
+
 + (instancetype)fileReferenceValue:(HUXFileReference*)reference NS_SWIFT_NAME(fileReference(_:));
+
 + (instancetype)bufferReferenceValue:(HUXBufferReference*)reference NS_SWIFT_NAME(bufferReference(_:));
 
 - (BOOL)booleanValue NS_SWIFT_NAME(boolean());
+
 - (int64_t)integerValue NS_SWIFT_NAME(integer());
+
 - (double)doubleValue NS_SWIFT_NAME(double());
+
 - (NSString*)stringValue NS_SWIFT_NAME(string());
+
 - (NSData*)bytesValue NS_SWIFT_NAME(bytes());
+
 - (HUXExternalTexture*)externalTextureValue NS_SWIFT_NAME(externalTexture());
+
 - (HUXFileReference*)fileReferenceValue NS_SWIFT_NAME(fileReference());
+
 - (HUXBufferReference*)bufferReferenceValue NS_SWIFT_NAME(bufferReference());
+
 - (HUXPlatformPayload*)field:(NSString*)name NS_SWIFT_NAME(field(_:));
+
 - (HUXPlatformPayload*)elementAtIndex:(NSUInteger)index NS_SWIFT_NAME(element(at:));
+
 - (void)validateFields:(NSSet<NSString*>*)fields NS_SWIFT_NAME(validate(fields:));
 
 @end
@@ -99,6 +122,7 @@ NS_SWIFT_NAME(PlatformEventEmitter)
 NS_SWIFT_NAME(PlatformResult)
 @protocol HUXPlatformResult <NSObject>
 - (void)complete:(HUXPlatformPayload*)value;
+
 - (void)failWithCode:(NSString*)code
              message:(NSString*)message
              details:(HUXPlatformPayload*)details;
@@ -114,6 +138,7 @@ NS_SWIFT_NAME(PlatformModule)
 - (nullable id<HUXPlatformCancellation>)invoke:(NSString*)method
                                       arguments:(HUXPlatformPayload*)arguments
                                          result:(id<HUXPlatformResult>)result;
+
 - (void)dispose;
 @end
 
@@ -129,6 +154,7 @@ NS_SWIFT_NAME(AppKitPlatformView)
 @property(nonatomic, readonly) NSView* view;
 @optional
 - (void)updateWithProperties:(HUXPlatformPayload*)properties;
+
 - (nullable id<HUXPlatformCancellation>)invoke:(NSString*)method
                                       arguments:(HUXPlatformPayload*)arguments
                                          result:(id<HUXPlatformResult>)result;
@@ -230,14 +256,19 @@ class ObjectiveCPlatformViewInstance;
 PlatformChannel CreateObjectiveCPlatformModule(UiWindow& ui_window, NSWindow* owner,
                                                id<HUXAppKitPlatformModuleFactory> factory,
                                                PlatformPayload options);
+
 std::shared_ptr<ObjectiveCPlatformViewInstance>
 CreateObjectiveCPlatformView(UiWindow& ui_window, NSWindow* owner,
                              id<HUXAppKitPlatformViewFactory> factory, PlatformPayload properties,
                              PlatformEventEmitter events, bool update_required, bool channel_required);
+
 NSView* GetObjectiveCPlatformView(const std::shared_ptr<ObjectiveCPlatformViewInstance>& instance);
+
 void UpdateObjectiveCPlatformView(const std::shared_ptr<ObjectiveCPlatformViewInstance>& instance,
                                   PlatformPayload properties);
+
 void DisposeObjectiveCPlatformView(const std::shared_ptr<ObjectiveCPlatformViewInstance>& instance) noexcept;
+
 PlatformChannel GetObjectiveCPlatformViewChannel(const std::shared_ptr<ObjectiveCPlatformViewInstance>& instance);
 
 template <class Properties> PlatformPayload EncodeObjectiveCPlatformViewProperties(const PlatformValue& value) {

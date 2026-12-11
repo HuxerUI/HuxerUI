@@ -21,10 +21,13 @@ public:
   }
 
   const TextEditingValue& Value() const { return editing_.value; }
+
   TextInputConfiguration Configuration() const override {
     return {.multiline = true, .keyboard_policy = SoftwareKeyboardPolicy::Manual};
   }
+
   TextInputState State() const override { return state_; }
+
   TextInputState BeginTextInput(TextInputSessionId session_id) override {
     state_.session_id = session_id;
     state_.revision = 1;
@@ -55,10 +58,13 @@ public:
   TextInputGeometry QueryTextInputGeometry(TextInputSessionId session_id, TextRange) const override {
     return {TextInputResultCode::Ok, session_id, {10.0F, 0.0F, 1.0F, 20.0F}, {}};
   }
+
   TextInputPositionResult QueryTextInputPosition(TextInputSessionId session_id, Point) const override {
     return {TextInputResultCode::Rejected, session_id, {}};
   }
+
   TextInputKeyResult HandleTextKey(const KeyEvent&) override { return TextInputKeyResult::Unhandled; }
+
   void EndTextInput(TextInputSessionId, TextInputEndReason) override { state_.session_id = 0; }
 
 private:
@@ -71,7 +77,9 @@ std::weak_ptr<BoundedEditor> bounded_editor;
 struct BoundedEditorInput {
   struct Extension final : NodeExtension {
     Extension(ViewNode&, const BoundedEditorInput&) {}
+
     void Update(ViewNode&, const BoundedEditorInput&) {}
+
     std::shared_ptr<TextInputClient> GetTextInputClient() noexcept override { return bounded_editor.lock(); }
   };
 };

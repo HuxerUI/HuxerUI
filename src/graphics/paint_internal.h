@@ -18,10 +18,12 @@ public:
 
   TextLayout CreateTextLayout(const AttributedText& text, const TextStyle& style, float width,
                               const TextLayoutOptions& options) override;
+
   virtual std::unique_ptr<TextLayoutBackend> CreatePlatformTextLayout(
       const AttributedText& text, const TextStyle& style, float width, const TextLayoutOptions& options) = 0;
 
   void RequireThread() const;
+
   Result<Bitmap, SnapshotError> RenderBitmap(const RenderFrame& frame, Rect bounds, float scale,
                                              Color background = Color::Transparent());
 
@@ -65,6 +67,7 @@ private:
 };
 
 bool CanReplayOffscreen(const RenderNode* root);
+
 Size BitmapDimensions(Rect bounds, float scale);
 
 struct BackdropAccess {
@@ -74,11 +77,17 @@ struct BackdropAccess {
   };
 
   static const BackdropFilter::Sampling& Sampling(const BackdropFilter& filter) noexcept;
+
   static const BackdropShader* Shader(const BackdropFilter& filter) noexcept;
+
   static std::span<const float> Parameters(const BackdropFilter& filter) noexcept;
+
   static std::span<const ShaderSource> Sources(const BackdropShader& shader) noexcept;
+
   static std::string_view Source(const BackdropShader& shader, BackdropShader::Language language) noexcept;
+
   static Rect SampleBounds(const DrawBackdropCommand& command) noexcept;
+
   static bool HasCommands(const PaintSequence& sequence) noexcept;
 };
 
@@ -150,13 +159,21 @@ inline float RasterImageScale(const RasterImage& image) noexcept {
 std::uint64_t RasterImageIdentity(const RasterImage& image) noexcept;
 
 void ValidateColor(Color color, const char* message);
+
 void ValidateCornerRadii(CornerRadii radii, const char* message);
+
 void ValidateGradient(const LinearGradient& gradient);
+
 void ValidateGradient(const RadialGradient& gradient);
+
 void ValidateBrush(const Brush& brush);
+
 Brush ModulateBrush(const Brush& brush, std::optional<Color> tint, float opacity);
+
 Transform2D ResolveGradientTransform(Rect rect, const LinearGradient& gradient) noexcept;
+
 Transform2D ResolveGradientTransform(Rect rect, const RadialGradient& gradient) noexcept;
+
 void PaintVisualFill(PaintContext& context, Rect bounds, const VisualFill& fill, CornerRadii corner_radii,
                      float opacity = 1.0F);
 

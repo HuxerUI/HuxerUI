@@ -55,7 +55,9 @@ public:
       : drag_(std::move(drag)), button_(swapped_buttons ? MK_RBUTTON : MK_LBUTTON) {}
 
   const std::shared_ptr<WindowDrag>& Drag() const noexcept { return drag_; }
+
   bool Released() const noexcept { return released_; }
+
   bool ReleasedOutsideApplication() const noexcept { return released_outside_application_; }
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** value) override {
@@ -71,7 +73,9 @@ public:
     AddRef();
     return S_OK;
   }
+
   ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
+
   ULONG STDMETHODCALLTYPE Release() override {
     const ULONG remaining = --references_;
     if (!remaining) delete this;
@@ -87,6 +91,7 @@ public:
     }
     return S_OK;
   }
+
   HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override { return DRAGDROP_S_USEDEFAULTCURSORS; }
 
   HRESULT STDMETHODCALLTYPE GetData(FORMATETC* format, STGMEDIUM* medium) override {
@@ -99,18 +104,23 @@ public:
     medium->tymed = TYMED_HGLOBAL;
     return S_OK;
   }
+
   HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC*, STGMEDIUM*) override { return DV_E_FORMATETC; }
+
   HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC* format) override {
     if (!format) return E_POINTER;
     return format->cfFormat == ApplicationDragFormat() && (format->tymed & TYMED_HGLOBAL) &&
            format->dwAspect == DVASPECT_CONTENT && format->lindex == -1 ? S_OK : DV_E_FORMATETC;
   }
+
   HRESULT STDMETHODCALLTYPE GetCanonicalFormatEtc(FORMATETC*, FORMATETC* output) override {
     if (!output) return E_POINTER;
     *output = {};
     return DATA_S_SAMEFORMATETC;
   }
+
   HRESULT STDMETHODCALLTYPE SetData(FORMATETC*, STGMEDIUM*, BOOL) override { return E_NOTIMPL; }
+
   HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD direction, IEnumFORMATETC** value) override {
     if (!value) return E_POINTER;
     *value = nullptr;
@@ -118,10 +128,13 @@ public:
     const FORMATETC format{static_cast<CLIPFORMAT>(ApplicationDragFormat()), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
     return SHCreateStdEnumFmtEtc(1, &format, value);
   }
+
   HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC*, DWORD, IAdviseSink*, DWORD*) override {
     return OLE_E_ADVISENOTSUPPORTED;
   }
+
   HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override { return OLE_E_ADVISENOTSUPPORTED; }
+
   HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA**) override { return OLE_E_ADVISENOTSUPPORTED; }
 
 private:
@@ -237,6 +250,7 @@ public:
   }
 
   ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
+
   ULONG STDMETHODCALLTYPE Release() override {
     const ULONG remaining = --references_;
     if (remaining == 0) {

@@ -37,14 +37,22 @@ struct LogicalTextRange {
 class LogicalTextSelection {
 public:
   void SetSource(std::shared_ptr<const TextSelectionSource> source);
+
   void Clear() noexcept;
+
   void Select(LogicalTextPosition anchor, LogicalTextPosition active);
+
   void Extend(LogicalTextPosition active);
+
   bool SelectAll();
-  [[nodiscard]] const std::optional<LogicalTextPosition>& Anchor() const noexcept { return anchor_; }
-  [[nodiscard]] std::optional<LogicalTextRange> Range() const;
-  [[nodiscard]] std::optional<std::string> Copy() const;
-  [[nodiscard]] const std::shared_ptr<const TextSelectionSource>& Source() const noexcept { return source_; }
+
+  const std::optional<LogicalTextPosition>& Anchor() const noexcept { return anchor_; }
+
+  std::optional<LogicalTextRange> Range() const;
+
+  std::optional<std::string> Copy() const;
+
+  const std::shared_ptr<const TextSelectionSource>& Source() const noexcept { return source_; }
 
 private:
   std::shared_ptr<const TextSelectionSource> source_;

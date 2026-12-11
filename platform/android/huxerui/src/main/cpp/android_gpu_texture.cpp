@@ -266,7 +266,6 @@ void DispatchSurfaceStream(std::uint64_t token) noexcept {
 class OutputSurface final {
 public:
   ~OutputSurface();
-
   OutputSurface(const OutputSurface&) = delete;
   OutputSurface& operator=(const OutputSurface&) = delete;
 
@@ -283,11 +282,11 @@ private:
 class SurfaceStream final {
 public:
   ~SurfaceStream();
-
   SurfaceStream(const SurfaceStream&) = delete;
   SurfaceStream& operator=(const SurfaceStream&) = delete;
 
-  [[nodiscard]] android::LocalRef<jobject> NewSurfaceLocalRef(JNIEnv* environment) const;
+  android::LocalRef<jobject> NewSurfaceLocalRef(JNIEnv* environment) const;
+
   void SetDefaultBufferSize(JNIEnv* environment, int pixel_width, int pixel_height);
 
 private:
@@ -321,24 +320,31 @@ bool HasExtension(const char* list, std::string_view name) noexcept {
 
 class GpuContext final {
 public:
-  [[nodiscard]] static GpuContext& Instance();
+  static GpuContext& Instance();
 
   GpuContext(const GpuContext&) = delete;
   GpuContext& operator=(const GpuContext&) = delete;
 
-  [[nodiscard]] std::shared_ptr<const android::GlFrame> CopyCurrentGlFrame(const android::GlTexture::Frame& frame);
-  [[nodiscard]] std::shared_ptr<SurfaceStream>
+  std::shared_ptr<const android::GlFrame> CopyCurrentGlFrame(const android::GlTexture::Frame& frame);
+
+  std::shared_ptr<SurfaceStream>
   CreateSurfaceStream(JNIEnv* environment, std::uint64_t callback_token, int pixel_width, int pixel_height);
-  [[nodiscard]] std::shared_ptr<const android::GlFrame>
+
+  std::shared_ptr<const android::GlFrame>
   LatchSurfaceStream(const std::shared_ptr<SurfaceStream>& stream, int pixel_width, int pixel_height);
-  [[nodiscard]] std::shared_ptr<OutputSurface>
+
+  std::shared_ptr<OutputSurface>
   CreateOutputSurface(JNIEnv* environment, jobject surface, int pixel_width, int pixel_height);
-  [[nodiscard]] bool Render(
+
+  bool Render(
       const std::shared_ptr<OutputSurface>& output, const std::shared_ptr<const android::GlFrame>& frame, Rect source,
       ImageSampling sampling
   );
+
   Bitmap ReadFrame(const android::GlFrame& frame);
-  [[nodiscard]] GLuint ImportFrameCurrent(const android::GlFrame& frame);
+
+  GLuint ImportFrameCurrent(const android::GlFrame& frame);
+
   void DeleteTexture(GLuint texture_name, EGLImageKHR image = EGL_NO_IMAGE_KHR) noexcept;
 
 private:

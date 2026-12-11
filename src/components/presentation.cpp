@@ -60,6 +60,7 @@ public:
   explicit SnackBarService(LayerController& layers) : layers_(layers) {}
 
   bool Dismiss(LayerId id);
+
   void Activate(LayerId id, const std::function<void()>& callback);
 
 private:
@@ -77,7 +78,9 @@ public:
   explicit DialogService(LayerController& layers) : layers_(layers) {}
 
   bool Update(LayerId id, ViewFactory content, std::shared_ptr<const Environment> environment);
+
   bool Update(LayerId id, DialogFactory content, std::shared_ptr<const Environment> environment);
+
   bool Dismiss(LayerId id);
 
 private:
@@ -91,23 +94,29 @@ private:
       DialogOptions options,
       std::shared_ptr<const Environment> environment
   );
+
   LayerId Show(ViewFactory content, DialogOptions options, std::shared_ptr<const Environment> environment);
+
   LayerId Show(DialogFactory content, DialogOptions options, std::shared_ptr<const Environment> environment);
+
   bool Update(
       LayerId id,
       ViewFactory content,
       const DialogOptions& options,
       std::shared_ptr<const Environment> environment
   );
+
   std::shared_ptr<LayerTransitionState> ReconcileTransition(
       LayerId id, const std::optional<PresentationMotion>& motion
   );
+
   ViewFactory PresentedContent(
       ViewFactory content,
       std::shared_ptr<LayerTransitionState> transition,
       std::shared_ptr<LayerId> id,
       bool dismissible
   ) const;
+
   static View StandardContent(
       const StringVariant& title,
       const StringVariant& message,
@@ -310,7 +319,7 @@ struct SnackBarPauseState {
     ++revision;
   }
 
-  [[nodiscard]] bool Paused() const noexcept {
+  bool Paused() const noexcept {
     return !application_active || surface_hovered || action_hovered || action_focused || action_pressed;
   }
 
@@ -352,7 +361,7 @@ public:
     }
   }
 
-  [[nodiscard]] bool HoverHitTest(ViewNode& node, Point position) const override {
+  bool HoverHitTest(ViewNode& node, Point position) const override {
     return node.Bounds().Contains(position);
   }
 
@@ -414,7 +423,7 @@ public:
     pause_ = modifier.pause;
   }
 
-  [[nodiscard]] bool HoverHitTest(ViewNode& node, Point position) const override {
+  bool HoverHitTest(ViewNode& node, Point position) const override {
     return node.Bounds().Contains(position);
   }
 
@@ -1939,7 +1948,7 @@ struct AnchoredPresentation : std::enable_shared_from_this<AnchoredPresentation>
     return false;
   }
 
-  [[nodiscard]] Rect ResolveTarget(const LayerAnchorTarget& target) const {
+  Rect ResolveTarget(const LayerAnchorTarget& target) const {
     if (target.mode == LayerAnchorMode::FixedWindowPoint) {
       return target.bounds;
     }
@@ -2091,7 +2100,7 @@ struct MenuChainSession : std::enable_shared_from_this<MenuChainSession> {
     });
   }
 
-  [[nodiscard]] bool IsExpanded(std::size_t depth, const std::shared_ptr<AnchoredPresentation>& anchor) const {
+  bool IsExpanded(std::size_t depth, const std::shared_ptr<AnchoredPresentation>& anchor) const {
     if (levels.size() <= depth + 1) {
       return false;
     }
@@ -2187,7 +2196,9 @@ public:
   explicit BottomSheetService(LayerController& layers) : layers_(layers) {}
 
   LayerId Show(ViewFactory content, BottomSheetOptions options, std::shared_ptr<const Environment> environment);
+
   LayerId Show(BottomSheetFactory content, BottomSheetOptions options, std::shared_ptr<const Environment> environment);
+
   bool Dismiss(LayerId id);
 
 private:
@@ -2198,7 +2209,7 @@ class PopupService {
 public:
   explicit PopupService(LayerController& layers) : layers_(layers) {}
 
-  [[nodiscard]] std::shared_ptr<AnchoredPresentation> CreatePresentation() const {
+  std::shared_ptr<AnchoredPresentation> CreatePresentation() const {
     return std::make_shared<AnchoredPresentation>(layers_);
   }
 
@@ -2209,6 +2220,7 @@ public:
       PopupOptions options,
       std::shared_ptr<const Environment> environment
   );
+
   LayerId Show(
       const std::shared_ptr<AnchoredPresentation>& anchor,
       LayerAnchorTarget target,
@@ -2216,8 +2228,10 @@ public:
       PopupOptions options,
       std::shared_ptr<const Environment> environment
   );
+
   bool Update(const std::shared_ptr<AnchoredPresentation>& anchor, LayerId id, ViewFactory content,
               std::shared_ptr<const Environment> environment);
+
   bool Update(const std::shared_ptr<AnchoredPresentation>& anchor, LayerId id, PopupFactory content,
               std::shared_ptr<const Environment> environment);
 
@@ -2229,7 +2243,7 @@ class MenuService {
 public:
   explicit MenuService(LayerController& layers) : layers_(layers) {}
 
-  [[nodiscard]] std::shared_ptr<AnchoredPresentation> CreatePresentation() const {
+  std::shared_ptr<AnchoredPresentation> CreatePresentation() const {
     return std::make_shared<AnchoredPresentation>(layers_);
   }
 
@@ -2240,6 +2254,7 @@ public:
       MenuOptions options,
       std::shared_ptr<const Environment> environment
   );
+
   LayerId Show(
       const std::shared_ptr<AnchoredPresentation>& anchor,
       LayerAnchorTarget target,
@@ -2261,8 +2276,11 @@ private:
       std::size_t depth,
       bool submenu
   );
+
   static void ValidateEntries(std::span<const MenuEntry> entries);
+
   static void PrepareEditingItem(MenuItem& item, const MenuChainSession& chain);
+
   static View ItemView(
       MenuItem item,
       MenuEntries submenu_entries,
@@ -2271,7 +2289,9 @@ private:
       std::size_t depth,
       std::size_t index
   );
+
   static View SeparatorView(const MenuStyle& style);
+
   static View Surface(
       const MenuEntries& entries,
       std::span<const MenuEntry> items,

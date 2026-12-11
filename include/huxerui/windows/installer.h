@@ -159,7 +159,8 @@ struct InstallerStatus {
 class InstallerHandle final {
 public:
   /// Returns the coalesced current status and observes it for composition invalidation.
-  [[nodiscard]] InstallerStatus Status() const;
+  InstallerStatus Status() const;
+
   /// Opens the Windows folder picker asynchronously with an optional initial destination.
   ///
   /// Launch the returned Task from a composition-owned TaskScope. The TaskScope queues its first resume after the
@@ -180,15 +181,20 @@ public:
   /// @throws std::runtime_error if the Windows folder picker fails.
   Task<std::optional<std::filesystem::path>>
   ChooseDestinationAsync(const std::filesystem::path& initial = {}) const;
+
   /// Plans and applies installation with optional overrides for the authored choices.
   /// @throws std::invalid_argument if `options.destination` is nonempty and not absolute.
   void Install(InstallerInstallOptions options = {}) const;
+
   /// Plans and applies repair of the detected product.
   void Repair() const;
+
   /// Plans and applies removal of the detected product.
   void Uninstall() const;
+
   /// Requests cooperative cancellation and rollback of an active operation.
   void Cancel() const;
+
   /// Answers the currently identified prompt. Stale prompt identities are ignored.
   /// For a restart prompt, Yes requests a restart and No defers it. Both choices close the installer.
   void Respond(std::uint64_t prompt_id, InstallerPromptChoice choice) const;

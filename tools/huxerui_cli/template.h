@@ -84,7 +84,7 @@ struct TemplateReplacement {
 };
 
 /// The embedded template of a desktop shell's process entry for a project's source style.
-[[nodiscard]] std::string_view DesktopEntryTemplate(const ProjectTemplateContext& context) noexcept;
+std::string_view DesktopEntryTemplate(const ProjectTemplateContext& context) noexcept;
 
 /// Loads an embedded template tree and renders every path and text file.
 /// @param root Embedded template directory relative to the CLI template root.

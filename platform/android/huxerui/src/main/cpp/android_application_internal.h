@@ -41,7 +41,7 @@ struct AndroidApplicationActivationInput {
 /// @param context Borrowed Android Context used to resolve file content.
 /// @param input Borrowed strings and byte array; file_size is -1 when unknown.
 /// @return A decoded activation, or nullopt when the envelope cannot identify a supported activation.
-[[nodiscard]] std::optional<ApplicationActivation> DecodeAndroidApplicationActivation(
+std::optional<ApplicationActivation> DecodeAndroidApplicationActivation(
     JavaVM* virtual_machine,
     JNIEnv* environment,
     jobject context,
@@ -51,6 +51,7 @@ struct AndroidApplicationActivationInput {
 /// Retains the captured clip and resolves one item's requested representations on a worker.
 Task<IoResult<ClipboardItem>> ReadAndroidClipboardItem(JavaVM* vm, JNIEnv* environment, jobject capture,
                                                        std::vector<std::string> types);
+
 /// Retains the captured file list and resolves its read grants on a worker.
 Task<IoResult<std::vector<FileReference>>> ReadAndroidClipboardFiles(JavaVM* vm, JNIEnv* environment, jobject context,
                                                                      jobject capture);
@@ -60,7 +61,7 @@ Task<IoResult<std::vector<FileReference>>> ReadAndroidClipboardFiles(JavaVM* vm,
 /// @param environment JNI environment used to acquire the host's global reference and method IDs.
 /// @param view Java HuxerUIApplication service host providing permission methods.
 /// @return A transport retaining the Java application host until it is released.
-[[nodiscard]] std::shared_ptr<PermissionTransport>
+std::shared_ptr<PermissionTransport>
 CreateAndroidPermissionTransport(JavaVM* virtual_machine, JNIEnv* environment, jobject view);
 
 /// Creates the notification bridge independently of any attached HuxerUIView.
@@ -68,7 +69,7 @@ CreateAndroidPermissionTransport(JavaVM* virtual_machine, JNIEnv* environment, j
 /// @param environment Current application-thread JNI environment used during initialization.
 /// @param view Java HuxerUIApplication service host whose methods implement notification operations.
 /// @return A transport retaining a global host reference until it is released.
-[[nodiscard]] std::shared_ptr<LocalNotificationTransport>
+std::shared_ptr<LocalNotificationTransport>
 CreateAndroidLocalNotificationTransport(JavaVM* virtual_machine, JNIEnv* environment, jobject view);
 
 /// Creates the task transport and binds its event receiver to this exact Android Runtime.

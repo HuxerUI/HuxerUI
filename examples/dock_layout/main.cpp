@@ -86,6 +86,7 @@ struct Document {
   std::string saved;
 
   bool Modified() const { return editing.text != saved; }
+
   bool operator==(const Document&) const = default;
 };
 

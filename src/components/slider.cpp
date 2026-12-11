@@ -120,11 +120,11 @@ public:
     };
   }
 
-  [[nodiscard]] bool HitTest(ViewNode& node, Point position) const override {
+  bool HitTest(ViewNode& node, Point position) const override {
     return node.IsEnabled() && node.Bounds().Contains(position);
   }
 
-  [[nodiscard]] bool HoverHitTest(ViewNode& node, Point position) const override {
+  bool HoverHitTest(ViewNode& node, Point position) const override {
     return HitTest(node, position);
   }
 
@@ -343,7 +343,7 @@ private:
     context.DrawCircle({stop_x, track.y + track.height * 0.5F}, radius, color);
   }
 
-  [[nodiscard]] float Snap(float value) const {
+  float Snap(float value) const {
     const float clamped = std::clamp(value, minimum_, maximum_);
     if (!step_.has_value() || clamped == minimum_ || clamped == maximum_) {
       return clamped;
@@ -358,7 +358,7 @@ private:
     EmitValue(minimum_ + (maximum_ - minimum_) * progress);
   }
 
-  [[nodiscard]] Rect ResolveTrackBounds(const ViewNode& node) const {
+  Rect ResolveTrackBounds(const ViewNode& node) const {
     const Rect frame = node.Bounds();
     const float maximum_thumb_width =
         std::max({style_.thumb_width, style_.hovered_thumb_width, style_.pressed_thumb_width, 0.0F});

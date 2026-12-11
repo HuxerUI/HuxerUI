@@ -517,7 +517,7 @@ public:
     }
   }
 
-  [[nodiscard]] JNIEnv* Get() const noexcept {
+  JNIEnv* Get() const noexcept {
     return environment_;
   }
 
@@ -679,15 +679,15 @@ public:
     DeleteGlobalReference(virtual_machine_, cancellation_class_);
   }
 
-  [[nodiscard]] huxerui::detail::PlatformChannelEndpoint NewEndpoint() const {
+  huxerui::detail::PlatformChannelEndpoint NewEndpoint() const {
     return create_endpoint_();
   }
 
-  [[nodiscard]] jobject Context() const noexcept {
+  jobject Context() const noexcept {
     return context_;
   }
 
-  [[nodiscard]] jobject NewEmitter(JNIEnv* environment, PlatformEventEmitter events) const {
+  jobject NewEmitter(JNIEnv* environment, PlatformEventEmitter events) const {
     auto retained_events = std::make_unique<PlatformEventEmitter>(std::move(events));
     const jlong handle = static_cast<jlong>(reinterpret_cast<std::uintptr_t>(retained_events.get()));
     jobject emitter = environment->NewObject(emitter_class_, emitter_constructor_, handle);
@@ -699,7 +699,7 @@ public:
     return emitter;
   }
 
-  [[nodiscard]] jobject NewResult(JNIEnv* environment,
+  jobject NewResult(JNIEnv* environment,
                                   std::function<void(PlatformResult<PlatformPayload>)> completion) const {
     auto retained_completion = std::make_unique<PlatformResultCompletion>(std::move(completion));
     const jlong handle = static_cast<jlong>(reinterpret_cast<std::uintptr_t>(retained_completion.get()));
@@ -733,7 +733,7 @@ public:
     }
   }
 
-  [[nodiscard]] JavaVM* VirtualMachine() const noexcept {
+  JavaVM* VirtualMachine() const noexcept {
     return virtual_machine_;
   }
 

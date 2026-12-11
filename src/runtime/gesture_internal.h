@@ -62,18 +62,18 @@ public:
 
   // A shared-tap recognizer may reject its own sequence in Update. Acceptance still belongs to the node's
   // common tap, so other consumers keep their usual release-hit and cancellation behavior.
-  [[nodiscard]] virtual bool SharesTap() const noexcept {
+  virtual bool SharesTap() const noexcept {
     return false;
   }
 
   // UiWindow calls Update while this recognizer is pending. Down is delivered first, followed by each Move and the
   // terminal Up unless another recognizer wins. An explicit pointer Cancel uses Canceled instead. Continue preserves
   // pending recognition, Accept requests ownership, and Reject permanently removes this recognizer from the sequence.
-  [[nodiscard]] virtual GestureDecision Update(const GestureRecognizerInput& input) = 0;
+  virtual GestureDecision Update(const GestureRecognizerInput& input) = 0;
 
   // Return the next absolute platform timestamp at which a pending recognizer may change its decision. UiWindow scans
   // all pending recognizers, coalesces their wake-ups, and does not poll recognizers that return no deadline.
-  [[nodiscard]] virtual std::optional<double> Deadline() const noexcept {
+  virtual std::optional<double> Deadline() const noexcept {
     return std::nullopt;
   }
 
@@ -81,7 +81,7 @@ public:
   // requested deadline, so implementations compare rather than require equality. Recognition therefore does not
   // depend on a synthetic pointer type or position; UiWindow supplies the last committed position only if acceptance
   // needs to be delivered afterward.
-  [[nodiscard]] virtual GestureDecision AdvanceDeadline(double) {
+  virtual GestureDecision AdvanceDeadline(double) {
     return GestureDecision::Continue;
   }
 
@@ -114,7 +114,7 @@ public:
 // around session ownership, preview dismissal, and drop completion without adding callbacks to the generic recognizer.
 class DragSourceRecognizer : public GestureRecognizer {
 public:
-  [[nodiscard]] virtual const DragEvent& CurrentEvent() const noexcept = 0;
+  virtual const DragEvent& CurrentEvent() const noexcept = 0;
 };
 
 struct DragSourceCapability {
@@ -268,11 +268,17 @@ public:
 private:
   WindowDrag(const std::shared_ptr<UiExecutionState>& source, const DragDropSession& drag,
              std::function<View()> preview, std::shared_ptr<const Environment> environment);
+
   bool UpdateReceiver(UiWindow& window, Point position, bool moved);
+
   void Advance(const FrameInfo& frame);
+
   void Dispatch(UiWindow& window, const ActiveDropTarget& target, DropTargetDispatch::Function function);
+
   void ExitReceiver(bool notify);
+
   void Cancel() noexcept;
+
   void CancelAfterFailure() noexcept;
 
   // The platform may retain the drag beyond either window's lifetime.

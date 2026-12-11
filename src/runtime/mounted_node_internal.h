@@ -137,18 +137,17 @@ class VirtualItemDependencyCapture {
 public:
   VirtualItemDependencyCapture(std::shared_ptr<RecomposeScope> scope, std::uint64_t owner_identity);
   ~VirtualItemDependencyCapture();
-
   VirtualItemDependencyCapture(const VirtualItemDependencyCapture&) = delete;
   VirtualItemDependencyCapture& operator=(const VirtualItemDependencyCapture&) = delete;
 
   void Clear();
+
   void Observe(const std::shared_ptr<CompositionDependency>& dependency);
 
   class Guard {
   public:
     explicit Guard(VirtualItemDependencyCapture& capture);
     ~Guard();
-
     Guard(const Guard&) = delete;
     Guard& operator=(const Guard&) = delete;
 
@@ -157,7 +156,8 @@ public:
   };
 
   static VirtualItemDependencyCapture* Current() noexcept;
-  [[nodiscard]] std::shared_ptr<RecomposeScope> Scope() const noexcept;
+
+  std::shared_ptr<RecomposeScope> Scope() const noexcept;
 
 private:
   static thread_local VirtualItemDependencyCapture* current_;
@@ -197,8 +197,11 @@ struct ScrollMotionFrameResult {
 class ScrollMotion {
 public:
   void Stop(MountedNode& node, Axis axis, ScrollPhase phase = ScrollPhase::Cancel);
+
   bool StartMomentum(MountedNode& node, Axis axis, float velocity);
+
   bool StartOverscrollSettlement(MountedNode& node, Axis axis);
+
   ScrollMotionFrameResult Advance(MountedNode& node, Axis axis, const FrameInfo& frame);
 
   float overscroll_offset = 0.0F;
@@ -235,12 +238,19 @@ struct ScrollNodeState {
   std::array<std::shared_ptr<ScrollConnection>, 2> connections;
 
   std::span<const Axis> Axes() const noexcept { return ScrollAxes(axis, both_axes); }
+
   bool Supports(Axis value) const noexcept { return both_axes || axis == value; }
+
   float& Offset(Axis value) noexcept { return value == Axis::Vertical ? offset_y : offset_x; }
+
   float Offset(Axis value) const noexcept { return value == Axis::Vertical ? offset_y : offset_x; }
+
   float ContentExtent(Axis value) const noexcept { return value == Axis::Vertical ? content_height : content_width; }
+
   ScrollMotion& Motion(Axis value) noexcept { return motion[ScrollAxisIndex(value)]; }
+
   const ScrollMotion& Motion(Axis value) const noexcept { return motion[ScrollAxisIndex(value)]; }
+
   ScrollConnection* Connection(Axis value) const noexcept {
     return connections[both_axes ? ScrollAxisIndex(value) : 0].get();
   }
@@ -256,6 +266,7 @@ struct NodeExtensionEntry {
 // Owns render-only instances; source identities and revisions avoid rerecording mounted content for every fragment.
 struct FragmentRenderGroup {
   void Update(std::span<const RenderNode* const> sources, std::span<const TransitionFragment> fragments);
+
   void Clear();
 
   std::vector<std::unique_ptr<RenderNode>> nodes;
@@ -288,6 +299,7 @@ struct NodePresentation {
 // NodeKind branches, while layout, paint, interaction, and extension state persist across compatible declarations.
 struct MountedNode final : public huxerui::ViewNode {
   ~MountedNode() override;
+
   void PublishViewBinding();
 
   UiWindow* ui_window = nullptr;
@@ -377,33 +389,33 @@ struct MountedNode final : public huxerui::ViewNode {
   // Resolved child indices in paint order; empty means declaration order. Rebuilt with presentation geometry.
   std::vector<std::size_t> child_paint_order;
 
-  [[nodiscard]] std::size_t ChildCount() const noexcept override {
+  std::size_t ChildCount() const noexcept override {
     return children.size();
   }
 
-  [[nodiscard]] huxerui::ViewNode& ChildAt(std::size_t index) override {
+  huxerui::ViewNode& ChildAt(std::size_t index) override {
     if (index >= children.size()) {
       throw std::out_of_range("HuxerUI mounted child index is out of range");
     }
     return *children[index];
   }
 
-  [[nodiscard]] const huxerui::ViewNode& ChildAt(std::size_t index) const override {
+  const huxerui::ViewNode& ChildAt(std::size_t index) const override {
     if (index >= children.size()) {
       throw std::out_of_range("HuxerUI mounted child index is out of range");
     }
     return *children[index];
   }
 
-  [[nodiscard]] Size LayoutSize() const noexcept override {
+  Size LayoutSize() const noexcept override {
     return measured_size;
   }
 
-  [[nodiscard]] Rect Bounds() const noexcept override {
+  Rect Bounds() const noexcept override {
     return bounds;
   }
 
-  [[nodiscard]] Rect ContentBounds() const noexcept override {
+  Rect ContentBounds() const noexcept override {
     return {
         bounds.x + resolved_padding.left,
         bounds.y + resolved_padding.top,
@@ -412,71 +424,71 @@ struct MountedNode final : public huxerui::ViewNode {
     };
   }
 
-  [[nodiscard]] Point LayoutOffset() const noexcept override {
+  Point LayoutOffset() const noexcept override {
     return layout_offset;
   }
 
-  [[nodiscard]] Rect PresentationBounds() const noexcept override {
+  Rect PresentationBounds() const noexcept override {
     return TransformBounds(presentation.resolved_transform, bounds);
   }
 
-  [[nodiscard]] Point LocalToWindow(Point point) const noexcept override {
+  Point LocalToWindow(Point point) const noexcept override {
     return presentation.resolved_transform.Apply(point);
   }
 
-  [[nodiscard]] std::optional<Point> WindowToLocal(Point point) const noexcept override {
+  std::optional<Point> WindowToLocal(Point point) const noexcept override {
     return presentation.resolved_transform.Inverse(point);
   }
 
-  [[nodiscard]] Rect LocalToWindowBounds(Rect local_bounds) const noexcept override {
+  Rect LocalToWindowBounds(Rect local_bounds) const noexcept override {
     return TransformBounds(presentation.resolved_transform, local_bounds);
   }
 
-  [[nodiscard]] float PresentationOpacity() const noexcept override {
+  float PresentationOpacity() const noexcept override {
     return presentation.resolved_opacity;
   }
 
-  [[nodiscard]] bool IsEnabled() const noexcept override {
+  bool IsEnabled() const noexcept override {
     return interaction.enabled;
   }
 
   bool IsFocusable() const noexcept;
 
-  [[nodiscard]] bool IsFocused() const noexcept override {
+  bool IsFocused() const noexcept override {
     return interaction.focused;
   }
 
-  [[nodiscard]] const InteractionState& Interaction() const noexcept override {
+  const InteractionState& Interaction() const noexcept override {
     return interaction;
   }
 
-  [[nodiscard]] float Spacing() const noexcept override {
+  float Spacing() const noexcept override {
     return properties.spacing;
   }
 
-  [[nodiscard]] float GrowFactor() const noexcept override {
+  float GrowFactor() const noexcept override {
     const float* factor = LayoutValue<GrowFactorBinding>();
     return factor == nullptr ? 0.0F : *factor;
   }
 
-  [[nodiscard]] MainAxisAlignment MainAlignment() const noexcept override {
+  MainAxisAlignment MainAlignment() const noexcept override {
     return properties.main_axis_alignment;
   }
 
-  [[nodiscard]] CrossAxisAlignment CrossAlignment() const noexcept override {
+  CrossAxisAlignment CrossAlignment() const noexcept override {
     return properties.cross_axis_alignment;
   }
 
-  [[nodiscard]] HorizontalAlignment HorizontalAlignmentValue() const noexcept override {
+  HorizontalAlignment HorizontalAlignmentValue() const noexcept override {
     return properties.horizontal_alignment;
   }
 
-  [[nodiscard]] VerticalAlignment VerticalAlignmentValue() const noexcept override {
+  VerticalAlignment VerticalAlignmentValue() const noexcept override {
     return properties.vertical_alignment;
   }
 
 protected:
-  [[nodiscard]] const std::any* FindLayoutValue(std::type_index key_value) const noexcept override {
+  const std::any* FindLayoutValue(std::type_index key_value) const noexcept override {
     const auto found = layout_values.find(key_value);
     if (found != layout_values.end()) {
       return &found->second.value;
@@ -507,22 +519,35 @@ class ScrollConnection : public std::enable_shared_from_this<ScrollConnection> {
 public:
   ScrollConnection(MountedNode& node, const ScrollController& controller, std::optional<Axis> axis);
 
-  [[nodiscard]] bool Matches(const ScrollController& controller, std::optional<Axis> axis) const noexcept;
-  [[nodiscard]] bool IsCurrent() const noexcept;
+  bool Matches(const ScrollController& controller, std::optional<Axis> axis) const noexcept;
+
+  bool IsCurrent() const noexcept;
+
   void Connect();
+
   bool ScrollTo(float offset);
+
   bool ScrollBy(float delta);
+
   bool ScrollToItem(std::size_t index, ScrollAlignment alignment);
+
   void CancelPending();
+
   void ApplyPending(bool after_layout = false);
+
   std::optional<float> PendingItemOffset(float viewport_extent) const;
+
   void PublishMetrics();
 
 private:
   Axis BoundAxis() const noexcept;
+
   std::optional<float> ItemOffset(std::size_t index, ScrollAlignment alignment, float viewport_extent) const;
-  [[nodiscard]] float CurrentOffset() const noexcept;
+
+  float CurrentOffset() const noexcept;
+
   bool ScrollToOffset(float offset);
+
   void SetCurrentOffset(float offset) noexcept;
 
   MountedNode* node_;
@@ -531,7 +556,9 @@ private:
 };
 
 void ConfigureScrollAxes(MountedNode& node, Axis axis, bool both_axes);
+
 void PrepareScrollController(MountedNode& node);
+
 void CompleteScrollController(MountedNode& node);
 
 struct RenderSlice {
@@ -588,8 +615,11 @@ struct RenderNodeSnapshot {
 using RenderDamageSnapshot = std::unordered_map<std::uint64_t, RenderNodeSnapshot>;
 
 Transform2D ResolveChildrenTransform(const MountedNode& node);
+
 std::vector<RenderClip> ResolveChildClips(const MountedNode& node);
+
 Rect RenderClipBounds(const RenderClip& clip);
+
 bool RenderSceneHasPlatformViews(const RenderNode* root);
 
 struct ScrollBarGeometry {
@@ -605,11 +635,17 @@ struct ScrollBarGeometry {
 inline constexpr float touch_gesture_slop = 6.0F;
 
 MountedNode* FindNode(MountedNode& root, std::uint64_t identity);
+
 bool FindNodePath(MountedNode& node, std::uint64_t identity, std::vector<MountedNode*>& path);
+
 NodeExtension* FindExtension(MountedNode& root, const NodeExtensionHandle& handle);
+
 void ActivateNode(MountedNode& node);
+
 bool ContainsNodeIdentity(const MountedNode& root, std::uint64_t identity);
+
 std::optional<bool> DeclaredEnabled(const MountedNode& node, std::uint64_t identity, bool parent_enabled = true);
+
 void AutoScrollDropTarget(UiWindow& ui_window, const std::unique_ptr<MountedNode>& root,
                           std::uint64_t target_identity, Point window_position, const FrameInfo& frame);
 
@@ -620,6 +656,7 @@ Size MeasureNode(
     EdgeInsets safe_area = {},
     const WindowTitleBarMetrics* title_bar_metrics = nullptr
 );
+
 void LayoutNode(MountedNode& node, Point offset);
 
 inline bool AppliesDisabledAppearance(const huxerui::ViewNode& node) {
@@ -627,15 +664,25 @@ inline bool AppliesDisabledAppearance(const huxerui::ViewNode& node) {
 }
 
 float ToggleLabelLeading(const ToggleLayoutMetrics& metrics) noexcept;
+
 Rect ResolveToggleControlBounds(const MountedNode& node) noexcept;
+
 Rect ResolveToggleLabelBounds(const MountedNode& node) noexcept;
+
 TextSelectionClient* FindTextSelectionClient(MountedNode& node);
+
 MountedNode* FindTextSelectionOwner(MountedNode& root, std::uint64_t identity);
+
 Transform2D ResolveLocalTransform(const NodePresentation& presentation);
+
 void ResolvePresentationTree(MountedNode& node, const std::optional<Rect>& keyboard_bounds);
+
 MountedNode& ChildInPaintOrder(const MountedNode& node, std::size_t index);
+
 void ValidateBorder(const Border& border);
+
 void UpdateRenderScene(MountedNode& node, Rect clip, const RenderNode* overlay = nullptr);
+
 DamageRegion ComputeDamageRegion(
     const RenderNode* root,
     Size viewport,
@@ -644,38 +691,64 @@ DamageRegion ComputeDamageRegion(
     bool& has_committed_scene,
     const std::shared_ptr<ExternalTextureFrameRequester>& texture_frame_requester
 );
+
 void DeactivateExternalTextures(
     RenderDamageSnapshot& committed_scene,
     const std::shared_ptr<ExternalTextureFrameRequester>& texture_frame_requester
 );
+
 void UpdateInteraction(MountedNode& node, InteractionState state, std::optional<InteractionEvent> event = std::nullopt);
+
 bool BuildPointerRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
+
 bool BuildContextMenuRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
+
 bool BuildPointerCursorRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
+
 bool BuildHoverRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
+
 MountedNode* HitTestPointer(MountedNode& node, Point position);
+
 bool HitTestWindowDragRegion(MountedNode& node, Point position);
+
 std::optional<ScrollBarGeometry> ResolveScrollBarGeometry(const MountedNode& node, Axis axis);
+
 bool IsScrollContainer(const MountedNode& node) noexcept;
+
 Axis ScrollAxis(const MountedNode& node) noexcept;
+
 Rect ScrollViewport(const MountedNode& node) noexcept;
+
 bool AllowsScrollSource(const MountedNode& node, ScrollSource source) noexcept;
+
 bool CanScrollNode(const MountedNode& node, Axis axis, float delta);
+
 bool CanOverscrollNode(const MountedNode& node, Axis axis, float delta);
+
 float ScrollNodeBy(MountedNode& node, Axis axis, float delta, ScrollSource source);
+
 bool ScrollNodeRectIntoView(MountedNode& node, Rect& rect);
+
 float AlignedScrollOffset(float start, float extent, float viewport_extent, ScrollAlignment alignment);
 
 ScrollMetrics ResolveScrollMetrics(const MountedNode& node, Axis axis) noexcept;
+
 const ScrollPhysics& ResolveScrollPhysics(const MountedNode& node);
+
 void ValidateScrollPhysics(const ScrollPhysics& physics);
+
 void NotifyScrollNodeActivity(MountedNode& node, Axis axis, ScrollSource source, ScrollPhase phase, float delta);
+
 void StopScrollNodeMotion(MountedNode& node, Axis axis, ScrollPhase phase = ScrollPhase::Cancel);
+
 void StopScrollNodeMotion(MountedNode& node, ScrollPhase phase = ScrollPhase::Cancel);
+
 float ApplyScrollTransaction(const std::vector<MountedNode*>& route, Axis axis, float delta, ScrollSource source,
                              std::vector<std::uint64_t>* direct_activity_nodes = nullptr,
                              bool allow_overscroll = false);
+
 float ApplyPreFling(const std::vector<MountedNode*>& route, Axis axis, float velocity);
+
 bool AdvanceMountedNodeFrame(MountedNode& node, const FrameInfo& frame);
 
 bool IsVirtualLayoutNode(const MountedNode& node) noexcept;

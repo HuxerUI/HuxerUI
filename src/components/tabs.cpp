@@ -217,7 +217,7 @@ public:
     };
   }
 
-  [[nodiscard]] PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
+  PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
     if (selected_index_ >= node.ChildCount()) {
       return PaintInvalidation::None;
     }
@@ -318,7 +318,7 @@ public:
   }
 
 private:
-  [[nodiscard]] static float ContentWidth(const detail::MountedNode& node) {
+  static float ContentWidth(const detail::MountedNode& node) {
     const detail::LabelContentMetrics metrics = node.LayoutValueOr<detail::LabelContentMetrics>({});
     float width = std::max(0.0F, metrics.icon_size.width);
     if (!metrics.show_label || node.text.PlainText().empty()) {
@@ -336,7 +336,7 @@ private:
     return width + layout->text.size.width;
   }
 
-  [[nodiscard]] std::optional<std::size_t> FindEnabled(std::size_t start, int direction) const {
+  std::optional<std::size_t> FindEnabled(std::size_t start, int direction) const {
     const std::size_t count = enabled_items_.size();
     for (std::size_t distance = 1; distance <= count; ++distance) {
       const std::size_t index = direction < 0 ? (start + count - distance % count) % count : (start + distance) % count;
@@ -347,7 +347,7 @@ private:
     return std::nullopt;
   }
 
-  [[nodiscard]] std::optional<std::size_t> FindEdgeEnabled(bool from_end) const {
+  std::optional<std::size_t> FindEdgeEnabled(bool from_end) const {
     for (std::size_t offset = 0; offset < enabled_items_.size(); ++offset) {
       const std::size_t index = from_end ? enabled_items_.size() - 1 - offset : offset;
       if (enabled_items_[index]) {

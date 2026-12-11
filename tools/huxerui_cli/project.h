@@ -30,29 +30,29 @@ struct CreateSelection {
   bool module_interface = false;
 
   /// Whether the selection carries a build system's declaration.
-  [[nodiscard]] bool Has(BuildSystem build_system) const noexcept;
+  bool Has(BuildSystem build_system) const noexcept;
 };
 
 /// The command-line spelling of a build system, such as `cmake`.
-[[nodiscard]] std::string_view BuildSystemName(BuildSystem build_system) noexcept;
+std::string_view BuildSystemName(BuildSystem build_system) noexcept;
 
 /// Whether a build system provisions its own toolchain and packages, as mcpp does through its registry, instead of
 /// taking compilers, libraries, and packaging tools from the host as CMake does.
-[[nodiscard]] bool ProvisionsToolchain(BuildSystem build_system) noexcept;
+bool ProvisionsToolchain(BuildSystem build_system) noexcept;
 
 /// Parses a build system's command-line spelling.
 /// @return The build system, or nothing for an unknown name.
-[[nodiscard]] std::optional<BuildSystem> ParseBuildSystem(std::string_view name) noexcept;
+std::optional<BuildSystem> ParseBuildSystem(std::string_view name) noexcept;
 
 /// The command-line spelling of a source style: `headers` or `modules`.
-[[nodiscard]] std::string_view SourceStyleName(SourceStyle style) noexcept;
+std::string_view SourceStyleName(SourceStyle style) noexcept;
 
 /// The style a created project has: its source style, or `headers + modules` for a library exporting both.
-[[nodiscard]] std::string_view CreateStyleName(const CreateSelection& selection) noexcept;
+std::string_view CreateStyleName(const CreateSelection& selection) noexcept;
 
 /// The module a library's headers are exported as: its package name, which also names its interface file under
 /// `modules/`.
-[[nodiscard]] std::string ModuleInterfaceName(const LibraryTemplateContext& library);
+std::string ModuleInterfaceName(const LibraryTemplateContext& library);
 
 /// Applies `huxerui create`'s defaults to the explicit build-system choice.
 ///
@@ -62,7 +62,7 @@ struct CreateSelection {
 /// @param kind Application or library.
 /// @param build_systems Explicit build systems; empty when none were given.
 /// @return The complete selection.
-[[nodiscard]] CreateSelection ResolveCreateSelection(ProjectKind kind, std::span<const BuildSystem> build_systems);
+CreateSelection ResolveCreateSelection(ProjectKind kind, std::span<const BuildSystem> build_systems);
 
 /// Validated template identity for either an application or a reusable library.
 using ProjectTemplate = std::variant<ProjectTemplateContext, LibraryTemplateContext>;
@@ -89,10 +89,11 @@ struct Project {
   std::vector<BuildSystem> build_systems;
 
   /// Whether the root carries a build system's declaration.
-  [[nodiscard]] bool Declares(BuildSystem build_system) const noexcept;
+  bool Declares(BuildSystem build_system) const noexcept;
+
   /// The build system a command dispatches to without `--build-system`: the only one declared, or CMake for a root
   /// declaring both.
-  [[nodiscard]] BuildSystem DefaultBuildSystem() const noexcept;
+  BuildSystem DefaultBuildSystem() const noexcept;
 };
 
 /// Checks whether a name is valid for a generated application project.

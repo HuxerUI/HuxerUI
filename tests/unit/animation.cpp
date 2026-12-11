@@ -169,6 +169,7 @@ struct SampleEffect {
     frame.incoming.clip = ClipShape::Rectangle(context.bounds);
     return frame;
   }
+
   bool operator==(const SampleEffect&) const = default;
 };
 }
@@ -325,6 +326,7 @@ struct LinearSharedBounds {
     return {from.x + (to.x - from.x) * p, from.y + (to.y - from.y) * p + curvature * p * (1.0F - p),
             from.width + (to.width - from.width) * p, from.height + (to.height - from.height) * p};
   }
+
   bool operator==(const LinearSharedBounds&) const = default;
 };
 }

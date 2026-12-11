@@ -461,11 +461,11 @@ public:
     InvalidateSemantics();
   }
 
-  [[nodiscard]] bool HitTest(ViewNode& node, Point position) const override {
+  bool HitTest(ViewNode& node, Point position) const override {
     return node.IsEnabled() && node.Bounds().Contains(position);
   }
 
-  [[nodiscard]] bool HoverHitTest(ViewNode& node, Point position) const override {
+  bool HoverHitTest(ViewNode& node, Point position) const override {
     return HitTest(node, position);
   }
 
@@ -1166,7 +1166,7 @@ public:
     InvalidateSemantics();
   }
 
-  [[nodiscard]] bool HitTest(ViewNode& node, Point position) const override {
+  bool HitTest(ViewNode& node, Point position) const override {
     return node.IsEnabled() && node.Bounds().Contains(position);
   }
 

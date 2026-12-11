@@ -33,14 +33,18 @@ private:
 
 void RunWin32ApplicationDrag(const std::shared_ptr<WindowDrag>& drag, bool swapped_buttons);
 
-[[nodiscard]] AppDirectories
+AppDirectories
 ResolveWin32AppDirectories(std::wstring_view executable_path, std::wstring_view local_app_data);
-[[nodiscard]] AppDirectories
+
+AppDirectories
 CreateWin32AppDirectories(std::wstring_view executable_path, std::wstring_view local_app_data);
-[[nodiscard]] AppDirectories CreateWin32AppDirectories();
-[[nodiscard]] std::optional<FileReference> MakeWin32FileReference(std::wstring_view platform_path,
+
+AppDirectories CreateWin32AppDirectories();
+
+std::optional<FileReference> MakeWin32FileReference(std::wstring_view platform_path,
                                                                 bool writable = true, bool directory = false);
-[[nodiscard]] std::shared_ptr<FilePickerTransport>
+
+std::shared_ptr<FilePickerTransport>
 CreateWin32FilePickerTransport(std::function<HWND()> window_provider, UiThreadDispatcher dispatch_to_ui_thread);
 
 } // namespace detail

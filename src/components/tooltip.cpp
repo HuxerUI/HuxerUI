@@ -385,7 +385,9 @@ public:
   }
 
   void Accepted(MountedNode& node, NodeExtension& extension, const GestureRecognizerInput& input) override;
+
   void UpdateAccepted(MountedNode& node, NodeExtension& extension, const GestureRecognizerInput& input) override;
+
   void Canceled(MountedNode& node, NodeExtension& extension, const GestureRecognizerInput& input) override;
 
 private:

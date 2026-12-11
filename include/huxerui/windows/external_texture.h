@@ -85,6 +85,7 @@ public:
   /// Invalid dimensions, stride, format, or storage size throw std::invalid_argument. Publication after Finish()
   /// throws std::logic_error.
   void Publish(const PixelFrame& frame);
+
   /// Idempotently stops publication while preserving the last successfully published frame.
   void Finish() noexcept;
 
@@ -93,7 +94,7 @@ public:
 private:
   struct Storage;
 
-  [[nodiscard]] std::shared_ptr<const huxerui::detail::Win32PixelFrame> AcquireFrame() const noexcept;
+  std::shared_ptr<const huxerui::detail::Win32PixelFrame> AcquireFrame() const noexcept;
 
   std::unique_ptr<Storage> storage_;
 
@@ -143,6 +144,7 @@ public:
   /// Invalid source properties throw std::invalid_argument. Unsupported devices and GPU failures throw
   /// std::runtime_error. Publication after Finish() throws std::logic_error.
   void Publish(Frame frame);
+
   /// Idempotently stops publication while preserving the last successfully published frame.
   void Finish() noexcept;
 
@@ -165,7 +167,6 @@ private:
 class D3D11Frame final {
 public:
   ~D3D11Frame();
-
   D3D11Frame(const D3D11Frame&) = delete;
   D3D11Frame& operator=(const D3D11Frame&) = delete;
 
@@ -200,6 +201,7 @@ private:
   D3D11Frame(
       int pixel_width, int pixel_height, D3D11Texture::Alpha alpha, void* shared_handle, ID3D11Texture2D* texture
   ) noexcept;
+
   static std::shared_ptr<const D3D11Frame> Copy(D3D11Texture::Frame frame);
 
   int pixel_width_;

@@ -25,13 +25,17 @@ NSError* PresentationError(NSInteger code, NSString* message) {
 @property(nonatomic) BOOL cancelled;
 @property(nonatomic) BOOL finished;
 - (void)fail:(NSError*)error;
+
 - (void)cancelNative;
 @end
 
 @interface HUXPresentationCoordinator ()
 - (void)cancelRequest:(HUXPresentationRequest*)request;
+
 - (void)finishRequest:(HUXPresentationRequest*)request;
+
 - (void)schedule;
+
 - (void)drain;
 @end
 

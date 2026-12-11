@@ -151,6 +151,7 @@ struct CenteredReveal {
     }
     return CircularRevealTransition{}.Evaluate(input);
   }
+
   bool operator==(const CenteredReveal&) const = default;
 };
 
@@ -168,6 +169,7 @@ struct DiagonalSweep {
     frame.incoming.clip = ClipShape::FromPath(std::move(aperture));
     return frame;
   }
+
   bool operator==(const DiagonalSweep&) const = default;
 };
 
@@ -191,6 +193,7 @@ struct VenetianBlinds {
     frame.incoming.clip = ClipShape::FromPath(std::move(apertures));
     return frame;
   }
+
   bool operator==(const VenetianBlinds&) const = default;
 };
 
@@ -206,6 +209,7 @@ struct OrbitAndSettle {
     );
     return frame;
   }
+
   bool operator==(const OrbitAndSettle&) const = default;
 };
 
@@ -220,6 +224,7 @@ struct CurtainLift {
     frame.incoming.transform = AroundCenter(bounds, 0.94F + 0.06F * progress);
     return frame;
   }
+
   bool operator==(const CurtainLift&) const = default;
 };
 

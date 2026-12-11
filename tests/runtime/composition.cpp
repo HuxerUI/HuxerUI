@@ -399,6 +399,7 @@ int opaque_extension_updates = 0;
 class OpaqueProbeModifierExtension final : public NodeExtension {
 public:
   OpaqueProbeModifierExtension(ViewNode& node, const OpaqueProbeModifier& modifier);
+
   void Update(ViewNode& node, const OpaqueProbeModifier& modifier);
 };
 

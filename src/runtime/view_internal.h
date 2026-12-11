@@ -208,7 +208,7 @@ struct ViewProperties {
 
   // Reconciliation compares the inputs consumed by layout, content paint, and foreground paint independently.
   // New property fields must participate in every projection whose stage reads them.
-  [[nodiscard]] bool LayoutEquals(const ViewProperties& other) const {
+  bool LayoutEquals(const ViewProperties& other) const {
     return padding == other.padding && safe_area_padding == other.safe_area_padding && frame == other.frame &&
            text_style.font == other.text_style.font && text_layout_options == other.text_layout_options &&
            text_line_limit == other.text_line_limit && text_overflow == other.text_overflow &&
@@ -217,7 +217,7 @@ struct ViewProperties {
            vertical_alignment == other.vertical_alignment;
   }
 
-  [[nodiscard]] bool ContentPaintEquals(const ViewProperties& other) const {
+  bool ContentPaintEquals(const ViewProperties& other) const {
     return padding == other.padding && safe_area_padding == other.safe_area_padding && backdrop == other.backdrop &&
            background == other.background && disabled_background == other.disabled_background &&
            border == other.border && disabled_border == other.disabled_border && shadow == other.shadow &&
@@ -227,7 +227,7 @@ struct ViewProperties {
            disabled_foreground == other.disabled_foreground && corner_radii == other.corner_radii;
   }
 
-  [[nodiscard]] bool ForegroundPaintEquals(const ViewProperties& other) const {
+  bool ForegroundPaintEquals(const ViewProperties& other) const {
     return corner_radii == other.corner_radii && focus_ring == other.focus_ring;
   }
 };
@@ -240,7 +240,7 @@ struct ImageProperties {
   ImageSampling sampling = ImageSampling::Linear;
   std::optional<Color> tint;
 
-  [[nodiscard]] Size IntrinsicSize() const noexcept {
+  Size IntrinsicSize() const noexcept {
     return std::visit(
         [](const auto& value) {
           using Image = std::decay_t<decltype(value)>;
@@ -256,11 +256,11 @@ struct ImageProperties {
     );
   }
 
-  [[nodiscard]] bool IsVector() const noexcept {
+  bool IsVector() const noexcept {
     return std::holds_alternative<VectorAsset>(source);
   }
 
-  [[nodiscard]] bool HasValue() const noexcept {
+  bool HasValue() const noexcept {
     return std::visit(
         [](const auto& value) {
           using Image = std::decay_t<decltype(value)>;
@@ -285,7 +285,7 @@ struct ImageProperties {
   }
 
   // Only intrinsic logical size affects measurement; image contents, fit, alignment, and sampling are paint inputs.
-  [[nodiscard]] bool LayoutEquals(const ImageProperties& other) const noexcept {
+  bool LayoutEquals(const ImageProperties& other) const noexcept {
     return IntrinsicSize() == other.IntrinsicSize();
   }
 
@@ -364,6 +364,7 @@ std::shared_ptr<ViewSpec> MakeScopeSpec(std::function<View()> factory);
 
 // Validate the merged Frame so bounds supplied by separate modifiers are checked together.
 Frame MergeFrame(Frame frame, const Frame& modifier);
+
 void ValidateGrow(Grow grow);
 
 // Resolve a validated Frame within the incoming limits. Conflicting bounds collapse to the nearest incoming limit.
@@ -371,6 +372,7 @@ Constraints ResolveFrameConstraints(const Frame& frame, const Constraints& const
 
 ViewSpec CompileViewSpec(const ViewSpec& declaration, const std::shared_ptr<const Environment>& environment,
                          AppResources& resources);
+
 VisualFill ResolveVisualFill(const VisualFill& fill, AppResources& resources, const Locale& locale);
 
 void CompileTextLinks(ViewSpec& spec, const std::shared_ptr<const Environment>& environment);
@@ -400,7 +402,7 @@ public:
     return value_ != previous;
   }
 
-  [[nodiscard]] float Value() const noexcept {
+  float Value() const noexcept {
     return value_;
   }
 
@@ -430,9 +432,12 @@ inline void ResolveComponentLabel(detail::ViewSpec& spec) {
 
 void PaintProgressCircle(PaintContext& context, Rect frame,
   const ProgressCircleStyle& style, std::optional<float> progress, float phase);
+
 void ValidateFocusRing(const FocusRing& focus_ring);
+
 std::optional<std::variant<ImageAsset, VectorAsset, Bitmap>> ResolveOptionalControlIcon(
     const std::optional<ImageVariant>& value);
+
 std::shared_ptr<ViewSpec> MakeContainerSpec(NodeKind kind, std::vector<View> children);
 
 } // namespace huxerui::detail

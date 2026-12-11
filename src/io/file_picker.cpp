@@ -548,11 +548,15 @@ public:
   virtual ~PickerRequestBase() = default;
 
   virtual void BindController(std::weak_ptr<FilePickerController> controller) = 0;
+
   virtual void Start(
       const std::shared_ptr<FilePickerTransport>& transport, const std::weak_ptr<FilePickerController>& controller
   ) = 0;
+
   virtual void Fail() noexcept = 0;
+
   virtual void Detach() noexcept = 0;
+
   virtual std::function<void()> TakeCancellation() noexcept = 0;
 };
 
@@ -581,15 +585,15 @@ public:
     }
   }
 
-  [[nodiscard]] bool CanOpenFiles() const noexcept {
+  bool CanOpenFiles() const noexcept {
     return transport_ && transport_->CanOpenFiles();
   }
 
-  [[nodiscard]] bool CanSaveFiles() const noexcept {
+  bool CanSaveFiles() const noexcept {
     return transport_ && transport_->CanSaveFiles();
   }
 
-  [[nodiscard]] bool CanOpenDirectories(bool writable) const noexcept {
+  bool CanOpenDirectories(bool writable) const noexcept {
     return transport_ && transport_->CanOpenDirectories(writable);
   }
 
@@ -910,6 +914,7 @@ void ValidateReferenceChildName(std::string_view name) {
 std::shared_ptr<FileReferenceBackend> FileReferenceBackend::Of(const FileReference& reference) {
   return reference.backend_;
 }
+
 IoResult<InputStream> FileReferenceBackend::OpenReadSync() {
   return IoResult<InputStream>(ReferenceError(IoErrorCode::Unsupported, "synchronous file stream open"));
 }
@@ -939,6 +944,7 @@ std::function<void()> FileReferenceBackend::OpenRead(FileReferenceInputStreamCom
       IoResult<std::shared_ptr<AsyncInputStreamBackend>>(ReferenceError(IoErrorCode::Unsupported, "file stream open")));
   return {};
 }
+
 std::function<void()> FileReferenceBackend::OpenWrite(FileReferenceOutputStreamCompletion completion) {
   completion(IoResult<std::shared_ptr<AsyncOutputStreamBackend>>(
       ReferenceError(IoErrorCode::Unsupported, "file stream open")));
@@ -999,6 +1005,7 @@ std::function<void()> FileReferenceBackend::CheckCopyDestination(FileReferenceSo
 bool FilePickerTransport::CanOpenDirectories(bool) const noexcept {
   return false;
 }
+
 std::function<void()> FilePickerTransport::OpenDirectory(bool, FilePickerOpenCompletion completion) {
   completion({});
   return {};

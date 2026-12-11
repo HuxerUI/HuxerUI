@@ -202,7 +202,7 @@ public:
   /// All flags are false after the owning Runtime disconnects. This result is not an authorization query.
   ///
   /// @return The independently available operations for the currently connected host.
-  [[nodiscard]] LocalNotificationCapabilities Capabilities() const;
+  LocalNotificationCapabilities Capabilities() const;
 
   /// Queries the current notification authorization without presenting system UI.
   ///

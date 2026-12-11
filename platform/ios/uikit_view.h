@@ -19,6 +19,8 @@ class IosUiWindow;
   __strong id<UIDropInteractionDelegate> huxeruiFileDropDelegate;
 }
 - (void)commitHuxerUIFrame;
+
 - (void)cancelHuxerUITouches;
+
 - (void)huxeruiResourceConfigurationDidChange:(NSNotification*)notification;
 @end

@@ -205,7 +205,6 @@ class JavaScriptInvocation final {
 public:
   JavaScriptInvocation(val result, val cancellation)
       : result_(std::move(result)), cancellation_(std::move(cancellation)) {}
-
   ~JavaScriptInvocation() {
     CloseEndpoint(result_);
   }
@@ -230,7 +229,6 @@ class JavaScriptPlatformInstanceBridge final {
 public:
   JavaScriptPlatformInstanceBridge(val instance, val emitter)
       : instance_(std::move(instance)), emitter_(std::move(emitter)) {}
-
   ~JavaScriptPlatformInstanceBridge() {
     Dispose();
   }
@@ -271,11 +269,11 @@ public:
     instance_ = val::undefined();
   }
 
-  [[nodiscard]] const val& Instance() const noexcept {
+  const val& Instance() const noexcept {
     return instance_;
   }
 
-  [[nodiscard]] bool Disposed() const noexcept {
+  bool Disposed() const noexcept {
     return disposed_;
   }
 

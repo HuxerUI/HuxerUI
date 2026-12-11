@@ -67,7 +67,9 @@ struct NavigationAccess {
 View BuildRoutedNavigationStack(
     std::function<View()> root, std::vector<NavigationRouteDescriptor> routes, NavigationRouteBinding binding
 );
+
 NavigationAccess FindNavigationAccess(std::optional<std::type_index> route_type, bool outermost);
+
 bool CheckNavigationAccess(const std::weak_ptr<NavigationCoordinator>& weak_coordinator);
 } // namespace detail
 
@@ -92,6 +94,7 @@ struct PageTransition {
   /// Returns the root modifier descriptor used by View::With().
   /// @return The framework descriptor; applications normally attach the value with With().
   static const detail::ModifierDescriptor& Descriptor();
+
   bool operator==(const PageTransition&) const = default;
 };
 
@@ -316,7 +319,9 @@ private:
   struct Construction;
 
   explicit TopAppBar(Construction construction);
+
   static Construction Build(StringVariant title, std::optional<View> leading, std::vector<View> actions);
+
   void UpdateConfiguration();
 
   TopAppBarTitleAlignment title_alignment_ = TopAppBarTitleAlignment::Start;
@@ -338,6 +343,7 @@ public:
   /// @return The configured item.
   /// @throws std::invalid_argument If icon is invalid.
   NavigationItem SelectedIcon(ImageVariant icon) &&;
+
   /// Controls whether the item can request selection.
   /// @param enabled False to disable user activation without changing the owner's selected index.
   /// @return The configured item.
@@ -429,6 +435,7 @@ public:
   /// @param open True to show the panel; false to close it.
   /// @return The configured drawer.
   StartDrawer Open(bool open) &&;
+
   /// Reads controlled visibility from an existing State value during composition.
   /// @param open Valid owner state; the drawer never assigns to it directly.
   /// @return The configured drawer.
@@ -475,6 +482,7 @@ public:
   /// @param open True to show the panel; false to close it.
   /// @return The configured drawer.
   EndDrawer Open(bool open) &&;
+
   /// Reads controlled visibility from an existing State value during composition.
   /// @param open Valid owner state; the drawer never assigns to it directly.
   /// @return The configured drawer.
@@ -528,6 +536,7 @@ private:
   struct Construction;
 
   explicit DrawerLayout(Construction construction);
+
   static Construction Build(View content, std::optional<StartDrawer> start, std::optional<EndDrawer> end);
 };
 
@@ -550,19 +559,19 @@ public:
 
   /// Reports whether only the fixed root is represented.
   /// @return True when no route values follow the root.
-  [[nodiscard]] bool Empty() const noexcept {
+  bool Empty() const noexcept {
     return routes_.empty();
   }
 
   /// Counts route values, excluding the fixed root.
   /// @return The number of destinations stored in this path.
-  [[nodiscard]] std::size_t Size() const noexcept {
+  std::size_t Size() const noexcept {
     return routes_.size();
   }
 
   /// Borrows the ordered route values without copying them.
   /// @return A read-only span valid until this path is assigned, moved from, or destroyed.
-  [[nodiscard]] std::span<const Route> Routes() const noexcept {
+  std::span<const Route> Routes() const noexcept {
     return routes_;
   }
 
@@ -584,6 +593,7 @@ template <NavigationRouteValue Route, class RootFactory, class Resolver>
            requires(std::decay_t<Resolver>& resolver, const Route& route) {
              { std::invoke(resolver, route) } -> std::convertible_to<View>;
            }
+
 View BuildTypedNavigationStack(
     RootFactory&& root,
     State<NavigationPath<Route>> path,
@@ -736,13 +746,13 @@ public:
 
   /// Reports whether a route can be removed.
   /// @return True when connected and the authoritative path is non-empty.
-  [[nodiscard]] bool CanPop() const {
+  bool CanPop() const {
     return detail::CheckNavigationAccess(coordinator_) && !path_.Get().Empty();
   }
 
   /// Reports logical depth, including the fixed root.
   /// @return Path size plus one while connected, or zero after disconnection.
-  [[nodiscard]] std::size_t Depth() const {
+  std::size_t Depth() const {
     return detail::CheckNavigationAccess(coordinator_) ? path_.Get().Size() + 1 : 0;
   }
 
@@ -814,6 +824,7 @@ public:
   /// Removes the logical top page, retaining its visual content until the transition finishes.
   /// @return True when the operation is accepted; false at the root or after disconnection.
   bool Pop() const;
+
   /// Replaces the logical top page, including a depth-one factory root.
   /// @param page Non-empty factory invoked within the replacement page's composition scope.
   /// @throws std::invalid_argument If page is empty.
@@ -834,10 +845,11 @@ public:
 
   /// Reports whether the logical stack has a page above its root.
   /// @return True when connected and above the root; visual execution may be queued behind another operation.
-  [[nodiscard]] bool CanPop() const;
+  bool CanPop() const;
+
   /// Counts logical pages, including the root and excluding retired visual-only pages.
   /// @return Logical page count while connected, or zero after disconnection.
-  [[nodiscard]] std::size_t Depth() const;
+  std::size_t Depth() const;
 
 private:
   explicit NavigationController(std::weak_ptr<detail::NavigationCoordinator> coordinator)
@@ -894,6 +906,7 @@ template <detail::NavigationRouteValue Route, class RootFactory, class Resolver>
            requires(std::decay_t<Resolver>& resolver, const Route& route) {
              { std::invoke(resolver, route) } -> std::convertible_to<View>;
            }
+
 View NavigationStack(RootFactory&& root, State<NavigationPath<Route>> path, Resolver&& resolver) {
   return detail::BuildTypedNavigationStack(
       std::forward<RootFactory>(root),
@@ -908,6 +921,7 @@ View NavigationStack(RootFactory&& root, State<NavigationPath<Route>> path, Reso
 /// @throws std::logic_error If there is no enclosing factory-based stack.
 /// @see NavigationController
 NavigationController UseNavigation();
+
 /// Finds the outermost factory-based stack in the current composition Environment.
 /// @return A controller for the outermost compatible stack.
 /// @throws std::logic_error If there is no enclosing factory-based stack.

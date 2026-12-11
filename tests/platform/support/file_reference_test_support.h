@@ -47,7 +47,7 @@ public:
     fs::remove_all(path_, error);
   }
 
-  [[nodiscard]] AppDirectories Directories() const {
+  AppDirectories Directories() const {
     return {
         .executable_directory = File(Utf8Path(path_)),
         .data_directory = File(Utf8Path(path_ / "data")),

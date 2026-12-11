@@ -81,12 +81,18 @@ struct ResolvedTextRun {
 };
 
 TextStyle ResolveTextStyle(const TextStyle& base, const TextSpanStyle& overrides);
+
 std::vector<ResolvedTextRun> ResolveTextRuns(const AttributedText& text, const TextStyle& base);
+
 void RequireSingleLineTextRun(std::string_view text);
+
 TextDirection ResolveParagraphDirection(std::string_view text, TextDirection requested = TextDirection::Auto);
+
 std::vector<TextOffset> GraphemeBoundaries(std::string_view text);
+
 bool TextLayoutInputsEqual(const AttributedText& left, const Font& left_base, const AttributedText& right,
     const Font& right_base);
+
 bool TextPaintInputsEqual(const AttributedText& left, const TextStyle& left_base, const AttributedText& right,
     const TextStyle& right_base);
 
@@ -107,12 +113,19 @@ public:
   virtual ~TextLayoutBackend() = default;
 
   virtual Size Measure() const = 0;
+
   virtual std::vector<TextLineMetrics> LineMetrics() const { return {}; }
+
   virtual TextPosition HitTest(Point point) const = 0;
+
   virtual Rect CaretRect(TextOffset offset, TextAffinity affinity) const = 0;
+
   virtual std::vector<Rect> RangeRects(TextRange range) const = 0;
+
   virtual TextOffset PreviousCaretOffset(TextOffset offset) const = 0;
+
   virtual TextOffset NextCaretOffset(TextOffset offset) const = 0;
+
   virtual std::vector<InlineObjectPlacement> InlineObjectPlacements(
       std::span<const TextInlineObject> objects, std::span<const TextLineMetrics> lines) const;
 };
@@ -126,7 +139,9 @@ struct CachedParagraphLayout {
     TextDirection direction = TextDirection::Auto;
 
     AttributedText Apply(const AttributedText& source) const;
+
     TextLayoutOptions LayoutOptions(TextLayoutOptions options) const;
+
     TextOffset DisplaySuffixStart() const noexcept { return prefix_end + (ellipsis ? 1 : 0); }
   };
 
@@ -145,11 +160,17 @@ struct CachedParagraphLayout {
   std::shared_ptr<TextLayoutBackend> layout;
 
   bool HasOverflowPolicy() const noexcept;
+
   bool RetainsSourceRange(TextRange range) const noexcept;
+
   Point Origin(Rect content, TextVerticalAlign align) const noexcept;
+
   TextPosition HitTest(Point point) const;
+
   Rect CaretRect(TextOffset offset, TextAffinity affinity) const;
+
   std::vector<Rect> RangeRects(TextRange range) const;
+
   void Draw(UiWindow& window, PaintContext& paint, Rect content, const AttributedText& current_text,
             const TextStyle& current_style, TextVerticalAlign vertical_align);
 private:
@@ -157,6 +178,7 @@ private:
 };
 
 Size MeasureTextParagraph(MountedNode& node, UiWindow& ui_window, const Constraints& constraints);
+
 std::shared_ptr<const CachedParagraphLayout> GetParagraphLayout(MountedNode& node, UiWindow& ui_window);
 
 } // namespace huxerui::detail
@@ -180,9 +202,13 @@ struct TextLayout::Data {
   std::size_t cache_cost = 0;
 
   bool NormalizeLineRanges();
+
   std::size_t InlineObjectIndex(TextOffset offset) const;
+
   Rect InlineObjectRect(std::size_t index) const;
+
   TextOffset PreviousCaretOffset(TextOffset offset) const;
+
   TextOffset NextCaretOffset(TextOffset offset) const;
 };
 

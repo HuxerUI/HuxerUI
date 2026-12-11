@@ -127,7 +127,6 @@ WorkerQueue& SharedWorkerQueue() {
 class WorkerPoolReaper final {
 public:
   WorkerPoolReaper() : reaper_([this] { Reap(); }) {}
-
   ~WorkerPoolReaper() {
     {
       std::scoped_lock lock(mutex_);
@@ -210,7 +209,6 @@ private:
 class OwnedWorkerPool final {
 public:
   explicit OwnedWorkerPool(std::size_t count) : count_(count) {}
-
   ~OwnedWorkerPool() { queue_->Close(); }
 
   void Submit(std::function<void()> operation) {
@@ -277,7 +275,6 @@ public:
       : scope_(std::move(scope)), identity_(identity), dispatcher_(std::move(dispatcher)),
         ui_thread_(ui_thread), context_(std::move(context)),
         coroutine_(coroutine), stop_(std::move(stop)) {}
-
   ~TaskExecution() {
     if (coroutine_) {
       coroutine_.destroy();
@@ -285,21 +282,28 @@ public:
   }
 
   void Start();
+
   void Cancel() noexcept;
+
   /// Closes this execution during owner retirement on the application thread, deferring destruction while running.
   void CloseOnUi() noexcept;
+
   void QueueCompletion() noexcept;
+
   void QueueResume(std::weak_ptr<TaskWaitState> wait) noexcept;
+
   std::shared_ptr<TaskWaitState> BeginWait(std::coroutine_handle<> coroutine) {
     auto wait = std::make_shared<TaskWaitState>(TaskWaitState{weak_from_this(), coroutine});
     wait_ = wait;
     return wait;
   }
+
   void CheckStop() const {
     if (stop_ && !stop_->cleaning_up && stop_->source.stop_requested()) {
       throw TaskStopped{};
     }
   }
+
   void WakeStop() noexcept {
     if (!stop_->cleaning_up && !wait_.expired()) {
       QueueResume(wait_);
@@ -309,19 +313,23 @@ public:
 private:
   /// Checks the application's owning thread, whether this scope is application-wide or composition-owned.
   /// @return True when immediate coroutine cancellation is permitted without dispatching to another thread.
-  [[nodiscard]] bool IsUiThread() const noexcept {
+  bool IsUiThread() const noexcept {
     return std::this_thread::get_id() == ui_thread_;
   }
 
   void PostNoexcept(std::function<void()> callback) noexcept;
+
   /// Resumes a suspended coroutine on the owning thread under its original execution context.
   /// @param coroutine Awaiting frame still owned by this execution; ignored when null, complete, or canceled.
   void ResumeOnUi(std::coroutine_handle<> coroutine) noexcept;
+
   /// Destroys a suspended coroutine under its original context and removes it from the scope; never destroys a running
   /// frame.
   void CancelOnUi() noexcept;
+
   /// Retires a completed coroutine under its original context; an unhandled Task exception terminates the process.
   void CompleteOnUi() noexcept;
+
   void DetachFromScope() noexcept;
 
   std::weak_ptr<TaskScopeImpl> scope_;
@@ -481,13 +489,11 @@ private:
 class DelayAwaiter final {
 public:
   explicit DelayAwaiter(double duration_seconds) noexcept : duration_seconds_(duration_seconds) {}
-
   DelayAwaiter(const DelayAwaiter&) = delete;
   DelayAwaiter& operator=(const DelayAwaiter&) = delete;
   DelayAwaiter(DelayAwaiter&& other) noexcept
       : duration_seconds_(other.duration_seconds_), cancel_(std::exchange(other.cancel_, {})) {}
   DelayAwaiter& operator=(DelayAwaiter&&) = delete;
-
   ~DelayAwaiter() {
     if (cancel_) {
       cancel_();

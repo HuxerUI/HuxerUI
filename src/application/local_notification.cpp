@@ -57,7 +57,9 @@ struct LocalNotificationService::Impl final : public std::enable_shared_from_thi
 
     virtual void Start(const std::shared_ptr<LocalNotificationTransport>& transport,
                        const std::weak_ptr<Impl>& controller) = 0;
+
     virtual void Fail() noexcept = 0;
+
     virtual std::function<void()> Detach() noexcept = 0;
   };
 

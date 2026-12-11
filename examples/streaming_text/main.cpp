@@ -190,11 +190,14 @@ public:
       : index_(std::move(index)), active_id_(active_id), live_(std::move(live)) {}
 
   std::size_t Count() const noexcept override { return index_->entries.size(); }
+
   TextBlockId IdAt(std::size_t index) const override { return index_->entries.at(index).id; }
+
   std::optional<std::size_t> IndexOf(TextBlockId id) const override {
     const auto found = index_->positions.find(id);
     return found == index_->positions.end() ? std::nullopt : std::optional(found->second);
   }
+
   TextSelectionBlock BlockAt(std::size_t index) const override {
     const auto& entry = index_->entries.at(index);
     return entry.id == active_id_ ? TextSelectionBlock{live_, entry.block.separator} : entry.block;

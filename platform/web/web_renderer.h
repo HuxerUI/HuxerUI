@@ -22,22 +22,32 @@ public:
   ~WebRenderer();
 
   void SetViewport(Size viewport, float display_scale);
+
   void Invalidate() noexcept;
+
   void InvalidateTextMetrics() noexcept;
-  [[nodiscard]] bool TakeInvalidation() noexcept;
+
+  bool TakeInvalidation() noexcept;
+
   void BeginFrame();
 
-  [[nodiscard]] FontMetrics Metrics(const Font& font);
-  [[nodiscard]] TextRunMetrics
+  FontMetrics Metrics(const Font& font);
+
+  TextRunMetrics
   MeasureRun(std::string_view text, const TextStyle& style, const TextShapingOptions& options = {});
-  [[nodiscard]] TextLayoutMetrics MeasureText(const AttributedText& text, const TextStyle& style, float max_width,
+
+  TextLayoutMetrics MeasureText(const AttributedText& text, const TextStyle& style, float max_width,
       const TextLayoutOptions& options = {});
+
   std::unique_ptr<TextLayoutBackend> CreatePlatformTextLayout(
       const AttributedText& text, const TextStyle& style, float max_width, const TextLayoutOptions& options = {});
 
   void Draw(const RenderFrame& frame);
+
   Bitmap Rasterize(const RenderFrame& frame, Rect bounds, float scale);
+
   Bitmap ReadCanvas() const;
+
   void DrawSlice(
       const emscripten::val& canvas,
       const RenderFrame& frame,
@@ -53,7 +63,9 @@ private:
 
   std::shared_ptr<WebTextLayout> ParagraphFor(const AttributedText& text, const TextStyle& style, float max_width,
       const TextLayoutOptions& options, bool drawing);
-  [[nodiscard]] const emscripten::val* FrameFor(const std::shared_ptr<ExternalTexture>& texture);
+
+  const emscripten::val* FrameFor(const std::shared_ptr<ExternalTexture>& texture);
+
   void DrawTarget(
       const emscripten::val& canvas,
       const RenderFrame& frame,
@@ -61,27 +73,49 @@ private:
       bool draw_background,
       bool force_redraw
   );
+
   void RenderSceneNode(const RenderNode& node, CommandRange* range, bool apply_opacity = true);
+
   void RenderSequence(const PaintSequence& sequence, CommandRange* range);
+
   void RenderCommand(const DrawRectCommand& command);
+
   void RenderCommand(const DrawTextCommand& command, const TextLayoutBackend* prepared);
+
   void RenderCommand(const DrawTextRunsCommand& command);
+
   void RenderCommand(const DrawImageCommand& command);
+
   void RenderCommand(const DrawExternalTextureCommand& command);
+
   void RenderCommand(const DrawCircleCommand& command);
+
   void RenderCommand(const DrawLineCommand& command);
+
   void RenderCommand(const DrawArcCommand& command);
+
   void RenderCommand(const DrawBorderCommand& command);
+
   void RenderCommand(const DrawShadowCommand& command);
+
   void RenderBackdrop(const DrawBackdropCommand& command, CommandRange& range);
+
   void RenderCommand(const FillPathCommand& command);
+
   void RenderCommand(const StrokePathCommand& command);
+
   void RenderCommand(const DrawPathShadowCommand& command);
+
   void RenderCommand(const PushClipCommand& command);
+
   void RenderCommand(const PushPathClipCommand& command);
+
   void RenderCommand(const PopClipCommand& command);
+
   void RenderCommand(const PushTransformCommand& command);
+
   void RenderCommand(const PopTransformCommand& command);
+
   void RenderCommand(const PlacePlatformViewCommand& command);
 
   emscripten::val canvas_;

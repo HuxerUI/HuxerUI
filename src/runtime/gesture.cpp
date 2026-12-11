@@ -497,7 +497,7 @@ public:
   TransformRecognizer(PointerDeviceKind device_kind, Transform2D frozen_node_to_window)
       : device_kind_(device_kind), frozen_node_to_window_(frozen_node_to_window) {}
 
-  [[nodiscard]] bool CanJoin(PointerDeviceKind device_kind) const noexcept {
+  bool CanJoin(PointerDeviceKind device_kind) const noexcept {
     return !closed_ && device_kind == device_kind_;
   }
 

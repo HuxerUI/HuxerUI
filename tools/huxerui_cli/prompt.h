@@ -119,11 +119,14 @@ struct State {
   Status status = Status::Active;
 };
 
-[[nodiscard]] State MakeSelect(std::string question, std::vector<Choice> choices, std::size_t initial);
-[[nodiscard]] State MakeMultiSelect(std::string question, std::vector<Choice> choices,
+State MakeSelect(std::string question, std::vector<Choice> choices, std::size_t initial);
+
+State MakeMultiSelect(std::string question, std::vector<Choice> choices,
                                     std::span<const std::size_t> initially_checked, std::size_t minimum = 1);
-[[nodiscard]] State MakeText(std::string question, std::string default_text, Validator validate = {});
-[[nodiscard]] State MakeConfirm(std::string question, bool default_yes);
+
+State MakeText(std::string question, std::string default_text, Validator validate = {});
+
+State MakeConfirm(std::string question, bool default_yes);
 
 /// Advances the prompt by one key event.
 void Apply(State& state, const KeyEvent& event);
@@ -137,23 +140,23 @@ struct Frame {
 };
 
 /// The prompt in its current state, with the symbols `style` can show and without terminal control sequences.
-[[nodiscard]] Frame Render(const State& state, const Style& style = {});
+Frame Render(const State& state, const Style& style = {});
 
 /// The first line of a series of questions, naming what they are for.
-[[nodiscard]] Line IntroLine(std::string_view title, const Style& style);
+Line IntroLine(std::string_view title, const Style& style);
 
 /// A line beside the questions, such as a reason for a default.
-[[nodiscard]] Line NoteLine(Line text, const Style& style);
+Line NoteLine(Line text, const Style& style);
 
 /// The last line of a series of questions, and the lines under it.
-[[nodiscard]] std::vector<Line> OutroLines(Line result, std::span<const std::pair<std::string, Line>> details,
+std::vector<Line> OutroLines(Line result, std::span<const std::pair<std::string, Line>> details,
                                            const Style& style);
 
 /// A line's text without roles.
-[[nodiscard]] std::string PlainText(const Line& line);
+std::string PlainText(const Line& line);
 
 /// A line for the terminal: each role's color where `style` has colors, cut to `style.width` with an ellipsis.
-[[nodiscard]] std::string Paint(const Line& line, const Style& style);
+std::string Paint(const Line& line, const Style& style);
 
 /// The CLI's own lines among the output of the tools it runs. With a style, as on a terminal, they carry the
 /// prompt's symbols and colors and a blank line sets each tool's output apart; without one they are the plain text
@@ -165,12 +168,16 @@ public:
 
   /// What the CLI is doing, such as `Building linux (debug) with mcpp`.
   void Step(std::ostream& output, std::string_view text) const;
+
   /// A remark beside a step, such as which build system a default chose.
   void Note(std::ostream& output, std::string_view text) const;
+
   /// A result, such as a published package.
   void Done(std::ostream& output, std::string_view text) const;
+
   /// A command about to run; `streams` is true when its output follows on the terminal.
   void Command(std::ostream& output, std::string_view command, bool streams) const;
+
   /// Closes the output of a command that streamed it.
   void CommandEnded(std::ostream& output) const;
 
@@ -181,12 +188,15 @@ public:
   /// A detail that is a path or a command is shown whole; a summary may be cut to the terminal's width.
   void Item(std::ostream& output, Mark mark, std::string_view label, std::string_view detail,
             std::size_t label_width = 0, bool cut_to_width = false) const;
+
   /// A blank line between groups, on a terminal only.
   void Gap(std::ostream& output) const;
+
   /// A line the caller composed from roles: painted whole on a terminal, its plain text elsewhere.
   void Write(std::ostream& output, const Line& line) const;
+
   /// Whether the lines carry the prompt's symbols and colors; output elsewhere keeps its plain format.
-  [[nodiscard]] bool Styled() const noexcept {
+  bool Styled() const noexcept {
     return style_.has_value();
   }
 
@@ -195,21 +205,21 @@ private:
 };
 
 /// The submitted answer as text: the chosen labels separated by ", ", or the entered text.
-[[nodiscard]] std::string Answer(const State& state);
+std::string Answer(const State& state);
 
 /// The checked indices of a multi-select state, in choice order.
-[[nodiscard]] std::vector<std::size_t> CheckedIndices(const State& state);
+std::vector<std::size_t> CheckedIndices(const State& state);
 
 /// Decodes terminal input bytes, including VT escape sequences for the arrow keys, into key events.
 class KeyDecoder final {
 public:
-  [[nodiscard]] std::optional<KeyEvent> Feed(unsigned char byte);
+  std::optional<KeyEvent> Feed(unsigned char byte);
 
   /// Whether an escape byte waits for the rest of a sequence.
-  [[nodiscard]] bool AwaitsSequence() const noexcept;
+  bool AwaitsSequence() const noexcept;
 
   /// Ends a pending escape byte that no sequence followed: the Escape key, which cancels.
-  [[nodiscard]] std::optional<KeyEvent> Flush();
+  std::optional<KeyEvent> Flush();
 
 private:
   std::string pending_;
@@ -220,20 +230,23 @@ class Prompter {
 public:
   virtual ~Prompter() = default;
 
-  [[nodiscard]] virtual std::optional<std::size_t> Select(std::string_view question, std::span<const Choice> choices,
+  virtual std::optional<std::size_t> Select(std::string_view question, std::span<const Choice> choices,
                                                           std::size_t initial) = 0;
-  [[nodiscard]] virtual std::optional<std::vector<std::size_t>>
+
+  virtual std::optional<std::vector<std::size_t>>
   MultiSelect(std::string_view question, std::span<const Choice> choices,
               std::span<const std::size_t> initially_checked, std::size_t minimum = 1) = 0;
-  [[nodiscard]] virtual std::optional<std::string> Text(std::string_view question, std::string_view default_text,
+
+  virtual std::optional<std::string> Text(std::string_view question, std::string_view default_text,
                                                         const Validator& validate) = 0;
-  [[nodiscard]] virtual std::optional<bool> Confirm(std::string_view question, bool default_yes) = 0;
+
+  virtual std::optional<bool> Confirm(std::string_view question, bool default_yes) = 0;
 
   /// Writes lines beside the questions, such as their introduction or the outcome.
   virtual void Show(std::span<const Line> lines) = 0;
 
   /// What the prompter's output can show, for lines built with `IntroLine`, `NoteLine`, and `OutroLines`.
-  [[nodiscard]] virtual Style OutputStyle() const = 0;
+  virtual Style OutputStyle() const = 0;
 };
 
 /// Runs each prompt through the state machine with keys from `next_key`, writing frames to `output`, which must
@@ -243,16 +256,21 @@ public:
   KeyPrompter(std::function<std::optional<KeyEvent>()> next_key, std::ostream& output,
               std::function<Style()> style = {});
 
-  [[nodiscard]] std::optional<std::size_t> Select(std::string_view question, std::span<const Choice> choices,
+  std::optional<std::size_t> Select(std::string_view question, std::span<const Choice> choices,
                                                   std::size_t initial) override;
-  [[nodiscard]] std::optional<std::vector<std::size_t>>
+
+  std::optional<std::vector<std::size_t>>
   MultiSelect(std::string_view question, std::span<const Choice> choices,
               std::span<const std::size_t> initially_checked, std::size_t minimum = 1) override;
-  [[nodiscard]] std::optional<std::string> Text(std::string_view question, std::string_view default_text,
+
+  std::optional<std::string> Text(std::string_view question, std::string_view default_text,
                                                 const Validator& validate) override;
-  [[nodiscard]] std::optional<bool> Confirm(std::string_view question, bool default_yes) override;
+
+  std::optional<bool> Confirm(std::string_view question, bool default_yes) override;
+
   void Show(std::span<const Line> lines) override;
-  [[nodiscard]] Style OutputStyle() const override;
+
+  Style OutputStyle() const override;
 
 private:
   bool Drive(State& state);
@@ -267,16 +285,21 @@ class LinePrompter final : public Prompter {
 public:
   LinePrompter(std::istream& input, std::ostream& output);
 
-  [[nodiscard]] std::optional<std::size_t> Select(std::string_view question, std::span<const Choice> choices,
+  std::optional<std::size_t> Select(std::string_view question, std::span<const Choice> choices,
                                                   std::size_t initial) override;
-  [[nodiscard]] std::optional<std::vector<std::size_t>>
+
+  std::optional<std::vector<std::size_t>>
   MultiSelect(std::string_view question, std::span<const Choice> choices,
               std::span<const std::size_t> initially_checked, std::size_t minimum = 1) override;
-  [[nodiscard]] std::optional<std::string> Text(std::string_view question, std::string_view default_text,
+
+  std::optional<std::string> Text(std::string_view question, std::string_view default_text,
                                                 const Validator& validate) override;
-  [[nodiscard]] std::optional<bool> Confirm(std::string_view question, bool default_yes) override;
+
+  std::optional<bool> Confirm(std::string_view question, bool default_yes) override;
+
   void Show(std::span<const Line> lines) override;
-  [[nodiscard]] Style OutputStyle() const override;
+
+  Style OutputStyle() const override;
 
 private:
   void PrintChoices(std::span<const Choice> choices);
@@ -287,6 +310,6 @@ private:
 
 /// A prompter for the process's standard streams, or none when standard input or output is not a terminal.
 /// It uses raw key input where the terminal supports it and numbered line input otherwise.
-[[nodiscard]] std::unique_ptr<Prompter> MakeTerminalPrompter();
+std::unique_ptr<Prompter> MakeTerminalPrompter();
 
 } // namespace huxerui::cli::prompt

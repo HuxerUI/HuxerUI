@@ -69,11 +69,11 @@ public:
     }
   }
 
-  [[nodiscard]] const std::vector<huxerui::example::TextureDemoEntry>& Entries() const noexcept override {
+  const std::vector<huxerui::example::TextureDemoEntry>& Entries() const noexcept override {
     return entries_;
   }
 
-  [[nodiscard]] std::string_view Message() const noexcept override {
+  std::string_view Message() const noexcept override {
     return message_;
   }
 

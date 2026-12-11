@@ -94,7 +94,9 @@ struct PermissionController::Impl final : public std::enable_shared_from_this<Im
 
     virtual void Start(const std::shared_ptr<PermissionTransport>& transport,
                        const std::weak_ptr<Impl>& controller) = 0;
+
     virtual void Fail() noexcept = 0;
+
     virtual std::function<void()> Detach() noexcept = 0;
   };
 
@@ -314,7 +316,6 @@ public:
     Result failure, bool interactive)
       : controller_(std::move(controller)), operation_(std::make_shared<Operation>(std::move(starter), failure)),
         interactive_(interactive) {}
-
   ~PermissionAwaiter() {
     if (operation_) {
       operation_->Cancel();

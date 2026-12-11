@@ -27,7 +27,7 @@ class FilePickerController;
 class FilePickerTransport;
 class FileReferenceBackend;
 struct FileReferenceMetadata;
-[[nodiscard]] FileReference
+FileReference
 MakeFileReference(FileReferenceMetadata metadata, std::shared_ptr<FileReferenceBackend> backend);
 } // namespace detail
 
@@ -112,60 +112,65 @@ public:
   explicit File(std::u8string_view path);
   explicit File(const Uri& uri);
   File(const File& parent, std::string_view child);
-
   File(const File&) = default;
   File(File&&) noexcept = default;
   File& operator=(const File&) = default;
   File& operator=(File&&) noexcept = default;
 
-  [[nodiscard]] bool operator==(const File&) const noexcept;
+  bool operator==(const File&) const noexcept;
 
   /// @brief Returns the stored path without accessing the file system.
   /// @return An absolute, lexically normalized UTF-8 path using forward slashes as separators.
-  [[nodiscard]] std::string Path() const;
+  std::string Path() const;
+
   /// @brief Extracts the filename component without accessing the file system.
   /// @return The final filename, including its extension, or an empty string if there is no filename component.
-  [[nodiscard]] std::string Name() const;
+  std::string Name() const;
+
   /// @brief Extracts the filename without its final extension.
   /// @return For example, "report.tar" for "report.tar.gz"; a leading dot alone does not introduce an extension.
-  [[nodiscard]] std::string Stem() const;
+  std::string Stem() const;
+
   /// @brief Extracts the final filename extension, including its leading dot.
   /// @return For example, ".gz" for "report.tar.gz", or an empty string if no extension is present.
-  [[nodiscard]] std::string Extension() const;
+  std::string Extension() const;
 
   /// @brief Computes the lexical parent path without checking whether it exists.
   /// @return The absolute parent path, or std::nullopt at a file-system root.
-  [[nodiscard]] std::optional<std::string> ParentPath() const;
+  std::optional<std::string> ParentPath() const;
+
   /// @brief Computes the lexical parent as another path value.
   /// @return The parent File, or std::nullopt at a file-system root.
-  [[nodiscard]] std::optional<File> Parent() const;
+  std::optional<File> Parent() const;
 
   /// @brief Appends exactly one child name without creating or opening an entry.
   /// @param name A nonempty UTF-8 name other than "." or "..", with no NUL or slash; Windows also rejects backslashes.
   /// @return The normalized child path. This File need not currently name an existing directory.
   /// @throws std::invalid_argument If name is not a valid single path segment.
-  [[nodiscard]] File Child(std::string_view name) const;
+  File Child(std::string_view name) const;
+
   /// @brief Resolves a relative path lexically against this path.
   /// @param relative_path A nonempty UTF-8 path with no NUL or root component; multiple segments and ".." are allowed.
   /// @return The normalized absolute result, which may be outside this directory when ".." is used.
   /// @throws std::invalid_argument If relative_path is malformed or contains a root component.
   /// @warning This is path composition, not a containment or symbolic-link security check.
-  [[nodiscard]] File Resolve(std::string_view relative_path) const;
+  File Resolve(std::string_view relative_path) const;
+
   /// @brief Encodes this local path as a file URI without accessing the entry.
   /// @return A file-scheme Uri; it does not grant access or represent a provider-owned FileReference.
-  [[nodiscard]] Uri ToUri() const;
+  Uri ToUri() const;
 
   /// @brief Checks whether the path resolves to an existing entry, following symbolic links.
   /// @return False for a missing entry or a status-query failure. Use Stat() when the error category matters.
-  [[nodiscard]] bool Exists() const;
+  bool Exists() const;
 
   /// @brief Checks whether the path resolves to an ordinary file, following symbolic links.
   /// @return False for another entry kind, a missing entry, or a status-query failure.
-  [[nodiscard]] bool IsFile() const;
+  bool IsFile() const;
 
   /// @brief Checks whether the path resolves to a directory, following symbolic links.
   /// @return False for another entry kind, a missing entry, or a status-query failure.
-  [[nodiscard]] bool IsDirectory() const;
+  bool IsDirectory() const;
 
   /// @brief Queries the entry kind, file size, and available modification time, following symbolic links.
   /// @return Best-effort metadata or an IoError. The fields are not an atomic snapshot against concurrent changes.
@@ -206,25 +211,25 @@ public:
   /// @param bytes Data borrowed for the duration of this call. An empty span still creates or truncates the file.
   /// @return True on success; false on failure. Failure may leave a truncated or partially written destination.
   /// @warning This is not an atomic replacement. Web persistent paths require WriteBytesAsync().
-  [[nodiscard]] bool WriteBytes(std::span<const std::byte> bytes) const;
+  bool WriteBytes(std::span<const std::byte> bytes) const;
 
   /// @brief Creates or truncates a file and writes UTF-8 text, without adding a byte-order mark or newline.
   /// @param value Valid UTF-8 text borrowed during the call; an empty string still creates or truncates the file.
   /// @return True on success; false on an I/O failure. Parent and partial-write rules are those of WriteBytes().
   /// @throws std::invalid_argument If value is not valid UTF-8; validation occurs before writing.
-  [[nodiscard]] bool WriteString(std::string_view value) const;
+  bool WriteString(std::string_view value) const;
 
   /// @brief Appends bytes, creating the file if needed; its parent directory must already exist.
   /// @param bytes Data borrowed during the call. Empty data still creates a missing file.
   /// @return True on success; false on failure, which may leave a partial append.
   /// No cross-writer transaction is provided. Web persistent paths require AppendBytesAsync().
-  [[nodiscard]] bool AppendBytes(std::span<const std::byte> bytes) const;
+  bool AppendBytes(std::span<const std::byte> bytes) const;
 
   /// @brief Appends UTF-8 text without adding a byte-order mark or newline.
   /// @param value Valid UTF-8 text borrowed during the call; existing file contents are not decoded or validated.
   /// @return True on success; false on an I/O failure. Creation and partial-write rules are those of AppendBytes().
   /// @throws std::invalid_argument If value is not valid UTF-8; validation occurs before appending.
-  [[nodiscard]] bool AppendString(std::string_view value) const;
+  bool AppendString(std::string_view value) const;
 
   /// @brief Enumerates immediate children, including hidden entries, without reading their contents.
   /// @return Child paths in unspecified order, or an IoError. An empty directory yields a successful empty vector.
@@ -233,35 +238,35 @@ public:
 
   /// @brief Creates this directory only; its parent must already exist.
   /// @return True if created or already a directory; false on failure or a conflicting non-directory entry.
-  [[nodiscard]] bool CreateDirectory() const;
+  bool CreateDirectory() const;
 
   /// @brief Creates this directory and any missing ancestor directories.
   /// @return True if the directory exists after the operation; false on failure, possibly after creating some parents.
-  [[nodiscard]] bool CreateDirectories() const;
+  bool CreateDirectories() const;
 
   /// @brief Removes a file, symbolic link, or empty directory without recursively removing children.
   /// @return True if removed or already absent; false on failure, a nonempty directory, or a protected path.
   /// File-system roots, application storage roots, and their ancestors are protected from deletion.
-  [[nodiscard]] bool Delete() const;
+  bool Delete() const;
 
   /// @brief Removes an entry and, for a directory, all descendants; symbolic links are removed rather than traversed.
   /// @return True if removed or already absent; false on failure or a path protected by the same rules as Delete().
   /// @warning Deletion does not use a trash/recycle bin and has no rollback; failure may leave a partially deleted
   /// tree.
-  [[nodiscard]] bool DeleteRecursively() const;
+  bool DeleteRecursively() const;
 
   /// @brief Copies one ordinary file without creating parent directories or recursively copying a directory.
   /// @param destination The complete target file path, not a directory into which the source name is appended.
   /// @param overwrite Whether an existing destination file may be replaced; false rejects a conflicting entry.
   /// @return True on success; false on failure or conflict. A failed copy may leave partial destination contents.
-  [[nodiscard]] bool CopyTo(const File& destination, bool overwrite = false) const;
+  bool CopyTo(const File& destination, bool overwrite = false) const;
 
   /// @brief Moves a file or directory using the local file system's rename operation.
   /// @param destination The complete target path, whose parent must already exist.
   /// @param overwrite Whether to allow replacement, subject to platform rename and entry-kind restrictions.
   /// @return True on success; false on failure or conflict. There is no cross-file-system copy-and-delete fallback.
   /// This path value remains unchanged after the move. The overwrite check is not a cross-process transaction.
-  [[nodiscard]] bool MoveTo(const File& destination, bool overwrite = false) const;
+  bool MoveTo(const File& destination, bool overwrite = false) const;
 
   /// @brief Performs Stat() asynchronously.
   /// @return A task yielding the metadata or an IoError, with the same semantics as Stat().
@@ -392,22 +397,26 @@ public:
   /// @brief Returns the captured display name without contacting the provider.
   /// @return A UTF-8 name, or an empty string when unknown; this is not a path. Treat a known name as untrusted input
   /// rather than assuming File::Child() will accept it.
-  [[nodiscard]] std::string Name() const;
+  std::string Name() const;
+
   /// @brief Returns the captured file length without contacting the provider.
   /// @return The size in bytes when known for a file, or std::nullopt for unknown sizes and non-file entries.
   /// Zero means a known empty file. Writes through this reference do not refresh the captured value.
-  [[nodiscard]] std::optional<std::uint64_t> Size() const;
+  std::optional<std::uint64_t> Size() const;
+
   /// @brief Returns the captured MIME type without inspecting the current contents.
   /// @return A MIME type such as "text/plain", or std::nullopt when unknown or not a file; this is not a platform UTI.
-  [[nodiscard]] std::optional<std::string> ContentType() const;
+  std::optional<std::string> ContentType() const;
+
   /// @brief Reports whether the retained grant and captured capability permit writing.
   /// @return True for a replaceable file or a directory supporting child creation; false for a read-only grant.
   /// This is not a fresh permission check. Directory writability does not guarantee every child can be overwritten.
   /// Writability does not imply synchronous access.
-  [[nodiscard]] bool CanWrite() const noexcept;
+  bool CanWrite() const noexcept;
+
   /// @brief Returns the entry kind captured when this reference was produced.
   /// @return File, Directory, or Other; no provider query is performed and later changes are not reflected.
-  [[nodiscard]] FileType Type() const noexcept;
+  FileType Type() const noexcept;
 
   /// @brief Returns the known local path of this file or directory, when its backend has one.
   /// @return A File path value, or std::nullopt for a reference without a local path. Local desktop references,
@@ -430,7 +439,7 @@ public:
   ///   co_return co_await directory->Child("settings.json").WriteStringAsync("{}");
   /// }
   /// @endcode
-  [[nodiscard]] std::optional<File> AsFile() const;
+  std::optional<File> AsFile() const;
 
   /// @brief Opens this ordinary referenced file for incremental reads on the calling thread.
   /// @return A uniquely owned stream or an IoError. The stream retains the grant independently.
@@ -672,7 +681,6 @@ class FilePicker final {
 public:
   /// @brief Releases the service's presentation-controller ownership; pending tasks retain the state they need.
   ~FilePicker();
-
   FilePicker(const FilePicker&) = delete;
   FilePicker& operator=(const FilePicker&) = delete;
   FilePicker(FilePicker&&) = delete;
@@ -680,14 +688,16 @@ public:
 
   /// @brief Queries whether this host provides file selection.
   /// @return True when file-picker support is available, not a guarantee that selection or subsequent I/O will succeed.
-  [[nodiscard]] bool CanOpenFiles() const noexcept;
+  bool CanOpenFiles() const noexcept;
+
   /// @brief Queries whether this host provides export of an existing local file.
   /// @return True when save-picker support is available; this neither opens a dialog nor grants write access.
-  [[nodiscard]] bool CanSaveFiles() const noexcept;
+  bool CanSaveFiles() const noexcept;
+
   /// @brief Queries directory-selection support for the requested access mode without prompting or writing a probe.
   /// @param writable Whether the selected directory must support child creation instead of a read-only grant.
   /// @return True when that selection mode is supported. Writable support does not imply all children are writable.
-  [[nodiscard]] bool CanOpenDirectories(bool writable = false) const noexcept;
+  bool CanOpenDirectories(bool writable = false) const noexcept;
 
   /// @brief Asks the user to select one existing file.
   /// @param filter Portable type hints; an empty filter allows unrestricted selection.
@@ -695,12 +705,14 @@ public:
   /// unsupported host. An ordinary empty result does not distinguish those reasons.
   /// @throws std::invalid_argument If filter is invalid, before returning the lazy task.
   Task<std::optional<FileReference>> OpenFileAsync(FilePickerFilter filter = {}) const;
+
   /// @brief Asks the user to select existing files with multiple selection enabled where supported.
   /// @param filter Portable type hints applied to the selection; an empty filter is unrestricted.
   /// @return A task yielding retained file references in unspecified order, or an empty vector on dismissal,
   /// denial, failure, or an unsupported host.
   /// @throws std::invalid_argument If filter is invalid, before returning the lazy task.
   Task<std::vector<FileReference>> OpenFilesAsync(FilePickerFilter filter = {}) const;
+
   /// @brief Asks the user where to export an existing local file, then copies its contents to that destination.
   /// @param source An existing ordinary local file, prepared before presentation; the source is not moved or deleted.
   /// @param options Suggested output name and type hints. An empty suggested_name uses source.Name().
@@ -715,6 +727,7 @@ public:
   /// }
   /// @endcode
   Task<bool> SaveFileAsync(File source, SaveFileOptions options = {}) const;
+
   /// @brief Asks the user to select one existing directory and retains access to that directory tree.
   /// @param writable False requests a read-only grant enforced by reference operations for the directory and its
   /// children; true requires child-creation capability and never silently falls back to read-only access.

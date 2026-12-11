@@ -32,7 +32,7 @@ class TransformError final : public std::runtime_error {
 public:
   TransformError(std::size_t offset, std::string message);
 
-  [[nodiscard]] std::size_t Offset() const noexcept {
+  std::size_t Offset() const noexcept {
     return offset_;
   }
 
@@ -45,9 +45,9 @@ struct TransformResult {
   std::size_t composable_count = 0;
 };
 
-[[nodiscard]] SourcePosition PositionAt(std::string_view source, std::size_t offset) noexcept;
+SourcePosition PositionAt(std::string_view source, std::size_t offset) noexcept;
 
-[[nodiscard]] TransformResult TransformSource(std::string_view source, std::string_view source_path,
+TransformResult TransformSource(std::string_view source, std::string_view source_path,
                                               std::string_view profile_source_path = {});
 
 } // namespace huxerui::codegen

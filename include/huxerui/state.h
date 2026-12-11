@@ -42,7 +42,7 @@ class StateCellBase : public CompositionDependency {
 public:
   ~StateCellBase() override = default;
 
-  [[nodiscard]] virtual std::type_index Type() const noexcept = 0;
+  virtual std::type_index Type() const noexcept = 0;
 
   std::uint64_t version = 0;
   std::weak_ptr<ApplicationRuntimeState> application;
@@ -53,7 +53,7 @@ template <class T> class StateCell final : public StateCellBase {
 public:
   template <class U> explicit StateCell(U&& initial) : value(std::forward<U>(initial)) {}
 
-  [[nodiscard]] std::type_index Type() const noexcept override {
+  std::type_index Type() const noexcept override {
     return typeid(T);
   }
 
@@ -64,7 +64,7 @@ template <class T> class StateListCell final : public StateCellBase {
 public:
   explicit StateListCell(std::vector<T> initial) : values(std::move(initial)) {}
 
-  [[nodiscard]] std::type_index Type() const noexcept override {
+  std::type_index Type() const noexcept override {
     return typeid(StateListCell<T>);
   }
 
@@ -100,18 +100,25 @@ std::vector<std::ranges::range_value_t<Range>> CollectStateListValues(Range&& ra
 }
 
 void ObserveState(const std::shared_ptr<StateCellBase>& cell);
+
 /// Binds an unbound observable cell to the current application without retaining that Runtime.
 /// @param cell New or already bound cell; binding it to a different application is rejected.
 /// @throws std::logic_error If the current application/thread is invalid or an existing binding differs.
 void BindStateLifetime(StateCellBase& cell);
+
 /// Checks an existing cell's original application and thread before reading or mutating it.
 /// @param cell Cell whose weak application binding must still be valid; never rebound by validation.
 /// @throws std::logic_error If the binding expired, stopped, differs from the current context, or uses another thread.
 void ValidateStateLifetime(const StateCellBase& cell);
+
 void NotifyState(const std::shared_ptr<StateCellBase>& cell);
+
 void ObserveDependency(const std::shared_ptr<CompositionDependency>& dependency);
+
 void BeginDependencyChange(const std::shared_ptr<CompositionDependency>& dependency);
+
 void CommitDependencyChange(const std::shared_ptr<CompositionDependency>& dependency);
+
 void CancelDependencyChange(const std::shared_ptr<CompositionDependency>& dependency) noexcept;
 
 std::shared_ptr<StateCellBase>
@@ -159,7 +166,7 @@ public:
   /// @return A borrowed reference to the cell's current value; mutation or cell destruction may invalidate it.
   /// @throws std::logic_error If empty, accessed from another thread/application, or its original application has
   /// stopped.
-  [[nodiscard]] const T& Get() const {
+  const T& Get() const {
     EnsureValid();
     detail::ObserveState(cell_);
     return cell_->value;
@@ -183,15 +190,15 @@ public:
   }
 
   /// Reports whether this handle contains a cell, not whether its application lifetime is still active.
-  [[nodiscard]] bool IsValid() const noexcept {
+  bool IsValid() const noexcept {
     return static_cast<bool>(cell_);
   }
 
-  [[nodiscard]] operator const T&() const {
+  operator const T&() const {
     return Get();
   }
 
-  [[nodiscard]] const T* operator->() const {
+  const T* operator->() const {
     return &Get();
   }
 
@@ -361,36 +368,36 @@ public:
   StateList& operator=(const StateList&) = default;
   StateList& operator=(StateList&&) noexcept = default;
 
-  [[nodiscard]] bool IsValid() const noexcept {
+  bool IsValid() const noexcept {
     return static_cast<bool>(cell_);
   }
 
-  [[nodiscard]] std::size_t Size() const {
+  std::size_t Size() const {
     Observe();
     return cell_->values.size();
   }
 
-  [[nodiscard]] bool Empty() const {
+  bool Empty() const {
     Observe();
     return cell_->values.empty();
   }
 
-  [[nodiscard]] const T& At(std::size_t index) const {
+  const T& At(std::size_t index) const {
     Observe();
     EnsureIndex(index);
     return cell_->values[index];
   }
 
-  [[nodiscard]] const T& operator[](std::size_t index) const {
+  const T& operator[](std::size_t index) const {
     return At(index);
   }
 
-  [[nodiscard]] ConstIterator begin() const {
+  ConstIterator begin() const {
     Observe();
     return cell_->values.cbegin();
   }
 
-  [[nodiscard]] ConstIterator end() const {
+  ConstIterator end() const {
     Observe();
     return cell_->values.cend();
   }
@@ -518,6 +525,7 @@ template <class T> StateList<T> UseStateList(const std::source_location& locatio
 
 template <std::ranges::input_range Range>
   requires requires(Range&& range) { detail::CollectStateListValues(std::forward<Range>(range)); }
+
 StateList<std::ranges::range_value_t<Range>>
 UseStateList(Range&& initial, const std::source_location& location = std::source_location::current()) {
   using Value = std::ranges::range_value_t<Range>;

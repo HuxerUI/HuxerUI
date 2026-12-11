@@ -15,16 +15,15 @@ class UIKitTextInput final : public PlatformTextInput {
 public:
   UIKitTextInput(UiWindow& ui_window, HuxerUIView* view);
   ~UIKitTextInput() override;
-
   UIKitTextInput(const UIKitTextInput&) = delete;
   UIKitTextInput& operator=(const UIKitTextInput&) = delete;
 
-  [[nodiscard]] bool IsActive() const noexcept;
-  [[nodiscard]] const TextInputConfiguration& Configuration() const noexcept;
-  [[nodiscard]] TextInputContext QueryContext(TextOffset start = 0, TextOffset length = 0) const;
-  [[nodiscard]] TextInputGeometry QueryGeometry(TextRange range) const;
-  [[nodiscard]] TextInputPositionResult QueryPosition(Point point) const;
-  [[nodiscard]] id<UITextInput> Responder() const noexcept;
+  bool IsActive() const noexcept;
+  const TextInputConfiguration& Configuration() const noexcept;
+  TextInputContext QueryContext(TextOffset start = 0, TextOffset length = 0) const;
+  TextInputGeometry QueryGeometry(TextRange range) const;
+  TextInputPositionResult QueryPosition(Point point) const;
+  id<UITextInput> Responder() const noexcept;
   TextInputApplyResult Apply(TextInputCommand command);
   bool PerformAction(TextInputAction action);
 

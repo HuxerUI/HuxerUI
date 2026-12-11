@@ -107,13 +107,18 @@ class JavaScriptPlatformViewInstance;
 
 PlatformChannel CreateJavaScriptPlatformModule(UiWindow& ui_window, const emscripten::val& factory,
                                                 PlatformPayload options);
+
 std::shared_ptr<JavaScriptPlatformViewInstance>
 CreateJavaScriptPlatformView(UiWindow& ui_window, const emscripten::val& factory, PlatformPayload properties,
                              PlatformEventEmitter events, bool update_required, bool channel_required);
+
 emscripten::val GetJavaScriptPlatformView(const std::shared_ptr<JavaScriptPlatformViewInstance>& instance);
+
 void UpdateJavaScriptPlatformView(const std::shared_ptr<JavaScriptPlatformViewInstance>& instance,
                                   PlatformPayload properties);
+
 void DisposeJavaScriptPlatformView(const std::shared_ptr<JavaScriptPlatformViewInstance>& instance) noexcept;
+
 PlatformChannel GetJavaScriptPlatformViewChannel(const std::shared_ptr<JavaScriptPlatformViewInstance>& instance);
 
 template <class Properties> PlatformPayload EncodeJavaScriptPlatformViewProperties(const PlatformValue& value) {

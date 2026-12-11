@@ -48,6 +48,7 @@ struct SystemThemeEnvironment {
   ThemeBrightness brightness = ThemeBrightness::Light;
 
   static SystemThemeEnvironment Default() { return {}; }
+
   bool operator==(const SystemThemeEnvironment&) const = default;
 };
 
@@ -57,15 +58,21 @@ public:
   ~FileDropReceiver();
 
   bool HandleFileDragEntered(std::uint64_t session, FileDropOffer offer, Point position);
+
   bool HandleFileDragMoved(std::uint64_t session, FileDropOffer offer, Point position);
+
   void HandleFileDragExited(std::uint64_t session);
+
   bool HandleFileDrop(std::uint64_t session, FileDropOffer offer, Point position, FileDropPreparation prepare);
+
   void AdvanceFileDrop(const FrameInfo& frame);
+
   void DisconnectFileDrop() noexcept;
 
 private:
   struct State;
   void RefreshFileDropTarget(bool emit_moved);
+
   void FinishFileDrop(std::uint64_t operation, IoResult<std::vector<FileReference>> result);
 
   UiWindow::State& runtime_state_;
@@ -80,7 +87,6 @@ public:
       std::shared_ptr<const Environment> parent
   );
   ~EnvironmentTransaction();
-
   EnvironmentTransaction(const EnvironmentTransaction&) = delete;
   EnvironmentTransaction& operator=(const EnvironmentTransaction&) = delete;
 
@@ -126,7 +132,9 @@ public:
   explicit DebugMetricsSampler(Runtime& runtime) : runtime_(&runtime) {}
 
   void RecordCommit(double commit_time_seconds, const DamageRegion& damage, Size viewport) noexcept;
+
   void ResetSampling() noexcept;
+
   DebugMetricsSnapshot Sample(double timestamp) noexcept;
 
 private:
@@ -143,6 +151,7 @@ private:
 };
 
 void InstallBuiltinPresentation(WindowContext& root);
+
 void InstallDebugOverlay(WindowContext& root, std::shared_ptr<DebugMetricsSampler> metrics);
 
 enum class LayerPlacementKind : std::uint8_t {
@@ -288,16 +297,21 @@ private:
 class SceneTransitionService {
 public:
   explicit SceneTransitionService(UiWindow::State& runtime_state) : runtime_state_(&runtime_state) {}
-
   SceneTransitionService(const SceneTransitionService&) = delete;
   SceneTransitionService& operator=(const SceneTransitionService&) = delete;
 
   Point ViewOrigin(const ViewHandle& target) const;
-  [[nodiscard]] std::optional<Point> CurrentInteractionOrigin() const noexcept;
+
+  std::optional<Point> CurrentInteractionOrigin() const noexcept;
+
   void Run(SceneTransitionRequest request, std::function<void()> mutation, bool reduced_motion);
-  [[nodiscard]] bool IsActive() const noexcept;
+
+  bool IsActive() const noexcept;
+
   MotionAdvanceResult Advance(const FrameInfo& frame);
+
   const RenderNode* Compose(const RenderNode* live_root);
+
   void Disconnect() noexcept;
 
 private:
@@ -324,20 +338,26 @@ class VirtualMeasureSession {
 public:
   VirtualMeasureSession(UiWindow& ui_window, MountedNode& owner);
   ~VirtualMeasureSession();
-
   VirtualMeasureSession(const VirtualMeasureSession&) = delete;
   VirtualMeasureSession& operator=(const VirtualMeasureSession&) = delete;
 
-  [[nodiscard]] std::size_t ItemCount() const noexcept;
+  std::size_t ItemCount() const noexcept;
+
   MountedNode& Item(std::size_t index);
+
   std::array<std::optional<float>, 2> ScrollCorrections(const VirtualLayoutResult& result) const;
+
   void CommitRealization(const std::vector<VirtualLayoutResult::Placement>& placements);
 
 private:
   MountedNode& RealizeItem(std::size_t index);
+
   VirtualItemState CaptureItemState(MountedNode& mounted);
+
   void RestoreItemState(MountedNode& mounted, VirtualItemState& state);
+
   void SaveUnmounted(std::unique_ptr<MountedNode> node, std::size_t index);
+
   void RestoreOwner() noexcept;
 
   UiWindow* ui_window_;
@@ -358,32 +378,42 @@ public:
   ~RecomposeScope();
 
   void BeginComposition();
+
   void EndComposition();
+
   void AbortComposition() noexcept;
+
   void Observe(const std::shared_ptr<StateCellBase>& cell);
+
   void Observe(const std::shared_ptr<CompositionDependency>& dependency);
+
   void ObserveRetained(
       std::uint64_t owner_identity,
       const std::shared_ptr<CompositionDependency>& dependency
   );
+
   void ClearRetained(std::uint64_t owner_identity);
+
   void RegisterLifecycle(LifecycleSetup setup, std::vector<LifecycleDependency> dependencies);
+
   TaskScope Tasks();
+
   void Invalidate();
+
   void SetEventBindings(EventBindings bindings);
 
-  [[nodiscard]] std::shared_ptr<EventHub> Events() const noexcept {
+  std::shared_ptr<EventHub> Events() const noexcept {
     return event_hub_;
   }
 
   std::shared_ptr<StateCellBase>
   UseState(std::type_index type, const std::source_location& location, std::shared_ptr<StateCellBase> initial);
 
-  [[nodiscard]] std::uint64_t Id() const noexcept {
+  std::uint64_t Id() const noexcept {
     return id_;
   }
 
-  [[nodiscard]] bool IsDirty() const noexcept {
+  bool IsDirty() const noexcept {
     return dirty_;
   }
 
@@ -392,13 +422,17 @@ public:
   }
 
 private:
-  [[nodiscard]] bool HasRetainedDependency(
+  bool HasRetainedDependency(
       CompositionDependency* dependency,
       std::optional<std::uint64_t> excluding_owner = std::nullopt
   ) const;
+
   void PrepareLifecycleCommit();
+
   void CommitLifecycleCleanups() noexcept;
+
   void CommitLifecycleSetups();
+
   void DiscardLifecycleCommit() noexcept;
 
   UiWindow* ui_window_;
@@ -436,22 +470,31 @@ public:
   explicit Composer(std::shared_ptr<RecomposeScope> scope, std::shared_ptr<const Environment> environment = {});
 
   static Composer* Current() noexcept;
+
   static Composer& RequireCurrent();
 
   void Observe(const std::shared_ptr<StateCellBase>& cell);
+
   void Observe(const std::shared_ptr<CompositionDependency>& dependency);
+
   std::shared_ptr<StateCellBase>
   UseState(std::type_index type, const std::source_location& location, std::shared_ptr<StateCellBase> initial);
+
   void RegisterLifecycle(LifecycleSetup setup, std::vector<LifecycleDependency> dependencies);
+
   TaskScope Tasks();
-  [[nodiscard]] std::shared_ptr<EventHub> Events() const noexcept;
-  [[nodiscard]] std::uint64_t ScopeId() const noexcept {
+
+  std::shared_ptr<EventHub> Events() const noexcept;
+
+  std::uint64_t ScopeId() const noexcept {
     return scope_->Id();
   }
-  [[nodiscard]] const std::shared_ptr<RecomposeScope>& Scope() const noexcept {
+
+  const std::shared_ptr<RecomposeScope>& Scope() const noexcept {
     return scope_;
   }
-  [[nodiscard]] const std::shared_ptr<const Environment>& CurrentEnvironment() const noexcept {
+
+  const std::shared_ptr<const Environment>& CurrentEnvironment() const noexcept {
     return environment_;
   }
 
@@ -459,7 +502,6 @@ public:
   public:
     explicit Guard(Composer& composer);
     ~Guard();
-
     Guard(const Guard&) = delete;
     Guard& operator=(const Guard&) = delete;
 
@@ -511,6 +553,7 @@ struct LayerController::State {
 struct UiWindow::State {
   State(UiWindow& owner, const AppOptions& application, ViewFactory content, const WindowOptions& options);
   ~State();
+
   [[noreturn]] void PropagateCompositionFailure(const char* operation, std::optional<std::size_t> item = std::nullopt);
 
   UiWindow& owner_;

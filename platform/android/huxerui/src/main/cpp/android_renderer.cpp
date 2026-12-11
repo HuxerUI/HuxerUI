@@ -141,7 +141,7 @@ struct JavaBrush final {
   android::LocalRef<jfloatArray> stops;
   android::LocalRef<jintArray> colors;
 
-  [[nodiscard]] bool IsValid() const noexcept {
+  bool IsValid() const noexcept {
     return kind == 1 || (geometry && stops && colors);
   }
 };
@@ -188,10 +188,8 @@ JavaBrush ToJavaBrush(JNIEnv* environment, Rect bounds, const Brush& brush) {
 class GlBackdrop final {
 public:
   explicit GlBackdrop(BackdropShader::Language language) : language_(language) {}
-
   GlBackdrop(const GlBackdrop&) = delete;
   GlBackdrop& operator=(const GlBackdrop&) = delete;
-
   ~GlBackdrop() {
     if (abandoned_) return;
     for (const auto& item : programs_) glDeleteProgram(item.name);

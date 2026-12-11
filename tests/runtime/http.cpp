@@ -74,22 +74,22 @@ public:
     immediate_error_ = std::move(error);
   }
 
-  [[nodiscard]] std::size_t CallCount() const {
+  std::size_t CallCount() const {
     std::scoped_lock lock(mutex_);
     return calls_.size();
   }
 
-  [[nodiscard]] HttpRequest Request(std::size_t index) const {
+  HttpRequest Request(std::size_t index) const {
     std::scoped_lock lock(mutex_);
     return calls_.at(index).request;
   }
 
-  [[nodiscard]] bool Canceled(std::size_t index) const {
+  bool Canceled(std::size_t index) const {
     std::scoped_lock lock(mutex_);
     return calls_.at(index).operation->canceled;
   }
 
-  [[nodiscard]] std::size_t ReadRequests(std::size_t index) const {
+  std::size_t ReadRequests(std::size_t index) const {
     std::scoped_lock lock(mutex_);
     return calls_.at(index).operation->read_requests;
   }
@@ -125,7 +125,7 @@ private:
     std::shared_ptr<ManualHttpOperation> operation;
   };
 
-  [[nodiscard]] detail::HttpTransportCallbacks Callbacks(std::size_t index) const {
+  detail::HttpTransportCallbacks Callbacks(std::size_t index) const {
     std::scoped_lock lock(mutex_);
     return calls_.at(index).callbacks;
   }
@@ -154,6 +154,7 @@ public:
   }
 
   Task<IoResult<void>> CloseAsync() override { co_return IoResult<void>::Success(); }
+
   void Abort() noexcept override { aborted = true; }
 
   bool started = false;

@@ -38,16 +38,16 @@ struct FunctionBody {
   SourceRange range;
 };
 
-[[nodiscard]] bool StartsWith(std::string_view source, std::size_t offset, std::string_view value) noexcept {
+bool StartsWith(std::string_view source, std::size_t offset, std::string_view value) noexcept {
   return offset <= source.size() && source.substr(offset, value.size()) == value;
 }
 
-[[nodiscard]] std::size_t SkipLineComment(std::string_view source, std::size_t offset) noexcept {
+std::size_t SkipLineComment(std::string_view source, std::size_t offset) noexcept {
   const std::size_t newline = source.find('\n', offset + 2);
   return newline == std::string_view::npos ? source.size() : newline;
 }
 
-[[nodiscard]] std::size_t SkipBlockComment(std::string_view source, std::size_t offset) {
+std::size_t SkipBlockComment(std::string_view source, std::size_t offset) {
   const std::size_t end = source.find("*/", offset + 2);
   if (end == std::string_view::npos) {
     throw TransformError(offset, "unterminated block comment");
@@ -55,7 +55,7 @@ struct FunctionBody {
   return end + 2;
 }
 
-[[nodiscard]] std::size_t SkipQuotedLiteral(std::string_view source, std::size_t offset, char quote) {
+std::size_t SkipQuotedLiteral(std::string_view source, std::size_t offset, char quote) {
   std::size_t cursor = offset + 1;
   while (cursor < source.size()) {
     if (source[cursor] == '\\') {
@@ -70,7 +70,7 @@ struct FunctionBody {
   throw TransformError(offset, quote == '"' ? "unterminated string literal" : "unterminated character literal");
 }
 
-[[nodiscard]] std::optional<std::size_t> SkipRawString(std::string_view source, std::size_t offset) {
+std::optional<std::size_t> SkipRawString(std::string_view source, std::size_t offset) {
   if (!StartsWith(source, offset, "R\"")) {
     return std::nullopt;
   }
@@ -102,7 +102,7 @@ struct FunctionBody {
   return end + closing.size();
 }
 
-[[nodiscard]] std::optional<std::size_t> SkipNonCode(std::string_view source, std::size_t offset) {
+std::optional<std::size_t> SkipNonCode(std::string_view source, std::size_t offset) {
   if (StartsWith(source, offset, "//")) {
     return SkipLineComment(source, offset);
   }
@@ -128,17 +128,17 @@ struct FunctionBody {
   return std::nullopt;
 }
 
-[[nodiscard]] bool IsIdentifierCharacter(char character) noexcept {
+bool IsIdentifierCharacter(char character) noexcept {
   const unsigned char value = static_cast<unsigned char>(character);
   return std::isalnum(value) || character == '_';
 }
 
-[[nodiscard]] bool IsIdentifierStart(char character) noexcept {
+bool IsIdentifierStart(char character) noexcept {
   const unsigned char value = static_cast<unsigned char>(character);
   return std::isalpha(value) || character == '_';
 }
 
-[[nodiscard]] bool IsPreprocessorDirective(std::string_view source, std::size_t offset) noexcept {
+bool IsPreprocessorDirective(std::string_view source, std::size_t offset) noexcept {
   if (source[offset] != '#') {
     return false;
   }
@@ -151,7 +151,7 @@ struct FunctionBody {
   return offset < source.size() && source[offset] == '#';
 }
 
-[[nodiscard]] std::size_t SkipPreprocessorDirective(std::string_view source, std::size_t offset) {
+std::size_t SkipPreprocessorDirective(std::string_view source, std::size_t offset) {
   bool in_line_comment = false;
   for (std::size_t cursor = offset; cursor < source.size();) {
     if (!in_line_comment) {
@@ -176,7 +176,7 @@ struct FunctionBody {
   return source.size();
 }
 
-[[nodiscard]] std::size_t SkipTrivia(std::string_view source, std::size_t offset) {
+std::size_t SkipTrivia(std::string_view source, std::size_t offset) {
   while (offset < source.size()) {
     if (std::isspace(static_cast<unsigned char>(source[offset]))) {
       ++offset;
@@ -195,7 +195,7 @@ struct FunctionBody {
   return offset;
 }
 
-[[nodiscard]] std::size_t FindMatchingDelimiter(
+std::size_t FindMatchingDelimiter(
     std::string_view source, std::size_t opening, char open, char close, std::string_view diagnostic
 ) {
   std::size_t cursor = opening + 1;
@@ -218,11 +218,11 @@ struct FunctionBody {
   throw TransformError(opening, std::string(diagnostic));
 }
 
-[[nodiscard]] std::size_t FindClosingBrace(std::string_view source, std::size_t opening_brace) {
+std::size_t FindClosingBrace(std::string_view source, std::size_t opening_brace) {
   return FindMatchingDelimiter(source, opening_brace, '{', '}', "unable to match function body");
 }
 
-[[nodiscard]] std::optional<SourceRange>
+std::optional<SourceRange>
 FindFunctionBody(std::string_view source, std::size_t parameter_end, std::string_view diagnostic) {
   std::size_t cursor = parameter_end + 1;
   std::size_t parentheses = 0;
@@ -256,7 +256,7 @@ FindFunctionBody(std::string_view source, std::size_t parameter_end, std::string
   throw TransformError(parameter_end, std::string(diagnostic));
 }
 
-[[nodiscard]] bool CanBeginFunctionSuffix(std::string_view source, std::size_t parameter_end) {
+bool CanBeginFunctionSuffix(std::string_view source, std::size_t parameter_end) {
   const std::size_t suffix = SkipTrivia(source, parameter_end + 1);
   if (suffix >= source.size()) {
     return false;
@@ -271,15 +271,15 @@ FindFunctionBody(std::string_view source, std::size_t parameter_end, std::string
   });
 }
 
-[[nodiscard]] bool Contains(const SourceRange& range, std::size_t offset) noexcept {
+bool Contains(const SourceRange& range, std::size_t offset) noexcept {
   return offset > range.opening_brace && offset < range.closing_brace;
 }
 
-[[nodiscard]] bool Contains(const ComposableBody& body, std::size_t offset) noexcept {
+bool Contains(const ComposableBody& body, std::size_t offset) noexcept {
   return offset > body.opening_brace && offset < body.closing_brace;
 }
 
-[[nodiscard]] std::string_view PreprocessorDirectiveName(std::string_view source, std::size_t offset) {
+std::string_view PreprocessorDirectiveName(std::string_view source, std::size_t offset) {
   std::size_t cursor = offset + 1;
   while (cursor < source.size()) {
     if (StartsWith(source, cursor, "/*")) {
@@ -297,7 +297,7 @@ FindFunctionBody(std::string_view source, std::size_t parameter_end, std::string
   return source.substr(name_begin, cursor - name_begin);
 }
 
-[[nodiscard]] std::size_t FindOpeningBrace(std::string_view source, std::size_t marker_offset) {
+std::size_t FindOpeningBrace(std::string_view source, std::size_t marker_offset) {
   std::size_t cursor = marker_offset + kComposableMarker.size();
   std::size_t parentheses = 0;
   std::size_t brackets = 0;
@@ -338,7 +338,7 @@ FindFunctionBody(std::string_view source, std::size_t parameter_end, std::string
   throw TransformError(marker_offset, "composable marker has no function body");
 }
 
-[[nodiscard]] std::size_t FindClosingBrace(std::string_view source, std::size_t marker_offset,
+std::size_t FindClosingBrace(std::string_view source, std::size_t marker_offset,
                                            std::size_t opening_brace) {
   std::size_t cursor = opening_brace + 1;
   std::size_t depth = 1;
@@ -404,7 +404,7 @@ struct Identifier {
   std::size_t end;
 };
 
-[[nodiscard]] std::optional<Identifier> ReadIdentifier(std::string_view source, std::size_t offset) {
+std::optional<Identifier> ReadIdentifier(std::string_view source, std::size_t offset) {
   offset = SkipTrivia(source, offset);
   if (offset >= source.size() || !IsIdentifierStart(source[offset])) {
     return std::nullopt;
@@ -416,7 +416,7 @@ struct Identifier {
   return Identifier{source.substr(offset, end - offset), offset, end};
 }
 
-[[nodiscard]] std::unordered_set<std::string> FindApplicationRootNames(std::string_view source) {
+std::unordered_set<std::string> FindApplicationRootNames(std::string_view source) {
   std::unordered_set<std::string> roots;
   std::size_t cursor = 0;
   while (cursor < source.size()) {
@@ -478,7 +478,7 @@ struct Identifier {
   return roots;
 }
 
-[[nodiscard]] std::vector<SourceRange> FindApplicationRootBodies(std::string_view source) {
+std::vector<SourceRange> FindApplicationRootBodies(std::string_view source) {
   const auto root_names = FindApplicationRootNames(source);
   std::vector<SourceRange> bodies;
   if (root_names.empty()) {
@@ -519,7 +519,7 @@ struct Identifier {
   return bodies;
 }
 
-[[nodiscard]] bool IsMemberCall(std::string_view source, std::size_t identifier_offset) noexcept {
+bool IsMemberCall(std::string_view source, std::size_t identifier_offset) noexcept {
   std::size_t cursor = identifier_offset;
   while (cursor > 0 && std::isspace(static_cast<unsigned char>(source[cursor - 1]))) {
     --cursor;
@@ -530,7 +530,7 @@ struct Identifier {
   return cursor > 1 && source[cursor - 1] == '>' && source[cursor - 2] == '-';
 }
 
-[[nodiscard]] std::vector<SourceRange> FindExplicitScopeBodies(std::string_view source) {
+std::vector<SourceRange> FindExplicitScopeBodies(std::string_view source) {
   std::vector<SourceRange> bodies;
   std::size_t cursor = 0;
   while (cursor < source.size()) {
@@ -573,7 +573,7 @@ struct Identifier {
   return bodies;
 }
 
-[[nodiscard]] std::vector<SourceRange> FindExplicitScopeMacroBodies(std::string_view source) {
+std::vector<SourceRange> FindExplicitScopeMacroBodies(std::string_view source) {
   std::vector<SourceRange> bodies;
   std::size_t cursor = 0;
   while (cursor < source.size()) {
@@ -616,12 +616,12 @@ struct Identifier {
   return bodies;
 }
 
-[[nodiscard]] bool IsUseCallName(std::string_view identifier) noexcept {
+bool IsUseCallName(std::string_view identifier) noexcept {
   return identifier.size() > 3 && identifier.starts_with("Use") &&
          std::isupper(static_cast<unsigned char>(identifier[3]));
 }
 
-[[nodiscard]] bool CanBeFunctionName(std::string_view source, std::size_t identifier_offset) noexcept {
+bool CanBeFunctionName(std::string_view source, std::size_t identifier_offset) noexcept {
   std::size_t cursor = identifier_offset;
   while (cursor > 0 && std::isspace(static_cast<unsigned char>(source[cursor - 1]))) {
     --cursor;
@@ -650,7 +650,7 @@ struct Identifier {
          previous == ']' || previous == ':';
 }
 
-[[nodiscard]] bool
+bool
 IsFunctionDeclaration(std::string_view source, std::size_t identifier_offset, std::size_t argument_end) {
   const std::size_t suffix = SkipTrivia(source, argument_end + 1);
   if (suffix >= source.size() || source[suffix] != ';') {
@@ -671,7 +671,7 @@ IsFunctionDeclaration(std::string_view source, std::size_t identifier_offset, st
   return prefix.find_first_of("=(),?:") == std::string_view::npos;
 }
 
-[[nodiscard]] std::vector<FunctionBody> FindUseFunctionBodies(std::string_view source) {
+std::vector<FunctionBody> FindUseFunctionBodies(std::string_view source) {
   std::vector<FunctionBody> bodies;
   std::size_t cursor = 0;
   while (cursor < source.size()) {
@@ -786,7 +786,7 @@ void ValidateCompositionCalls(
   }
 }
 
-[[nodiscard]] std::string EscapeLinePath(std::string_view source_path) {
+std::string EscapeLinePath(std::string_view source_path) {
   std::string escaped;
   escaped.reserve(source_path.size());
   for (char character : source_path) {
@@ -798,11 +798,11 @@ void ValidateCompositionCalls(
   return escaped;
 }
 
-[[nodiscard]] std::string LineDirective(std::size_t line, std::string_view escaped_path) {
+std::string LineDirective(std::size_t line, std::string_view escaped_path) {
   return "#line " + std::to_string(line) + " \"" + std::string(escaped_path) + "\"\n";
 }
 
-[[nodiscard]] std::string BlankMarker() {
+std::string BlankMarker() {
   return std::string(kComposableMarker.size(), ' ');
 }
 

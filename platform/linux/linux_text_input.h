@@ -16,20 +16,24 @@ class LinuxTextInput final : public PlatformTextInput {
 public:
   LinuxTextInput();
   ~LinuxTextInput() override;
-
   LinuxTextInput(const LinuxTextInput&) = delete;
   LinuxTextInput& operator=(const LinuxTextInput&) = delete;
 
   /// Binds native callbacks to their shared window state on the application thread.
   /// @param ui_window Borrowed original window, or null to clear the binding before its destruction.
   void SetUiWindow(UiWindow* ui_window) noexcept;
+
   void SetClientWidget(GtkWidget* widget);
+
   void SetFocus(bool focused);
+
   void Reset() noexcept;
 
-  [[nodiscard]] bool Active() const noexcept;
-  [[nodiscard]] bool Composing() const noexcept;
-  [[nodiscard]] bool FilterKeyEvent(GdkEvent* event);
+  bool Active() const noexcept;
+
+  bool Composing() const noexcept;
+
+  bool FilterKeyEvent(GdkEvent* event);
 
   void Start(
       TextInputSessionId session_id,
@@ -37,13 +41,16 @@ public:
       const TextInputState& state,
       const TextInputGeometry& geometry
   ) override;
+
   void Update(TextInputSessionId session_id, const TextInputState& state, const TextInputGeometry& geometry) override;
+
   void Restart(
       TextInputSessionId session_id,
       const TextInputConfiguration& configuration,
       const TextInputState& state,
       const TextInputGeometry& geometry
   ) override;
+
   void Stop(TextInputSessionId session_id) override;
 
 private:

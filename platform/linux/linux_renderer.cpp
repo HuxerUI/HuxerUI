@@ -828,7 +828,6 @@ void AppendPath(cairo_t* context, const Path& path) {
 
 struct CairoSurfaceHandle {
   explicit CairoSurfaceHandle(cairo_surface_t* value) : surface(value) {}
-
   ~CairoSurfaceHandle() {
     if (surface != nullptr) {
       cairo_surface_destroy(surface);
@@ -876,10 +875,8 @@ namespace {
 class LinuxBackdrop {
 public:
   LinuxBackdrop() = default;
-
   LinuxBackdrop(const LinuxBackdrop&) = delete;
   LinuxBackdrop& operator=(const LinuxBackdrop&) = delete;
-
   ~LinuxBackdrop() {
     if (context_ == nullptr) return;
     auto* previous = gdk_gl_context_get_current();
@@ -1625,6 +1622,7 @@ struct LinuxRenderer::Impl {
       handle.metrics_ = entry.metrics;
       return handle;
     }
+
     static ScopedTextLayout Owning(PangoLayout* layout, const TextLayoutMetrics& metrics) {
       ScopedTextLayout handle;
       handle.layout_ = layout;
@@ -1633,10 +1631,11 @@ struct LinuxRenderer::Impl {
       return handle;
     }
 
-    [[nodiscard]] PangoLayout* layout() const {
+    PangoLayout* layout() const {
       return layout_;
     }
-    [[nodiscard]] const TextLayoutMetrics& metrics() const {
+
+    const TextLayoutMetrics& metrics() const {
       return metrics_;
     }
 

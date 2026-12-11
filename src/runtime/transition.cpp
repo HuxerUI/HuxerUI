@@ -62,6 +62,7 @@ void ValidateContext(const TransitionContext& context) {
 
 detail::TransitionEvaluationScope::TransitionEvaluationScope() { ++evaluation_depth; }
 detail::TransitionEvaluationScope::~TransitionEvaluationScope() { --evaluation_depth; }
+
 bool detail::TransitionEvaluationScope::Active() noexcept { return evaluation_depth != 0; }
 
 TransitionFrame FadeTransition::Evaluate(const TransitionContext& context) const {

@@ -580,9 +580,13 @@ AttributedText AttributedText::WithInlineObjects(std::vector<TextInlineObject> o
 }
 
 const std::string& AttributedText::PlainText() const noexcept { return storage_->body->text; }
+
 TextOffset AttributedText::Length() const noexcept { return storage_->body->length; }
+
 std::span<const TextStyleRange> AttributedText::StyleRanges() const noexcept { return storage_->styles; }
+
 std::span<const TextLinkRange> AttributedText::LinkRanges() const noexcept { return storage_->links; }
+
 std::span<const TextInlineObject> AttributedText::InlineObjects() const noexcept { return storage_->inline_objects; }
 
 std::string AttributedText::TextInRange(TextRange range) const {

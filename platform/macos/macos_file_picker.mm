@@ -661,11 +661,11 @@ public:
   explicit MacFilePickerTransport(std::function<NSWindow*()> window_provider)
       : window_provider_(std::move(window_provider)) {}
 
-  [[nodiscard]] bool CanOpenFiles() const noexcept override {
+  bool CanOpenFiles() const noexcept override {
     return true;
   }
 
-  [[nodiscard]] bool CanSaveFiles() const noexcept override {
+  bool CanSaveFiles() const noexcept override {
     return true;
   }
 

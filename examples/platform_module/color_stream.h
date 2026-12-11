@@ -18,7 +18,6 @@ inline constexpr char type[] = "example/ColorStream";
 class ColorStreamService {
 public:
   virtual ~ColorStreamService() = default;
-
   ColorStreamService(const ColorStreamService&) = delete;
   ColorStreamService& operator=(const ColorStreamService&) = delete;
   ColorStreamService(ColorStreamService&&) = delete;
@@ -32,6 +31,7 @@ protected:
 };
 
 std::shared_ptr<ColorStreamService> UseColorStream();
+
 void InstallColorStream(ApplicationContext& root);
 
 } // namespace huxerui::example

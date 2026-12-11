@@ -43,6 +43,7 @@ template <class T> Task<T> ClipboardResult(T result) {
 }
 
 IoError ClipboardError(IoErrorCode code);
+
 IoError ClipboardChangedError();
 
 template <class T = ClipboardItem> IoResult<T> ClipboardFailure(IoErrorCode code) {
@@ -50,18 +51,27 @@ template <class T = ClipboardItem> IoResult<T> ClipboardFailure(IoErrorCode code
 }
 
 IoResult<std::string> ClipboardText(std::string text);
+
 IoResult<ImageAsset> ClipboardImage(Bytes bytes);
+
 bool ClipboardImageSizeAllowed(std::size_t width, std::size_t height) noexcept;
+
 std::optional<std::vector<File>> ClipboardFilePaths(const ClipboardFiles& files);
+
 std::string ClipboardTypeIdentifier(std::string_view mime);
 
 class ClipboardItemRead {
 public:
   void SetText(std::optional<std::string> ClipboardItem::* field, IoResult<std::string> result);
+
   void SetImage(IoResult<ImageAsset> result);
+
   void SetCustom(std::string_view mime, IoResult<Bytes> result);
+
   void RecordError(IoError error);
+
   std::size_t RemainingCustomBytes() const noexcept { return remaining_custom_bytes_; }
+
   IoResult<ClipboardItem> Finish() &&;
 
 private:
@@ -75,6 +85,7 @@ Task<IoResult<ClipboardItem>> FinishClipboardItemRead(ClipboardItemRead item,
 
 // The fragment codec only handles character styles and links represented by AttributedText.
 std::string ClipboardHtml(const AttributedText& text);
+
 IoResult<AttributedText> ReadClipboardHtml(std::string_view fragment);
 
 /// Window identity and observable resource overrides retained independently of the native window.
@@ -101,22 +112,26 @@ struct ExecutionContext {
 /// Reads the calling thread's currently installed callback provenance without validating its lifetime.
 /// @return The current context, or null outside a framework callback boundary.
 std::shared_ptr<ExecutionContext> CurrentExecutionContext();
+
 /// Checks capability thread and application identity without deciding its disconnected-result policy.
 /// @param application_source Non-null original capability context; its weak application may already have expired.
 /// @throws std::logic_error If the live owner uses another thread or the current context names another application.
 /// Each service separately decides whether disconnection returns an unavailable result, does nothing, or throws.
 void ValidateApplicationCall(const std::shared_ptr<ExecutionContext>& application_source);
+
 /// Captures this call's original presentation source without retaining its Environment.
 /// @param application_source Non-null application context used when no callback context is installed.
 /// @return An independent context snapshot preserving application/window identity and the requires_ui distinction.
 /// Validates the application/thread first; a queued interaction never follows a later window replacement.
 std::shared_ptr<ExecutionContext> CapturePresentationContext(const std::shared_ptr<ExecutionContext>& application_source);
+
 /// Checks whether the original application and any explicitly required window remain usable for presentation.
 /// @param source Non-null captured presentation context.
 /// @return False for an expired/stopped application or retired required window; true permits native endpoint checks.
 /// @throws std::logic_error If a live source is checked from another application thread.
 /// A true application-only result does not guarantee that the platform has a foreground Activity or native presenter.
 bool IsPresentationSourceAvailable(const std::shared_ptr<ExecutionContext>& source);
+
 /// Resolves application state from callback provenance or the published hosted service table.
 /// @return The original non-stopped application state on its owning thread, including during installation/cleanup.
 /// @throws std::logic_error If missing, stopped, on another thread, or associated with a retired required window.
@@ -138,10 +153,12 @@ struct ApplicationServiceTable {
   /// @param service Non-null instance already checked by the typed installation boundary.
   /// @throws std::logic_error If published/frozen or the key already exists.
   void Provide(std::type_index type, std::shared_ptr<void> service);
+
   /// Acquires a retained service while synchronizing with shutdown release.
   /// @param type Exact registered type key.
   /// @return The current instance, or null for an absent or released entry; publication is checked by the caller.
   std::shared_ptr<void> Find(std::type_index type) const;
+
   /// Releases service values in reverse installation order while leaving the frozen key set intact.
   /// Runs on the application thread and destroys captures outside values_mutex so destructors may re-enter lookup.
   void Clear() noexcept;
@@ -157,13 +174,16 @@ struct ApplicationRuntimeState final : std::enable_shared_from_this<ApplicationR
   enum class Phase { Installing, Running, Stopping, Stopped };
 
   ApplicationRuntimeState(Runtime& owner, const Application& application, UiThreadDispatcher native_dispatcher);
+
   /// Requires this application's single owning thread.
   /// @throws std::logic_error If invoked from any other thread; does not itself validate the application's phase.
   void RequireThread() const;
+
   /// Creates a posting function weakly bound to this application state.
   /// @return A copyable dispatcher safe to retain after Runtime destruction; expired/closed owners discard callbacks.
   /// It uses Post's queue and application execution context, without capturing a window or keeping the owner alive.
   UiThreadDispatcher Dispatcher();
+
   /// Enqueues owned work from any thread, coalescing native wakes and holding work during installation.
   /// @param callback Nonempty callback to invoke on the application thread, or discard after queue closure.
   /// @throws std::invalid_argument If callback is empty; native posting errors propagate.
@@ -171,11 +191,14 @@ struct ApplicationRuntimeState final : std::enable_shared_from_this<ApplicationR
   /// the rejected callback's captures are released outside the queue lock. This is not automatic native failure
   /// recovery.
   void Post(std::function<void()> callback);
+
   /// Opens queued delivery after installation succeeds and requests a wake for accumulated startup work.
   void StartDispatch();
+
   /// Closes admission to the queue and drops pending callbacks before native teardown.
   /// Captures are released after unlocking, so their destructors may safely attempt another Post.
   void CloseDispatch() noexcept;
+
   /// Delivers one FIFO batch with application-only execution context on the owning thread.
   /// Reentrant posts wait for another batch. Remaining callbacks in the batch run after an individual callback throws;
   /// the first exception is rethrown after rearming queued work. No recovery from a failed native wake is promised.
@@ -230,7 +253,9 @@ public:
   virtual std::uint64_t PresentationIdentity() const { return 0; }
 
   virtual std::function<void()> Check(Permission permission, PermissionStatusCompletion completion) = 0;
+
   virtual std::function<void()> Request(Permission permission, PermissionStatusCompletion completion) = 0;
+
   virtual std::function<void()> OpenSettings(Permission permission, PermissionSettingsTarget target,
                                              PermissionSettingsCompletion completion) = 0;
 };
@@ -241,15 +266,17 @@ public:
 
   PermissionController(std::shared_ptr<PermissionTransport> transport, UiThreadDispatcher dispatch_to_ui_thread);
   ~PermissionController();
-
   PermissionController(const PermissionController&) = delete;
   PermissionController& operator=(const PermissionController&) = delete;
   PermissionController(PermissionController&&) = delete;
   PermissionController& operator=(PermissionController&&) = delete;
 
   Task<PermissionStatus> Check(Permission permission) const;
+
   Task<PermissionStatus> Request(Permission permission) const;
+
   Task<bool> OpenSettings(Permission permission, PermissionSettingsTarget target) const;
+
   void Disconnect() noexcept;
 
 private:
@@ -267,8 +294,9 @@ struct ResolvedLocalNotification {
 inline constexpr std::size_t max_local_notification_data_bytes = 64U * 1024U;
 
 // Only self-contained envelopes can survive scheduled delivery after the originating process exits.
-[[nodiscard]] Bytes EncodeLocalNotificationData(const PlatformPayload& data);
-[[nodiscard]] PlatformPayload DecodeLocalNotificationData(std::span<const std::byte> bytes);
+Bytes EncodeLocalNotificationData(const PlatformPayload& data);
+
+PlatformPayload DecodeLocalNotificationData(std::span<const std::byte> bytes);
 
 using LocalNotificationOperationCompletion = std::function<void(LocalNotificationOperationStatus)>;
 
@@ -282,17 +310,21 @@ public:
   /// Query on the application thread; the shared request layer compares it again before starting native presentation.
   virtual std::uint64_t PresentationIdentity() const { return 0; }
 
-  [[nodiscard]] virtual LocalNotificationCapabilities Capabilities() const noexcept = 0;
+  virtual LocalNotificationCapabilities Capabilities() const noexcept = 0;
 
   // An empty cancellation callback means an in-flight operation must finish before the ordered queue advances.
   // A non-empty callback stops the operation; it does not withdraw already accepted native notifications.
   virtual std::function<void()> CheckAuthorization(PermissionStatusCompletion completion) = 0;
+
   virtual std::function<void()> RequestAuthorization(PermissionStatusCompletion completion) = 0;
+
   virtual std::function<void()> Show(ResolvedLocalNotification notification,
                                      LocalNotificationOperationCompletion completion) = 0;
+
   virtual std::function<void()> Schedule(ResolvedLocalNotification notification,
                                          std::chrono::system_clock::time_point delivery_time,
                                          LocalNotificationOperationCompletion completion) = 0;
+
   virtual std::function<void()> Cancel(std::string identifier, LocalNotificationOperationCompletion completion) = 0;
 };
 
@@ -303,22 +335,29 @@ public:
   static std::shared_ptr<LocalNotificationService> Create(std::shared_ptr<LocalNotificationTransport> transport,
                                                           UiThreadDispatcher dispatch_to_ui_thread,
                                                           std::shared_ptr<AppResources> resources);
+
   ~LocalNotificationService();
 
-  [[nodiscard]] LocalNotificationCapabilities Capabilities() const;
+  LocalNotificationCapabilities Capabilities() const;
+
   Task<PermissionStatus> CheckAuthorization() const;
+
   Task<PermissionStatus> RequestAuthorization() const;
+
   Task<LocalNotificationOperationStatus> Show(LocalNotification notification) const;
+
   Task<LocalNotificationOperationStatus> Schedule(LocalNotification notification,
                                                                 std::chrono::system_clock::time_point delivery_time) const;
+
   Task<LocalNotificationOperationStatus> Cancel(std::string_view identifier) const;
+
   void Disconnect() noexcept;
 
 private:
   LocalNotificationService(std::shared_ptr<LocalNotificationTransport> transport,
                            UiThreadDispatcher dispatch_to_ui_thread, std::shared_ptr<AppResources> resources);
 
-  [[nodiscard]] ResolvedLocalNotification Resolve(LocalNotification notification) const;
+  ResolvedLocalNotification Resolve(LocalNotification notification) const;
 
   std::shared_ptr<Impl> impl_;
   std::shared_ptr<AppResources> resources_;
@@ -332,38 +371,58 @@ public:
                      std::shared_ptr<SystemTrayService> system_tray, PlatformClipboard* platform_clipboard,
                      std::optional<AppDirectories> directories);
 
-  [[nodiscard]] const std::optional<ApplicationActivation>& StartupActivation() const noexcept;
-  [[nodiscard]] ApplicationLifecycleState LifecycleState() const;
+  const std::optional<ApplicationActivation>& StartupActivation() const noexcept;
+
+  ApplicationLifecycleState LifecycleState() const;
+
   [[nodiscard]] std::function<void()> ConnectActivation(std::function<void(ApplicationActivation)> handler);
+
   /// Adds an application transition observer without replaying the current state.
   /// @param handler Nonempty callback retained until disconnection or Runtime shutdown.
   /// @return An idempotent cleanup bound to this connection identity; multiple observers may coexist.
   [[nodiscard]] std::function<void()> ConnectLifecycle(std::function<void(ApplicationLifecycleState)> handler);
+
   Task<PermissionStatus> CheckPermission(Permission permission) const;
+
   Task<PermissionStatus> RequestPermission(Permission permission) const;
+
   Task<bool> OpenPermissionSettings(Permission permission, PermissionSettingsTarget target) const;
-  [[nodiscard]] const std::shared_ptr<LocalNotificationService>& LocalNotifications() const noexcept;
-  [[nodiscard]] const std::shared_ptr<SystemTrayService>& SystemTray() const noexcept;
-  [[nodiscard]] const std::shared_ptr<huxerui::Clipboard>& Clipboard() const noexcept;
-  [[nodiscard]] const AppDirectories& Directories() const;
+
+  const std::shared_ptr<LocalNotificationService>& LocalNotifications() const noexcept;
+
+  const std::shared_ptr<SystemTrayService>& SystemTray() const noexcept;
+
+  const std::shared_ptr<huxerui::Clipboard>& Clipboard() const noexcept;
+
+  const AppDirectories& Directories() const;
+
   void Quit() const;
-  [[nodiscard]] bool SupportsMultipleWindows() const;
+
+  bool SupportsMultipleWindows() const;
+
   WindowCapabilities WindowSupport() const;
+
   WindowHandle OpenWindow(ViewFactory content, WindowOptions options) const;
+
   OffscreenSession CreateOffscreenSession(ViewFactory content, Size viewport,
                                          std::optional<ResourceConfiguration> resources) const;
 #if defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_MACCATALYST
   bool CanOpenWindow() const;
+
   Task<WindowHandle> OpenWindowAsync(ViewFactory content, WindowOptions options) const;
 #endif
 
   void Enqueue(ApplicationActivation activation);
+
   void UpdateLifecycleState(ApplicationLifecycleState lifecycle_state);
+
   void DispatchPending();
+
   void Disconnect() noexcept;
 
 private:
   void DisconnectActivationHandler(std::uint64_t connection) noexcept;
+
   void DisconnectLifecycleHandler(std::uint64_t connection) noexcept;
 
   Runtime* runtime_;

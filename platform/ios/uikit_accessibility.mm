@@ -33,6 +33,7 @@ class UIKitAccessibility;
                                          owner:(huxerui::detail::UIKitAccessibility*)owner
                                         nodeId:(huxerui::SemanticNodeId)nodeId
                                      container:(BOOL)isContainer;
+
 - (void)detach;
 @end
 

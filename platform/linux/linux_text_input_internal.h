@@ -14,11 +14,11 @@ struct LinuxDeleteSurroundingPlan {
   bool operator==(const LinuxDeleteSurroundingPlan&) const = default;
 };
 
-[[nodiscard]] std::optional<TextOffset> LinuxUtf8ByteToUtf16(std::string_view text, int byte_offset) noexcept;
+std::optional<TextOffset> LinuxUtf8ByteToUtf16(std::string_view text, int byte_offset) noexcept;
 
-[[nodiscard]] std::optional<int> LinuxUtf16ToUtf8Byte(std::string_view text, TextOffset offset) noexcept;
+std::optional<int> LinuxUtf16ToUtf8Byte(std::string_view text, TextOffset offset) noexcept;
 
-[[nodiscard]] std::optional<LinuxDeleteSurroundingPlan>
+std::optional<LinuxDeleteSurroundingPlan>
 ResolveLinuxDeleteSurrounding(int offset, int characters) noexcept;
 
 } // namespace huxerui::detail

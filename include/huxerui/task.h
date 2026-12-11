@@ -41,6 +41,7 @@ class TaskContinuation final {
 public:
   TaskContinuation() = default;
   explicit TaskContinuation(const std::shared_ptr<TaskWaitState>& wait) noexcept : wait_(wait) {}
+
   void Resume() const noexcept;
 
 private:
@@ -49,7 +50,9 @@ private:
 
 std::shared_ptr<TaskWaitState> BeginTaskWait(const std::weak_ptr<TaskExecution>& execution,
                                           std::coroutine_handle<> coroutine);
+
 void RetireTaskWait(const std::shared_ptr<TaskWaitState>& wait) noexcept;
+
 void ResumeTaskWait(const std::shared_ptr<TaskWaitState>& wait);
 
 template <class Operation> class TaskAwaiter final {
@@ -75,14 +78,19 @@ private:
 };
 
 void NotifyTaskCompleted(const std::weak_ptr<TaskExecution>& execution) noexcept;
+
 void EnqueueWorkerOperation(std::function<void()> operation, const char* api_name = "RunWorker()");
+
 void SubmitWorkerExecutorOperation(const std::shared_ptr<WorkerExecutorState>& executor,
                                    std::function<void()> operation, const char* api_name);
+
 const std::shared_ptr<WorkerExecutorState>& WorkerSequenceExecutor(const WorkerSequenceState& sequence) noexcept;
+
 void SubmitWorkerSequenceOperation(
     const std::shared_ptr<WorkerSequenceState>& sequence,
     const std::shared_ptr<WorkerOperation>& operation
 );
+
 void RetireWorkerSequenceOperation(
     const std::shared_ptr<WorkerSequenceState>& sequence,
     const std::shared_ptr<WorkerOperation>& operation
@@ -90,13 +98,13 @@ void RetireWorkerSequenceOperation(
 
 class TaskPromiseBase {
 public:
-  [[nodiscard]] std::suspend_always initial_suspend() const noexcept {
+  std::suspend_always initial_suspend() const noexcept {
     return {};
   }
 
   class FinalAwaiter {
   public:
-    [[nodiscard]] bool await_ready() const noexcept {
+    bool await_ready() const noexcept {
       return false;
     }
 
@@ -113,7 +121,7 @@ public:
     void await_resume() const noexcept {}
   };
 
-  [[nodiscard]] FinalAwaiter final_suspend() const noexcept {
+  FinalAwaiter final_suspend() const noexcept {
     return {};
   }
 
@@ -125,7 +133,7 @@ public:
     execution_ = std::move(execution);
   }
 
-  [[nodiscard]] const std::weak_ptr<TaskExecution>& Execution() const noexcept {
+  const std::weak_ptr<TaskExecution>& Execution() const noexcept {
     return execution_;
   }
 
@@ -219,19 +227,16 @@ public:
   class Awaiter {
   public:
     explicit Awaiter(std::coroutine_handle<promise_type> coroutine) noexcept : coroutine_(coroutine) {}
-
     Awaiter(const Awaiter&) = delete;
     Awaiter& operator=(const Awaiter&) = delete;
-
     Awaiter(Awaiter&& other) noexcept : coroutine_(std::exchange(other.coroutine_, {})) {}
-
     ~Awaiter() {
       if (coroutine_) {
         coroutine_.destroy();
       }
     }
 
-    [[nodiscard]] bool await_ready() const noexcept {
+    bool await_ready() const noexcept {
       return false;
     }
 
@@ -314,19 +319,16 @@ public:
   class Awaiter {
   public:
     explicit Awaiter(std::coroutine_handle<promise_type> coroutine) noexcept : coroutine_(coroutine) {}
-
     Awaiter(const Awaiter&) = delete;
     Awaiter& operator=(const Awaiter&) = delete;
-
     Awaiter(Awaiter&& other) noexcept : coroutine_(std::exchange(other.coroutine_, {})) {}
-
     ~Awaiter() {
       if (coroutine_) {
         coroutine_.destroy();
       }
     }
 
-    [[nodiscard]] bool await_ready() const noexcept {
+    bool await_ready() const noexcept {
       return false;
     }
 

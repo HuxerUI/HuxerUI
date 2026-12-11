@@ -25,12 +25,12 @@ namespace android {
 class GlFrame final {
 public:
   ~GlFrame();
-
   GlFrame(const GlFrame&) = delete;
   GlFrame& operator=(const GlFrame&) = delete;
 
   /// Returns the width in physical pixels.
   int PixelWidth() const noexcept;
+
   /// Returns the height in physical pixels.
   int PixelHeight() const noexcept;
 
@@ -87,6 +87,7 @@ public:
   /// Throws std::invalid_argument for invalid arguments, std::logic_error after Finish(), and std::runtime_error when
   /// the required JNI operations fail.
   void Publish(JNIEnv* environment, jobject bitmap);
+
   /// Stops publication without discarding the last frame.
   ///
   /// Finish is idempotent. Later Publish calls throw std::logic_error, while existing Image and Paint commands continue
@@ -99,7 +100,8 @@ private:
   struct Storage;
 
   void InitializeJni(JNIEnv* environment);
-  [[nodiscard]] std::shared_ptr<const huxerui::detail::AndroidBitmapFrame> AcquireFrame() const noexcept;
+
+  std::shared_ptr<const huxerui::detail::AndroidBitmapFrame> AcquireFrame() const noexcept;
 
   std::unique_ptr<Storage> storage_;
 
@@ -164,6 +166,7 @@ public:
   /// Invalid dimensions, texture names, contexts, fences, or unsupported EGL capabilities throw an exception.
   /// Publication after Finish() throws std::logic_error.
   void PublishCurrent(Frame frame);
+
   /// Idempotently stops publication while preserving the last successfully imported frame.
   void Finish() noexcept;
 
@@ -193,8 +196,9 @@ public:
   ///
   /// environment must belong to the calling thread. Pixel dimensions must be positive and may differ from the
   /// immutable logical intrinsic size. JNI or EGL initialization failures throw std::runtime_error.
-  [[nodiscard]] static std::shared_ptr<SurfaceStreamTexture>
+  static std::shared_ptr<SurfaceStreamTexture>
   Create(JNIEnv* environment, Size intrinsic_size, int pixel_width, int pixel_height);
+
   /// Releases the producer Surface and OES consumer; renderer-owned snapshots retain their canonical frames.
   ~SurfaceStreamTexture();
 
@@ -206,9 +210,11 @@ public:
   ///
   /// environment must use the same Java VM supplied to Create. The returned LocalRef owns only this local reference;
   /// the stream retains the underlying Surface independently.
-  [[nodiscard]] LocalRef<jobject> Surface(JNIEnv* environment) const;
+  LocalRef<jobject> Surface(JNIEnv* environment) const;
+
   /// Changes the physical size requested from later producer buffers without changing logical intrinsic size.
   void SetDefaultBufferSize(JNIEnv* environment, int pixel_width, int pixel_height);
+
   /// Idempotently closes the producer Surface and OES consumer while preserving the last successfully latched frame.
   /// Surface and SetDefaultBufferSize are unavailable after this call.
   void Finish() noexcept;
@@ -225,6 +231,7 @@ private:
   struct Storage;
 
   SurfaceStreamTexture(Size intrinsic_size, std::unique_ptr<Storage> storage);
+
   void FrameAvailable();
 
   std::unique_ptr<Storage> storage_;

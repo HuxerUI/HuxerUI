@@ -92,7 +92,7 @@ public:
   /// Creates a receiver with declarative whole-batch filtering.
   /// @param options Accepted filename suffixes, MIME types, and batch size policy.
   /// @throws std::invalid_argument If an extension or MIME filter is malformed.
-  [[nodiscard]] static FileDropTarget Accepts(FileDropOptions options = {});
+  static FileDropTarget Accepts(FileDropOptions options = {});
 
   /// Creates a receiver with an additional fast, side-effect-free hover predicate.
   /// @param options Accepted filename suffixes, MIME types, and batch size policy.
@@ -100,7 +100,7 @@ public:
   /// @throws std::invalid_argument If an extension or MIME filter is malformed.
   template <class Predicate>
     requires std::copy_constructible<Predicate> && std::predicate<Predicate&, const FileDropOffer&>
-  [[nodiscard]] static FileDropTarget Accepts(FileDropOptions options, Predicate predicate) {
+  static FileDropTarget Accepts(FileDropOptions options, Predicate predicate) {
     return FileDropTarget(std::move(options), std::move(predicate));
   }
 

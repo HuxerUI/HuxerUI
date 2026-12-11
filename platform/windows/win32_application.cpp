@@ -69,7 +69,6 @@ namespace {
 class LocalArguments final {
 public:
   explicit LocalArguments(wchar_t** arguments) : arguments_(arguments) {}
-
   ~LocalArguments() {
     if (arguments_ != nullptr) {
       LocalFree(arguments_);

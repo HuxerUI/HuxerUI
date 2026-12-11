@@ -161,11 +161,11 @@ public:
     bytes_.insert(bytes_.end(), bytes.begin(), bytes.end());
   }
 
-  [[nodiscard]] const std::vector<std::byte>& Bytes() const noexcept {
+  const std::vector<std::byte>& Bytes() const noexcept {
     return bytes_;
   }
 
-  [[nodiscard]] std::vector<std::byte> Take() && {
+  std::vector<std::byte> Take() && {
     return std::move(bytes_);
   }
 

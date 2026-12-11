@@ -53,7 +53,9 @@
 @property(nonatomic, readonly) NSArray<NSString*>* terminationOrder;
 - (instancetype)initWithProperties:(HUXPlatformPayload*)properties
                              events:(id<HUXPlatformEventEmitter>)events;
+
 - (HUXPlatformPayload*)requestDecision;
+
 - (void)emitLateEvent;
 @end
 

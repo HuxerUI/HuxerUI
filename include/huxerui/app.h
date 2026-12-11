@@ -109,6 +109,7 @@ class SystemTaskTransport;
 class TextLayoutBackend;
 
 PlatformChannelEndpoint MakePlatformChannelEndpoint(UiWindow& ui_window);
+
 PlatformChannelEndpoint MakePlatformChannelEndpoint(Runtime& runtime);
 
 } // namespace detail
@@ -285,6 +286,7 @@ public:
   /// @throws std::invalid_argument If handler is empty.
   /// @throws std::logic_error If an activation handler is already connected.
   void OnActivation(std::function<void(ApplicationActivation)> handler);
+
   /// Observes distinct application lifecycle transitions until shutdown.
   /// @param handler Nonempty callback receiving each queued transition on the application thread.
   /// Supports multiple observers and does not replay the current state; read UseApplication().LifecycleState() for it.
@@ -293,6 +295,7 @@ public:
 
 private:
   explicit ApplicationContext(detail::ApplicationRuntimeState& state);
+
   /// Stores a type-erased service in the same application table used by typed Provide.
   /// @param type Exact service key.
   /// @param service Non-null instance already validated by the typed entry point.
@@ -338,7 +341,8 @@ public:
   /// Queries whether the native tray host is currently available.
   /// @return False when unsupported or disconnected; a composition read subscribes to availability changes.
   /// @throws std::logic_error If called on the wrong application thread or from a different application context.
-  [[nodiscard]] bool IsAvailable() const;
+  bool IsAvailable() const;
+
   /// Creates or replaces the application tray presentation.
   /// @param icon Encoded raster image asset or resource resolving to one.
   /// @param options Tooltip and native menu resolved using the application's resource configuration.
@@ -346,10 +350,12 @@ public:
   /// @throws std::invalid_argument If the icon is empty, invalid, or fails to resolve to an encoded raster image.
   /// @throws std::logic_error If the original application has expired or the application thread/context is wrong.
   void Show(ImageVariant icon, SystemTrayOptions options = {}) const;
+
   /// Removes the current application tray presentation and its desired contents.
   /// Repeated calls and calls after service disconnection are harmless on the owning application thread.
   /// @throws std::logic_error If the live application's thread or current application context does not match.
   void Hide() const;
+
   /// Registers the application's single primary tray activation handler until Runtime shutdown.
   /// @param handler Nonempty callback executed in the application's context on its thread while the tray is active.
   /// Registration runs on the original application's thread and does not require composition or show a tray item.
@@ -431,7 +437,6 @@ class Application final {
 public:
   explicit Application(RootFactory root_factory, AppOptions options = {});
   ~Application();
-
   Application(const Application&) = delete;
   Application& operator=(const Application&) = delete;
   Application(Application&&) = delete;
@@ -524,31 +529,37 @@ public:
   /// @throws std::logic_error If called during installation or from another thread. Repeated requests after stopping
   /// begins are harmless; the Runtime must already have been initialized.
   void RequestShutdown();
+
   /// Submits a normalized activation for later application-thread delivery without requiring a UI frame.
   /// @param activation Owned launch, URL, granted files, or notification payload; file lists must be nonempty.
   /// Requires initialization and the application thread; input after shutdown begins is ignored.
   /// @throws std::invalid_argument If a running application receives an invalid activation payload.
   void HandleApplicationActivation(ApplicationActivation activation);
+
   /// Publishes the native aggregate application lifecycle state on the owning thread.
   /// @param state Current process/application foreground state, not the state of an arbitrary attached window.
   /// Repeated values are ignored; distinct transitions are queued in order without requiring composition.
   void UpdateApplicationLifecycleState(ApplicationLifecycleState state);
+
   /// Publishes application resource defaults and refreshes application-owned presentation such as the tray.
   /// @param configuration Application locale and display density; display_scale must be finite and positive.
   /// Call on the initialized application's thread. Per-window overrides are submitted to their UiWindow instead.
   void UpdateResourceConfiguration(ResourceConfiguration configuration);
+
   /// Queues native work on the application's thread from any thread.
   /// @param task Nonempty owned callback; captured data must remain valid until execution or discard.
   /// @throws std::invalid_argument If task is empty. Native posting failures may propagate.
   /// Keep Runtime alive during this call. The callback acquires no captured Environment or scope cancellation;
   /// use TaskScope::Post when application work requires those lifetime and context rules.
   void DispatchToApplicationThread(std::function<void()> task) const;
+
   /// Returns the monotonic clock used for this Runtime's ordinary timer deadlines.
   /// @return A steady-clock time point in the same clock domain accepted by ScheduleTimerAt.
   /// Native subclasses and deterministic test hosts must keep their clock and scheduling implementation consistent.
   virtual std::chrono::steady_clock::time_point TimerNow() const noexcept {
     return std::chrono::steady_clock::now();
   }
+
   /// Schedules one callback independently of UI frame production.
   /// @param deadline Absolute monotonic deadline in TimerNow's clock domain; elapsed deadlines still enqueue delivery.
   /// @param callback Nonempty callback delivered at most once on the owning application thread.
@@ -558,16 +569,19 @@ public:
   /// Web subclasses provide browser timers. This mechanism grants no operating-system background execution rights.
   virtual std::function<void()> ScheduleTimerAt(std::chrono::steady_clock::time_point deadline,
                                                 std::function<void()> callback);
+
   /// Borrows the native installed-package resource capability during shared application initialization.
   /// @return A capability kept alive by the platform Runtime until shared retirement, or null if unavailable.
   virtual PlatformResources* Resources() noexcept {
     return nullptr;
   }
+
   /// Borrows the platform clipboard capability during application initialization.
   /// @return A capability kept alive until shared retirement, or null for an unsupported clipboard host.
   virtual PlatformClipboard* Clipboard() noexcept {
     return nullptr;
   }
+
   /// Samples native process usage for diagnostics without throwing.
   /// @return Cumulative CPU time, current footprint, and processor count, or std::nullopt when unavailable.
   virtual std::optional<ProcessMetrics> QueryProcessMetrics() noexcept {
@@ -576,9 +590,11 @@ public:
 
 protected:
   explicit Runtime(UiThreadDispatcher dispatcher);
+
   /// Reports whether shared application initialization completed and the application is still running.
   /// @return False before successful installation and after orderly stopping begins. Query on the application thread.
   bool IsInitialized() const noexcept;
+
   /// Installs shared application state once, after the derived native facilities are ready.
   /// @param application Stable declaration retained by reference for the Runtime's lifetime.
   /// @param startup_activation Immutable startup payload; std::nullopt represents startup without foreground
@@ -590,39 +606,51 @@ protected:
   void InitializeApplication(const Application& application,
                              std::optional<ApplicationActivation> startup_activation = LaunchActivation{},
                              ApplicationLifecycleState initial_lifecycle = ApplicationLifecycleState::Background);
+
   /// Synchronously disconnects shared application state before native facilities are released.
   /// Idempotently retires attached windows, closes tasks/timers/dispatch, disconnects services, and invalidates
   /// handles.
   /// Must run on the application thread once state exists; this teardown does not invoke OnRuntimeStopped.
   void Retire() noexcept;
+
   /// Reports whether this host can create additional native top-level windows on the application thread.
   virtual bool SupportsMultipleWindows() const noexcept;
+
   /// Reports optional native desktop window behaviors on the application thread.
   /// Hosts without top-level window creation use the empty capabilities returned by the default implementation.
   virtual WindowCapabilities QueryWindowSupport() const noexcept;
+
   /// Creates an initialized, hidden window belonging to this Runtime without starting another event loop.
   /// Shared admission and configuration checks precede this call. Failure must release partial native facilities.
   virtual std::unique_ptr<UiWindow> CreateUiWindow(ViewFactory content, const WindowOptions& options);
+
   /// Captures platform-selected application storage directories during initialization.
   /// @return Directory values without performing application I/O, or std::nullopt if unsupported.
   virtual std::optional<AppDirectories> CreateAppDirectories();
+
   /// Creates optional application-owned storage for restorable file references.
   virtual std::shared_ptr<detail::FileAccessStore> CreateFileAccessStore(const AppDirectories& directories);
+
   /// Creates the application's shared native HTTP capability during initialization.
   /// @return A transport shared by default HttpClient instances, or null when native HTTP is unavailable.
   virtual std::shared_ptr<detail::HttpTransport> CreateHttpTransport();
+
   /// Creates the native application notification capability during initialization.
   /// @return An application-owned transport, or null on hosts without local-notification support.
   virtual std::shared_ptr<detail::LocalNotificationTransport> CreateLocalNotificationTransport();
+
   /// Creates the native permission capability independently of a HuxerUI window.
   /// @return An application-owned transport, or null if unsupported. Interactive operations select a valid native
   /// presentation endpoint when requested, rather than retaining an Activity or window for the whole application.
   virtual std::shared_ptr<detail::PermissionTransport> CreatePermissionTransport();
+
   /// Creates the application's native tray capability during initialization.
   /// @return An application-owned transport, or null if the platform has no tray support.
   virtual std::shared_ptr<detail::SystemTrayTransport> CreateSystemTrayTransport();
+
   /// Supplies the host's system task mechanism during installation, or null when unsupported.
   virtual std::shared_ptr<detail::SystemTaskTransport> CreateSystemTaskTransport();
+
   /// Notifies the native host after RequestShutdown has retired shared state.
   /// Runs on the application thread. The host may now stop its event loop and release native application facilities;
   /// the callback must not attempt to resume shared application or window work.
@@ -637,20 +665,31 @@ private:
   /// hosts.
   void InitializeApplication(const Application& application, std::optional<ApplicationActivation> startup_activation,
                              ApplicationLifecycleState initial_lifecycle, bool hosted);
+
   /// Coalesces application event delivery into the existing application queue without scheduling a UI frame.
   void RequestEventDispatch();
+
   /// Retires shared state and then invokes the native stop hook on the application thread.
   void FinishShutdown();
+
   /// Closes attached windows and ordinary tasks before orderly or forced application retirement.
   void RetireWindowsAndTasks() noexcept;
+
   /// Idempotently closes the ordinary timer queue before its dispatcher or native owner can disappear.
   void CloseTimers() noexcept;
+
   void ValidateWindowCreation(const ViewFactory& content, const WindowOptions& options);
+
   WindowHandle OpenWindow(ViewFactory content, WindowOptions options);
+
   OffscreenSession CreateOffscreenSession(ViewFactory content, Size viewport, std::optional<ResourceConfiguration> resources);
+
   void CloseWindow(UiWindow& window);
+
   void ScheduleWindowMaintenance();
+
   void ResumeWindowMaintenance() noexcept;
+
   void MaintainWindows();
   UiThreadDispatcher application_dispatcher_;
   std::shared_ptr<detail::ApplicationTimerQueue> timers_;
@@ -685,10 +724,12 @@ class ApplicationHandle final {
 public:
   /// Queries programmatic native top-level window support on the original application's thread.
   /// External UI attachments do not imply support. A stopped application reports false.
-  [[nodiscard]] bool SupportsMultipleWindows() const;
+  bool SupportsMultipleWindows() const;
+
   /// Reports optional desktop window behaviors available on the original application's thread.
   /// A disconnected application or a host without top-level window creation returns all flags false.
   WindowCapabilities WindowSupport() const;
+
   /// Creates and presents an independently composed window sharing this application's services and State.
   /// The retained factory executes later in the new window's root scope, with a fresh root Environment.
   /// Requires the original application thread, outside composition and application/window installation.
@@ -725,11 +766,13 @@ public:
   /// @return A service-owned optional value valid while this handle retains the service; empty for background-only
   /// startup.
   /// Later activations are delivered through ApplicationContext::OnActivation and do not replace this value.
-  [[nodiscard]] const std::optional<ApplicationActivation>& StartupActivation() const noexcept;
+  const std::optional<ApplicationActivation>& StartupActivation() const noexcept;
+
   /// Returns the current platform-owned lifecycle state.
   ///
   /// Reading the value during composition subscribes the current scope to later distinct state changes.
-  [[nodiscard]] ApplicationLifecycleState LifecycleState() const;
+  ApplicationLifecycleState LifecycleState() const;
+
   /// @brief Returns the shared system clipboard for this application's Runtime.
   /// @return The same non-null instance on every call, including on hosts without clipboard support.
   /// Clipboard::SupportsSynchronousText() reports synchronous plain-text support.
@@ -741,7 +784,8 @@ public:
   /// auto clipboard = UseApplication().Clipboard();
   /// return Button("Copy").OnClick([clipboard] { clipboard->WriteText("HuxerUI"); });
   /// @endcode
-  [[nodiscard]] std::shared_ptr<huxerui::Clipboard> Clipboard() const noexcept;
+  std::shared_ptr<huxerui::Clipboard> Clipboard() const noexcept;
+
   /// @brief Returns the platform-selected application directories captured at initialization without performing I/O.
   /// @return A reference valid while this ApplicationHandle or its Runtime retains the application service.
   /// Individual File values and the complete AppDirectories value may be copied and retained independently.
@@ -753,7 +797,8 @@ public:
   /// auto application = UseApplication();
   /// File settings = application.Directories().data_directory.Child("settings.json");
   /// @endcode
-  [[nodiscard]] const AppDirectories& Directories() const;
+  const AppDirectories& Directories() const;
+
   /// @brief Queries the process current working directory at the time of the call.
   /// @return An absolute File path, which need not be an application data or executable directory.
   /// @throws std::runtime_error If the platform cannot determine the current working directory.
@@ -763,21 +808,25 @@ public:
   /// @code{.cpp}
   /// File working_directory = application.CurrentDirectory();
   /// @endcode
-  [[nodiscard]] File CurrentDirectory() const;
+  File CurrentDirectory() const;
+
   /// Acquires the application's shared tray handle without requiring active composition.
   /// @return A handle retaining the original application's tray service, independently of UI retirement.
   /// Register primary activation once through SystemTrayHandle::OnActivate, normally in an ApplicationHook.
-  [[nodiscard]] SystemTrayHandle SystemTray() const;
+  SystemTrayHandle SystemTray() const;
+
   /// Acquires the application's notification service without capturing the current Environment.
   /// @return A handle whose Show/Schedule calls resolve text using the calling context's current resource
   /// configuration.
-  [[nodiscard]] LocalNotificationHandle LocalNotifications() const;
+  LocalNotificationHandle LocalNotifications() const;
+
   /// Queries the current permission without presenting UI.
   /// @param permission Access to check.
   /// @return A lazy Task resolving to the current status or Unavailable when unsupported or disconnected.
   /// @throws std::invalid_argument If permission is invalid.
   /// Call and await on the original application's thread; no UiWindow is required.
   Task<PermissionStatus> CheckPermissionAsync(Permission permission) const;
+
   /// Requests authorization using the presentation endpoint captured when this method is called.
   /// @param permission Access to request.
   /// @return A lazy Task resolving to the current status after the request or Unavailable if the request cannot run.
@@ -795,6 +844,7 @@ public:
   /// });
   /// @endcode
   Task<PermissionStatus> RequestPermissionAsync(Permission permission) const;
+
   /// Opens Settings for a permission using the original presentation endpoint.
   /// @param permission Access the user wants to manage.
   /// @param target Whether to open settings for this application or system-wide settings for the capability.
@@ -805,6 +855,7 @@ public:
   /// becomes active.
   Task<bool> OpenPermissionSettingsAsync(
       Permission permission, PermissionSettingsTarget target = PermissionSettingsTarget::Application) const;
+
   /// Requests orderly whole-application termination through Runtime.
   void Quit() const;
 
@@ -832,6 +883,7 @@ public:
 
 private:
   explicit ApplicationHandle(std::shared_ptr<detail::ApplicationService> service) : service_(std::move(service)) {}
+
   /// Connects a service observer for the public Lifecycle wrapper.
   /// @param handler Nonempty transition callback bound to this handle's original application service.
   /// @return A disconnection callback owned by the declaring composition Lifecycle.
@@ -852,6 +904,7 @@ ApplicationHandle UseApplication();
 namespace detail {
 
 const Application& CurrentApplication();
+
 int RunPlatformApplication(const Application& application);
 
 struct MountedNode;
@@ -875,36 +928,45 @@ class WindowDrag;
 class UiWindow : public TextMeasurer {
 public:
   virtual ~UiWindow();
+
   /// Borrows the initialized window's application owner.
   /// @return The associated Runtime, kept alive by the native host for this window's lifetime.
   /// @throws std::logic_error If no application has been attached.
   Runtime& ApplicationRuntime() const;
+
   /// Uses the associated Runtime's native posting function.
   /// @param task Nonempty owned callback queued to the application's UI thread; never invoked inline.
   /// Keep this window and its Runtime alive for the call. Posting does not capture this window's Environment or cancel
   /// on retirement; use a composition-owned TaskScope::Post for callbacks canceled with their UI scope.
   void DispatchToUiThread(std::function<void()> task) const;
+
   /// Requests native frame delivery at or after an absolute monotonic time.
   /// @param deadline Time in seconds in the same clock domain as Now; a past deadline requests the next available
   /// frame.
   /// Called on the application thread. The host coalesces wakeups, later calls BuildFrame, and presents its
   /// FrameCommit.
   virtual void RequestFrameAt(double deadline) = 0;
+
   /// Reads the monotonic clock used for this window's frame and animation timestamps.
   /// @return Seconds in the same time domain accepted by RequestFrameAt; unrelated to wall-clock calendar time.
   virtual double Now() const noexcept;
+
   /// Obtains platform gesture thresholds for this window.
   /// @return Device-independent gesture settings used by the shared input state machines.
   virtual GestureSettings GestureDefaults() const noexcept;
+
   /// Obtains native-feeling defaults for shared scroll motion.
   /// @return Scroll physics used where the UI tree supplies no explicit override.
   virtual ScrollPhysics ScrollDefaults() const noexcept;
+
   /// Requests the cursor represented by the PointerCursorKind argument on this native window.
   /// Called on the application thread; the default implementation ignores the request on hosts without pointer cursors.
   virtual void SetPointerCursor(PointerCursorKind) {}
+
   /// @copydoc TextMeasurer::CreateTextLayout
   TextLayout CreateTextLayout(
       const AttributedText& text, const TextStyle& style, float width, const TextLayoutOptions& options = {}) final;
+
   /// Creates the host's paragraph geometry on the application thread.
   /// @param text Attributed content to retain or copy into the layout.
   /// @param style Base style for portions without an explicit override.
@@ -914,6 +976,7 @@ public:
   /// @see TextMeasurer::CreateTextLayout() for the application-facing API.
   virtual std::unique_ptr<detail::TextLayoutBackend> CreatePlatformTextLayout(
       const AttributedText& text, const TextStyle& style, float max_width, const TextLayoutOptions& options = {});
+
   /// Creates a text layout for a plain UTF-8 string through the attributed-text overload.
   /// @param text UTF-8 source, borrowed for the duration of the call.
   /// @param style Base style for the paragraph.
@@ -923,26 +986,33 @@ public:
   /// @throws std::invalid_argument If text is malformed UTF-8.
   std::unique_ptr<detail::TextLayoutBackend> CreatePlatformTextLayout(
       std::string_view text, const TextStyle& style, float max_width, const TextLayoutOptions& options = {});
+
   /// Borrows this window's native text-input/IME endpoint.
   /// @return A platform-owned endpoint valid until shared retirement, or null when text input is unsupported.
   virtual PlatformTextInput* TextInput() noexcept {
     return nullptr;
   }
+
   /// Reports whether this top-level window contributes to a host-owned application menu bar.
   virtual bool UsesSystemMenuBar() const noexcept { return false; }
+
   /// Schedules synchronization of the host menu after a window menu declaration changes.
   virtual void SystemMenuBarChanged() noexcept {}
+
   /// Asks the native host to perform the operation carried by the WindowCommand argument.
   /// Called on the application thread. Requests may be ignored when the embedded surface does not own a top-level
   /// window;
   /// native minimize/close callbacks still pass through HandleWindowRequest before applying their default operation.
   virtual void RequestWindowCommand(WindowCommand) {}
+
   /// Applies a native desktop window level on the application thread without changing activation or geometry.
   /// @return Whether the host accepted the requested level. The default implementation returns false.
   virtual bool SetWindowAlwaysOnTop(bool) { return false; }
+
   /// Changes the native hit testing policy for the entire window on the application thread.
   /// Enabling releases this window's pointer capture. The default implementation returns false.
   virtual bool SetWindowPointerPassThrough(bool) { return false; }
+
   /// Updates native system-bar foreground contrast on the application thread.
   /// The first SystemBarContentBrightness argument describes the status bar; the second describes the navigation bar.
   /// The UI paints backgrounds separately. Hosts without these system bars may ignore the request.
@@ -957,15 +1027,18 @@ public:
   /// @param metrics Complete viewport, safe-area insets, and optional title-bar geometry in logical window-local units.
   /// Call on the application thread after successful initialization; native geometry is authoritative.
   void SetWindowMetrics(WindowMetrics metrics);
+
   /// Queries the committed tree for a native window drag hit in Custom or None chrome mode.
   /// @param position Point in logical window-local coordinates.
   /// @return True when a declared drag region claims the point and interactive descendants do not take precedence.
   /// Native non-client hit testing uses this result without rebuilding the UI tree.
-  [[nodiscard]] bool IsWindowDragRegion(Point position) const;
+  bool IsWindowDragRegion(Point position) const;
+
   /// Publishes resource configuration for this window without replacing application-wide defaults.
   /// @param configuration Current window density and locale; display_scale is finite and positive.
   /// Call on the application thread; affected UI observations are invalidated for later composition.
   void UpdateResourceConfiguration(ResourceConfiguration configuration);
+
   /// Builds and commits pending composition, layout, semantics, animation, and rendering work.
   /// @return A reference owned by this UiWindow, valid until its next frame build or retirement.
   /// Call after successful shared initialization on the application thread, then consume the commit in the native
@@ -976,21 +1049,25 @@ public:
   /// @param event Pointer identity, phase, and position in logical window-local coordinates.
   /// The native host preserves ordered input and cancellation on the application thread.
   void HandlePointerEvent(const PointerEvent& event);
+
   /// Starts native file-drag hover over this window.
   /// @param session Nonzero session identity increasing within this UiWindow.
   /// @param offer Provisional file formats and operation capabilities; no file payload is read yet.
   /// @param position Hover location in window-local logical units.
   /// @return Provisional Copy acceptance, not confirmation of completed asynchronous file delivery.
-  [[nodiscard]] bool HandleFileDragEntered(std::uint64_t session, FileDropOffer offer, Point position);
+  bool HandleFileDragEntered(std::uint64_t session, FileDropOffer offer, Point position);
+
   /// Updates hover for the active native file-drag session.
   /// @param session Identity of the current native drag; stale sessions are ignored.
   /// @param offer Updated provisional file formats and capabilities.
   /// @param position Current logical window-local hover point.
   /// @return Whether the current target provisionally accepts Copy.
-  [[nodiscard]] bool HandleFileDragMoved(std::uint64_t session, FileDropOffer offer, Point position);
+  bool HandleFileDragMoved(std::uint64_t session, FileDropOffer offer, Point position);
+
   /// Ends matching native file-drag hover without canceling already accepted asynchronous deliveries.
   /// @param session Session to leave; stale or unknown identities have no effect.
   void HandleFileDragExited(std::uint64_t session);
+
   /// Commits a native file drop and starts platform preparation for its selected target.
   /// @param session Current nonzero native drag identity.
   /// @param offer Formats and capabilities accepted by the target.
@@ -998,69 +1075,84 @@ public:
   /// @param prepare Platform-owned preparation callback; asynchronous delivery retains only the accepted source
   /// lifetime.
   /// @return Whether the drop was accepted for preparation, not whether every file was subsequently received.
-  [[nodiscard]] bool HandleFileDrop(std::uint64_t session, FileDropOffer offer, Point position,
+  bool HandleFileDrop(std::uint64_t session, FileDropOffer offer, Point position,
                                     detail::FileDropPreparation prepare);
+
   /// Checks whether HuxerUI claims a native context-menu location.
   /// @param position Logical window-local point.
   /// @return True when a mounted handler claims it; otherwise the host may keep its ordinary native menu.
-  [[nodiscard]] bool HasContextMenuHandler(Point position) const;
+  bool HasContextMenuHandler(Point position) const;
+
   /// Dispatches wheel/trackpad input through the shared scroll and gesture state machines.
   /// @param event Normalized native scroll input in the contract's logical units and phases.
   /// @return The actual delta consumed by HuxerUI, for native propagation of any remaining input.
-  [[nodiscard]] Point HandleScrollInput(const ScrollInputEvent& event);
+  Point HandleScrollInput(const ScrollInputEvent& event);
+
   /// Dispatches one normalized keyboard event through the focused UI route.
   /// @param event Key identity, phase, and modifiers normalized by the native host.
   /// @return Whether HuxerUI consumed the event.
   bool HandleKeyEvent(const KeyEvent& event);
+
   /// Publishes native foreground state for this window or scene independently of application lifecycle.
   /// @param lifecycle_state Current state of this attachment.
   /// Call on the application thread; repeated values are ignored and distinct transitions use the application queue.
   void UpdateWindowLifecycleState(WindowLifecycleState lifecycle_state);
+
   /// Consults application handlers before a native minimize or close operation.
   /// @param command Minimize or Close request emitted by the native host.
   /// @return True when consumed, recursively requested, or closed during dispatch; false allows the native default.
-  [[nodiscard]] bool HandleWindowRequest(WindowCommand command);
+  bool HandleWindowRequest(WindowCommand command);
+
   /// Dispatches an immediate platform Back action on the application thread.
   /// @return Whether the active shared Back route consumed the request.
   bool HandleBack();
+
   /// Dispatches one phase of immediate or predictive platform Back navigation.
   /// @param event Normalized phase and progress supplied by the platform.
   /// @return Whether the shared Back route consumed this event.
   bool HandleBack(const BackEvent& event);
+
   /// Dispatches a native IME action only when its session and configured action remain current.
   /// @param session_id Original nonzero text-input session identity.
   /// @param action Native action such as submission, already normalized to HuxerUI semantics.
   /// @return Whether the live text client accepted the action.
   bool PerformTextInputAction(TextInputSessionId session_id, TextInputAction action);
+
   /// Checks an editing action against the focused text editor or selection client.
   /// @param action Clipboard, selection, or editing action to query.
   /// @return Whether the focused client currently allows it; this query does not mutate text.
-  [[nodiscard]] bool CanPerformTextEditingAction(TextEditingAction action) const;
+  bool CanPerformTextEditingAction(TextEditingAction action) const;
+
   /// Executes a supported action on the focused editing or selection client.
   /// @param action Normalized editing action requested by a menu or shortcut.
   /// @return True if the default action succeeded or the selection client accepted the action for execution.
   bool PerformTextEditingAction(TextEditingAction action);
+
   /// Applies an ordered native text-input command batch to its original active session.
   /// @param batch Session/revision-qualified commands in the text-input contract's UTF-16 coordinates.
   /// @return Accepted/rejected status and synchronization data needed by the native IME endpoint.
   TextInputApplyResult HandleTextInputCommands(const TextInputCommandBatch& batch);
+
   /// Queries UTF-16 context from a specific text-input session.
   /// @param session_id Original active text session identity.
   /// @param start First UTF-16 code-unit offset requested by the native endpoint.
   /// @param length Number of UTF-16 code units requested.
   /// @return Context or an explicit mismatch/rejection result. Invalid client-provided results are invariant failures.
-  [[nodiscard]] TextInputContext
+  TextInputContext
   QueryTextInputContext(TextInputSessionId session_id, TextOffset start, TextOffset length) const;
+
   /// Queries caret/range geometry from the active text-input client.
   /// @param session_id Original active text session identity.
   /// @param range Range expressed in UTF-16 code units.
   /// @return Geometry in logical coordinates relative to this host view, or a session/rejection result.
-  [[nodiscard]] TextInputGeometry QueryTextInputGeometry(TextInputSessionId session_id, TextRange range) const;
+  TextInputGeometry QueryTextInputGeometry(TextInputSessionId session_id, TextRange range) const;
+
   /// Maps a native host point to the nearest text position in an active session.
   /// @param session_id Original active text session identity.
   /// @param point Logical host-view position.
   /// @return A UTF-16 position result or explicit session/rejection status.
-  [[nodiscard]] TextInputPositionResult QueryTextInputPosition(TextInputSessionId session_id, Point point) const;
+  TextInputPositionResult QueryTextInputPosition(TextInputSessionId session_id, Point point) const;
+
   /// Dispatches a native accessibility action to the committed semantic tree.
   /// @param node_id Identity of the target semantic node in this window.
   /// @param action Typed accessibility action and its payload.
@@ -1087,15 +1179,18 @@ protected:
   /// Queries the native host after derived facilities are ready; unavailable preferences use Light.
   /// Must not block on asynchronous platform queries. Called on the application thread.
   virtual ThemeBrightness QuerySystemThemeBrightness() const;
+
   /// Publishes a host preference to this initialized window's composition dependencies.
   /// Call on the application thread; native callbacks must stop entering when retirement begins.
   /// @throws std::logic_error If this window is not initialized or the calling thread differs.
   /// @throws std::invalid_argument If brightness is not a declared ThemeBrightness value.
   void UpdateSystemThemeBrightness(ThemeBrightness brightness);
+
   /// Tests whether this window completed shared initialization and has not begun retirement.
   /// @return False during WindowHook installation, while failed content retires, or once window retirement begins.
   /// Native callbacks may enter shared UI operations only while this is true.
   bool IsInitialized() const noexcept;
+
   /// Installs this native attachment once after its derived facilities are ready.
   /// @param application Already initialized Runtime on whose application thread this window will operate.
   /// @param content Retained factory evaluated in this window's own root scope.
@@ -1109,6 +1204,7 @@ protected:
                         std::optional<ResourceConfiguration> configuration = std::nullopt,
                         WindowLifecycleState initial_lifecycle = WindowLifecycleState::Background,
                         std::shared_ptr<detail::WindowService> window_service = {});
+
   /// Builds the next frame, replacing the window's content with the built-in error page on composition failure.
   /// @param report_error Optional synchronous diagnostic sink. The UTF-8 message is borrowed during the call.
   /// Passing null uses standard error.
@@ -1117,21 +1213,26 @@ protected:
   /// Call on the application thread and defer drawing until the new commit has replaced all borrowed scene data.
   /// Failures outside composition and failures in the error page propagate to the caller.
   const FrameCommit& BuildFrameOrErrorPage(void (*report_error)(const char*) noexcept = nullptr);
+
   /// Commits an accepted close of a Runtime-owned top-level window, without consulting close handlers again.
   /// Immediately stops native callback admission; shared and native cleanup waits for active UI calls to return.
   /// External attachments remain host-owned and use Retire at their host's safe teardown boundary.
   void CloseWindow();
+
   /// Idempotently tears down the mounted UI before the native attachment releases its facilities.
   /// Runs on the application thread, clears the window identity, retires component work and window services, and leaves
   /// application-owned services and Tasks alive. Native callbacks must stop entering this window as retirement begins.
   void Retire() noexcept;
+
   /// Creates the file-picker transport anchored to this native attachment during window installation.
   /// @return A transport retaining its native operations safely, or null when this host does not support picking.
   virtual std::shared_ptr<detail::FilePickerTransport> CreateFilePickerTransport();
+
   /// Captures the supplied client commit on the application thread at its logical viewport and pixel density.
   /// Return SnapshotError::Unavailable for a stale drawing target and SnapshotError::UnsupportedContent for content
   /// the host cannot reproduce.
   virtual Result<Bitmap, SnapshotError> CaptureClientFrame(const RenderFrame& frame, Size viewport, float scale);
+
   /// Borrows the associated application's frozen platform factory catalog.
   /// @return The same catalog used by every attachment of that Runtime; this window does not own a separate registry.
   detail::PlatformRegistry& PlatformRegistry();
@@ -1140,36 +1241,56 @@ private:
   struct State;
 
   void RequestFrame();
+
   void RequestFrameAfter(double delay_seconds);
+
   void NotifyScrollActivity(detail::MountedNode& node, const ScrollActivity& activity);
-  [[nodiscard]] std::optional<std::uint64_t> HitTestPlatformView(Point position) const;
-  [[nodiscard]] std::optional<std::uint64_t> FocusedPlatformView() const;
+
+  std::optional<std::uint64_t> HitTestPlatformView(Point position) const;
+
+  std::optional<std::uint64_t> FocusedPlatformView() const;
+
   void SynchronizePlatformViewFocus(std::optional<std::uint64_t> identity, bool focus_visible);
+
   bool MoveFocusFromPlatformView(std::uint64_t identity, bool reverse);
+
   std::optional<PlatformPayload> DispatchPlatformViewEvent(
       std::uint64_t identity, std::string_view name, const PlatformPayload& payload
   );
+
   std::optional<PlatformValue> DispatchPlatformViewEvent(
       std::uint64_t identity, std::type_index key, const PlatformValue& value
   );
+
   std::uint64_t BeginInteraction(detail::MountedNode& node, InteractionEvent::Source source,
                                  std::optional<Point> position = std::nullopt);
+
   void EndInteraction(detail::MountedNode& node, InteractionEvent::Type type, InteractionEvent::Source source,
                       std::uint64_t press_id, std::optional<Point> position = std::nullopt);
-  [[nodiscard]] std::optional<std::uint64_t> ResolvePointerFocusTarget(const std::vector<detail::MountedNode*>& route);
+
+  std::optional<std::uint64_t> ResolvePointerFocusTarget(const std::vector<detail::MountedNode*>& route);
+
   void RefreshInteractionTree();
+
   /// Requests focus only for an eligible mounted target in this window's current modal scope.
   /// @param identity Mounted node to focus without retaining a pending request.
   /// @param focus_visible Whether to show focus indication for the accepted target.
   /// @return Whether the target owns focus after notification and text-input synchronization.
   bool RequestFocus(std::uint64_t identity, bool focus_visible);
+
   void RequestKeyboard(bool show);
+
   bool DispatchKeyEvent(const KeyEvent& event);
+
   bool DispatchKeyboardContextMenu();
+
   detail::MountedNode* ActiveFocusTrapRoot();
+
   void SetFocusedNode(std::optional<std::uint64_t> identity, std::optional<bool> focus_visible = std::nullopt,
                       bool reverse = false);
+
   void MoveFocus(bool reverse, bool wrap = true);
+
   bool UpdateNodeExtensions(
       detail::MountedNode& node,
       const FrameInfo& frame,
@@ -1177,51 +1298,84 @@ private:
       std::optional<double>& next_wakeup,
       bool rebuild_cache
   );
+
   void BindExtensions(detail::MountedNode& node);
+
   void BuildSemantics();
+
   Result<Bitmap, SnapshotError> RenderViewBitmap(const ViewHandle& view, float scale);
+
   Result<Bitmap, SnapshotError> SnapshotClient(std::optional<Rect> region, const ViewHandle* view);
+
   const FrameCommit& BuildFrame(bool present_composition_errors);
+
   const FrameCommit& BuildFrame(FrameInfo frame);
+
   void RetireContent() noexcept;
+
   void ReconcileApplicationContent(View content);
+
   void InvalidateRoot();
+
   void InvalidateLayers();
+
   void DeactivateLayerInput(LayerId id);
+
   void InvalidateLayerPlacement(LayerId id);
+
   void InvalidateScope(std::uint64_t scope_id);
+
   void InvalidateLayout(detail::MountedNode& mounted);
+
   void QueueLifecycleCommit(const std::shared_ptr<detail::RecomposeScope>& scope);
+
   void RetireLifecycles(detail::RecomposeScope& scope) noexcept;
+
   void CommitLifecycles();
+
   void DiscardLifecycleCommits() noexcept;
+
   std::shared_ptr<detail::TaskScopeImpl> CreateTaskScope();
+
   void RetireTaskScope(std::shared_ptr<detail::TaskScopeImpl> scope) noexcept;
+
   void CommitTaskScopes() noexcept;
+
   void EnsureRootStructure();
+
   void ReconcileWindowControls();
+
   void CommitWindowAppearance();
+
   void ComposeApplication();
+
   void ComposeLayers();
+
   bool ComposeScope(detail::MountedNode& mounted);
+
   bool RecomposeDirtyScopes(detail::MountedNode& mounted);
+
   bool Reconcile(
       std::unique_ptr<detail::MountedNode>& mounted,
       const std::shared_ptr<detail::ViewSpec>& incoming,
       const std::shared_ptr<const Environment>& environment
   );
+
   std::unique_ptr<detail::MountedNode>
   Mount(const std::shared_ptr<detail::ViewSpec>& incoming, const std::shared_ptr<const Environment>& environment);
+
   bool ReconcileChildren(
       std::vector<std::unique_ptr<detail::MountedNode>>& mounted_children,
       const std::vector<View>& incoming_children,
       const std::shared_ptr<const Environment>& environment
   );
+
   bool ReconcileLayerChildren(
       std::vector<std::unique_ptr<detail::MountedNode>>& mounted_children,
       const std::vector<std::pair<View, std::shared_ptr<const Environment>>>& incoming_children
   );
-  [[nodiscard]] const detail::MountedNode* RootNode() const noexcept;
+
+  const detail::MountedNode* RootNode() const noexcept;
 
   std::unique_ptr<State> state_;
 

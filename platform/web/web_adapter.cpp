@@ -873,7 +873,7 @@ class WebResources final : public PlatformResources {
 public:
   explicit WebResources(ResourceConfiguration configuration) : configuration_(std::move(configuration)) {}
 
-  [[nodiscard]] ResourceConfiguration Configuration() const override {
+  ResourceConfiguration Configuration() const override {
     return configuration_;
   }
 
@@ -881,7 +881,7 @@ public:
     configuration_ = std::move(configuration);
   }
 
-  [[nodiscard]] std::optional<InputStream> OpenRead(std::string_view package_path) override {
+  std::optional<InputStream> OpenRead(std::string_view package_path) override {
     if (!IsValidResourcePackagePath(package_path)) {
       throw std::logic_error("HuxerUI Web resource path is invalid");
     }
@@ -893,7 +893,9 @@ private:
 };
 
 ResourceConfiguration BrowserResourceConfiguration();
+
 ApplicationLifecycleState BrowserLifecycleState();
+
 /// Retires attached browser surfaces and removes process lifecycle listeners after shared Runtime shutdown.
 void StopWebApplicationHost();
 
@@ -916,9 +918,13 @@ public:
   }
 
   PlatformResources* Resources() noexcept override { return &resources_; }
+
   PlatformClipboard* Clipboard() noexcept override { return this; }
+
   std::shared_ptr<HttpTransport> CreateHttpTransport() override { return CreateWebHttpTransport(); }
+
   std::shared_ptr<PermissionTransport> CreatePermissionTransport() override { return CreateWebPermissionTransport(); }
+
   std::optional<AppDirectories> CreateAppDirectories() override { return CreateWebAppDirectories(); }
 
   std::shared_ptr<FileAccessStore> CreateFileAccessStore(const AppDirectories& directories) override {
@@ -944,9 +950,13 @@ public:
 
 private:
   std::optional<std::string> ReadText() override { return std::nullopt; }
+
   bool WriteText(std::string_view) override { return false; }
+
   bool SupportsSynchronousText() const noexcept override { return false; }
+
   Task<bool> WriteItemAsync(ClipboardItem item) override { return WriteWebClipboardAsync(item); }
+
   Task<IoResult<ClipboardItem>> ReadItemAsync(ClipboardReadOptions options) override {
     return ReadWebClipboardAsync(options);
   }

@@ -24,9 +24,11 @@ namespace huxerui::detail {
 
 inline constexpr std::string_view resource_index_path = "huxerui/resources.bin";
 
-[[nodiscard]] Bytes ReadStreamBytes(InputStream input);
-[[nodiscard]] std::optional<InputStream> OpenPackageFile(const File& file);
-[[nodiscard]] std::optional<InputStream> OpenPackageFile(const std::filesystem::path& path);
+Bytes ReadStreamBytes(InputStream input);
+
+std::optional<InputStream> OpenPackageFile(const File& file);
+
+std::optional<InputStream> OpenPackageFile(const std::filesystem::path& path);
 
 enum class ResourceEntryKind {
   Raw,
@@ -57,6 +59,7 @@ struct ResolvedStringResource {
 };
 
 std::vector<ResourceIndexEntry> ParseResourceIndex(RawAsset index);
+
 bool IsValidResourcePackagePath(std::string_view path) noexcept;
 
 using ResolvedImageAsset = std::variant<ImageAsset, VectorAsset, Bitmap>;
@@ -65,32 +68,47 @@ class AppResources : public std::enable_shared_from_this<AppResources> {
 public:
   explicit AppResources(PlatformResources* platform_resources);
   explicit AppResources(const File& directory);
+
   void Disconnect();
-  [[nodiscard]] InputStream OpenRead(std::string_view package_path);
+
+  InputStream OpenRead(std::string_view package_path);
+
   bool IsIndependentPackage() const noexcept { return directory_.has_value(); }
 
   void UpdateConfiguration(ResourceConfiguration configuration);
-  [[nodiscard]] ResourceConfiguration Configuration(bool observe = true) const;
+
+  ResourceConfiguration Configuration(bool observe = true) const;
+
   /// Resolves application defaults, original-window overrides, and local Locale, or the independent package defaults.
   /// @param observe Whether configuration dependencies should subscribe the active composition.
   /// @return An owned effective configuration; ordinary Resources Get methods pass false.
-  [[nodiscard]] ResourceConfiguration EffectiveConfiguration(bool observe) const;
-  [[nodiscard]] RawAsset Resolve(RawResource resource);
-  [[nodiscard]] FontFamily ResolveFontFamily(std::vector<RawResource> resources);
-  [[nodiscard]] ResolvedImageAsset ResolveImage(ImageResource resource, const Locale& locale,
+  ResourceConfiguration EffectiveConfiguration(bool observe) const;
+
+  RawAsset Resolve(RawResource resource);
+
+  FontFamily ResolveFontFamily(std::vector<RawResource> resources);
+
+  ResolvedImageAsset ResolveImage(ImageResource resource, const Locale& locale,
                                                 std::optional<float> display_scale = {});
-  [[nodiscard]] ImageAsset Resolve(ImageResource resource, const Locale& locale, std::optional<float> display_scale = {});
-  [[nodiscard]] VectorAsset ResolveVector(ImageResource resource, const Locale& locale,
+
+  ImageAsset Resolve(ImageResource resource, const Locale& locale, std::optional<float> display_scale = {});
+
+  VectorAsset ResolveVector(ImageResource resource, const Locale& locale,
                                           std::optional<float> display_scale = {});
-  [[nodiscard]] ResolvedStringResource Resolve(const StringResource& resource, const Locale& locale) const;
+
+  ResolvedStringResource Resolve(const StringResource& resource, const Locale& locale) const;
 
 private:
   void LoadIndex(Bytes bytes);
+
   [[nodiscard]] std::unique_lock<std::mutex> LockCache();
-  [[nodiscard]] std::span<const ResourceIndexEntry> FindEntries(ResourceEntryKind kind, const ResourceId& id) const;
-  [[nodiscard]] std::span<const ResourceIndexEntry>
+
+  std::span<const ResourceIndexEntry> FindEntries(ResourceEntryKind kind, const ResourceId& id) const;
+
+  std::span<const ResourceIndexEntry>
   ResolveLocalized(const ResourceId& id, ResourceEntryKind kind, const Locale& locale) const;
-  [[nodiscard]] ResolvedImageAsset ReadImage(const ResourceIndexEntry& entry);
+
+  ResolvedImageAsset ReadImage(const ResourceIndexEntry& entry);
 
   const std::optional<File> directory_;
   PlatformResources* platform_resources_ = nullptr;
@@ -105,17 +123,28 @@ private:
 };
 
 std::string ResolveString(const StringVariant& value, AppResources& resources, const Locale& locale);
+
 std::string ResolveString(StringVariant&& value, AppResources& resources, const Locale& locale);
+
 const std::string& StringLiteral(const StringVariant& value);
+
 std::string StringLiteral(StringVariant&& value);
+
 bool NeedsResourceResolution(const StringVariant& value) noexcept;
+
 bool NeedsResourceResolution(const ImageVariant& value) noexcept;
+
 bool NeedsResourceResolution(const VisualFill& fill) noexcept;
+
 bool IsBlankStringVariantLiteral(const StringVariant& value) noexcept;
+
 void ValidateImageVariant(const ImageVariant& image);
+
 ResolvedImageAsset ResolveImage(const ImageVariant& image, AppResources& resources, const Locale& locale,
                                  std::optional<float> display_scale = {});
+
 ResolvedImageAsset UseImageVariant(const ImageVariant& image);
+
 Locale ResolveResourceLocale(std::shared_ptr<const Environment> environment, const AppResources& resources);
 
 } // namespace huxerui::detail

@@ -50,9 +50,12 @@ class SystemTrayTransport {
 public:
   virtual ~SystemTrayTransport() = default;
 
-  [[nodiscard]] virtual bool IsAvailable() const noexcept = 0;
+  virtual bool IsAvailable() const noexcept = 0;
+
   virtual void SetEventHandler(std::function<void(SystemTrayEvent)> handler) = 0;
+
   virtual void Show(const ResolvedSystemTrayPresentation& presentation) = 0;
+
   virtual void Hide() noexcept = 0;
 };
 
@@ -60,15 +63,21 @@ class SystemTrayService final : public std::enable_shared_from_this<SystemTraySe
 public:
   static std::shared_ptr<SystemTrayService>
   Create(std::shared_ptr<SystemTrayTransport> transport, std::shared_ptr<AppResources> resources);
+
   ~SystemTrayService();
 
-  [[nodiscard]] bool IsAvailable();
+  bool IsAvailable();
+
   void Show(ImageVariant icon, SystemTrayOptions options);
+
   void Hide();
+
   /// Retains one application-lifetime handler after validating the original application thread and context.
   /// @param handler Nonempty callback; duplicate registration is rejected without replacing the current handler.
   void OnActivate(std::function<void()> handler);
+
   void Disconnect() noexcept;
+
   void RefreshPresentation();
 
 private:
@@ -78,14 +87,18 @@ private:
   };
 
   SystemTrayService(std::shared_ptr<SystemTrayTransport> transport, std::shared_ptr<AppResources> resources);
+
   void EnsureInitialized();
+
   void HandleEvent(const SystemTrayEvent& event);
+
   ResolvedSystemTrayPresentation ResolvePresentation(
       const DesiredPresentation& desired,
       std::uint64_t generation,
       std::uint64_t& next_command,
       std::unordered_map<std::uint64_t, std::function<void()>>& callbacks
   );
+
   std::vector<ResolvedSystemTrayMenuEntry> ResolveMenu(
       const std::vector<MenuEntry>& entries,
       const ResourceConfiguration& configuration,

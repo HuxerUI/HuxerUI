@@ -31,6 +31,7 @@ class StringVariant;
 /// @throws std::invalid_argument If the supplied argument count differs from the resource template.
 /// Literal-only values do not require a Runtime or read resource configuration.
 std::string UseString(const StringVariant& value);
+
 /// Resolves an expendable text value, reusing literal storage when possible.
 /// @param value Literal text or a deferred resource value whose storage may be consumed.
 /// @return Owned text with the same locale, argument, and error rules as the const-reference overload.
@@ -57,19 +58,19 @@ public:
 
   /// Returns the namespace that owns this resource, such as an application or library domain.
   /// @return A view borrowing this identity's storage; use it only while that storage remains unchanged and alive.
-  [[nodiscard]] std::string_view Domain() const noexcept {
+  std::string_view Domain() const noexcept {
     return domain_;
   }
 
   /// Returns the logical resource key, not a native path or a selected locale/density payload path.
   /// @return A view borrowing this identity's storage; use it only while that storage remains unchanged and alive.
-  [[nodiscard]] std::string_view Key() const noexcept {
+  std::string_view Key() const noexcept {
     return key_;
   }
 
   /// Serializes the identity for diagnostics.
   /// @return An owned string in "domain:key" form; it is not a filesystem path.
-  [[nodiscard]] std::string ToString() const;
+  std::string ToString() const;
 
   bool operator==(const ResourceId&) const = default;
 
@@ -159,13 +160,14 @@ public:
   /// @throws std::invalid_argument If a tag violates the supported subtag character or length rules.
   /// This performs structural normalization, not language-registry lookup or complete BCP-47 canonicalization.
   static Locale FromLanguageTag(std::string language_tag);
+
   /// Returns the framework's explicit default locale.
   /// @return The language tag "en"; this does not query the current operating-system locale.
   static Locale Default();
 
   /// Returns the stored normalized tag.
   /// @return A borrowed view valid while this Locale's storage remains unchanged and alive.
-  [[nodiscard]] std::string_view LanguageTag() const noexcept {
+  std::string_view LanguageTag() const noexcept {
     return language_tag_;
   }
 
@@ -207,11 +209,13 @@ public:
   /// @param mime_type Optional descriptive MIME type, retained verbatim without validation.
   /// @return A memory-backed asset that does not depend on a Runtime resource service.
   static RawAsset FromBytes(Bytes bytes, std::string mime_type = {});
+
   /// Copies a borrowed binary range into immutable owned storage.
   /// @param bytes Payload readable for this call only; it need not outlive the returned asset.
   /// @param mime_type Optional descriptive MIME type, retained verbatim without validation.
   /// @return A memory-backed asset independent of the original buffer, including for empty input.
   static RawAsset CopyBytes(std::span<const std::byte> bytes, std::string mime_type = {});
+
   /// Retains an externally owned immutable byte range without copying it.
   /// @param owner Lifetime owner that keeps the entire range alive for all assets and streams sharing it.
   /// @param data Start of the readable range; may point into a larger allocation retained by owner.
@@ -234,19 +238,22 @@ public:
   /// @throws std::runtime_error If an opened stream reports an operational read failure.
   /// Platform-open and allocation exceptions may also propagate. No partial read is published to the shared cache.
   /// This can block; use OpenReadAsync() for incremental asynchronous consumption or RunWorker() for a complete read.
-  [[nodiscard]] Bytes ReadBytes(bool cache = false) const;
+  Bytes ReadBytes(bool cache = false) const;
+
   /// Reads the complete payload as text without decoding or validating its encoding.
   /// @param cache Retain complete package bytes in the same shared cache used by ReadBytes().
   /// @return An owned string preserving BOMs, embedded nulls, arbitrary bytes, and original newlines.
   /// A missing default asset returns an empty string. Blocking, cache, and exception rules match ReadBytes().
   /// @see ReadBytes
-  [[nodiscard]] std::string ReadString(bool cache = false) const;
+  std::string ReadString(bool cache = false) const;
+
   /// Opens a fresh synchronous cursor without materializing an uncached package payload.
   /// @return A stream starting at byte zero, retaining its memory or native source independently of this asset.
   /// @throws std::logic_error If this asset has no value, its payload is missing, or uncached access lacks a live service.
   /// Platform-open exceptions may propagate. Later Read()/CopyTo() failures use IoResult rather than resource exceptions.
   /// Opening and reading run on the calling thread and never populate the complete-content cache.
-  [[nodiscard]] InputStream OpenRead() const;
+  InputStream OpenRead() const;
+
   /// Opens an independent cursor with asynchronous byte reads.
   /// @return A lazy task retaining this asset until opening completes and yielding a stream starting at byte zero.
   /// Opening has the same resource exceptions as OpenRead(), delivered when the task runs; the result is not IoResult.
@@ -254,13 +261,15 @@ public:
   /// Later stream operations return IoResult. Neither opening nor incremental reading fills the complete-content cache.
   /// Cancellation suppresses delivery; an active native operation may finish before its retained source is released.
   Task<AsyncInputStream> OpenReadAsync() const;
+
   /// Returns descriptive MIME metadata without opening or inspecting the payload.
   /// @return A view borrowing the shared asset storage; empty when absent or unspecified.
-  [[nodiscard]] std::string_view MimeType() const noexcept;
+  std::string_view MimeType() const noexcept;
+
   /// Tests whether this value has memory storage or a resolved package entry.
   /// @return False only for a missing default asset; true also for valid zero-length payloads.
   /// This performs no I/O and does not prove that a packaged payload still exists or can be opened.
-  [[nodiscard]] bool HasValue() const noexcept;
+  bool HasValue() const noexcept;
 
   bool operator==(const RawAsset& other) const noexcept;
 
@@ -270,8 +279,9 @@ private:
 
   std::shared_ptr<const Data> data_;
 
-  [[nodiscard]] std::shared_ptr<const huxerui::Bytes> CachedBytes() const;
-  [[nodiscard]] std::shared_ptr<const huxerui::Bytes> EnsureCachedBytes() const;
+  std::shared_ptr<const huxerui::Bytes> CachedBytes() const;
+
+  std::shared_ptr<const huxerui::Bytes> EnsureCachedBytes() const;
 
   friend class ImageAsset;
   friend struct detail::InternalAccess;
@@ -298,12 +308,14 @@ public:
   /// @throws std::invalid_argument If the file cannot be read, its metadata/format is invalid, or scale is invalid.
   /// Full pixel decoding is deferred; successful metadata parsing does not guarantee platform decoding will succeed.
   static ImageAsset FromFile(const File& file, float scale = 1.0F);
+
   /// Retains an owned encoded image and parses its metadata.
   /// @param bytes Complete PNG or JPEG payload, not raw pixels or SVG text.
   /// @param scale Finite, positive pixels per logical unit; dimensions divided by scale must remain finite.
   /// @return A valid image sharing immutable encoded storage across copies.
   /// @throws std::invalid_argument If the payload is empty, unsupported, or has invalid metadata, or scale is invalid.
   static ImageAsset FromEncoded(Bytes bytes, float scale = 1.0F);
+
   /// Copies borrowed encoded bytes before parsing their metadata.
   /// @param bytes Complete PNG or JPEG payload readable for the duration of this call.
   /// @param scale Finite, positive pixels per logical unit; dimensions divided by scale must remain finite.
@@ -313,28 +325,35 @@ public:
 
   /// Borrows the retained encoded payload without decoding or copying it.
   /// @return A read-only span valid while its shared image storage remains alive; empty for a missing asset.
-  [[nodiscard]] std::span<const std::byte> EncodedBytes() const noexcept;
+  std::span<const std::byte> EncodedBytes() const noexcept;
+
   /// Reports the parsed encoded format.
   /// @return Png or Jpeg for a valid image; Png is the fallback for a missing asset, not proof of validity.
-  [[nodiscard]] ImageFormat Format() const noexcept;
+  ImageFormat Format() const noexcept;
+
   /// Returns the MIME type derived from the encoded format.
   /// @return A view into shared storage containing "image/png" or "image/jpeg"; empty for a missing asset.
-  [[nodiscard]] std::string_view MimeType() const noexcept;
+  std::string_view MimeType() const noexcept;
+
   /// Returns the encoded image width before density scaling.
   /// @return Width in pixels, or zero for a missing asset.
-  [[nodiscard]] std::uint32_t PixelWidth() const noexcept;
+  std::uint32_t PixelWidth() const noexcept;
+
   /// Returns the encoded image height before density scaling.
   /// @return Height in pixels, or zero for a missing asset.
-  [[nodiscard]] std::uint32_t PixelHeight() const noexcept;
+  std::uint32_t PixelHeight() const noexcept;
+
   /// Returns the density used to convert pixel dimensions into logical units.
   /// @return Finite, positive pixels per logical unit; 1.0 for a missing asset.
-  [[nodiscard]] float Scale() const noexcept;
+  float Scale() const noexcept;
+
   /// Returns the natural layout size without resampling the encoded image.
   /// @return PixelWidth()/Scale() by PixelHeight()/Scale(), or a zero size for a missing asset.
-  [[nodiscard]] Size IntrinsicSize() const noexcept;
+  Size IntrinsicSize() const noexcept;
+
   /// Tests whether encoded storage and parsed metadata are present.
   /// @return True for an image value; false for a missing default asset. No platform decoding is performed.
-  [[nodiscard]] bool HasValue() const noexcept;
+  bool HasValue() const noexcept;
 
   /// Decodes upright RGBA8 pixels and preserves the asset density.
   /// The result can have different pixel dimensions from the encoded asset when orientation swaps the axes.
@@ -394,54 +413,62 @@ public:
   /// Reads effective resource configuration without observing composition dependencies.
   /// @return Application defaults with window and Locale overrides, or default configuration for an independent package.
   /// @throws std::logic_error If the resource lifetime, thread, or context is invalid.
-  [[nodiscard]] ResourceConfiguration Configuration() const;
+  ResourceConfiguration Configuration() const;
+
   /// Resolves a raw-resource identity without reading its payload.
   /// @param resource Installed package raw-resource key.
   /// @return A lazy asset that can later open or read its own stream.
   /// @throws std::logic_error If the key is absent or the resource lifetime/thread is invalid.
-  [[nodiscard]] RawAsset GetRawResource(RawResource resource) const;
+  RawAsset GetRawResource(RawResource resource) const;
+
   /// Resolves a packaged raster image with this call's effective resource configuration.
   /// @param resource Installed image key whose selected payload is raster data.
   /// @return A retained asset; first resolution may synchronously read and parse package data.
   /// @throws std::invalid_argument If the selected payload is vector data or malformed.
   /// Missing keys and invalid resource lifetime/thread raise std::logic_error; platform I/O errors may propagate.
-  [[nodiscard]] ImageAsset GetImage(ImageResource resource) const;
+  ImageAsset GetImage(ImageResource resource) const;
+
   /// Resolves a packaged raster image using an explicit configuration snapshot.
   /// @param resource Installed key selecting raster image data.
   /// @param configuration Locale and finite positive display scale used for variant selection; not retained by
   /// reference.
   /// @return An owned raster asset without composition subscriptions.
   /// Uses the same payload, missing-key, lifetime, and I/O error rules as the implicit-configuration overload.
-  [[nodiscard]] ImageAsset GetImage(ImageResource resource, const ResourceConfiguration& configuration) const;
+  ImageAsset GetImage(ImageResource resource, const ResourceConfiguration& configuration) const;
+
   /// Resolves a packaged vector image with this call's effective resource configuration.
   /// @param resource Installed image key whose selected payload is vector data.
   /// @return A retained asset; first resolution may synchronously read and parse package data.
   /// @throws std::invalid_argument If the selected payload is raster data or malformed.
   /// Missing keys and invalid resource lifetime/thread raise std::logic_error; platform I/O errors may propagate.
-  [[nodiscard]] VectorAsset GetVectorImage(ImageResource resource) const;
+  VectorAsset GetVectorImage(ImageResource resource) const;
+
   /// Resolves a packaged vector image using an explicit configuration snapshot.
   /// @param resource Installed key selecting vector image data.
   /// @param configuration Locale and finite positive display scale used for variant selection; not retained by
   /// reference.
   /// @return An owned vector asset without composition subscriptions.
   /// Uses the same payload, missing-key, lifetime, and I/O error rules as the implicit-configuration overload.
-  [[nodiscard]] VectorAsset GetVectorImage(ImageResource resource, const ResourceConfiguration& configuration) const;
+  VectorAsset GetVectorImage(ImageResource resource, const ResourceConfiguration& configuration) const;
+
   /// Resolves text immediately using this call's effective Locale.
   /// @param value Literal text or an installed string key with owned formatting arguments.
   /// @return Owned resolved text with no composition dependency.
   /// @throws std::logic_error If a key is absent or the resource lifetime/thread is invalid.
   /// @throws std::invalid_argument If formatting arguments do not satisfy the selected template.
-  [[nodiscard]] std::string GetString(const StringVariant& value) const;
+  std::string GetString(const StringVariant& value) const;
+
   /// Resolves text with an explicit configuration snapshot.
   /// @param value Literal text or a packaged string with owned formatting arguments.
   /// @param configuration Snapshot whose locale selects the string variant; unrelated display fields do not affect
   /// text.
   /// @return Owned resolved text; uses the same lifetime/key/format validation as the implicit-configuration overload.
-  [[nodiscard]] std::string GetString(const StringVariant& value, const ResourceConfiguration& configuration) const;
+  std::string GetString(const StringVariant& value, const ResourceConfiguration& configuration) const;
 
 private:
   Resources(std::shared_ptr<detail::AppResources> resources, std::weak_ptr<detail::ApplicationRuntimeState> application)
       : resources_(std::move(resources)), application_(std::move(application)) {}
+
   /// Requires the owning thread and validates the application lifetime for Runtime-owned resources.
   void RequireLifetime() const;
   std::shared_ptr<detail::AppResources> resources_;
@@ -460,14 +487,15 @@ public:
   /// Reports the platform's current locale and density defaults on the application thread.
   /// @return A configuration whose display_scale is finite and positive.
   /// The platform remains responsible for notifying Runtime when these defaults change.
-  [[nodiscard]] virtual ResourceConfiguration Configuration() const = 0;
+  virtual ResourceConfiguration Configuration() const = 0;
+
   /// Opens an installed payload without materializing its complete contents.
   /// @param package_path Normalized, package-relative path supplied by the resource service, not a native absolute path.
   /// @return An independent cursor at byte zero, or std::nullopt for a missing payload.
   /// A present zero-length payload must return a valid stream that reports EOF, not std::nullopt.
   /// Opening may run on a worker; retain no borrowed path data after returning.
   /// The stream must retain its source independently of this capability. Other operational open failures throw.
-  [[nodiscard]] virtual std::optional<InputStream> OpenRead(std::string_view package_path) = 0;
+  virtual std::optional<InputStream> OpenRead(std::string_view package_path) = 0;
 };
 
 /// Resolves a packaged raw-resource entry during composition without reading its payload.
@@ -481,6 +509,7 @@ public:
 /// // Capture config into an event/task and choose ReadString(true) or OpenReadAsync() there.
 /// @endcode
 RawAsset UseRawResource(RawResource resource);
+
 /// Resolves a packaged raster image using the effective Locale and current display density during composition.
 /// @param resource Generated image key whose selected payload is raster data, such as app::images::logo.
 /// @return A cached image; first resolution may synchronously read the selected payload and parse its metadata.
@@ -492,6 +521,7 @@ RawAsset UseRawResource(RawResource resource);
 /// ImageAsset logo = UseImage(app::images::logo);
 /// @endcode
 ImageAsset UseImage(ImageResource resource);
+
 /// Resolves a packaged vector image using the effective resource environment during composition.
 /// @param resource Generated image key whose selected payload is compiled vector data, such as app::images::mark.
 /// @return A cached vector asset, with first-resolution package I/O performed synchronously.

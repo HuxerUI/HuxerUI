@@ -17,9 +17,10 @@ namespace huxerui {
 class GridColumns {
 public:
   static GridColumns Fixed(std::size_t count);
+
   static GridColumns Adaptive(float minimum_width);
 
-  [[nodiscard]] std::size_t Resolve(float available_width, float spacing) const noexcept;
+  std::size_t Resolve(float available_width, float spacing) const noexcept;
 
   bool operator==(const GridColumns&) const = default;
 
@@ -43,7 +44,7 @@ struct VirtualViewport {
 
   bool operator==(const VirtualViewport&) const = default;
 
-  [[nodiscard]] Rect Bounds() const noexcept {
+  Rect Bounds() const noexcept {
     return {
         offset.x,
         offset.y,
@@ -60,11 +61,11 @@ class VirtualMeasureSession;
 
 class VirtualLayoutContext {
 public:
-  [[nodiscard]] std::size_t ItemCount() const noexcept {
+  std::size_t ItemCount() const noexcept {
     return item_count_(state_);
   }
 
-  [[nodiscard]] VirtualViewport Viewport() const noexcept {
+  VirtualViewport Viewport() const noexcept {
     return viewport_(state_);
   }
 
@@ -159,23 +160,23 @@ public:
     return *this;
   }
 
-  [[nodiscard]] Size MeasuredSize() const noexcept {
+  Size MeasuredSize() const noexcept {
     return size_;
   }
 
-  [[nodiscard]] Size ContentSize() const noexcept {
+  Size ContentSize() const noexcept {
     return content_size_;
   }
 
-  [[nodiscard]] Axis ScrollAxis() const noexcept {
+  Axis ScrollAxis() const noexcept {
     return axis_.value_or(Axis::Vertical);
   }
 
-  [[nodiscard]] std::optional<float> CorrectedScrollOffset() const noexcept {
+  std::optional<float> CorrectedScrollOffset() const noexcept {
     return scroll_offset_;
   }
 
-  [[nodiscard]] const std::vector<Placement>& Placements() const noexcept {
+  const std::vector<Placement>& Placements() const noexcept {
     return placements_;
   }
 
@@ -199,7 +200,9 @@ namespace detail {
 struct VirtualLayoutDescriptor {
   std::type_index type;
   VirtualLayoutResult (*measure)(VirtualLayoutContext&, ViewNode&, Constraints);
+
   std::optional<float> (*scroll_offset_for_item)(ViewNode&, std::size_t, ScrollAlignment, float);
+
   std::optional<Rect> (*item_bounds)(ViewNode&, std::size_t);
 };
 

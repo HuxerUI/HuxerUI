@@ -78,20 +78,20 @@ struct Rect {
 
   bool operator==(const Rect&) const = default;
 
-  [[nodiscard]] bool Contains(Point point) const noexcept {
+  bool Contains(Point point) const noexcept {
     return point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height;
   }
 
-  [[nodiscard]] bool IsEmpty() const noexcept {
+  bool IsEmpty() const noexcept {
     return width <= 0.0F || height <= 0.0F;
   }
 
-  [[nodiscard]] bool Intersects(const Rect& other) const noexcept {
+  bool Intersects(const Rect& other) const noexcept {
     return !IsEmpty() && !other.IsEmpty() && x < other.x + other.width && x + width > other.x &&
            y < other.y + other.height && y + height > other.y;
   }
 
-  [[nodiscard]] Rect Intersection(const Rect& other) const noexcept {
+  Rect Intersection(const Rect& other) const noexcept {
     const float left = std::max(x, other.x);
     const float top = std::max(y, other.y);
     const float right = std::min(x + width, other.x + other.width);
@@ -120,7 +120,7 @@ struct CornerRadii {
     return {value, value, 0.0F, 0.0F};
   }
 
-  [[nodiscard]] bool IsUniform() const noexcept {
+  bool IsUniform() const noexcept {
     return top_left == top_right && top_left == bottom_right && top_left == bottom_left;
   }
 
@@ -137,19 +137,19 @@ struct Transform2D {
 
   bool operator==(const Transform2D&) const = default;
 
-  [[nodiscard]] bool IsIdentity() const noexcept {
+  bool IsIdentity() const noexcept {
     return m11 == 1.0F && m12 == 0.0F && m21 == 0.0F && m22 == 1.0F && translate_x == 0.0F &&
            translate_y == 0.0F;
   }
 
-  [[nodiscard]] Point Apply(Point point) const noexcept {
+  Point Apply(Point point) const noexcept {
     return {
         m11 * point.x + m21 * point.y + translate_x,
         m12 * point.x + m22 * point.y + translate_y,
     };
   }
 
-  [[nodiscard]] std::optional<Point> Inverse(Point point) const noexcept {
+  std::optional<Point> Inverse(Point point) const noexcept {
     const float determinant = m11 * m22 - m12 * m21;
     if (!std::isfinite(determinant) || std::abs(determinant) <= 0.000001F) {
       return std::nullopt;
@@ -179,11 +179,11 @@ struct EdgeInsets {
     return {vertical, horizontal, vertical, horizontal};
   }
 
-  [[nodiscard]] float Horizontal() const noexcept {
+  float Horizontal() const noexcept {
     return left + right;
   }
 
-  [[nodiscard]] float Vertical() const noexcept {
+  float Vertical() const noexcept {
     return top + bottom;
   }
 };
@@ -196,52 +196,52 @@ struct Constraints {
 
   bool operator==(const Constraints&) const = default;
 
-  [[nodiscard]] Size Constrain(Size size) const noexcept {
+  Size Constrain(Size size) const noexcept {
     return {
         std::clamp(size.width, min_width, max_width),
         std::clamp(size.height, min_height, max_height),
     };
   }
 
-  [[nodiscard]] float ConstrainWidth(float width) const noexcept {
+  float ConstrainWidth(float width) const noexcept {
     return std::clamp(width, min_width, max_width);
   }
 
-  [[nodiscard]] float ConstrainHeight(float height) const noexcept {
+  float ConstrainHeight(float height) const noexcept {
     return std::clamp(height, min_height, max_height);
   }
 
-  [[nodiscard]] bool HasBoundedWidth() const noexcept {
+  bool HasBoundedWidth() const noexcept {
     return std::isfinite(max_width);
   }
 
-  [[nodiscard]] bool HasBoundedHeight() const noexcept {
+  bool HasBoundedHeight() const noexcept {
     return std::isfinite(max_height);
   }
 
-  [[nodiscard]] Constraints Loose() const noexcept {
+  Constraints Loose() const noexcept {
     return {0.0F, max_width, 0.0F, max_height};
   }
 
-  [[nodiscard]] Constraints LooseWidth() const noexcept {
+  Constraints LooseWidth() const noexcept {
     return {0.0F, max_width, min_height, max_height};
   }
 
-  [[nodiscard]] Constraints LooseHeight() const noexcept {
+  Constraints LooseHeight() const noexcept {
     return {min_width, max_width, 0.0F, max_height};
   }
 
-  [[nodiscard]] Constraints TightWidth(float width) const noexcept {
+  Constraints TightWidth(float width) const noexcept {
     const float constrained = ConstrainWidth(width);
     return {constrained, constrained, min_height, max_height};
   }
 
-  [[nodiscard]] Constraints TightHeight(float height) const noexcept {
+  Constraints TightHeight(float height) const noexcept {
     const float constrained = ConstrainHeight(height);
     return {min_width, max_width, constrained, constrained};
   }
 
-  [[nodiscard]] Constraints Deflate(EdgeInsets insets) const noexcept {
+  Constraints Deflate(EdgeInsets insets) const noexcept {
     const float horizontal = insets.Horizontal();
     const float vertical = insets.Vertical();
     return {

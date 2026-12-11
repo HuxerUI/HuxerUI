@@ -44,8 +44,10 @@ public:
   /// Starts a child with inherited streams. Stop the previous child before starting another.
   /// @throws std::runtime_error if the child cannot be launched.
   void Start(const ProcessCommand& command);
+
   /// Returns true while the child is alive and reaps a completed child.
   bool Running() noexcept;
+
   /// Stops only the process owned by this handle and reaps it.
   void Stop() noexcept;
 

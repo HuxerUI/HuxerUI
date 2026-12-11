@@ -49,7 +49,7 @@ public:
     connected_ = true;
   }
 
-  [[nodiscard]] bool IsOpen() const noexcept {
+  bool IsOpen() const noexcept {
     std::lock_guard lock(mutex_);
     return open_;
   }

@@ -29,7 +29,6 @@ struct LinuxColorStreamService : huxerui::example::ColorStreamService {
   explicit LinuxColorStreamService(huxerui::UiWindow& window_value)
       : ui_window(&window_value),
         texture(std::make_shared<huxerui::linux::PixelTexture>(huxerui::Size{320.0F, 180.0F})) {}
-
   ~LinuxColorStreamService() {
     Dispose();
   }

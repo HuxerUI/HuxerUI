@@ -21,7 +21,7 @@ export namespace huxerui::rules::sources {
 // Splitting on `/` and letting `**` consume zero or more whole segments makes
 // the two spellings mean different things, which is what a manifest that writes
 // `src/*/*.cpp` beside `src/**/*.cpp` is relying on.
-[[nodiscard]] inline std::vector<std::string_view> split(std::string_view value) {
+inline std::vector<std::string_view> split(std::string_view value) {
     std::vector<std::string_view> parts;
     std::size_t start = 0;
     while (true) {
@@ -37,7 +37,7 @@ export namespace huxerui::rules::sources {
 
 // One segment: `*` and `?` never see a separator here, so ordinary
 // backtracking is enough.
-[[nodiscard]] inline bool match_segment(std::string_view pattern, std::string_view text) {
+inline bool match_segment(std::string_view pattern, std::string_view text) {
     std::size_t p = 0, t = 0, star = std::string_view::npos, mark = 0;
     while (t < text.size()) {
         if (p < pattern.size() && (pattern[p] == '?' || pattern[p] == text[t])) {
@@ -57,7 +57,7 @@ export namespace huxerui::rules::sources {
     return p == pattern.size();
 }
 
-[[nodiscard]] inline bool match_parts(std::span<const std::string_view> pattern,
+inline bool match_parts(std::span<const std::string_view> pattern,
                                       std::span<const std::string_view> text) {
     if (pattern.empty()) return text.empty();
     if (pattern.front() == "**") {
@@ -73,7 +73,7 @@ export namespace huxerui::rules::sources {
     return match_parts(pattern.subspan(1), text.subspan(1));
 }
 
-[[nodiscard]] inline bool matches(std::string_view pattern, std::string_view text) {
+inline bool matches(std::string_view pattern, std::string_view text) {
     const std::vector<std::string_view> patternParts = split(pattern);
     const std::vector<std::string_view> textParts = split(text);
     return match_parts(patternParts, textParts);
@@ -82,7 +82,7 @@ export namespace huxerui::rules::sources {
 // The same pre-filter cmake/HuxerUICodegen.cmake applies with file(READ) plus
 // string(FIND): a source with neither marker gets no transform edge at all.
 // Without it every source in a project would grow a needless graph node.
-[[nodiscard]] inline bool needs_codegen(std::string_view source) {
+inline bool needs_codegen(std::string_view source) {
     return source.find("[[huxerui::composable]]") != std::string_view::npos
         || source.find("Use") != std::string_view::npos;
 }
@@ -92,7 +92,7 @@ export namespace huxerui::rules::sources {
 // as `__` and path separators as `_-` keeps the mapping injective (so
 // `src/a/b_view.cppm` and `src/a_b/view.cppm` never collide) while preserving
 // the file extension for the compiler.
-[[nodiscard]] inline std::string codegen_flat_name(std::string_view relative_path) {
+inline std::string codegen_flat_name(std::string_view relative_path) {
     std::string flat;
     flat.reserve(relative_path.size() + 8);
     for (const char c : relative_path) {
@@ -112,7 +112,7 @@ struct codegen_target {
     std::string output_path;
 };
 
-[[nodiscard]] inline codegen_target
+inline codegen_target
 codegen_edge_target(std::string_view out_dir, std::string_view relative_path) {
     const std::string flat = codegen_flat_name(relative_path);
     return {
@@ -124,7 +124,7 @@ codegen_edge_target(std::string_view out_dir, std::string_view relative_path) {
 // `sources` minus the target's entry. A build program can ADD a source but
 // cannot replace one, so a transformed copy of the entry would link beside the
 // original as `multiple definition of main`.
-[[nodiscard]] inline std::vector<std::string>
+inline std::vector<std::string>
 without_entry(std::span<const std::string> sources, std::string_view entry) {
     std::vector<std::string> out;
     out.reserve(sources.size());
@@ -138,7 +138,7 @@ without_entry(std::span<const std::string> sources, std::string_view entry) {
 // package name and hrc rejects it as a resource namespace
 // ("resource namespace must be a non-reserved C++ identifier"). Hyphens and
 // dots become underscores, and a leading digit gets a prefix.
-[[nodiscard]] inline std::string identifier(std::string_view name) {
+inline std::string identifier(std::string_view name) {
     std::string out;
     out.reserve(name.size() + 1);
     for (const char character : name) {
@@ -167,9 +167,9 @@ struct module_interface {
     std::vector<std::string> imports;
 };
 
-[[nodiscard]] inline std::string strip_noncode(std::string_view text);
+inline std::string strip_noncode(std::string_view text);
 
-[[nodiscard]] inline module_interface scan_module_interface(std::string_view source) {
+inline module_interface scan_module_interface(std::string_view source) {
     module_interface out;
     const std::string code = strip_noncode(source);
     const auto add_import = [&out](std::string name) {
@@ -238,7 +238,7 @@ struct module_interface {
 // malformed one as a literal and the MSI then never upgrades in place, which
 // shows up as two entries in Add/Remove Programs on a user's machine rather
 // than as a build failure here.
-[[nodiscard]] inline bool is_upgrade_code(std::string_view value) {
+inline bool is_upgrade_code(std::string_view value) {
     if (value.size() != 36) return false;
     for (std::size_t i = 0; i < value.size(); ++i) {
         const bool dash = i == 8 || i == 13 || i == 18 || i == 23;
@@ -253,7 +253,7 @@ struct module_interface {
 
 namespace detail {
 
-[[nodiscard]] inline std::array<std::uint8_t, 20> sha1(std::span<const std::uint8_t> data) {
+inline std::array<std::uint8_t, 20> sha1(std::span<const std::uint8_t> data) {
     std::uint32_t h[5] = {0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u};
     std::vector<std::uint8_t> message(data.begin(), data.end());
     const std::uint64_t bits = static_cast<std::uint64_t>(data.size()) * 8;
@@ -289,7 +289,7 @@ namespace detail {
 // `string(UUID ... TYPE SHA1 UPPER)` returns, so an application's installer
 // upgrade code is the same whichever integration packaged it. Empty when
 // `name_space` is not a UUID.
-[[nodiscard]] inline std::string name_uuid(std::string_view name_space, std::string_view name) {
+inline std::string name_uuid(std::string_view name_space, std::string_view name) {
     if (!is_upgrade_code(name_space)) return {};
     std::vector<std::uint8_t> input;
     for (std::size_t i = 0; i < name_space.size(); i += (name_space[i] == '-') ? 1 : 2) {
@@ -313,7 +313,7 @@ namespace detail {
 // Replaces every @TOKEN@ a platform shell's template names, the spelling CMake's
 // configure_file(@ONLY) reads. An unknown token is an error rather than a
 // literal, so a shell that gains a token fails here and not in the package.
-[[nodiscard]] inline std::string render_at_tokens(
+inline std::string render_at_tokens(
         std::string_view text,
         const std::vector<std::pair<std::string, std::string>>& values,
         std::string& error) {
@@ -352,7 +352,7 @@ namespace detail {
 // `"-framework AppKit"` is ONE token. Splitting on whitespace made every macOS
 // framework look unmatched and the parity check fail on a platform it was
 // meant to protect.
-[[nodiscard]] inline std::vector<std::string> cmake_list(std::string_view text,
+inline std::vector<std::string> cmake_list(std::string_view text,
                                                          std::string_view variable) {
     const std::string open = "set(" + std::string(variable);
     std::size_t at = text.find(open);
@@ -422,7 +422,7 @@ namespace detail {
 
 // C++14 digit separators sit between digits of a numeric literal (e.g. 10'000,
 // 0xFF'AA, 3.14'15, 0x.a'bp+0), unlike character-literal prefixes such as u8'a'.
-[[nodiscard]] inline bool is_digit_separator(std::string_view text, std::size_t index) {
+inline bool is_digit_separator(std::string_view text, std::size_t index) {
     if (index == 0 || index + 1 >= text.size()) return false;
     const auto prev = static_cast<unsigned char>(text[index - 1]);
     const auto next = static_cast<unsigned char>(text[index + 1]);
@@ -450,7 +450,7 @@ namespace detail {
 // (continuations included) replaced by whitespace, so nothing inside them is
 // mistaken for a brace or a declaration. Newlines are preserved so line
 // structure survives.
-[[nodiscard]] inline std::string strip_noncode(std::string_view text) {
+inline std::string strip_noncode(std::string_view text) {
     std::string out;
     out.reserve(text.size());
     enum class In { Code, Block, Line, String, Char, Directive };
@@ -561,7 +561,7 @@ inline std::string_view after_template_header(std::string_view line) {
 // (`acme::widgets`, written as nested blocks or as one `namespace acme::widgets`).
 // A name declared `static` has internal linkage and no module can export it, so
 // it is left out.
-[[nodiscard]] inline std::vector<std::string> public_names(std::string_view header,
+inline std::vector<std::string> public_names(std::string_view header,
                                                            std::string_view name_space = "huxerui") {
     const std::string text = strip_noncode(header);
     std::vector<std::string> names;
@@ -717,7 +717,7 @@ struct defined_macro {
     std::size_t line = 0;
 };
 
-[[nodiscard]] inline std::vector<defined_macro> defined_macros(std::string_view header) {
+inline std::vector<defined_macro> defined_macros(std::string_view header) {
     std::vector<defined_macro> found;
     std::vector<std::string> undefined;
     std::string guard;
@@ -760,7 +760,7 @@ struct defined_macro {
 
 // Whether `text` names `identifier` as a whole token, as a hand-written
 // `<module>.macros` unit names each macro it maps.
-[[nodiscard]] inline bool names_identifier(std::string_view text, std::string_view identifier) {
+inline bool names_identifier(std::string_view text, std::string_view identifier) {
     if (identifier.empty()) return false;
     for (std::size_t at = text.find(identifier); at != std::string_view::npos; at = text.find(identifier, at + 1)) {
         const bool starts = at == 0 || !detail::is_ident_char(text[at - 1]);
@@ -775,7 +775,7 @@ struct defined_macro {
 // global to a program, and a package identity is unique where packages are
 // published, while one C++ namespace may be shared by several libraries. A
 // package name may contain `-`, which a module name may not, so it becomes `_`.
-[[nodiscard]] inline std::string package_module_name(std::string_view package_namespace, std::string_view name) {
+inline std::string package_module_name(std::string_view package_namespace, std::string_view name) {
     std::string module = package_namespace.empty() ? std::string(name)
                                                    : std::string(package_namespace) + "." + std::string(name);
     std::ranges::replace(module, '-', '_');
@@ -783,7 +783,7 @@ struct defined_macro {
 }
 
 // The module names a unit re-exports with `export import <name>;`.
-[[nodiscard]] inline std::vector<std::string> reexported_modules(std::string_view source) {
+inline std::vector<std::string> reexported_modules(std::string_view source) {
     std::vector<std::string> names;
     for (std::size_t at = source.find("export import "); at != std::string_view::npos;
          at = source.find("export import ", at + 1)) {
@@ -807,7 +807,7 @@ struct defined_macro {
 // `reexports` names the package's other units under the module's name, such
 // as the `<module>.macros` unit the author maps chosen macros to constants in,
 // which the interface re-exports.
-[[nodiscard]] inline std::string render_library_module(std::string_view module_name,
+inline std::string render_library_module(std::string_view module_name,
                                                        std::string_view name_space,
                                                        std::span<const std::string> includes,
                                                        std::span<const std::string> names,
@@ -833,7 +833,7 @@ struct defined_macro {
 
 // The names a hand-written module interface does not export: those of `names`
 // with no `using <name_space>::<name>;` in `module_text`.
-[[nodiscard]] inline std::vector<std::string> unexported_names(std::string_view module_text,
+inline std::vector<std::string> unexported_names(std::string_view module_text,
                                                                std::string_view name_space,
                                                                std::span<const std::string> names) {
     std::vector<std::string> missing;
@@ -849,7 +849,7 @@ struct defined_macro {
 // The scope macros are lifted out of view.h rather than written twice: a
 // translation unit that both imports the module and includes view.h would hit
 // an illegal redefinition if the two copies differed by a token.
-[[nodiscard]] inline std::string macro_definition(std::string_view header, std::string_view name) {
+inline std::string macro_definition(std::string_view header, std::string_view name) {
     const std::string needle = "#define " + std::string(name);
     std::size_t at = 0;
     while ((at = header.find(needle, at)) != std::string_view::npos) {
@@ -877,7 +877,7 @@ struct defined_macro {
 }
 
 // The `#include <huxerui/...>` list of the umbrella header, in order.
-[[nodiscard]] inline std::vector<std::string> umbrella_includes(std::string_view umbrella) {
+inline std::vector<std::string> umbrella_includes(std::string_view umbrella) {
     std::vector<std::string> out;
     std::size_t at = 0;
     while ((at = umbrella.find("<huxerui/", at)) != std::string_view::npos) {

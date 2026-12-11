@@ -177,6 +177,7 @@ final class HuxerUIFileAccessStore {
             // The durable ownership map allows a later operation to retry an incomplete release.
         }
     }
+
     private static JSONObject read(AtomicFile file) throws IOException, JSONException {
         try {
             return new JSONObject(new String(file.readFully(), StandardCharsets.UTF_8));

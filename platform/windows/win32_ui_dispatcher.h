@@ -15,7 +15,6 @@ class Win32UiThreadDispatcher final {
 public:
   Win32UiThreadDispatcher();
   ~Win32UiThreadDispatcher();
-
   Win32UiThreadDispatcher(const Win32UiThreadDispatcher&) = delete;
   Win32UiThreadDispatcher& operator=(const Win32UiThreadDispatcher&) = delete;
   Win32UiThreadDispatcher(Win32UiThreadDispatcher&&) = delete;
@@ -24,9 +23,11 @@ public:
   /// Creates a thread-safe queued posting function.
   /// @return A callback retaining dispatcher state rather than a borrowed owner; work waits until Start or is discarded
   /// after Shutdown. The Win32 endpoint thread executes delivered callbacks.
-  [[nodiscard]] UiThreadDispatcher Bind() const;
+  UiThreadDispatcher Bind() const;
+
   /// Opens and wakes queued delivery on the endpoint thread after shared application installation has succeeded.
   void Start();
+
   /// Closes admission, releases queued captures, and destroys the native message endpoint on its owning thread.
   /// Idempotent and safe when invoked reentrantly from a delivered callback; retained posting functions become inert.
   void Shutdown() noexcept;

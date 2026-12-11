@@ -379,30 +379,35 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
      * @param state Android saved-instance data; not retained by this host.
      */
     @Override public void onActivityCreated(Activity activity, Bundle state) { update(activity, 1); }
+
     /**
      * {@inheritDoc}
      * Tracks a visible Activity as inactive until resumed.
      * @param activity Activity reported on the main thread.
      */
     @Override public void onActivityStarted(Activity activity) { update(activity, 1); }
+
     /**
      * {@inheritDoc}
      * Tracks the Activity as active and makes its launcher eligible for presentation.
      * @param activity Activity reported on the main thread.
      */
     @Override public void onActivityResumed(Activity activity) { update(activity, 0); }
+
     /**
      * {@inheritDoc}
      * Tracks the Activity as inactive, making its application launcher unavailable.
      * @param activity Activity reported on the main thread.
      */
     @Override public void onActivityPaused(Activity activity) { update(activity, 1); }
+
     /**
      * {@inheritDoc}
      * Tracks the stopped Activity as background.
      * @param activity Activity reported on the main thread.
      */
     @Override public void onActivityStopped(Activity activity) { update(activity, 2); }
+
     /**
      * {@inheritDoc}
      * Keeps Runtime ownership independent of Activity saved-instance state.
@@ -410,6 +415,7 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
      * @param state Android saved-instance data; not retained by this host.
      */
     @Override public void onActivitySaveInstanceState(Activity activity, Bundle state) {}
+
     /**
      * {@inheritDoc}
      * Removes the Activity and retires its explicit permission endpoint if selected.
@@ -420,6 +426,7 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
         activities.remove(activity);
         if (nativeHandle != 0L) nativeUpdateLifecycleState(nativeHandle, lifecycleState());
     }
+
     /**
      * {@inheritDoc}
      * Refreshes application resources from the process Context on the main thread.
@@ -428,11 +435,13 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
     @Override public void onConfigurationChanged(Configuration configuration) {
         if (nativeHandle != 0L) nativeUpdateResources(nativeHandle);
     }
+
     /**
      * {@inheritDoc}
      * No additional application-wide cache is owned by this Java host.
      */
     @Override public void onLowMemory() {}
+
     /**
      * {@inheritDoc}
      * @param level Android memory-pressure level; no additional host cache needs trimming.

@@ -59,23 +59,23 @@ public:
     return true;
   }
 
-  [[nodiscard]] bool Initialized() const noexcept {
+  bool Initialized() const noexcept {
     return initialized_;
   }
 
-  [[nodiscard]] Axis CurrentAxis() const noexcept {
+  Axis CurrentAxis() const noexcept {
     return axis_;
   }
 
-  [[nodiscard]] std::size_t ItemCount() const noexcept {
+  std::size_t ItemCount() const noexcept {
     return item_count_;
   }
 
-  [[nodiscard]] float Estimate() const noexcept {
+  float Estimate() const noexcept {
     return estimate_;
   }
 
-  [[nodiscard]] float Offset(std::size_t index) const {
+  float Offset(std::size_t index) const {
     index = std::min(index, item_count_);
     if (fixed_extent_.has_value()) {
       return static_cast<float>(index) * (*fixed_extent_ + spacing_);
@@ -86,21 +86,21 @@ public:
            static_cast<float>(index) * spacing_;
   }
 
-  [[nodiscard]] float ContentExtent() const {
+  float ContentExtent() const {
     if (item_count_ == 0) {
       return 0.0F;
     }
     return std::max(0.0F, Offset(item_count_) - spacing_);
   }
 
-  [[nodiscard]] float Extent(std::size_t index) const {
+  float Extent(std::size_t index) const {
     if (index >= item_count_) {
       return 0.0F;
     }
     return std::max(0.0F, Offset(index + 1) - Offset(index) - spacing_);
   }
 
-  [[nodiscard]] std::size_t IndexAt(float offset) const {
+  std::size_t IndexAt(float offset) const {
     if (item_count_ == 0) {
       return 0;
     }
@@ -208,51 +208,51 @@ struct VirtualGridCell {
 
 class VirtualGridMetrics {
 public:
-  [[nodiscard]] bool Initialized() const noexcept {
+  bool Initialized() const noexcept {
     return initialized_;
   }
 
-  [[nodiscard]] std::size_t ItemCount() const noexcept {
+  std::size_t ItemCount() const noexcept {
     return item_count_;
   }
 
-  [[nodiscard]] std::size_t RowCount() const noexcept {
+  std::size_t RowCount() const noexcept {
     return row_count_;
   }
 
-  [[nodiscard]] std::size_t ColumnCount() const noexcept {
+  std::size_t ColumnCount() const noexcept {
     return columns_;
   }
 
-  [[nodiscard]] const VirtualGridCell& Cell(std::size_t index) const {
+  const VirtualGridCell& Cell(std::size_t index) const {
     return cells_[index];
   }
 
-  [[nodiscard]] std::size_t FirstItem(std::size_t row) const {
+  std::size_t FirstItem(std::size_t row) const {
     return row < row_starts_.size() ? row_starts_[row] : cells_.size();
   }
 
-  [[nodiscard]] std::size_t EndItem(std::size_t row) const {
+  std::size_t EndItem(std::size_t row) const {
     return row + 1 < row_starts_.size() ? row_starts_[row + 1] : cells_.size();
   }
 
-  [[nodiscard]] std::size_t RowForItem(std::size_t index) const {
+  std::size_t RowForItem(std::size_t index) const {
     return index < cells_.size() ? cells_[index].row : row_count_;
   }
 
-  [[nodiscard]] std::size_t RowAt(float offset) const {
+  std::size_t RowAt(float offset) const {
     return rows_.IndexAt(offset);
   }
 
-  [[nodiscard]] float Offset(std::size_t row) const {
+  float Offset(std::size_t row) const {
     return rows_.Offset(row);
   }
 
-  [[nodiscard]] float ContentExtent() const {
+  float ContentExtent() const {
     return rows_.ContentExtent();
   }
 
-  [[nodiscard]] float RowExtent(std::size_t row) const {
+  float RowExtent(std::size_t row) const {
     return rows_.Extent(row);
   }
 

@@ -19,12 +19,13 @@ struct TextureDemoEntry {
 class TextureDemo {
 public:
   virtual ~TextureDemo() = default;
-
   TextureDemo(const TextureDemo&) = delete;
   TextureDemo& operator=(const TextureDemo&) = delete;
 
-  [[nodiscard]] virtual const std::vector<TextureDemoEntry>& Entries() const noexcept = 0;
-  [[nodiscard]] virtual std::string_view Message() const noexcept = 0;
+  virtual const std::vector<TextureDemoEntry>& Entries() const noexcept = 0;
+
+  virtual std::string_view Message() const noexcept = 0;
+
   virtual void SetRunning(bool running) noexcept = 0;
 
 protected:

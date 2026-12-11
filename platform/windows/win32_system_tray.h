@@ -15,13 +15,17 @@ public:
   Win32SystemTrayTransport();
   ~Win32SystemTrayTransport() override;
 
-  [[nodiscard]] bool IsAvailable() const noexcept override;
+  bool IsAvailable() const noexcept override;
+
   void SetEventHandler(std::function<void(SystemTrayEvent)> handler) override;
+
   void Show(const ResolvedSystemTrayPresentation& presentation) override;
+
   void Hide() noexcept override;
 
   void SetWindow(HWND window) noexcept;
-  [[nodiscard]] std::optional<LRESULT> HandleMessage(UINT message, WPARAM w_param, LPARAM l_param);
+
+  std::optional<LRESULT> HandleMessage(UINT message, WPARAM w_param, LPARAM l_param);
 
 private:
   struct Impl;

@@ -325,6 +325,7 @@ TEST_CASE("Queued permission requests cannot borrow a surviving window after the
   REQUIRE(transport->origins == std::vector<huxerui::UiWindow*>{&first_platform});
   prepare_permission_root = {};
 }
+
 TEST_CASE("A replaced native presentation endpoint cannot receive an already queued application permission request") {
   TestPlatform platform;
   auto transport = std::make_shared<OriginPermissionTransport>();

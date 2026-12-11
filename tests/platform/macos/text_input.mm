@@ -16,10 +16,12 @@ int mac_first_submissions = 0;
 class NativeLayoutPlatform final : public TestPlatform {
 public:
   FontMetrics Metrics(const Font& font) override { return renderer_.Metrics(font); }
+
   TextLayoutMetrics MeasureText(const AttributedText& text, const TextStyle& style, float width,
       const TextLayoutOptions& options) override {
     return renderer_.MeasureText(text, style, width, options);
   }
+
   std::unique_ptr<detail::TextLayoutBackend> CreatePlatformTextLayout(
       const AttributedText& text, const TextStyle& style, float width, const TextLayoutOptions& options) override {
     return renderer_.CreatePlatformTextLayout(text, style, width, options);

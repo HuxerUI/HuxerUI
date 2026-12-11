@@ -183,6 +183,7 @@ private:
   explicit OutputStream(std::shared_ptr<detail::OutputStreamBackend> backend);
 
   void RequireWritable() const;
+
   void Release() noexcept;
 
   std::shared_ptr<detail::OutputStreamBackend> backend_;
@@ -241,6 +242,7 @@ public:
 
 private:
   explicit RandomAccessStream(std::shared_ptr<detail::RandomAccessStreamImpl> impl);
+
   detail::RandomAccessStreamImpl& RequireImpl() const;
 
   std::shared_ptr<detail::RandomAccessStreamImpl> impl_;

@@ -65,6 +65,7 @@ public:
   /// called from a producer thread because GdkTexture is immutable and thread-safe. Replacing a frame may release the
   /// previous texture on the publishing thread, so thread-affine destroy callbacks must dispatch their resource work.
   void Publish(::GdkTexture* frame);
+
   /// Idempotently stops publication while preserving the last successfully published frame.
   void Finish() noexcept;
 
@@ -138,6 +139,7 @@ public:
   /// std::invalid_argument, platform or GL failures throw std::runtime_error, and publication after Finish() throws
   /// std::logic_error.
   void PublishCurrent(Frame frame);
+
   /// Idempotently stops publication while preserving the last successfully imported frame.
   void Finish() noexcept;
 
@@ -160,13 +162,13 @@ private:
 class GdkFrame final {
 public:
   ~GdkFrame();
-
   GdkFrame(const GdkFrame&) = delete;
   GdkFrame& operator=(const GdkFrame&) = delete;
 
   /// Borrows the GDK texture for the lifetime of this frame. Its GDK memory format describes the pixel layout
   /// and alpha representation.
   ::GdkTexture* Texture() const noexcept;
+
   /// Returns which logical edge corresponds to vertical texture coordinate zero.
   GlTexture::Origin TextureOrigin() const noexcept;
 
@@ -183,6 +185,7 @@ private:
       ::GdkTexture* texture, GlTexture::Origin origin = GlTexture::Origin::TopLeft,
       std::shared_ptr<const huxerui::detail::LinuxGlResources> gl_resources = {}
   );
+
   static std::shared_ptr<const GdkFrame> CopyGl(
       const GlTexture::Frame& frame, std::shared_ptr<huxerui::detail::LinuxGlReleaseContext>& release_context
   );
@@ -244,6 +247,7 @@ public:
   /// Invalid dimensions, stride, format, or storage size throw std::invalid_argument. Publication after Finish()
   /// throws std::logic_error.
   void Publish(const PixelFrame& frame);
+
   /// Idempotently stops publication while preserving the last successfully published frame.
   void Finish() noexcept;
 
@@ -252,7 +256,7 @@ public:
 private:
   struct Storage;
 
-  [[nodiscard]] std::shared_ptr<const huxerui::detail::LinuxPixelFrame> AcquireFrame() const noexcept;
+  std::shared_ptr<const huxerui::detail::LinuxPixelFrame> AcquireFrame() const noexcept;
 
   std::unique_ptr<Storage> storage_;
 

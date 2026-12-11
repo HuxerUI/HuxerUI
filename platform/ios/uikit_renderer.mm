@@ -65,7 +65,7 @@ public:
     return *this;
   }
 
-  [[nodiscard]] T Get() const noexcept {
+  T Get() const noexcept {
     return value_;
   }
 
@@ -1687,7 +1687,9 @@ public:
   }
 
   CTFrameRef Frame() const noexcept { return frame_; }
+
   CTLineRef Line() const noexcept { return line_; }
+
   float HorizontalOffset() const noexcept { return horizontal_offset_; }
 
   const TextLayoutMetrics& MetricsValue() const noexcept {

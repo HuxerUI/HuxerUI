@@ -27,6 +27,7 @@ void InstallWindowChrome(ApplicationContext& context) {
       },
   });
 }
+
 [[huxerui::composable]]
 View WindowChromeDemo() {
   const ThemeSpec& theme = UseTheme();

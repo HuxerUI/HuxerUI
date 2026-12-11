@@ -19,17 +19,21 @@ class MacAccessibility final {
 public:
   MacAccessibility(UiWindow& ui_window, NSView* root_view, AppKitPlatformViews& platform_views) noexcept;
   ~MacAccessibility();
-
   MacAccessibility(const MacAccessibility&) = delete;
   MacAccessibility& operator=(const MacAccessibility&) = delete;
 
   void Commit(std::shared_ptr<const SemanticFrame> frame);
+
   NSArray* RootChildren();
 
   const SemanticNode* NodeForId(SemanticNodeId id) const noexcept;
+
   id Element(SemanticNodeId id);
+
   NSArray* Children(SemanticNodeId id);
+
   NSRect Frame(SemanticNodeId id) const;
+
   bool PerformAction(SemanticNodeId id, SemanticAction action);
 
 private:

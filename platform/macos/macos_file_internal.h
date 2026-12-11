@@ -20,14 +20,17 @@ namespace huxerui::detail {
 class FileAccessStore;
 class FilePickerTransport;
 
-[[nodiscard]] AppDirectories CreateMacAppDirectories();
+AppDirectories CreateMacAppDirectories();
+
 std::shared_ptr<FileAccessStore> CreateMacFileAccessStore(const AppDirectories& directories);
 
 #ifdef __OBJC__
-[[nodiscard]] std::shared_ptr<FilePickerTransport>
+std::shared_ptr<FilePickerTransport>
 CreateMacFilePickerTransport(std::function<NSWindow*()> window_provider);
-[[nodiscard]] FileDropPreparation CaptureMacFileDrop(NSPasteboard* pasteboard);
-[[nodiscard]] FileReference MakeMacFileReference(NSURL* url, bool writable = true);
+
+FileDropPreparation CaptureMacFileDrop(NSPasteboard* pasteboard);
+
+FileReference MakeMacFileReference(NSURL* url, bool writable = true);
 #endif
 
 } // namespace huxerui::detail

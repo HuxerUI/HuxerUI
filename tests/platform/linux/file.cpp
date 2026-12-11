@@ -46,7 +46,7 @@ public:
     fs::remove_all(path_, error);
   }
 
-  [[nodiscard]] std::string Path(std::string_view relative = {}) const {
+  std::string Path(std::string_view relative = {}) const {
     if (relative.empty()) {
       return Utf8Path(path_);
     }
@@ -67,7 +67,6 @@ private:
 class CurrentDirectoryScope final {
 public:
   CurrentDirectoryScope() : original_(fs::current_path()) {}
-
   ~CurrentDirectoryScope() {
     std::error_code error;
     fs::current_path(original_, error);

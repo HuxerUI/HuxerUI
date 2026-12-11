@@ -122,9 +122,13 @@ public:
   /// Use a semantic data identifier when stateful siblings can insert, remove, or reorder.
   /// @{
   View Key(std::int64_t value) &&;
+
   View Key(std::uint64_t value) &&;
+
   View Key(std::string value) &&;
+
   View Key(std::string_view value) &&;
+
   View Key(const char* value) &&;
 
   template <std::integral T>
@@ -148,7 +152,7 @@ public:
   /// Reports whether this declaration contains a View.
   ///
   /// An empty View is useful for conditional content and is not mounted.
-  [[nodiscard]] explicit operator bool() const noexcept {
+  explicit operator bool() const noexcept {
     return static_cast<bool>(spec_);
   }
 
@@ -183,22 +187,39 @@ protected:
   }
 
   void SetEventBinding(std::type_index key, std::shared_ptr<detail::EventHandlerBase> handler);
+
   void AddPlatformEvent(detail::PlatformEventDescriptor descriptor);
+
   void SetPlatformController(PlatformValue controller);
+
   void SetErasedLayoutValue(std::type_index key, detail::ErasedLayoutValue value);
+
   void AddDefaultIndication();
+
   void AddModifier(detail::ModifierSpec modifier);
+
   void SetModifier(detail::ModifierSpec modifier);
+
   void SetTextStyle(TextStyle style);
+
   void SetTextShaping(TextShapingOptions shaping);
+
   void SetTextAlign(TextAlign align);
+
   void SetTextVerticalAlign(TextVerticalAlign align);
+
   void SetImageFit(ImageFit fit);
+
   void SetImageAlignment(HorizontalAlignment horizontal, VerticalAlignment vertical);
+
   void SetImageSampling(ImageSampling sampling);
+
   void SetImageTint(std::optional<Color> tint);
+
   void SetKey(std::int64_t value);
+
   void SetKey(std::uint64_t value);
+
   void SetKey(std::string value);
 
 private:
@@ -284,7 +305,6 @@ std::function<View()> BindViewFactory(Factory&& factory, Arguments&&... argument
 class Views {
 public:
   Views() = default;
-
   explicit Views(std::vector<View> items) : items_(std::move(items)) {}
 
   /// Reserves storage without changing the number of declarations.
@@ -298,17 +318,17 @@ public:
   }
 
   /// Returns the number of declarations in the group.
-  [[nodiscard]] std::size_t Size() const noexcept {
+  std::size_t Size() const noexcept {
     return items_.size();
   }
 
   /// Returns the declarations without transferring ownership.
-  [[nodiscard]] const std::vector<View>& Items() const noexcept {
+  const std::vector<View>& Items() const noexcept {
     return items_;
   }
 
   /// Transfers all declarations out of this group.
-  [[nodiscard]] std::vector<View> Take() && {
+  std::vector<View> Take() && {
     return std::move(items_);
   }
 
@@ -539,9 +559,13 @@ ComboBoxSuggestionSource MakeComboBoxSuggestionSource(
 namespace detail {
 
 std::shared_ptr<ViewSpec> MakeVirtualLayoutSpec(const VirtualLayoutDescriptor& layout, ViewItemSource source);
+
 std::shared_ptr<ViewSpec> MakeSelectSpec(ViewItemSource source, std::size_t selected_index);
+
 std::shared_ptr<ViewSpec> MakeComboBoxSpec(ComboBoxSuggestionSource source, TextEditingValue value);
+
 std::shared_ptr<ViewSpec> MakeDatePickerSpec(std::chrono::year_month_day value);
+
 std::shared_ptr<ViewSpec> MakeTimePickerSpec(std::chrono::minutes value);
 
 template <class Derived> class TypedView : public View {
@@ -720,21 +744,27 @@ public:
 
   /// Replaces the resolved typography for this Text declaration.
   Text Style(TextStyle style) &&;
+
   /// Configures text direction and an optional locale override for this Text declaration.
   Text Shaping(TextShapingOptions shaping) &&;
+
   /// Sets horizontal paragraph alignment inside the measured text bounds.
   Text Align(TextAlign align) &&;
+
   /// Sets vertical paragraph alignment when the Text receives extra height.
   Text VerticalAlign(TextVerticalAlign align) &&;
+
   /// Limits the number of displayed lines while sizing their height from the laid-out text.
   /// A limit of one disables automatic wrapping. Without a limit, Text wraps as needed.
   /// @throws std::invalid_argument If maximum is zero.
   Text LineLimit(std::size_t maximum) &&;
+
   /// Sets the presentation of overflowing text. The default is TextOverflow::Clip.
   /// Ellipsizing preserves grapheme clusters and the accessible label uses the complete text.
   /// StartEllipsis and MiddleEllipsis require LineLimit(1), in either declaration order.
   /// @throws std::invalid_argument If overflow is unknown, or at composition if a required line limit is missing.
   Text Overflow(TextOverflow overflow) &&;
+
   /// Binds this complete paragraph to a logical block in the enclosing SelectionArea source.
   /// @param id Stable source identity, independent of the sibling Key used for reconciliation.
   Text SelectionBlock(TextBlockId id) &&;
@@ -792,7 +822,6 @@ class Chip final : public detail::TypedView<Chip> {
 public:
   explicit Chip(StringVariant label);
   Chip(StringVariant label, bool selected);
-
   Chip(ImageVariant icon, StringVariant label);
   Chip(ImageVariant icon, StringVariant label, bool selected);
 
@@ -954,6 +983,7 @@ public:
 
   /// Sets the field label and accessible name.
   Select Label(StringVariant value) &&;
+
   /// Presents application-owned validation state without changing selection rules.
   Select Validation(ValidationResult value) &&;
 
@@ -989,14 +1019,19 @@ public:
 
   /// Restricts selectable dates to an inclusive range.
   DatePicker Range(std::chrono::year_month_day minimum, std::chrono::year_month_day maximum) &&;
+
   /// Sets the inclusive minimum selectable date.
   DatePicker Minimum(std::chrono::year_month_day value) &&;
+
   /// Sets the inclusive maximum selectable date.
   DatePicker Maximum(std::chrono::year_month_day value) &&;
+
   /// Supplies a predicate that returns true for dates that cannot be selected.
   DatePicker DisabledDates(std::function<bool(std::chrono::year_month_day)> predicate) &&;
+
   /// Sets the visible field label and accessible name.
   DatePicker Label(StringVariant value) &&;
+
   /// Presents application-owned validation state without changing selection rules.
   DatePicker Validation(ValidationResult value) &&;
 
@@ -1026,10 +1061,13 @@ public:
 
   /// Sets the selectable minute interval.
   TimePicker Step(std::chrono::minutes value) &&;
+
   /// Supplies a predicate that returns true for times that cannot be selected.
   TimePicker DisabledTimes(std::function<bool(std::chrono::minutes)> predicate) &&;
+
   /// Sets the visible field label and accessible name.
   TimePicker Label(StringVariant value) &&;
+
   /// Presents application-owned validation state without changing selection rules.
   TimePicker Validation(ValidationResult value) &&;
 
@@ -1054,10 +1092,13 @@ public:
 
   /// Selects how source content scales into the measured bounds.
   Image Fit(ImageFit fit) &&;
+
   /// Positions fitted content inside the bounds; Stretch is not a valid content alignment.
   Image Align(HorizontalAlignment horizontal, VerticalAlignment vertical) &&;
+
   /// Selects raster filtering; vector sources reject raster sampling configuration.
   Image Sampling(ImageSampling sampling) &&;
+
   /// Applies a color tint to vector images and vector-backed image resources.
   Image Tint(Color tint) &&;
 };
@@ -1090,23 +1131,25 @@ class TextFieldLineLimits final {
 public:
   /// Uses one non-wrapping line and the default non-newline input action.
   static TextFieldLineLimits SingleLine() noexcept;
+
   /// Enables multiline input with a minimum number of visible lines and no intrinsic maximum.
   static TextFieldLineLimits MultiLine(std::size_t minimum = 1);
+
   /// Enables multiline input with an inclusive intrinsic visible-line range.
   static TextFieldLineLimits MultiLine(std::size_t minimum, std::size_t maximum);
 
   /// Reports whether newline input and multiline layout are enabled.
-  [[nodiscard]] bool IsMultiline() const noexcept {
+  bool IsMultiline() const noexcept {
     return multiline_;
   }
 
   /// Returns the minimum number of intrinsic visible lines.
-  [[nodiscard]] std::size_t Minimum() const noexcept {
+  std::size_t Minimum() const noexcept {
     return minimum_;
   }
 
   /// Returns the intrinsic visible-line maximum, or no value when unconstrained.
-  [[nodiscard]] std::optional<std::size_t> Maximum() const noexcept {
+  std::optional<std::size_t> Maximum() const noexcept {
     return maximum_;
   }
 
@@ -1141,30 +1184,43 @@ public:
 
   /// Sets the field label and accessible name.
   TextField Label(StringVariant value) &&;
+
   /// Sets text shown when the controlled value is empty.
   TextField Placeholder(StringVariant value) &&;
+
   /// Adds a decorative image before the editable text.
   TextField LeadingIcon(ImageVariant icon) &&;
+
   /// Adds a decorative image after the editable text.
   TextField TrailingIcon(ImageVariant icon) &&;
+
   /// Adds an image action after the editable text with an accessible label.
   TextField TrailingIcon(ImageVariant icon, StringVariant semantic_label) &&;
+
   /// Selects the themed filled, outlined, or standard surface.
   TextField Variant(TextFieldVariant value) &&;
+
   /// Configures single-line behavior or intrinsic multiline height limits.
   TextField LineLimits(TextFieldLineLimits value) &&;
+
   /// Configures text direction and an optional locale override for editable text and supporting labels.
   TextField Shaping(TextShapingOptions value) &&;
+
   /// Sets horizontal paragraph alignment inside the editor viewport.
   TextField Align(TextAlign value) &&;
+
   /// Sets vertical paragraph alignment inside the editor viewport.
   TextField VerticalAlign(TextVerticalAlign value) &&;
+
   /// Limits accepted edits to a maximum number of grapheme clusters.
   TextField MaxLength(std::size_t value) &&;
+
   /// Presents application-owned validation state without filtering edits.
   TextField Validation(ValidationResult value) &&;
+
   /// Configures secure entry, which prevents copying or exposing the controlled text through semantics.
   TextField Secure(bool secure = true) &&;
+
   /// Replaces platform input configuration and synchronizes its multiline mode with LineLimits.
   TextField InputConfiguration(TextInputConfiguration configuration) &&;
 
@@ -1237,7 +1293,6 @@ public:
 
   ComboBox(TextEditingValue value, std::initializer_list<StringVariant> suggestions)
       : ComboBox(std::move(value), std::vector<StringVariant>(suggestions)) {}
-
   ComboBox(const State<TextEditingValue>& value, std::initializer_list<StringVariant> suggestions)
       : ComboBox(value.Get(), std::vector<StringVariant>(suggestions)) {}
 
@@ -1277,22 +1332,31 @@ public:
 
   /// Sets the field label and accessible name.
   ComboBox Label(StringVariant value) &&;
+
   /// Sets text shown when the controlled value is empty.
   ComboBox Placeholder(StringVariant value) &&;
+
   /// Adds an image before the editable text.
   ComboBox LeadingIcon(ImageVariant icon) &&;
+
   /// Replaces the decorative dropdown indicator shown after the editable text.
   ComboBox TrailingIcon(ImageVariant icon) &&;
+
   /// Selects a TextField visual variant without changing popup behavior.
   ComboBox Variant(TextFieldVariant value) &&;
+
   /// Sets horizontal text alignment inside the field.
   ComboBox Align(TextAlign value) &&;
+
   /// Limits direct edits to a maximum number of grapheme clusters.
   ComboBox MaxLength(std::size_t value) &&;
+
   /// Presents application-owned validation state without filtering suggestions.
   ComboBox Validation(ValidationResult value) &&;
+
   /// Configures the single-line, non-secure, editable platform input session.
   ComboBox InputConfiguration(TextInputConfiguration configuration) &&;
+
   /// Sets non-interactive popup content used only when the suggestion range is empty.
   ComboBox EmptyContent(std::function<View()> content) &&;
 
@@ -1421,6 +1485,7 @@ public:
 
   /// Sets the finite increasing value range.
   Slider Range(float minimum, float maximum) &&;
+
   /// Quantizes interaction proposals to a positive finite step from the range minimum.
   Slider Step(float step) &&;
 
@@ -1495,6 +1560,7 @@ public:
 class SelectionArea final : public View {
 public:
   explicit SelectionArea(View content);
+
   /// Supplies an immutable logical document, including paragraphs outside a virtual viewport.
   /// Unbound Text descendants are excluded. Publish source and Text values from the same block snapshots.
   /// @param source Read-only snapshot. A null pointer restores automatic descendant discovery.
@@ -1607,6 +1673,7 @@ public:
   /// @throws std::invalid_argument If the group is empty, IDs are empty or repeated, or a specified selection
   /// is absent.
   static DockTree Tabs(std::vector<std::string> panels, std::string selected = {});
+
   /// Creates a split from children in layout order.
   /// @throws std::invalid_argument If the axis is invalid, there are fewer than two children, any child is empty,
   /// or a panel ID appears in multiple children.
@@ -1624,30 +1691,38 @@ public:
   }
 
   /// Returns the size preferences and bounds for the whole region, including the tab strip for a tab group.
-  [[nodiscard]] const Frame& GetFrame() const noexcept { return frame_; }
+  const Frame& GetFrame() const noexcept { return frame_; }
+
   /// Returns the region's weight in its parent layout.
-  [[nodiscard]] Grow GetGrow() const noexcept { return grow_; }
-  [[nodiscard]] bool Empty() const noexcept;
+  Grow GetGrow() const noexcept { return grow_; }
+
+  bool Empty() const noexcept;
+
   /// Searches all tab groups in this subtree for the panel ID.
-  [[nodiscard]] bool Contains(std::string_view panel) const;
+  bool Contains(std::string_view panel) const;
 
   /// Returns the ordered panel IDs of a tab group, or an empty span for other nodes.
-  [[nodiscard]] std::span<const std::string> Panels() const noexcept;
+  std::span<const std::string> Panels() const noexcept;
+
   /// Returns the active panel ID of a tab group, or an empty string for other nodes.
-  [[nodiscard]] std::string_view Selected() const noexcept;
+  std::string_view Selected() const noexcept;
+
   /// Returns the split axis, or nullopt for an empty tree or tab group.
-  [[nodiscard]] std::optional<Axis> SplitAxis() const noexcept;
+  std::optional<Axis> SplitAxis() const noexcept;
+
   /// Returns the ordered regions of a split, or an empty span for other nodes.
-  [[nodiscard]] std::span<const DockTree> Children() const noexcept;
+  std::span<const DockTree> Children() const noexcept;
 
   /// Selects an existing panel in its group.
   /// @throws std::invalid_argument If the panel ID is absent.
   [[nodiscard]] DockTree Select(std::string_view panel) const;
+
   /// Removes a panel. An absent ID returns the same tree value.
   ///
   /// If other tabs remain, removing the selected tab selects the next tab or the previous one at the end.
   /// Empty groups disappear. A split with one remaining child passes its Frame and Grow to that child.
   [[nodiscard]] DockTree Remove(std::string_view panel) const;
+
   /// Moves or inserts a panel relative to an existing target ID and selects it in the destination group.
   ///
   /// An edge placement gives the new split the target region's Frame and Grow and starts its children
@@ -1671,8 +1746,11 @@ private:
   };
 
   void ApplySizing(const Frame& frame);
+
   void ApplySizing(Grow grow);
+
   template <class Tree> static Tree* FindGroup(Tree& tree, std::string_view panel);
+
   bool RemovePanel(std::string_view panel);
 
   Frame frame_{};
@@ -1724,14 +1802,17 @@ public:
 
   /// Returns the panels in visual docking order, including inactive panels.
   std::span<const DockTabBarItem> Items() const noexcept;
+
   /// Returns the selected panel ID in this group.
   std::string_view Selected() const noexcept;
 
   /// Builds the standard tab bar with built-in selection, closing, keyboard navigation, and drop targets.
   View DefaultBar() const;
+
   /// Binds the given View as the drag source for a panel in this group. Ordinary click handlers are preserved.
   /// @throws std::invalid_argument If the ID is absent from this group or the View is empty.
   View BindTabDrag(std::string_view panel_id, View view) const;
+
   /// Uses the View's left and right halves as insertion targets before and after the given panel.
   /// @throws std::invalid_argument If the ID is absent from this group or the View is empty.
   View BindTabDrop(std::string_view panel_id, View view) const;
@@ -1828,8 +1909,10 @@ public:
 
   /// Selects the paging axis.
   Pager ScrollAxis(Axis axis) &&;
+
   /// Applies an additional direction inversion after the natural layout direction is resolved.
   Pager Reverse(bool reverse = true) &&;
+
   /// Enables or disables direct pointer paging without affecting controlled selection or accessibility actions.
   Pager DragEnabled(bool enabled) &&;
 
@@ -1883,12 +1966,16 @@ public:
 
   /// Selects one scrolling axis. The default is vertical.
   ScrollView ScrollAxis(Axis axis) &&;
+
   /// Enables horizontal and vertical scrolling in the same viewport.
   ScrollView ScrollBothAxes() &&;
+
   /// Connects a stable controller to the selected single axis.
   ScrollView Controller(huxerui::ScrollController controller) &&;
+
   /// Connects a stable controller to one axis selected by ScrollBothAxes(). Use a distinct controller for each axis.
   ScrollView Controller(Axis axis, huxerui::ScrollController controller) &&;
+
   /// Raises the content's minimum extent along every enabled scroll axis.
   /// Uses the bounded viewport extent or the incoming minimum on an unbounded axis.
   /// Larger content can still scroll normally.
@@ -1907,15 +1994,19 @@ public:
 
   /// Selects the scrolling and placement axis.
   VirtualList ScrollAxis(Axis axis) &&;
+
   /// Uses one positive fixed extent for every logical item.
   VirtualList ItemExtent(float extent) &&;
+
   /// Supplies a positive initial extent estimate for variable-size items.
   VirtualList EstimatedItemExtent(float extent) &&;
+
   /// Sets the non-negative offscreen extent retained around the viewport.
   VirtualList CacheExtent(float extent) &&;
 
   /// Implements virtual range measurement and placement for UiWindow.
   static VirtualLayoutResult Measure(VirtualLayoutContext& context, ViewNode& node, Constraints constraints);
+
   /// Resolves the content offset required to align a logical item in the viewport.
   static std::optional<float>
   ScrollOffsetForItem(ViewNode& node, std::size_t index, ScrollAlignment alignment, float viewport_extent);
@@ -1935,21 +2026,28 @@ public:
 
   /// Selects fixed-count or adaptive column geometry.
   VirtualGrid Columns(GridColumns columns) &&;
+
   /// Uses one positive fixed extent for every grid row.
   VirtualGrid RowExtent(float extent) &&;
+
   /// Supplies a positive initial estimate for variable row extents.
   VirtualGrid EstimatedRowExtent(float extent) &&;
+
   /// Sets non-negative spacing between rows.
   VirtualGrid RowSpacing(float spacing) &&;
+
   /// Sets non-negative spacing between columns.
   VirtualGrid ColumnSpacing(float spacing) &&;
+
   /// Sets the non-negative offscreen extent retained around the viewport.
   VirtualGrid CacheExtent(float extent) &&;
+
   /// Assigns each item a positive span that is clamped to the resolved column count.
   VirtualGrid ItemSpans(std::vector<std::size_t> spans) &&;
 
   /// Implements virtual grid range measurement and placement for UiWindow.
   static VirtualLayoutResult Measure(VirtualLayoutContext& context, ViewNode& node, Constraints constraints);
+
   /// Resolves the content offset required to align a logical item row in the viewport.
   static std::optional<float>
   ScrollOffsetForItem(ViewNode& node, std::size_t index, ScrollAlignment alignment, float viewport_extent);
@@ -1992,8 +2090,11 @@ struct TreeConfiguration {
 };
 
 std::shared_ptr<ViewSpec> MakeTreeSpec();
+
 std::shared_ptr<const TreeViewStyle> CopyTreeStyle(const TreeViewStyle& style);
+
 void ValidateTreeDisclosureIcon(const ImageVariant& icon);
+
 void ValidateTreeExtent(float value, bool positive);
 
 } // namespace detail
@@ -2066,6 +2167,7 @@ public:
     return std::move(*this).template On<typename TreeViewEvents<Node>::ExpandedChanged>(
         std::forward<Function>(function));
   }
+
   /// Handles requests to change an item's controlled selection state.
   ///
   /// Selecting another item emits one true proposal for that item; it does not also clear the previous item.
@@ -2074,6 +2176,7 @@ public:
     return std::move(*this).template On<typename TreeViewEvents<Node>::SelectionChanged>(
         std::forward<Function>(function));
   }
+
   /// Handles item activation independently of expansion and selection.
   /// @param function Handler compatible with `void(const Node&)`.
   template <class Function> TreeView OnActivated(Function&& function) && {

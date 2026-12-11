@@ -29,7 +29,6 @@ struct WindowsColorStreamService : huxerui::example::ColorStreamService {
   explicit WindowsColorStreamService(huxerui::UiWindow& window_value)
       : ui_window(&window_value),
         texture(std::make_shared<huxerui::windows::PixelTexture>(huxerui::Size{320.0F, 180.0F})) {}
-
   ~WindowsColorStreamService() {
     Dispose();
   }

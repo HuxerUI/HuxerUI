@@ -9,7 +9,7 @@ namespace huxerui::detail {
 
 class FrameCoordinator {
 public:
-  [[nodiscard]] std::optional<double> Request(double deadline, double now, bool platform_ready) noexcept {
+  std::optional<double> Request(double deadline, double now, bool platform_ready) noexcept {
     frame_build_pending_ = true;
     deadline = NormalizeDeadline(deadline, now);
     if (commit_in_progress_ || paint_pending_ || paint_in_progress_ || !platform_ready) {
@@ -41,12 +41,12 @@ public:
   }
 
   // A commit can invalidate borrowed scene nodes before the platform has replaced every drawing route.
-  [[nodiscard]] bool DeferPaintIfCommitting() noexcept {
+  bool DeferPaintIfCommitting() noexcept {
     paint_interrupted_ = paint_interrupted_ || commit_in_progress_;
     return commit_in_progress_;
   }
 
-  [[nodiscard]] bool PaintInterrupted() const noexcept {
+  bool PaintInterrupted() const noexcept {
     return paint_interrupted_;
   }
 
@@ -58,13 +58,13 @@ public:
     paint_in_progress_ = true;
   }
 
-  [[nodiscard]] std::optional<double> EndPaint(bool platform_ready) noexcept {
+  std::optional<double> EndPaint(bool platform_ready) noexcept {
     paint_in_progress_ = false;
     paint_pending_ = false;
     return TakeDeferred(platform_ready);
   }
 
-  [[nodiscard]] std::optional<double> TakeDeferred(bool platform_ready) noexcept {
+  std::optional<double> TakeDeferred(bool platform_ready) noexcept {
     if (commit_in_progress_ || paint_pending_ || paint_in_progress_ || !frame_build_pending_ ||
         !deferred_frame_deadline_.has_value() || !platform_ready) {
       return std::nullopt;
@@ -74,20 +74,20 @@ public:
     return deadline;
   }
 
-  [[nodiscard]] bool FrameBuildPending() const noexcept {
+  bool FrameBuildPending() const noexcept {
     return frame_build_pending_;
   }
 
-  [[nodiscard]] bool PaintPending() const noexcept {
+  bool PaintPending() const noexcept {
     return paint_pending_;
   }
 
-  [[nodiscard]] bool CanReadPaintedFrame() const noexcept {
+  bool CanReadPaintedFrame() const noexcept {
     return !commit_in_progress_ && !paint_pending_ && !paint_in_progress_;
   }
 
 private:
-  [[nodiscard]] static double NormalizeDeadline(double deadline, double now) noexcept {
+  static double NormalizeDeadline(double deadline, double now) noexcept {
     if (std::isnan(deadline) || deadline <= now) {
       return now;
     }

@@ -106,11 +106,11 @@ public:
   ConsoleEncoding(const ConsoleEncoding&) = delete;
   ConsoleEncoding& operator=(const ConsoleEncoding&) = delete;
 
-  [[nodiscard]] bool VirtualTerminal() const noexcept {
+  bool VirtualTerminal() const noexcept {
     return virtual_terminal_;
   }
 
-  [[nodiscard]] bool Unicode() const {
+  bool Unicode() const {
     return utf8_ && (!Environment("WT_SESSION").empty() || !Environment("TERM_PROGRAM").empty());
   }
 
@@ -162,11 +162,11 @@ public:
   RawTerminal(const RawTerminal&) = delete;
   RawTerminal& operator=(const RawTerminal&) = delete;
 
-  [[nodiscard]] bool Active() const noexcept {
+  bool Active() const noexcept {
     return active_;
   }
 
-  [[nodiscard]] std::optional<unsigned char> ReadByte() {
+  std::optional<unsigned char> ReadByte() {
     unsigned char byte = 0;
     DWORD read = 0;
     if (!ReadFile(input_, &byte, 1, &read, nullptr) || read != 1) {
@@ -175,7 +175,7 @@ public:
     return byte;
   }
 
-  [[nodiscard]] bool ByteArrivesSoon() {
+  bool ByteArrivesSoon() {
     return WaitForSingleObject(input_, escape_wait_milliseconds) == WAIT_OBJECT_0;
   }
 
@@ -196,11 +196,11 @@ bool StandardStreamsAreTerminals() {
 // A POSIX terminal's encoding is the locale's: the first of LC_ALL, LC_CTYPE, and LANG that is set.
 class ConsoleEncoding final {
 public:
-  [[nodiscard]] bool VirtualTerminal() const noexcept {
+  bool VirtualTerminal() const noexcept {
     return true;
   }
 
-  [[nodiscard]] bool Unicode() const {
+  bool Unicode() const {
     for (const char* name : {"LC_ALL", "LC_CTYPE", "LANG"}) {
       const std::string value = Lowercase(Environment(name));
       if (!value.empty()) {
@@ -245,11 +245,11 @@ public:
   RawTerminal(const RawTerminal&) = delete;
   RawTerminal& operator=(const RawTerminal&) = delete;
 
-  [[nodiscard]] bool Active() const noexcept {
+  bool Active() const noexcept {
     return active_;
   }
 
-  [[nodiscard]] std::optional<unsigned char> ReadByte() {
+  std::optional<unsigned char> ReadByte() {
     unsigned char byte = 0;
     if (read(STDIN_FILENO, &byte, 1) != 1) {
       return std::nullopt;
@@ -257,7 +257,7 @@ public:
     return byte;
   }
 
-  [[nodiscard]] bool ByteArrivesSoon() {
+  bool ByteArrivesSoon() {
     pollfd input{STDIN_FILENO, POLLIN, 0};
     return poll(&input, 1, escape_wait_milliseconds) > 0;
   }
@@ -273,7 +273,7 @@ class TerminalPrompter final : public Prompter {
 public:
   TerminalPrompter() = default;
 
-  [[nodiscard]] std::optional<std::size_t> Select(std::string_view question, std::span<const Choice> choices,
+  std::optional<std::size_t> Select(std::string_view question, std::span<const Choice> choices,
                                                   std::size_t initial) override {
     Session session(*this);
     if (!session.terminal.Active()) {
@@ -282,7 +282,7 @@ public:
     return session.prompter.Select(question, choices, initial);
   }
 
-  [[nodiscard]] std::optional<std::vector<std::size_t>>
+  std::optional<std::vector<std::size_t>>
   MultiSelect(std::string_view question, std::span<const Choice> choices,
               std::span<const std::size_t> initially_checked, std::size_t minimum) override {
     Session session(*this);
@@ -292,7 +292,7 @@ public:
     return session.prompter.MultiSelect(question, choices, initially_checked, minimum);
   }
 
-  [[nodiscard]] std::optional<std::string> Text(std::string_view question, std::string_view default_text,
+  std::optional<std::string> Text(std::string_view question, std::string_view default_text,
                                                 const Validator& validate) override {
     Session session(*this);
     if (!session.terminal.Active()) {
@@ -301,7 +301,7 @@ public:
     return session.prompter.Text(question, default_text, validate);
   }
 
-  [[nodiscard]] std::optional<bool> Confirm(std::string_view question, bool default_yes) override {
+  std::optional<bool> Confirm(std::string_view question, bool default_yes) override {
     Session session(*this);
     if (!session.terminal.Active()) {
       return LinePrompter(std::cin, std::cout).Confirm(question, default_yes);
@@ -318,7 +318,7 @@ public:
   }
 
   // Read before every frame, so a resized terminal is drawn at its new width.
-  [[nodiscard]] Style OutputStyle() const override {
+  Style OutputStyle() const override {
     Style style;
     style.color = DetectColorDepth(encoding_.VirtualTerminal());
     style.unicode = encoding_.VirtualTerminal() && encoding_.Unicode() && Lowercase(Environment("TERM")) != "dumb";

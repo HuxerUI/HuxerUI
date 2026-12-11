@@ -17,7 +17,7 @@ inline constexpr char type[] = "example/PlatformTextField";
 struct PlatformTextFieldProperties {
   std::string text;
 
-  [[nodiscard]] static PlatformPayload Encode(const PlatformTextFieldProperties& properties) {
+  static PlatformPayload Encode(const PlatformTextFieldProperties& properties) {
     return PlatformPayload(properties.text);
   }
 
@@ -31,6 +31,7 @@ struct PlatformTextFieldEvents {
 };
 
 View PlatformTextField(std::string value);
+
 void InstallPlatformTextField(ApplicationContext& root);
 
 } // namespace huxerui::example

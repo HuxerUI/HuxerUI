@@ -42,7 +42,7 @@ public:
     fs::remove_all(path_, error);
   }
 
-  [[nodiscard]] std::string Path() const {
+  std::string Path() const {
     return Utf8Path(path_);
   }
 

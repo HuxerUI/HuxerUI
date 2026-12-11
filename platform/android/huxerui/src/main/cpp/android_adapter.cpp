@@ -591,9 +591,11 @@ public:
   /// Borrows the queue shared by native attachments under this Runtime.
   /// @return Retained dispatcher whose gate is closed before native application references are released.
   const std::shared_ptr<AndroidUiThreadDispatcher>& Dispatcher() const { return dispatcher_; }
+
   /// Borrows the process application Context on the application thread.
   /// @return JNI global reference owned by this Runtime; callers must not delete it.
   jobject Context() const noexcept { return context_; }
+
   /// Returns the VM used to acquire thread-local JNI environments.
   /// @return Process VM pointer; no JNI attachment or reference ownership is transferred.
   JavaVM* VirtualMachine() const noexcept { return virtual_machine_; }
@@ -619,6 +621,7 @@ public:
               virtual_machine_, environment, context_, input).value_or(LaunchActivation{}))
         : std::nullopt, lifecycle);
   }
+
   PlatformClipboard* Clipboard() noexcept override {
     return this;
   }
@@ -2030,6 +2033,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_huxerui_HuxerUIApplication_nativeHand
     huxerui::detail::ThrowJavaException(environment, exception.what());
   }
 }
+
 extern "C" JNIEXPORT jlong JNICALL Java_org_huxerui_HuxerUIView_nativeCreate(
     JNIEnv* environment, jclass, jobject view, jint lifecycle) {
   try {

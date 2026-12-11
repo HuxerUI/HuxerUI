@@ -22,6 +22,6 @@ struct PathElement {
   bool operator==(const PathElement&) const = default;
 };
 
-[[nodiscard]] Path CreateBorderStrokePath(Rect rect, CornerRadii corner_radii, float width);
+Path CreateBorderStrokePath(Rect rect, CornerRadii corner_radii, float width);
 
 } // namespace huxerui::detail

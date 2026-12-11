@@ -240,7 +240,6 @@ public:
   InputOperation& operator=(const InputOperation&) = delete;
   InputOperation(InputOperation&&) noexcept = default;
   InputOperation& operator=(InputOperation&&) = delete;
-
   ~InputOperation() {
     if (backend_) {
       if (cancel_on_release_) {
@@ -266,7 +265,6 @@ public:
   OutputOperation& operator=(const OutputOperation&) = delete;
   OutputOperation(OutputOperation&&) noexcept = default;
   OutputOperation& operator=(OutputOperation&&) = delete;
-
   ~OutputOperation() {
     if (backend_) {
       backend_->FinishOperation();

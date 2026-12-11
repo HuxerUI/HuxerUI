@@ -92,36 +92,51 @@ public:
   ~ProfileRecorder();
 
   void Start(ProfileLevel level = ProfileLevel::Detailed, std::size_t maximum_bytes = 8 * 1024 * 1024);
+
   void Stop();
-  [[nodiscard]] bool IsRecording() const noexcept {
+
+  bool IsRecording() const noexcept {
     return recording_;
   }
-  [[nodiscard]] ProfileLevel Level() const noexcept {
+
+  ProfileLevel Level() const noexcept {
     return level_;
   }
-  [[nodiscard]] std::size_t BufferBytes() const noexcept;
-  [[nodiscard]] std::span<const ProfileEvent> Events() const noexcept {
+
+  std::size_t BufferBytes() const noexcept;
+
+  std::span<const ProfileEvent> Events() const noexcept {
     return {events_.get(), size_};
   }
-  [[nodiscard]] const CounterValues& Counters() const noexcept {
+
+  const CounterValues& Counters() const noexcept {
     return counters_;
   }
-  [[nodiscard]] std::uint32_t FrameCount() const noexcept {
+
+  std::uint32_t FrameCount() const noexcept {
     return frame_count_;
   }
-  [[nodiscard]] std::uint32_t DroppedFrames() const noexcept {
+
+  std::uint32_t DroppedFrames() const noexcept {
     return dropped_frames_;
   }
-  [[nodiscard]] bool Truncated() const noexcept {
+
+  bool Truncated() const noexcept {
     return truncated_;
   }
+
   void WriteTrace(std::ostream& output) const;
+
   void WriteTraceFile(const std::filesystem::path& path) const;
 
   std::uint32_t Begin(ProfileEventKind kind, std::uint64_t node, ProfileFlag flags) noexcept;
+
   void End(std::uint32_t event) noexcept;
+
   void Flag(std::uint32_t event, ProfileFlag flag) noexcept;
+
   void SetNode(std::uint32_t event, std::uint64_t node) noexcept;
+
   void Count(ProfileCounter counter) noexcept {
     ++counters_[static_cast<std::size_t>(counter)];
   }
@@ -130,7 +145,9 @@ private:
   struct Sources;
 
   static std::int64_t Now() noexcept;
+
   void BeginFrame();
+
   void EndFrame(bool failed) noexcept;
 
   Clock clock_;
@@ -157,7 +174,7 @@ private:
   friend std::shared_ptr<ProfileRecorder> CreateRuntimeProfiler();
 };
 
-[[nodiscard]] ProfileRecorder* CurrentProfileRecorder() noexcept;
+ProfileRecorder* CurrentProfileRecorder() noexcept;
 
 // Attribution follows existing recursive walks, including scopes that composed before recording began.
 class ProfileComponent final {
@@ -197,16 +214,19 @@ public:
       recorder_ = nullptr;
     }
   }
+
   void Next(ProfileEventKind kind) noexcept {
     if (recorder_ != nullptr) {
       recorder_->End(event_);
       event_ = recorder_->Begin(kind, 0, ProfileFlag::None);
     }
   }
+
   void Flag(ProfileFlag flag) noexcept {
     if (recorder_ != nullptr)
       recorder_->Flag(event_, flag);
   }
+
   void SetNode(std::uint64_t node) noexcept {
     if (recorder_ != nullptr)
       recorder_->SetNode(event_, node);
@@ -237,7 +257,7 @@ inline void CountProfileEvent(ProfileCounter counter) noexcept {
     recorder->Count(counter);
 }
 
-[[nodiscard]] std::shared_ptr<ProfileRecorder> CreateRuntimeProfiler();
+std::shared_ptr<ProfileRecorder> CreateRuntimeProfiler();
 
 } // namespace huxerui::detail
 

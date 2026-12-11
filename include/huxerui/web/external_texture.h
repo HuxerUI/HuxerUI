@@ -41,6 +41,7 @@ public:
   /// Ownership of the caller's frame does not change, so it may be closed immediately after this function returns.
   /// An invalid or closed frame throws std::invalid_argument; publication after Finish() throws std::logic_error.
   void Publish(const emscripten::val& video_frame);
+
   /// Idempotently stops publication while preserving the last successfully published frame clone.
   void Finish() noexcept;
 

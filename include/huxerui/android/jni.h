@@ -92,10 +92,15 @@ private:
 };
 
 LocalRef<jstring> Utf8ToJavaString(JNIEnv* environment, std::string_view value);
+
 std::string JavaStringToUtf8(JNIEnv* environment, jstring value);
+
 LocalRef<jbyteArray> BytesToJavaByteArray(JNIEnv* environment, std::span<const std::byte> value);
+
 Bytes JavaByteArrayToBytes(JNIEnv* environment, jbyteArray value);
+
 LocalRef<jobject> PlatformPayloadToJava(JNIEnv* environment, const PlatformPayload& payload);
+
 PlatformPayload JavaPlatformPayloadToCpp(JNIEnv* environment, jobject payload);
 
 /// Gets a JNI local reference to the HuxerUIView hosting the window on the Android main thread.

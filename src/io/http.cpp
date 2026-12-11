@@ -464,15 +464,15 @@ public:
     terminal_consumed_ = terminal;
   }
 
-  [[nodiscard]] const std::string& Url() const {
+  const std::string& Url() const {
     return Response().url;
   }
 
-  [[nodiscard]] int StatusCode() const {
+  int StatusCode() const {
     return Response().status_code;
   }
 
-  [[nodiscard]] std::span<const HttpHeader> Headers() const {
+  std::span<const HttpHeader> Headers() const {
     return Response().headers;
   }
 
@@ -486,7 +486,7 @@ public:
     }
   }
 
-  [[nodiscard]] HttpProgress MakeDownloadProgress(std::size_t size) {
+  HttpProgress MakeDownloadProgress(std::size_t size) {
     std::scoped_lock lock(mutex_);
     downloaded_bytes_ = SaturatingAdd(downloaded_bytes_, size);
     if (response_->body_size.has_value() && downloaded_bytes_ > *response_->body_size) {
@@ -864,16 +864,16 @@ private:
     error_.emplace(std::move(error));
   }
 
-  [[nodiscard]] bool HasOpenEventLocked() const noexcept {
+  bool HasOpenEventLocked() const noexcept {
     return pending_upload_progress_.has_value() || (response_.has_value() && !response_taken_) ||
            (error_.has_value() && !response_.has_value());
   }
 
-  [[nodiscard]] bool HasReadEventLocked() const noexcept {
+  bool HasReadEventLocked() const noexcept {
     return body_offset_ < body_.size() || error_.has_value() || complete_;
   }
 
-  [[nodiscard]] const HttpTransportResponse& Response() const {
+  const HttpTransportResponse& Response() const {
     if (!response_.has_value()) {
       throw std::logic_error("HuxerUI HTTP response metadata is unavailable");
     }
@@ -921,12 +921,10 @@ namespace {
 class HttpOpenAwaiter final {
 public:
   explicit HttpOpenAwaiter(std::shared_ptr<HttpOperation> operation) : operation_(std::move(operation)) {}
-
   HttpOpenAwaiter(const HttpOpenAwaiter&) = delete;
   HttpOpenAwaiter& operator=(const HttpOpenAwaiter&) = delete;
   HttpOpenAwaiter(HttpOpenAwaiter&&) noexcept = default;
   HttpOpenAwaiter& operator=(HttpOpenAwaiter&&) noexcept = default;
-
   ~HttpOpenAwaiter() {
     if (operation_) {
       operation_->Cancel();
@@ -966,19 +964,17 @@ private:
 class HttpReadCancellation final {
 public:
   explicit HttpReadCancellation(std::shared_ptr<HttpOperation> operation) : operation_(std::move(operation)) {}
-
   HttpReadCancellation(const HttpReadCancellation&) = delete;
   HttpReadCancellation& operator=(const HttpReadCancellation&) = delete;
   HttpReadCancellation(HttpReadCancellation&& other) noexcept : operation_(std::exchange(other.operation_, {})) {}
   HttpReadCancellation& operator=(HttpReadCancellation&&) = delete;
-
   ~HttpReadCancellation() {
     if (operation_) {
       operation_->Cancel();
     }
   }
 
-  [[nodiscard]] const std::shared_ptr<HttpOperation>& Operation() const noexcept {
+  const std::shared_ptr<HttpOperation>& Operation() const noexcept {
     return operation_;
   }
 

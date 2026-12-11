@@ -119,7 +119,7 @@ public:
     };
   }
 
-  [[nodiscard]] PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
+  PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
     auto& mounted = static_cast<detail::MountedNode&>(node);
     std::optional<Rect> indication_bounds;
     if (kind_ == ToggleVisualKind::Switch) {

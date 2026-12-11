@@ -63,7 +63,7 @@ public:
     }
   }
 
-  [[nodiscard]] bool WaitForWork() {
+  bool WaitForWork() {
     std::unique_lock lock(mutex_);
     return condition_.wait_for(lock, std::chrono::seconds(5), [this] { return !callbacks_.empty(); });
   }
@@ -96,17 +96,17 @@ public:
     condition_.notify_all();
   }
 
-  [[nodiscard]] bool WaitForStarted(std::size_t count) {
+  bool WaitForStarted(std::size_t count) {
     std::unique_lock lock(mutex_);
     return condition_.wait_for(lock, std::chrono::seconds(5), [this, count] { return started_ >= count; });
   }
 
-  [[nodiscard]] bool WaitForDeparted(std::size_t count) {
+  bool WaitForDeparted(std::size_t count) {
     std::unique_lock lock(mutex_);
     return condition_.wait_for(lock, std::chrono::seconds(5), [this, count] { return departed_ >= count; });
   }
 
-  [[nodiscard]] std::size_t Started() const {
+  std::size_t Started() const {
     std::scoped_lock lock(mutex_);
     return started_;
   }
@@ -145,17 +145,17 @@ public:
     condition_.notify_all();
   }
 
-  [[nodiscard]] bool WaitForStarted() {
+  bool WaitForStarted() {
     std::unique_lock lock(mutex_);
     return condition_.wait_for(lock, std::chrono::seconds(5), [this] { return started_; });
   }
 
-  [[nodiscard]] bool WaitForCleanup() {
+  bool WaitForCleanup() {
     std::unique_lock lock(mutex_);
     return condition_.wait_for(lock, std::chrono::seconds(5), [this] { return cleaned_; });
   }
 
-  [[nodiscard]] bool Cleaned() const {
+  bool Cleaned() const {
     std::scoped_lock lock(mutex_);
     return cleaned_;
   }

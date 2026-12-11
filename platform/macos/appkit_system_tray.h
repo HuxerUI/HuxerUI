@@ -12,9 +12,12 @@ public:
   AppKitSystemTrayTransport();
   ~AppKitSystemTrayTransport() override;
 
-  [[nodiscard]] bool IsAvailable() const noexcept override;
+  bool IsAvailable() const noexcept override;
+
   void SetEventHandler(std::function<void(SystemTrayEvent)> handler) override;
+
   void Show(const ResolvedSystemTrayPresentation& presentation) override;
+
   void Hide() noexcept override;
 
 private:

@@ -23,6 +23,7 @@ View AttributedParagraphApp() {
 class ParagraphClipboard final : public PlatformClipboard {
 public:
   std::optional<std::string> ReadText() override { return text; }
+
   bool WriteText(std::string_view value) override {
     text = value;
     return true;
@@ -37,6 +38,7 @@ public:
     ++layouts;
     return TestPlatform::CreatePlatformTextLayout(text, style, width, options);
   }
+
   TextLayoutMetrics MeasureText(const AttributedText& text, const TextStyle& style, float width,
       const TextLayoutOptions& options) override {
     ++measurements;
@@ -55,6 +57,7 @@ public:
     result.size.width *= layout_scale;
     return result;
   }
+
   std::unique_ptr<detail::TextLayoutBackend> CreatePlatformTextLayout(
       const AttributedText& text, const TextStyle& style, float width, const TextLayoutOptions& options) override {
     class ScaledLayout final : public detail::TextLayoutBackend {

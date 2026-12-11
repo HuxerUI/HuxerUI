@@ -222,12 +222,12 @@ struct json_value {
     std::vector<json_value>                          items;
     std::vector<std::pair<std::string, json_value>>  members;
 
-    [[nodiscard]] const json_value* find(std::string_view key) const {
+    const json_value* find(std::string_view key) const {
         for (const auto& [name, value] : members)
             if (name == key) return &value;
         return nullptr;
     }
-    [[nodiscard]] std::string string_at(std::string_view key) const {
+    std::string string_at(std::string_view key) const {
         const json_value* value = find(key);
         return (value != nullptr && value->type == kind::string) ? value->text : std::string{};
     }

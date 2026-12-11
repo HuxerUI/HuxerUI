@@ -263,7 +263,6 @@ public:
   WebPermissionOperation(const char* permission, bool request, PermissionStatusCompletion completion)
       : operation_(val::take_ownership(CreateWebPermissionOperation(permission, request))),
         completion_(std::move(completion)) {}
-
   ~WebPermissionOperation() {
     Cancel();
   }

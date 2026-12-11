@@ -136,10 +136,15 @@ NSCursor* MacPointerCursor(huxerui::PointerCursorKind kind) {
   std::shared_ptr<huxerui::detail::WindowDrag> huxeruiIncomingDrag;
 }
 - (void)sendPointerEvent:(NSEvent*)event type:(huxerui::PointerEventType)type;
+
 - (BOOL)sendKeyEvent:(NSEvent*)event type:(huxerui::KeyEventType)type;
+
 - (void)resourceConfigurationDidChange:(NSNotification*)notification;
+
 - (void)cancelPointer;
+
 - (void)setHuxerUIPointerCursor:(NSCursor*)cursor;
+
 - (void)commitHuxerUIFrame;
 @end
 
@@ -182,12 +187,15 @@ NSCursor* MacPointerCursor(huxerui::PointerCursorKind kind) {
 
 @interface HuxerUIFrameScheduler : NSObject
 - (instancetype)initWithView:(HuxerUIView*)view;
+
 - (void)requestFrameAfter:(double)delaySeconds;
+
 - (void)shutdown;
 @end
 
 @interface HuxerUIFrameScheduler ()
 - (void)armForGeneration:(NSUInteger)generation;
+
 - (void)display;
 @end
 
@@ -579,6 +587,7 @@ public:
   }
 
   bool SupportsMultipleWindows() const noexcept override { return true; }
+
   WindowCapabilities QueryWindowSupport() const noexcept override {
     return {
         .transparent_background = true,
@@ -587,10 +596,13 @@ public:
         .pointer_pass_through = true,
     };
   }
+
   std::unique_ptr<UiWindow> CreateUiWindow(ViewFactory content, const WindowOptions& options) override;
 
   void UpdateWindows();
+
   void ScheduleMenuBarUpdate() noexcept;
+
   bool HasSystemMenuBar() const noexcept { return menu_bar_.menu != nil; }
 
   void ReportFailure(std::exception_ptr failure) {
@@ -836,6 +848,7 @@ public:
 
 private:
   MacUiWindow* ActiveMenuWindow() const;
+
   void UpdateMenuBar();
 
   void OnRuntimeStopped() override {
@@ -1345,6 +1358,7 @@ public:
     if (window_.screen != nil) configuration.display_scale = static_cast<float>(window_.screen.backingScaleFactor);
     return configuration;
   }
+
   NSArray* AccessibilityRootChildren() {
     return accessibility_ ? accessibility_->RootChildren() : @[];
   }

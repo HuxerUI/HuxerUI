@@ -96,25 +96,35 @@ public:
   PlatformPayload(BufferReference value);
 
   /// Returns the exact stored kind.
-  [[nodiscard]] PlatformPayloadKind Kind() const noexcept;
+  PlatformPayloadKind Kind() const noexcept;
+
   /// Returns true when this payload stores Null.
-  [[nodiscard]] bool IsNull() const noexcept {
+  bool IsNull() const noexcept {
     return !data_;
   }
 
   /// Returns the stored value or throws std::invalid_argument when the kind does not match.
-  [[nodiscard]] bool AsBoolean() const;
-  [[nodiscard]] std::int64_t AsInteger() const;
-  [[nodiscard]] double AsDouble() const;
-  [[nodiscard]] std::string_view AsString() const;
-  [[nodiscard]] std::span<const std::byte> AsBytes() const;
-  [[nodiscard]] const List& AsList() const;
-  [[nodiscard]] const Object& AsObject() const;
-  [[nodiscard]] const std::shared_ptr<ExternalTexture>& AsExternalTexture() const;
-  [[nodiscard]] const FileReference& AsFileReference() const;
+  bool AsBoolean() const;
+
+  std::int64_t AsInteger() const;
+
+  double AsDouble() const;
+
+  std::string_view AsString() const;
+
+  std::span<const std::byte> AsBytes() const;
+
+  const List& AsList() const;
+
+  const Object& AsObject() const;
+
+  const std::shared_ptr<ExternalTexture>& AsExternalTexture() const;
+
+  const FileReference& AsFileReference() const;
+
   /// Borrows a retained memory range without copying its bytes. The stored kind must be BufferReference.
   /// @return The reference, whose storage may change only under producer/consumer synchronization.
-  [[nodiscard]] const BufferReference& AsBufferReference() const;
+  const BufferReference& AsBufferReference() const;
 
   /// Compares values by kind and contents. Object insertion order does not affect equality, and capabilities compare
   /// as the same retained capability only when they share their backing state.
@@ -131,9 +141,10 @@ public:
   };
 
   /// Encodes this value and its retained capabilities to one transport envelope.
-  [[nodiscard]] Envelope Encode() const;
+  Envelope Encode() const;
+
   /// Decodes one complete HUXP envelope and validates its representation and capability slots.
-  [[nodiscard]] static PlatformPayload Decode(const Envelope& envelope);
+  static PlatformPayload Decode(const Envelope& envelope);
 
 private:
   template <class Integer> static std::int64_t CheckedInteger(Integer value) {
@@ -144,7 +155,7 @@ private:
   }
 
   struct Data;
-  [[nodiscard]] const Data& RequireData() const;
+  const Data& RequireData() const;
 
   std::shared_ptr<const Data> data_;
 };
@@ -189,22 +200,22 @@ public:
     return result;
   }
 
-  [[nodiscard]] bool HasValue() const noexcept {
+  bool HasValue() const noexcept {
     return static_cast<bool>(value_);
   }
 
-  [[nodiscard]] std::type_index Type() const noexcept {
+  std::type_index Type() const noexcept {
     return type_;
   }
 
-  template <class T> [[nodiscard]] const T& Get() const {
+  template <class T> const T& Get() const {
     if (type_ != typeid(T) || !value_) {
       throw std::logic_error("HuxerUI platform value has an incompatible type");
     }
     return *static_cast<const T*>(value_.get());
   }
 
-  [[nodiscard]] bool Equivalent(const PlatformValue& other) const {
+  bool Equivalent(const PlatformValue& other) const {
     if (value_ == other.value_) {
       return true;
     }
@@ -436,10 +447,12 @@ class PlatformChannelEndpoint;
 /// @param ui_window Live original window, accessed on the application thread.
 /// @return An endpoint whose delivery preserves this window context and stops when it retires.
 PlatformChannelEndpoint MakePlatformChannelEndpoint(UiWindow& ui_window);
+
 /// Creates an application channel that does not require a window.
 /// @param runtime Live original Runtime, accessed on its application thread.
 /// @return An endpoint whose delivery uses application context and stops at Runtime shutdown.
 PlatformChannelEndpoint MakePlatformChannelEndpoint(Runtime& runtime);
+
 /// Resolves the window associated with the current composition or captured execution context.
 /// @return The borrowed original window, or null for application-only context; never chooses a replacement window.
 /// @throws std::logic_error If an explicitly captured window or its Runtime is no longer valid.
@@ -499,7 +512,7 @@ public:
   /// @tparam Module Exact registered result type.
   /// @param name Registered identifier; this overload requires a factory with no options.
   /// @return The factory's value; opening a window factory requires a live current window.
-  template <class Module> [[nodiscard]] Module OpenModule(std::string name) {
+  template <class Module> Module OpenModule(std::string name) {
     return OpenModuleValue(std::move(name), typeid(Module), typeid(void), nullptr).template Take<Module>();
   }
 
@@ -509,7 +522,7 @@ public:
   /// @param name Registered module identifier.
   /// @param options Construction data moved into temporary type-erased storage.
   /// @return The value produced by the matching factory.
-  template <class Module, class Options> [[nodiscard]] Module OpenModule(std::string name, Options options) {
+  template <class Module, class Options> Module OpenModule(std::string name, Options options) {
     PlatformValue value = PlatformValue::Store(std::move(options));
     return OpenModuleValue(std::move(name), typeid(Module), typeid(Options), &value).template Take<Module>();
   }
@@ -522,7 +535,7 @@ public:
   /// @param controller_type Exact declared controller type, including typeid(void).
   /// @return A retained prepared factory; mismatched registration types throw std::logic_error.
   template <class Factory>
-  [[nodiscard]] std::shared_ptr<const Factory> FindView(UiWindow& ui, std::string_view name, std::type_index properties_type,
+  std::shared_ptr<const Factory> FindView(UiWindow& ui, std::string_view name, std::type_index properties_type,
                                                         std::type_index controller_type) const {
     PlatformViewFactoryRegistration factory = FindViewValue(ui, name, properties_type, controller_type, typeid(Factory));
     return std::static_pointer_cast<const Factory>(std::move(factory.factory));
@@ -557,14 +570,15 @@ private:
     class Concept {
     public:
       virtual ~Concept() = default;
-      [[nodiscard]] virtual std::type_index Type() const noexcept = 0;
+
+      virtual std::type_index Type() const noexcept = 0;
     };
 
     template <class T> class Model final : public Concept {
     public:
       explicit Model(T value) : value(std::move(value)) {}
 
-      [[nodiscard]] std::type_index Type() const noexcept override {
+      std::type_index Type() const noexcept override {
         return typeid(T);
       }
 
@@ -590,11 +604,12 @@ private:
   public:
     ModuleRegistration(std::type_index module_type, std::type_index options_type)
         : Registration(Kind::Module, module_type, options_type) {}
+
     /// Invokes this module recipe in the current application context.
     /// @param runtime Catalog owner used by application factories.
     /// @param options Null for an optionless recipe; otherwise the already type-checked construction value.
     /// @return The exact registered module value in movable erased storage.
-    [[nodiscard]] virtual ModuleInstance Open(Runtime& runtime, const PlatformValue* options) = 0;
+    virtual ModuleInstance Open(Runtime& runtime, const PlatformValue* options) = 0;
   };
 
   /// Selects one host kind from the factory signature without retaining a second binding table.
@@ -607,7 +622,7 @@ private:
     explicit ModuleRegistrationModel(Factory factory)
         : ModuleRegistration(typeid(Module), typeid(Options)), factory_(std::move(factory)) {}
 
-    [[nodiscard]] ModuleInstance Open(Runtime& runtime, const PlatformValue* options) override {
+    ModuleInstance Open(Runtime& runtime, const PlatformValue* options) override {
       constexpr bool application_host = [] {
         if constexpr (std::same_as<Options, void>) {
           return std::invocable<Factory&, Runtime&>;
@@ -673,11 +688,14 @@ private:
   }
 
   void RegisterValue(std::string name, std::unique_ptr<Registration> registration);
+
   void RegisterViewValue(std::string name, std::type_index properties_type, std::type_index controller_type,
                          std::function<PlatformViewFactoryRegistration(UiWindow&)> factory);
-  [[nodiscard]] ModuleInstance OpenModuleValue(std::string name, std::type_index module_type,
+
+  ModuleInstance OpenModuleValue(std::string name, std::type_index module_type,
                                                std::type_index options_type, const PlatformValue* options);
-  [[nodiscard]] PlatformViewFactoryRegistration FindViewValue(UiWindow& ui, std::string_view name, std::type_index properties_type,
+
+  PlatformViewFactoryRegistration FindViewValue(UiWindow& ui, std::string_view name, std::type_index properties_type,
                                                               std::type_index controller_type,
                                                               std::type_index factory_type) const;
 
@@ -787,7 +805,8 @@ public:
   PlatformChannel() = default;
 
   /// Returns true while the underlying platform instance accepts requests and events.
-  [[nodiscard]] bool IsOpen() const noexcept;
+  bool IsOpen() const noexcept;
+
   /// Invokes a platform method using raw PlatformPayload values.
   ///
   /// The returned request identity may be passed to Cancel. Completion is called at most once on the owning UI thread.
@@ -855,6 +874,7 @@ public:
   ///
   /// Returns false when the request is unknown, already completed, or already cancelled.
   bool Cancel(PlatformRequestId request) const;
+
   /// Closes this channel for all copies of this PlatformChannel.
   void Close() const noexcept;
 

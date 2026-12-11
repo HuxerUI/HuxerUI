@@ -19,6 +19,7 @@ struct MergeOptions {
 };
 
 void Compile(const CompileOptions& options);
+
 void Merge(const MergeOptions& options);
 
 } // namespace huxerui::resource_compiler

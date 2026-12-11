@@ -165,7 +165,6 @@ private:
 class Clipboard final {
 public:
   ~Clipboard() = default;
-
   Clipboard(const Clipboard&) = delete;
   Clipboard& operator=(const Clipboard&) = delete;
   Clipboard(Clipboard&&) = delete;

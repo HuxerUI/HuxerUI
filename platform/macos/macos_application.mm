@@ -106,7 +106,9 @@ PermissionStatus ResolveBluetoothAuthorization() {
 }
 - (instancetype)initWithPermission:(huxerui::Permission)permission
                         completion:(huxerui::detail::PermissionStatusCompletion)completion;
+
 - (void)requestLocation:(CLLocationManager*)manager;
+
 - (void)requestBluetooth;
 @end
 

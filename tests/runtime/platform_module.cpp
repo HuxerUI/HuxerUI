@@ -20,19 +20,17 @@ struct TestModuleOptions {
 class TestModule final {
 public:
   TestModule(int value, std::shared_ptr<int> disposals) : value_(value), disposals_(std::move(disposals)) {}
-
   TestModule(const TestModule&) = delete;
   TestModule& operator=(const TestModule&) = delete;
   TestModule(TestModule&&) noexcept = default;
   TestModule& operator=(TestModule&&) noexcept = default;
-
   ~TestModule() {
     if (disposals_) {
       ++*disposals_;
     }
   }
 
-  [[nodiscard]] int Value() const noexcept {
+  int Value() const noexcept {
     return value_;
   }
 
@@ -158,6 +156,7 @@ TEST_CASE("PlatformRegistryBindsViewFactoriesOnlyWhenCreatingAnInstance") {
   REQUIRE(*registry.FindView<int>(other_ui, "test/PreparedView", typeid(int), typeid(void)) == 2);
   REQUIRE(view_window == &other_ui);
 }
+
 TEST_CASE("PlatformRegistryRejectsDuplicateNamesAcrossRegistrationKinds") {
   TestPlatform platform;
   AppOptions options{.show_debug_overlay = false};

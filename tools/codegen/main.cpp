@@ -16,7 +16,7 @@ struct Arguments {
   std::filesystem::path profile_source_root;
 };
 
-[[nodiscard]] Arguments ParseArguments(int argc, char** argv) {
+Arguments ParseArguments(int argc, char** argv) {
   Arguments arguments;
   for (int index = 1; index < argc; ++index) {
     const std::string_view argument = argv[index];
@@ -46,7 +46,7 @@ std::string ProfileSourcePath(const Arguments& arguments) {
   return relative.empty() || *relative.begin() == ".." ? input.filename().generic_string() : relative.generic_string();
 }
 
-[[nodiscard]] std::string ReadFile(
+std::string ReadFile(
     const std::filesystem::path& path) {
   std::ifstream stream(path, std::ios::binary);
   if (!stream) {

@@ -30,15 +30,15 @@ class TestPlatform final : public UiWindow, public huxerui::Runtime {
 public:
   TestPlatform()
       : Runtime([this](std::function<void()> callback) { pending.push_back(std::move(callback)); }) {}
-
   ~TestPlatform() override { UiWindow::Retire(); Runtime::Retire(); }
+
   void OnRuntimeStopped() override {}
   std::vector<std::function<void()>> pending;
   void RequestFrameAt(double) override {
     ++requested_frames;
   }
 
-  [[nodiscard]] double Now() const noexcept override {
+  double Now() const noexcept override {
     return 0.0;
   }
 
@@ -124,7 +124,7 @@ View GeneratedGrowApp() {
   };
 }
 
-[[nodiscard]] std::string FirstText(const RenderNode& node) {
+std::string FirstText(const RenderNode& node) {
   for (const auto& command : node.content.Commands()) {
     if (const auto* text = std::get_if<DrawTextCommand>(&command)) {
       return text->text.PlainText();
@@ -146,11 +146,11 @@ View GeneratedGrowApp() {
   return {};
 }
 
-[[nodiscard]] std::string FirstText(const RenderFrame& frame) {
+std::string FirstText(const RenderFrame& frame) {
   return frame.scene.root != nullptr ? FirstText(*frame.scene.root) : std::string{};
 }
 
-[[nodiscard]] std::string FirstText(const FrameCommit& commit) {
+std::string FirstText(const FrameCommit& commit) {
   return FirstText(commit.render_frame);
 }
 

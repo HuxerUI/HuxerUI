@@ -28,34 +28,55 @@ class TestingWindow final : public UiWindow, public Runtime, public PlatformText
                                     public PlatformClipboard, public PlatformResources {
 public:
   TestingWindow(std::shared_ptr<UiTestQueue> queue, const testing::UiTestOptions& options);
+
   void RequestFrameAt(double deadline) override;
+
   double Now() const noexcept override { return time; }
+
   std::chrono::steady_clock::time_point TimerNow() const noexcept override;
+
   std::function<void()> ScheduleTimerAt(std::chrono::steady_clock::time_point deadline,
                                         std::function<void()> callback) override;
+
   /// Delivers due ordinary timers at the current virtual clock value on the test application thread.
   void DeliverTimers();
+
   /// Finds the next live ordinary timer for deterministic test-time advancement.
   /// @return Deadline in virtual seconds, or nullopt when no live timer remains.
   std::optional<double> NextTimerDeadline();
+
   FontMetrics Metrics(const Font& font) override;
+
   TextRunMetrics MeasureRun(std::string_view text, const TextStyle& style, const TextShapingOptions&) override;
+
   TextLayoutMetrics MeasureText(const AttributedText& text, const TextStyle& style, float width,
                                const TextLayoutOptions& options) override;
+
   std::unique_ptr<TextLayoutBackend> CreatePlatformTextLayout(
       const AttributedText& text, const TextStyle& style, float width, const TextLayoutOptions& options) override;
+
   PlatformTextInput* TextInput() noexcept override { return this; }
+
   PlatformClipboard* Clipboard() noexcept override { return this; }
+
   PlatformResources* Resources() noexcept override { return this; }
+
   ResourceConfiguration Configuration() const override { return configuration; }
+
   std::optional<InputStream> OpenRead(std::string_view path) override;
+
   std::optional<std::string> ReadText() override { return clipboard_text; }
+
   bool WriteText(std::string_view text) override;
+
   void Start(TextInputSessionId id, const TextInputConfiguration& config, const TextInputState& state,
              const TextInputGeometry&) override;
+
   void Update(TextInputSessionId id, const TextInputState& state, const TextInputGeometry&) override;
+
   void Restart(TextInputSessionId id, const TextInputConfiguration& config, const TextInputState& state,
                const TextInputGeometry& geometry) override;
+
   void Stop(TextInputSessionId id) override;
 
   double time = 0.0;

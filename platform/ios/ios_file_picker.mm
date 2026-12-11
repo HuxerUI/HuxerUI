@@ -794,11 +794,11 @@ class IosFilePickerTransport final : public FilePickerTransport {
 public:
   explicit IosFilePickerTransport(HUXPresentationCoordinator* coordinator) : coordinator_(coordinator) {}
 
-  [[nodiscard]] bool CanOpenFiles() const noexcept override {
+  bool CanOpenFiles() const noexcept override {
     return true;
   }
 
-  [[nodiscard]] bool CanSaveFiles() const noexcept override {
+  bool CanSaveFiles() const noexcept override {
     return true;
   }
 

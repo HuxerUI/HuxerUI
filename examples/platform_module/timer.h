@@ -20,7 +20,6 @@ inline constexpr char type[] = "example/Timer";
 class TimerService {
 public:
   virtual ~TimerService() = default;
-
   TimerService(const TimerService&) = delete;
   TimerService& operator=(const TimerService&) = delete;
   TimerService(TimerService&&) = delete;
@@ -31,7 +30,9 @@ public:
       std::function<void(std::uint64_t)> tick_handler,
       std::function<void(PlatformResult<std::uint64_t>)> completion
   ) = 0;
+
   virtual PlatformRequestId Stop(std::function<void(PlatformResult<std::monostate>)> completion) = 0;
+
   virtual bool Cancel(PlatformRequestId request) = 0;
 
 protected:
@@ -39,6 +40,7 @@ protected:
 };
 
 std::shared_ptr<TimerService> UseTimer();
+
 void InstallTimer(ApplicationContext& root);
 
 } // namespace huxerui::example

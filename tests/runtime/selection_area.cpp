@@ -26,10 +26,13 @@ public:
       : count_(count), tail_(std::move(tail)) {}
 
   std::size_t Count() const noexcept override { return count_; }
+
   TextBlockId IdAt(std::size_t index) const override { return 100 + index; }
+
   std::optional<std::size_t> IndexOf(TextBlockId id) const override {
     return id >= 100 && id - 100 < count_ ? std::optional<std::size_t>(id - 100) : std::nullopt;
   }
+
   TextSelectionBlock BlockAt(std::size_t index) const override {
     ++reads;
     return {index + 1 == count_ ? tail_ : line_, "\n"};

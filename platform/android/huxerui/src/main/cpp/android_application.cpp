@@ -49,14 +49,13 @@ public:
 
   JniEnvironment(const JniEnvironment&) = delete;
   JniEnvironment& operator=(const JniEnvironment&) = delete;
-
   ~JniEnvironment() {
     if (attached_) {
       virtual_machine_->DetachCurrentThread();
     }
   }
 
-  [[nodiscard]] JNIEnv* Get() const noexcept {
+  JNIEnv* Get() const noexcept {
     return environment_;
   }
 

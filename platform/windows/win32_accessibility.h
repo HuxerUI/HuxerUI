@@ -23,19 +23,23 @@ public:
 
   Win32Accessibility();
   ~Win32Accessibility();
-
   Win32Accessibility(const Win32Accessibility&) = delete;
   Win32Accessibility& operator=(const Win32Accessibility&) = delete;
 
   /// Binds native callbacks to their shared window state on the application thread.
   /// @param ui_window Borrowed original window, or null to clear the binding before its destruction.
   void SetUiWindow(UiWindow* ui_window) noexcept;
+
   void SetWindow(HWND window) noexcept;
+
   void SetDpiScale(float scale) noexcept;
+
   void Commit(std::shared_ptr<const SemanticFrame> frame, const Win32PlatformViews* platform_views);
+
   void Reset() noexcept;
 
   LRESULT HandleGetObject(WPARAM w_param, LPARAM l_param);
+
   LRESULT HandleActionMessage(LPARAM l_param);
 
   HRESULT ProviderForNode(SemanticNodeId id, IRawElementProviderSimple** provider);

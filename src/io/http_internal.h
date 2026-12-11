@@ -30,6 +30,7 @@ struct ParsedHttpProxy {
   std::uint16_t port = 0;
 
   std::string Authority() const;
+
   std::string CanonicalUri() const;
 };
 
@@ -42,13 +43,21 @@ struct HttpOrigin {
 };
 
 std::string ResolveHttpMethod(const HttpRequest& request);
+
 std::optional<ParsedHttpProxy> ParseHttpProxyUrl(std::string_view proxy_url);
+
 std::optional<HttpOrigin> ParseHttpOrigin(std::string_view url);
+
 bool SameHttpOrigin(std::string_view first_url, std::string_view second_url);
+
 bool IsSensitiveRedirectHeader(std::string_view name) noexcept;
+
 bool IsRedirectBodyHeader(std::string_view name) noexcept;
+
 bool IsRedirectStatusCode(int status_code) noexcept;
+
 bool RedirectPreservesBody(int status_code, std::string_view method) noexcept;
+
 std::string RedirectMethod(int status_code, std::string_view method);
 
 struct HttpTransportResponse {
@@ -102,6 +111,7 @@ public:
   // Requests more data, not an exact callback count. Native push transports may still deliver
   // in-flight data after pausing. Demand must survive the preceding callback's completion.
   virtual void RequestRead() = 0;
+
   // Terminal operations cannot be restarted by subsequent demand; cancellation is idempotent.
   virtual void Cancel() noexcept = 0;
 };

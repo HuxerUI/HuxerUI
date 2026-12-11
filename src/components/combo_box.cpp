@@ -626,6 +626,7 @@ public:
       : session_(session), pointer_slop_(pointer_slop) {}
 
   bool SharesTap() const noexcept override { return true; }
+
   detail::GestureDecision Update(const detail::GestureRecognizerInput& input) override {
     if (input.event.type == PointerEventType::Down) {
       origin_ = input.window_position;

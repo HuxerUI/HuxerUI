@@ -830,7 +830,7 @@ public:
     return source_["entryKey"].as<std::string>();
   }
 
-  [[nodiscard]] const val& SourceValue() const noexcept {
+  const val& SourceValue() const noexcept {
     return source_;
   }
 
@@ -1121,7 +1121,6 @@ public:
 
 private:
   explicit WebPickerOperation(FilePickerOpenCompletion completion) : open_completion_(std::move(completion)) {}
-
   explicit WebPickerOperation(FilePickerSaveCompletion completion) : save_completion_(std::move(completion)) {}
 
   void Start(val request) {
@@ -1149,11 +1148,11 @@ private:
 
 class WebFilePickerTransport final : public FilePickerTransport {
 public:
-  [[nodiscard]] bool CanOpenFiles() const noexcept override {
+  bool CanOpenFiles() const noexcept override {
     return WebCanOpenFiles();
   }
 
-  [[nodiscard]] bool CanSaveFiles() const noexcept override {
+  bool CanSaveFiles() const noexcept override {
     return WebCanSaveFiles();
   }
 
