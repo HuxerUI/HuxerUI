@@ -183,7 +183,11 @@ function(huxerui_add_app target_name)
         return()
     endif ()
 
-    _huxerui_select_framework_target(HUXERUI_APP_FRAMEWORK_TARGET)
+    if (DEFINED _HUXERUI_APP_FRAMEWORK_TARGET_OVERRIDE AND TARGET "${_HUXERUI_APP_FRAMEWORK_TARGET_OVERRIDE}")
+        set(HUXERUI_APP_FRAMEWORK_TARGET "${_HUXERUI_APP_FRAMEWORK_TARGET_OVERRIDE}")
+    else ()
+        _huxerui_select_framework_target(HUXERUI_APP_FRAMEWORK_TARGET)
+    endif ()
     get_target_property(HUXERUI_APP_FRAMEWORK_RESOURCE_PACKAGE
             ${HUXERUI_APP_FRAMEWORK_TARGET}
             HUXERUI_RESOURCE_PACKAGE
