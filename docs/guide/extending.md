@@ -4,7 +4,7 @@ Choose the narrowest extension point for the behavior you need: composition, lay
 
 ## Custom components
 
-A custom component is an ordinary function returning `View`. Annotate it with `[[huxerui::composable]]` only when it directly calls a composition-bound `UseXxx()` hook or needs its own local recomposition scope:
+A custom component is an ordinary function returning `View`. Annotate its definition in a codegen-processed source (or module) unit with `[[huxerui::composable]]` only when it directly calls a composition-bound `UseXxx()` hook or needs its own local recomposition scope (leave header and forward declarations unannotated):
 
 ```cpp
 [[huxerui::composable]]

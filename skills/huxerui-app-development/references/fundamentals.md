@@ -6,7 +6,7 @@ A component is an ordinary function returning `View` by value. The application r
 
 - Mark a reusable function `[[huxerui::composable]]` when it calls composition-bound hooks (`UseState`, `UseEnvironment`, `UseTheme`, `UseEvents`, `UseTaskScope`, `UseNavigation`, presentation hooks) or needs an independent recomposition boundary. Do not annotate every component by default.
 - `UseApplication()` works in ordinary app-thread functions without composition.
-- CMake: define annotated composables in `.cpp`, `.cc`, or `.cxx` files processed by codegen, not header-only. mcpp also transforms module units ([cpp-modules-and-mcpp.md](cpp-modules-and-mcpp.md)).
+- Place `[[huxerui::composable]]` only on the function definition in a codegen-processed `.cpp`, `.cc`, or `.cxx` file (or mcpp module unit; see [cpp-modules-and-mcpp.md](cpp-modules-and-mcpp.md)), never on header declarations, forward declarations, or header-only inline functions. Keep header declarations plain (`View MyPanel();`) because `hcg` only transforms function definitions in compiled source units and strips the marker there.
 - Custom `UseXxx()` hooks returning non-`View` values share their composable caller's scope; do not wrap them in a `View`-returning composable.
 
 ## View value semantics and DSL style

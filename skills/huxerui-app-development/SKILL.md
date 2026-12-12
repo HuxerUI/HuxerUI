@@ -22,7 +22,7 @@ Create libraries with `--build-system cmake,mcpp` (the library default) so consu
 
 ## Core rules
 
-- Write components as ordinary functions returning `View` by value. Annotate reusable functions that call composition-bound hooks or need an independent recomposition scope with `[[huxerui::composable]]`. Do not annotate the app root.
+- Write components as ordinary functions returning `View` by value. Annotate reusable functions that call composition-bound hooks or need an independent recomposition scope with `[[huxerui::composable]]`—place it only on the function definition in a codegen-processed `.cpp`/`.cc`/`.cxx` (or module) unit, never on header or forward declarations. Do not annotate the app root.
 - Keep controlled values in app state, including the complete `TextEditingValue` for `TextField`. Use stable semantic `.Key(...)` for dynamic stateful siblings. Read `State<T>` via implicit conversion or `state->member`; see [State](references/fundamentals.md#state).
 - Follow [DSL style](references/fundamentals.md#dsl-style) in all UI code and snippets. Prefer built-in layouts, themes, events, modifiers, and services over custom extensions. Use generated `ImageResource` values for static artwork and SVG for scalable in-UI assets.
 - Terminology: use `platform` for platform implementations, windows, objects, capabilities, and bridges; use `system` for OS scheduling, tasks, requests, and assigned IDs. Preserve JNI/NDK, Java `native`, native handles, native libraries, and fixed external names.

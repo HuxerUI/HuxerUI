@@ -17,7 +17,7 @@ Containers declare children in braces, and fluent methods attach generic modifie
 
 ## Composition and state
 
-The application root owns an implicit composition scope. Mark any reusable function `[[huxerui::composable]]` when it directly calls composition-bound `UseXxx()` hooks:
+The application root owns an implicit composition scope. Mark any reusable function `[[huxerui::composable]]` when it directly calls composition-bound `UseXxx()` hooks; place the attribute only on the function definition in a codegen-processed source (or module) unit, keeping header and forward declarations plain (`View Counter();`):
 
 ```cpp
 [[huxerui::composable]]
