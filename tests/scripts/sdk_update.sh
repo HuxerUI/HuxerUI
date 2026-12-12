@@ -207,6 +207,8 @@ grep -Fq "$current_version" "$test_root/output"
 
 export TEST_NETWORK_FAILURE=true
 "$TEST_PREFIX/bin/huxerui" sdk use "$current_version" >"$test_root/output"
+grep -Fq "Shell profile: $profile" "$test_root/output"
+grep -Fq "Restart the terminal, or run: . '$profile' && hash -r" "$test_root/output"
 ( . "$profile"; test "$HUXERUI_HOME" = "$TEST_PREFIX"; test "$(huxerui --version)" = "huxerui $current_version" )
 test ! -e "$HOME/.bash_profile"
 "$TEST_PREFIX/bin/huxerui" sdk list >"$test_root/output"
@@ -238,4 +240,58 @@ if "$TEST_PREFIX/bin/huxerui" sdk use "$TEST_LATEST" >"$test_root/output" 2>&1; 
 fi
 grep -q 'does not support SDK switching' "$test_root/output"
 ( . "$profile"; test "$HUXERUI_HOME" = "$TEST_PREFIX" )
+
+for shell_name in zsh bash; do
+  default_home="$test_root/default-$shell_name-home"
+  mkdir "$default_home"
+  if [ "$shell_name" = zsh ]; then
+    if [ "$host" = macos ]; then
+      expected_profile="$default_home/.zprofile"
+      unexpected_profile="$default_home/.zshrc"
+    else
+      expected_profile="$default_home/.zshrc"
+      unexpected_profile="$default_home/.zprofile"
+    fi
+  else
+    if [ "$host" = macos ]; then
+      expected_profile="$default_home/.bash_profile"
+      unexpected_profile="$default_home/.bashrc"
+    else
+      expected_profile="$default_home/.bashrc"
+      unexpected_profile="$default_home/.bash_profile"
+    fi
+  fi
+  HOME="$default_home" SHELL="/bin/$shell_name" sh "$installer" \
+    --sdk use --prefix "$TEST_PREFIX" --version "$current_version" >"$test_root/output"
+  test -f "$expected_profile"
+  test ! -e "$unexpected_profile"
+  grep -Fq "Shell profile: $expected_profile" "$test_root/output"
+  grep -Fq "Restart the terminal, or run: . '$expected_profile' && hash -r" "$test_root/output"
+  ( . "$expected_profile"; test "$HUXERUI_HOME" = "$TEST_PREFIX" )
+done
+
+legacy_home="$test_root/legacy-profile-home"
+mkdir "$legacy_home"
+legacy_profile="$legacy_home/.zprofile"
+HOME="$legacy_home" SHELL=/bin/zsh sh "$installer" \
+  --sdk use --prefix "$TEST_PREFIX" --version "$current_version" --profile "$legacy_profile" >"$test_root/output"
+HOME="$legacy_home" SHELL=/bin/zsh "$TEST_PREFIX/bin/huxerui" sdk use "$current_version" >"$test_root/output"
+grep -Fq "Shell profile: $legacy_profile" "$test_root/output"
+test ! -e "$legacy_home/.zshrc"
+
+install_home="$test_root/default-install-home"
+mkdir "$install_home"
+if [ "$host" = macos ]; then
+  expected_install_profile="$install_home/.zprofile"
+  unexpected_install_profile="$install_home/.zshrc"
+else
+  expected_install_profile="$install_home/.zshrc"
+  unexpected_install_profile="$install_home/.zprofile"
+fi
+HOME="$install_home" SHELL=/bin/zsh TEST_NETWORK_FAILURE=false sh "$installer" \
+  --version 0.1.0 --prefix "$test_root/fresh-install" --yes >"$test_root/output"
+test -f "$expected_install_profile"
+test ! -e "$unexpected_install_profile"
+grep -Fq "Restart the terminal, or run: . '$expected_install_profile' && hash -r" "$test_root/output"
+
 printf 'SDK update tests passed.\n'

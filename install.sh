@@ -188,17 +188,17 @@ fi
 if [ -z "$profile" ]; then
   case "${SHELL:-}" in
   */zsh)
-    if [ "$host_system" = "android" ]; then
-      profile="$HOME/.zshrc"
-    else
+    if [ "$host_system" = "macos" ]; then
       profile="$HOME/.zprofile"
+    else
+      profile="$HOME/.zshrc"
     fi
     ;;
   */bash)
-    if [ "$host_system" = "android" ]; then
-      profile="$HOME/.bashrc"
-    else
+    if [ "$host_system" = "macos" ]; then
       profile="$HOME/.bash_profile"
+    else
+      profile="$HOME/.bashrc"
     fi
     ;;
   *)
@@ -414,7 +414,8 @@ select_sdk() {
 
 print_selection() {
   printf 'Selected HuxerUI SDK %s at %s\n' "$version" "$prefix"
-  printf 'Restart the terminal to use the updated environment. Shell profile: %s\n' "$profile"
+  printf 'Shell profile: %s\n' "$profile"
+  printf 'Restart the terminal, or run: . %s && hash -r\n' "$(shell_quote "$profile")"
 }
 
 if [ -n "$sdk_command" ]; then
@@ -723,6 +724,6 @@ if [ -n "$sdk_command" ]; then
 else
   printf 'HuxerUI SDK installed at %s\n' "$prefix"
   if [ "$update" = false ]; then
-    printf 'Restart the terminal or run: . %s\n' "$profile"
+    printf 'Restart the terminal, or run: . %s && hash -r\n' "$(shell_quote "$profile")"
   fi
 fi
