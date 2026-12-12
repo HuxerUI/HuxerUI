@@ -32,6 +32,17 @@ ColorSpaceRef CreateSrgbColorSpace() {
   return ColorSpaceRef(CGColorSpaceCreateWithName(kCGColorSpaceSRGB), CGColorSpaceRelease);
 }
 
+bool IsSrgbMetalPixelFormat(MTLPixelFormat format) noexcept {
+  return format == MTLPixelFormatBGRA8Unorm_sRGB || format == MTLPixelFormatRGBA8Unorm_sRGB;
+}
+
+ColorSpaceRef CreateMetalInputColorSpace(MTLPixelFormat format) {
+  // Metal hardware decodes *_sRGB textures to linear values on shader read, whereas *_Unorm textures expose
+  // sRGB-encoded values directly.
+  const CFStringRef name = IsSrgbMetalPixelFormat(format) ? kCGColorSpaceLinearSRGB : kCGColorSpaceSRGB;
+  return ColorSpaceRef(CGColorSpaceCreateWithName(name), CGColorSpaceRelease);
+}
+
 Bitmap CopyFramePixels(CIImage* image, CIContext* context) {
   if (image == nil || context == nil || CGRectIsEmpty(image.extent) || CGRectIsInfinite(image.extent)) {
     throw std::runtime_error("HuxerUI could not read the texture frame");
@@ -317,7 +328,7 @@ CIImage* MakeMetalFrameImage(id<MTLTexture> frame, MetalTexture::Origin origin) 
   if (frame == nil) {
     return nil;
   }
-  const ColorSpaceRef color_space = CreateSrgbColorSpace();
+  const ColorSpaceRef color_space = CreateMetalInputColorSpace(frame.pixelFormat);
   if (!color_space) {
     return nil;
   }
