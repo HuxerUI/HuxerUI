@@ -21,7 +21,7 @@ permissions:
 
 env:
   RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
-  RELEASE_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only && github.sha || github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+  RELEASE_REF: ${{ github.sha }}
 
 concurrency:
   group: sdk-release-${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
@@ -31,14 +31,10 @@ jobs:
   validate:
     name: Validate release
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     outputs:
       version: ${{ steps.release.outputs.version }}
     steps:
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
       - name: Validate tag and version
         id: release
         run: >-
@@ -49,21 +45,15 @@ jobs:
           -P ${{ github.workspace }}/cmake/ValidateSdkRelease.cmake
       - name: Test SDK archive assembly
         run: python3 -I tests/scripts/assemble_sdk_archives_test.py
-      - name: Create release tag
+      - name: Reject overwriting published release
         if: github.event_name == 'workflow_dispatch' && inputs.validation_only == false
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if git show-ref --verify --quiet "refs/tags/${RELEASE_TAG}"; then
-            existing_commit="$(git rev-list -n 1 "refs/tags/${RELEASE_TAG}")"
-            if [ "${existing_commit}" != "${GITHUB_SHA}" ]; then
-              echo "Release tag ${RELEASE_TAG} already points to ${existing_commit}, not ${GITHUB_SHA}" >&2
-              exit 1
-            fi
-            echo "Release tag ${RELEASE_TAG} already points to ${GITHUB_SHA}"
-            exit 0
+          if [ "$(gh release view "${RELEASE_TAG}" --json isDraft --jq '.isDraft' 2>/dev/null || true)" = "false" ]; then
+            echo "Release ${RELEASE_TAG} is already published and cannot be overwritten" >&2
+            exit 1
           fi
-
-          git tag "${RELEASE_TAG}" "${GITHUB_SHA}"
-          git push origin "refs/tags/${RELEASE_TAG}"
 
   android-artifacts:
     name: Build Android platform artifacts
@@ -819,6 +809,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ "$(gh release view "${RELEASE_TAG}" --json isDraft --jq '.isDraft' 2>/dev/null || true)" = "false" ]; then
+            echo "Release ${RELEASE_TAG} is already published and cannot be overwritten" >&2
+            exit 1
+          fi
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            existing_commit="$(git ls-remote --tags origin "refs/tags/${RELEASE_TAG}" "refs/tags/${RELEASE_TAG}^{}" | awk 'END { print $1 }')"
+            if [ "${existing_commit}" != "${GITHUB_SHA}" ]; then
+              git tag -f "${RELEASE_TAG}" "${GITHUB_SHA}"
+              git push --force origin "refs/tags/${RELEASE_TAG}"
+            fi
+          fi
+
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             gh release edit "${RELEASE_TAG}" \
               --prerelease=false \
