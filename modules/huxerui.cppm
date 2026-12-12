@@ -568,6 +568,8 @@ export namespace huxerui {
     using huxerui::TransformEvent;
     using huxerui::TransformEvents;
     using huxerui::TransformGesture;
+    using huxerui::TransformInputEvent;
+    using huxerui::TransformInputPhase;
     using huxerui::TransformOrigin;
     using huxerui::Transition;
     using huxerui::TransitionContext;

@@ -1013,4 +1013,42 @@ TEST_CASE("Windowless snapshot reports omission only beyond the difference limit
   REQUIRE(std::count(diff.begin(), diff.end(), '\n') == std::min(differences, 64) + (differences > 64 ? 1 : 0));
 }
 
+TEST_CASE("Windowless transform input routes trackpad pinch and rotation without implicit pumping", "[ui-testing]") {
+  Application application([]() -> View {
+    auto zoom = UseState(1.0F);
+    auto angle = UseState(0.0F);
+    auto ended = UseState(0);
+    return Column {
+      Text(std::to_string(static_cast<int>(zoom.Get() * 100.0F)) + "/" +
+           std::to_string(static_cast<int>(angle.Get() * 100.0F)) + "/" + std::to_string(ended.Get()))
+          .Key("status")
+          .With(Frame{160.0F, 30.0F}),
+      Stack {}
+          .Key("surface")
+          .With(Frame{160.0F, 120.0F}, TransformGesture{})
+          .On<TransformEvents::Changed>([zoom, angle](const TransformEvent& event) mutable {
+            zoom = zoom.Get() * event.scale;
+            angle = angle.Get() + event.rotation;
+          })
+          .On<TransformEvents::Ended>([ended](const TransformEvent&) mutable { ended = ended.Get() + 1; }),
+    };
+  }, {.show_debug_overlay = false});
+  UiTest ui(application, {.viewport = {200.0F, 200.0F}, .resource_provider = {}});
+
+  // Outside the TransformGesture surface, Begin is not consumed.
+  REQUIRE_FALSE(ui.SendTransform({.phase = TransformInputPhase::Begin, .position = {10.0F, 10.0F}}));
+
+  const Point center = {80.0F, 90.0F};
+  REQUIRE(ui.SendTransform({.phase = TransformInputPhase::Begin, .position = center}));
+  REQUIRE(ui.SendTransform({.phase = TransformInputPhase::Update, .position = center, .scale = 1.5F, .rotation = 0.25F}));
+  REQUIRE(ui.SendTransform({.phase = TransformInputPhase::End, .position = center}));
+  // Raw input does not pump implicitly; observed tree updates after Pump().
+  REQUIRE(ui.Find(UiSelector::Key("status")).One().text == "100/0/0");
+  ui.Pump();
+  REQUIRE(ui.Find(UiSelector::Key("status")).One().text == "150/25/1");
+
+  REQUIRE_THROWS_AS(ui.SendTransform({.phase = TransformInputPhase::Update, .position = center, .scale = 0.0F}),
+                    std::invalid_argument);
+}
+
 } // namespace huxerui::test

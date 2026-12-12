@@ -1,5 +1,8 @@
 #include <windows.h>
 #include <windowsx.h>
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
+#include <directmanipulation.h>
+#endif
 #include <dwmapi.h>
 #include <objbase.h>
 #include <ole2.h>
@@ -13,6 +16,7 @@
 #include <wrl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -68,6 +72,9 @@ constexpr UINT kWindowCommandMessage = WM_APP + 3;
 constexpr UINT kFullscreenMessage = WM_APP + 4;
 constexpr UINT kApplicationDragMessage = WM_APP + 5;
 constexpr UINT_PTR kFrameTimer = 1;
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
+constexpr UINT_PTR kDirectManipulationTimer = 2;
+#endif
 constexpr float kDipsPerInch = 96.0F;
 constexpr DWORD pointer_pass_through_style = WS_EX_LAYERED | WS_EX_TRANSPARENT;
 #if defined(WS_EX_NOREDIRECTIONBITMAP)
@@ -151,6 +158,530 @@ private:
   bool apartment_initialized_ = false;
   bool observing_ = false;
 };
+
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
+/// Bridges Windows Precision Touchpad gestures from DirectManipulation into HuxerUI transform and scroll inputs.
+class Win32DirectManipulation final {
+public:
+  using TransformCallback = std::function<void(const TransformInputEvent&)>;
+  using ScrollCallback = std::function<void(const ScrollInputEvent&)>;
+  using PointProvider = std::function<Point()>;
+  using ScaleProvider = std::function<float()>;
+  using ModifiersProvider = std::function<KeyModifiers()>;
+  using PollingCallback = std::function<void(bool)>;
+
+  Win32DirectManipulation() = default;
+  ~Win32DirectManipulation() {
+    Shutdown();
+  }
+
+  Win32DirectManipulation(const Win32DirectManipulation&) = delete;
+  Win32DirectManipulation& operator=(const Win32DirectManipulation&) = delete;
+
+  bool Initialize(
+      HWND window,
+      RECT client_rect,
+      TransformCallback on_transform,
+      ScrollCallback on_scroll,
+      PointProvider cursor_position,
+      ScaleProvider dpi_scale,
+      ModifiersProvider modifiers,
+      PollingCallback set_polling
+  ) {
+    Shutdown();
+    if (window == nullptr) {
+      return false;
+    }
+
+    Microsoft::WRL::ComPtr<IDirectManipulationManager> manager;
+    if (FAILED(CoCreateInstance(
+            CLSID_DirectManipulationManager, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(manager.GetAddressOf())
+        ))) {
+      return false;
+    }
+    Microsoft::WRL::ComPtr<IDirectManipulationUpdateManager> update_manager;
+    if (FAILED(manager->GetUpdateManager(IID_PPV_ARGS(update_manager.GetAddressOf())))) {
+      return false;
+    }
+    Microsoft::WRL::ComPtr<IDirectManipulationViewport> viewport;
+    if (FAILED(manager->CreateViewport(nullptr, window, IID_PPV_ARGS(viewport.GetAddressOf())))) {
+      return false;
+    }
+
+    constexpr DIRECTMANIPULATION_CONFIGURATION configuration =
+        DIRECTMANIPULATION_CONFIGURATION_INTERACTION | DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_X |
+        DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_Y | DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_INERTIA |
+        DIRECTMANIPULATION_CONFIGURATION_SCALING;
+    if (FAILED(viewport->ActivateConfiguration(configuration)) ||
+        FAILED(viewport->SetViewportOptions(DIRECTMANIPULATION_VIEWPORT_OPTIONS_MANUALUPDATE))) {
+      HUXERUI_DISCARD(viewport->Abandon());
+      return false;
+    }
+
+    Microsoft::WRL::ComPtr<IDirectManipulationContent> content;
+    Microsoft::WRL::ComPtr<IDirectManipulationPrimaryContent> primary_content;
+    if (FAILED(viewport->GetPrimaryContent(IID_PPV_ARGS(content.GetAddressOf()))) ||
+        FAILED(content.As(&primary_content))) {
+      HUXERUI_DISCARD(viewport->Abandon());
+      return false;
+    }
+
+    HUXERUI_DISCARD(viewport->SetChaining(DIRECTMANIPULATION_MOTION_NONE));
+    HUXERUI_DISCARD(primary_content->SetZoomBoundaries(kMinZoomBoundary, kMaxZoomBoundary));
+
+    Microsoft::WRL::ComPtr<EventHandler> handler;
+    handler.Attach(new EventHandler(this));
+    DWORD cookie = 0;
+    if (FAILED(viewport->AddEventHandler(window, handler.Get(), &cookie))) {
+      handler->Detach();
+      HUXERUI_DISCARD(viewport->Abandon());
+      return false;
+    }
+
+    window_ = window;
+    on_transform_ = std::move(on_transform);
+    on_scroll_ = std::move(on_scroll);
+    cursor_position_ = std::move(cursor_position);
+    dpi_scale_ = std::move(dpi_scale);
+    modifiers_ = std::move(modifiers);
+    set_polling_ = std::move(set_polling);
+    manager_ = std::move(manager);
+    update_manager_ = std::move(update_manager);
+    viewport_ = std::move(viewport);
+    content_ = std::move(content);
+    primary_content_ = std::move(primary_content);
+    handler_ = std::move(handler);
+    event_cookie_ = cookie;
+
+    Resize(client_rect);
+    if (FAILED(viewport_->Enable()) || FAILED(manager_->Activate(window_))) {
+      Shutdown();
+      return false;
+    }
+    return true;
+  }
+
+  void Shutdown() noexcept {
+    CancelActiveGesture();
+    SetPolling(false);
+    if (handler_) {
+      handler_->Detach();
+    }
+    if (viewport_) {
+      HUXERUI_DISCARD(viewport_->Stop());
+      if (event_cookie_ != 0) {
+        HUXERUI_DISCARD(viewport_->RemoveEventHandler(event_cookie_));
+        event_cookie_ = 0;
+      }
+      HUXERUI_DISCARD(viewport_->Abandon());
+    }
+    if (manager_ && window_ != nullptr) {
+      HUXERUI_DISCARD(manager_->Deactivate(window_));
+    }
+    primary_content_.Reset();
+    content_.Reset();
+    viewport_.Reset();
+    update_manager_.Reset();
+    manager_.Reset();
+    handler_.Reset();
+    window_ = nullptr;
+    gesture_mode_ = GestureMode::None;
+    status_ = DIRECTMANIPULATION_READY;
+    pending_polls_ = 0;
+  }
+
+  bool IsAvailable() const noexcept {
+    return viewport_ != nullptr && update_manager_ != nullptr;
+  }
+
+  void Resize(RECT client_rect) {
+    if (!viewport_ || !content_) {
+      return;
+    }
+    const LONG width = std::max<LONG>(1, client_rect.right - client_rect.left);
+    const LONG height = std::max<LONG>(1, client_rect.bottom - client_rect.top);
+    const LONG content_width = std::max<LONG>(width * kContentScaleMultiplier, kMinimumContentExtent);
+    const LONG content_height = std::max<LONG>(height * kContentScaleMultiplier, kMinimumContentExtent);
+    content_origin_x_ = (content_width - width) / 2;
+    content_origin_y_ = (content_height - height) / 2;
+
+    const RECT viewport_rect{0, 0, width, height};
+    const RECT content_rect{0, 0, content_width, content_height};
+    HUXERUI_DISCARD(viewport_->SetViewportRect(&viewport_rect));
+    HUXERUI_DISCARD(content_->SetContentRect(&content_rect));
+    if (status_ == DIRECTMANIPULATION_READY) {
+      ResetContentTransform();
+    }
+  }
+
+  bool HandlePointerHitTest(UINT32 pointer_id) {
+    if (!IsAvailable()) {
+      return false;
+    }
+    POINTER_INPUT_TYPE pointer_type = PT_POINTER;
+    if (!GetPointerType(pointer_id, &pointer_type) || pointer_type != PT_TOUCHPAD) {
+      return false;
+    }
+    if (FAILED(viewport_->SetContact(pointer_id))) {
+      return false;
+    }
+    if (cursor_position_) {
+      last_cursor_position_ = cursor_position_();
+    }
+    pending_polls_ = kMaxPendingPolls;
+    SetPolling(true);
+    return true;
+  }
+
+  void Update() {
+    if (!update_manager_) {
+      return;
+    }
+    HUXERUI_DISCARD(update_manager_->Update(nullptr));
+    if (status_ == DIRECTMANIPULATION_RUNNING || status_ == DIRECTMANIPULATION_INERTIA) {
+      pending_polls_ = 0;
+      return;
+    }
+    if (pending_polls_ > 0) {
+      --pending_polls_;
+      if (pending_polls_ == 0) {
+        SetPolling(false);
+      }
+    } else {
+      SetPolling(false);
+    }
+  }
+
+  void CancelActiveGesture() noexcept {
+    if (gesture_mode_ == GestureMode::Zoom && on_transform_) {
+      gesture_mode_ = GestureMode::None;
+      try {
+        on_transform_({
+            TransformInputPhase::Cancel,
+            CurrentCursorPosition(),
+            {},
+            1.0F,
+            0.0F,
+            PointerDeviceKind::Trackpad,
+            CurrentModifiers(),
+        });
+      } catch (...) {
+      }
+    } else {
+      gesture_mode_ = GestureMode::None;
+    }
+    if (viewport_ && (status_ == DIRECTMANIPULATION_RUNNING || status_ == DIRECTMANIPULATION_INERTIA)) {
+      HUXERUI_DISCARD(viewport_->Stop());
+    }
+  }
+
+private:
+  enum class GestureMode {
+    None,
+    Scroll,
+    Zoom,
+  };
+
+  class EventHandler final : public IDirectManipulationViewportEventHandler {
+  public:
+    explicit EventHandler(Win32DirectManipulation* owner) noexcept : owner_(owner) {}
+
+    void Detach() noexcept {
+      owner_ = nullptr;
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** object) override {
+      if (object == nullptr) {
+        return E_POINTER;
+      }
+      if (riid == IID_IUnknown || riid == __uuidof(IDirectManipulationViewportEventHandler)) {
+        *object = static_cast<IDirectManipulationViewportEventHandler*>(this);
+        AddRef();
+        return S_OK;
+      }
+      *object = nullptr;
+      return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override {
+      return ref_count_.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
+
+    ULONG STDMETHODCALLTYPE Release() override {
+      const ULONG remaining = ref_count_.fetch_sub(1, std::memory_order_acq_rel) - 1;
+      if (remaining == 0) {
+        delete this;
+      }
+      return remaining;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnViewportStatusChanged(
+        IDirectManipulationViewport*,
+        DIRECTMANIPULATION_STATUS current,
+        DIRECTMANIPULATION_STATUS previous
+    ) override {
+      if (owner_ != nullptr) {
+        owner_->HandleViewportStatusChanged(current, previous);
+      }
+      return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnViewportUpdated(IDirectManipulationViewport*) override {
+      return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnContentUpdated(
+        IDirectManipulationViewport*,
+        IDirectManipulationContent* content
+    ) override {
+      if (owner_ != nullptr && content != nullptr) {
+        owner_->HandleContentUpdated(*content);
+      }
+      return S_OK;
+    }
+
+  private:
+    std::atomic<ULONG> ref_count_{1};
+    Win32DirectManipulation* owner_ = nullptr;
+  };
+
+  static constexpr LONG kContentScaleMultiplier = 25;
+  static constexpr LONG kMinimumContentExtent = 200000;
+  static constexpr float kMinZoomBoundary = 0.05F;
+  static constexpr float kMaxZoomBoundary = 20.0F;
+  static constexpr float kScaleEpsilon = 0.0001F;
+  static constexpr int kMaxPendingPolls = 16;
+
+  Point CurrentCursorPosition() noexcept {
+    if (cursor_position_) {
+      last_cursor_position_ = cursor_position_();
+    }
+    return last_cursor_position_;
+  }
+
+  float CurrentDpiScale() const noexcept {
+    if (!dpi_scale_) {
+      return 1.0F;
+    }
+    return std::max(0.01F, dpi_scale_());
+  }
+
+  KeyModifiers CurrentModifiers() const noexcept {
+    return modifiers_ ? modifiers_() : KeyModifiers{};
+  }
+
+  void SetPolling(bool active) noexcept {
+    if (polling_ == active) {
+      return;
+    }
+    polling_ = active;
+    if (set_polling_) {
+      try {
+        set_polling_(active);
+      } catch (...) {
+      }
+    }
+  }
+
+  void ResetContentTransform() noexcept {
+    if (!content_) {
+      return;
+    }
+    float matrix[6]{
+        1.0F,
+        0.0F,
+        0.0F,
+        1.0F,
+        static_cast<float>(-content_origin_x_),
+        static_cast<float>(-content_origin_y_),
+    };
+    resetting_transform_ = true;
+    HUXERUI_DISCARD(content_->SyncContentTransform(matrix, 6));
+    resetting_transform_ = false;
+    last_scale_ = 1.0F;
+    last_x_ = matrix[4];
+    last_y_ = matrix[5];
+    has_last_transform_ = true;
+  }
+
+  void HandleViewportStatusChanged(DIRECTMANIPULATION_STATUS current, DIRECTMANIPULATION_STATUS previous) {
+    status_ = current;
+    if (current == DIRECTMANIPULATION_RUNNING) {
+      pending_polls_ = 0;
+      SetPolling(true);
+      if (previous != DIRECTMANIPULATION_RUNNING && previous != DIRECTMANIPULATION_INERTIA) {
+        gesture_mode_ = GestureMode::None;
+        has_last_transform_ = false;
+        if (content_) {
+          float matrix[6]{};
+          if (SUCCEEDED(content_->GetContentTransform(matrix, 6)) && matrix[0] > 0.0F) {
+            last_scale_ = matrix[0];
+            last_x_ = matrix[4];
+            last_y_ = matrix[5];
+            has_last_transform_ = true;
+          }
+        }
+      }
+      return;
+    }
+
+    if (current == DIRECTMANIPULATION_INERTIA) {
+      SetPolling(true);
+      if (gesture_mode_ == GestureMode::Zoom) {
+        EndZoomGesture(TransformInputPhase::End);
+      }
+      return;
+    }
+
+    if (gesture_mode_ == GestureMode::Zoom) {
+      const TransformInputPhase terminal =
+          current == DIRECTMANIPULATION_READY ? TransformInputPhase::End : TransformInputPhase::Cancel;
+      EndZoomGesture(terminal);
+    } else {
+      gesture_mode_ = GestureMode::None;
+    }
+
+    if (current == DIRECTMANIPULATION_READY) {
+      ResetContentTransform();
+      if (pending_polls_ == 0) {
+        SetPolling(false);
+      }
+    } else {
+      SetPolling(false);
+    }
+  }
+
+  void EndZoomGesture(TransformInputPhase phase) {
+    gesture_mode_ = GestureMode::None;
+    if (on_transform_) {
+      on_transform_({
+          phase,
+          CurrentCursorPosition(),
+          {},
+          1.0F,
+          0.0F,
+          PointerDeviceKind::Trackpad,
+          CurrentModifiers(),
+      });
+    }
+  }
+
+  void HandleContentUpdated(IDirectManipulationContent& content) {
+    if (resetting_transform_) {
+      return;
+    }
+    if (status_ != DIRECTMANIPULATION_RUNNING && status_ != DIRECTMANIPULATION_INERTIA) {
+      return;
+    }
+    float matrix[6]{};
+    if (FAILED(content.GetContentTransform(matrix, 6))) {
+      return;
+    }
+    const float scale = matrix[0];
+    const float tx = matrix[4];
+    const float ty = matrix[5];
+    if (!std::isfinite(scale) || scale <= 0.0F || !std::isfinite(tx) || !std::isfinite(ty)) {
+      return;
+    }
+    if (!has_last_transform_) {
+      last_scale_ = scale;
+      last_x_ = tx;
+      last_y_ = ty;
+      has_last_transform_ = true;
+      return;
+    }
+
+    const float scale_ratio = scale / last_scale_;
+    const float dx = tx - last_x_;
+    const float dy = ty - last_y_;
+    last_scale_ = scale;
+    last_x_ = tx;
+    last_y_ = ty;
+
+    const bool has_scale = std::abs(scale_ratio - 1.0F) > kScaleEpsilon;
+    const bool has_pan = dx != 0.0F || dy != 0.0F;
+    if (!has_scale && !has_pan) {
+      return;
+    }
+
+    const Point cursor = CurrentCursorPosition();
+    const KeyModifiers modifiers = CurrentModifiers();
+
+    if (gesture_mode_ == GestureMode::None) {
+      if (has_scale && status_ == DIRECTMANIPULATION_RUNNING) {
+        gesture_mode_ = GestureMode::Zoom;
+        if (on_transform_) {
+          on_transform_({
+              TransformInputPhase::Begin,
+              cursor,
+              {},
+              scale_ratio,
+              0.0F,
+              PointerDeviceKind::Trackpad,
+              modifiers,
+          });
+        }
+        return;
+      }
+      if (has_pan) {
+        gesture_mode_ = GestureMode::Scroll;
+      }
+    }
+
+    if (gesture_mode_ == GestureMode::Zoom) {
+      if (has_scale && status_ == DIRECTMANIPULATION_RUNNING && on_transform_) {
+        on_transform_({
+            TransformInputPhase::Update,
+            cursor,
+            {},
+            scale_ratio,
+            0.0F,
+            PointerDeviceKind::Trackpad,
+            modifiers,
+        });
+      }
+      return;
+    }
+
+    if (gesture_mode_ == GestureMode::Scroll && has_pan && on_scroll_) {
+      const float dpi_scale = CurrentDpiScale();
+      on_scroll_({
+          cursor,
+          -dx / dpi_scale,
+          -dy / dpi_scale,
+          modifiers,
+      });
+    }
+  }
+
+  HWND window_ = nullptr;
+  TransformCallback on_transform_;
+  ScrollCallback on_scroll_;
+  PointProvider cursor_position_;
+  ScaleProvider dpi_scale_;
+  ModifiersProvider modifiers_;
+  PollingCallback set_polling_;
+  Microsoft::WRL::ComPtr<IDirectManipulationManager> manager_;
+  Microsoft::WRL::ComPtr<IDirectManipulationUpdateManager> update_manager_;
+  Microsoft::WRL::ComPtr<IDirectManipulationViewport> viewport_;
+  Microsoft::WRL::ComPtr<IDirectManipulationContent> content_;
+  Microsoft::WRL::ComPtr<IDirectManipulationPrimaryContent> primary_content_;
+  Microsoft::WRL::ComPtr<EventHandler> handler_;
+  DWORD event_cookie_ = 0;
+  LONG content_origin_x_ = 0;
+  LONG content_origin_y_ = 0;
+  DIRECTMANIPULATION_STATUS status_ = DIRECTMANIPULATION_READY;
+  GestureMode gesture_mode_ = GestureMode::None;
+  Point last_cursor_position_;
+  float last_scale_ = 1.0F;
+  float last_x_ = 0.0F;
+  float last_y_ = 0.0F;
+  bool has_last_transform_ = false;
+  bool resetting_transform_ = false;
+  bool polling_ = false;
+  int pending_polls_ = 0;
+};
+#endif // !defined(HUXERUI_WINDOWS_7_COMPAT)
 
 enum class MouseTrackingArea {
   None,
@@ -1496,6 +2027,28 @@ private:
                                                return HandleOverlayMessage(source, message, w_param, l_param);
                                              });
     file_drop_ = std::make_unique<Win32FileDrop>(window_, *this, [this] { return DpiScale(); });
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
+    RECT initial_client{};
+    GetClientRect(window_, &initial_client);
+    HUXERUI_DISCARD(direct_manipulation_.Initialize(
+        window_,
+        initial_client,
+        [this](const TransformInputEvent& event) {
+          if (IsInitialized()) {
+            HUXERUI_DISCARD(UiWindow::HandleTransformInput(event));
+          }
+        },
+        [this](const ScrollInputEvent& event) {
+          if (IsInitialized()) {
+            HUXERUI_DISCARD(UiWindow::HandleScrollInput(event));
+          }
+        },
+        [this] { return CursorClientPoint(); },
+        [this] { return DpiScale(); },
+        [] { return CurrentKeyModifiers(); },
+        [this](bool active) { SetDirectManipulationPolling(active); }
+    ));
+#endif
     InitializeWindow(application, std::move(content), options, configuration);
     if (custom_chrome_) {
       first_nc_calc_ = false;
@@ -1521,6 +2074,10 @@ private:
 
   void Cleanup() noexcept {
     system_theme_.Stop();
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
+    SetDirectManipulationPolling(false);
+    direct_manipulation_.Shutdown();
+#endif
     Retire();
     file_drop_.reset();
     text_input_.Reset();
@@ -1675,6 +2232,35 @@ private:
         static_cast<float>(point.y) / scale,
     };
   }
+
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
+  Point CursorClientPoint() const noexcept {
+    POINT cursor{};
+    if (window_ == nullptr || !GetCursorPos(&cursor) || !ScreenToClient(window_, &cursor)) {
+      return last_pointer_position_;
+    }
+    const float scale = DpiScale();
+    return {
+        static_cast<float>(cursor.x) / scale,
+        static_cast<float>(cursor.y) / scale,
+    };
+  }
+
+  void SetDirectManipulationPolling(bool active) noexcept {
+    if (window_ == nullptr) {
+      direct_manipulation_timer_armed_ = false;
+      return;
+    }
+    if (active) {
+      if (!direct_manipulation_timer_armed_) {
+        direct_manipulation_timer_armed_ = SetTimer(window_, kDirectManipulationTimer, 16, nullptr) != 0;
+      }
+    } else if (direct_manipulation_timer_armed_) {
+      KillTimer(window_, kDirectManipulationTimer);
+      direct_manipulation_timer_armed_ = false;
+    }
+  }
+#endif
 
   LRESULT ResizeHitTest(LPARAM position) const noexcept {
     if (!resizable_ || window_ == nullptr || IsZoomed(window_)) {
@@ -2141,6 +2727,10 @@ private:
       text_input_.SetDpiScale(DpiScale());
       return 0;
     case WM_DESTROY:
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
+      SetDirectManipulationPolling(false);
+      direct_manipulation_.Shutdown();
+#endif
       file_drop_.reset();
       text_input_.SetWindow(nullptr);
       accessibility_.Reset();
@@ -2167,6 +2757,11 @@ private:
     case WM_ERASEBKGND:
       return 1;
     case WM_ACTIVATE:
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
+      if (IsIconic(window) || LOWORD(w_param) == WA_INACTIVE) {
+        direct_manipulation_.CancelActiveGesture();
+      }
+#endif
       UpdateApplicationLifecycleState(
           IsIconic(window)                 ? ApplicationLifecycleState::Background
           : LOWORD(w_param) == WA_INACTIVE ? ApplicationLifecycleState::Inactive
@@ -2176,6 +2771,15 @@ private:
     case WM_SIZE:
       capture_revision_ = 0;
       renderer_.Resize(window_, dpi_);
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
+      if (w_param != SIZE_MINIMIZED) {
+        RECT resized_client{};
+        GetClientRect(window, &resized_client);
+        direct_manipulation_.Resize(resized_client);
+      } else {
+        direct_manipulation_.CancelActiveGesture();
+      }
+#endif
       if (platform_views_) {
         platform_views_->Resize();
       }
@@ -2293,7 +2897,24 @@ private:
         }
         return 0;
       }
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
+      if (w_param == kDirectManipulationTimer) {
+        direct_manipulation_.Update();
+        return 0;
+      }
+#endif
       break;
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
+    case DM_POINTERHITTEST:
+      if (IsInitialized() && direct_manipulation_.IsAvailable()) {
+        const Point cursor = CursorClientPoint();
+        if (!InternalAccess::HitTestPlatformView(*this, cursor).has_value() &&
+            direct_manipulation_.HandlePointerHitTest(GET_POINTERID_WPARAM(w_param))) {
+          return 0;
+        }
+      }
+      break;
+#endif
     case WM_NCMOUSEMOVE:
       if (custom_chrome_) {
         TrackMouse(MouseTrackingArea::NonClient, window);
@@ -2445,6 +3066,10 @@ private:
   Win32Renderer renderer_;
   std::unique_ptr<Win32PlatformViews> platform_views_;
   std::unique_ptr<Win32FileDrop> file_drop_;
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
+  Win32DirectManipulation direct_manipulation_;
+  bool direct_manipulation_timer_armed_ = false;
+#endif
 };
 
 std::unique_ptr<UiWindow> WindowsRuntime::CreateUiWindow(ViewFactory content, const WindowOptions& options) {

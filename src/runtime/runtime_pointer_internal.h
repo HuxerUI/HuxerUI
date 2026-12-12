@@ -16,6 +16,8 @@ public:
 
   void HandlePointerEvent(const PointerEvent& event);
 
+  bool HandleTransformInput(const TransformInputEvent& event);
+
   bool HasContextMenuHandler(Point position) const;
 
   void RefreshHover(bool moved);
@@ -42,6 +44,8 @@ private:
   void HandlePointerUp(const PointerEvent& event);
 
   void HandlePointerCancel(const PointerEvent& event);
+
+  void CancelTransformInput(std::optional<Point> position = std::nullopt);
 
   void BeginPointerInteraction(PointerSession& session, std::uint64_t node_identity, const PointerEvent& event);
 
@@ -114,6 +118,7 @@ private:
   std::optional<PointerHoverState> pointer_hover_;
   PointerCursorKind pointer_cursor_kind_ = PointerCursorKind::Default;
   std::unordered_map<std::int64_t, PointerSession> pointer_sessions_;
+  std::optional<TransformInputSession> transform_input_;
   std::weak_ptr<WindowDrag> incoming_drag_;
 
   friend class TextInteraction;

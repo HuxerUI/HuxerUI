@@ -309,7 +309,7 @@ private:
   friend class detail::DropTargetExtension;
 };
 
-// Recognizes the combined translation, scale, and rotation of two or more pointers.
+// Recognizes combined translation, scale, and rotation from multi-touch pointers or desktop trackpad gestures.
 struct TransformGesture {
   static const detail::ModifierDescriptor& Descriptor();
 
@@ -318,9 +318,10 @@ struct TransformGesture {
 
 // Describes one incremental update from a recognized TransformGesture.
 struct TransformEvent {
-  // Device kind shared by every pointer in the transform.
+  // Device kind associated with this transform gesture.
   PointerDeviceKind device_kind = PointerDeviceKind::Touch;
-  // Number of physical pointers participating after this lifecycle transition.
+  // Number of physical pointers participating after this lifecycle transition, or zero for OS-synthesized trackpad
+  // gestures that do not expose individual contact identities.
   std::uint32_t pointer_count = 0;
   // Current centroid in the modifier owner's frozen node-local logical coordinate space.
   Point centroid;
@@ -336,15 +337,15 @@ struct TransformEvent {
   bool operator==(const TransformEvent&) const = default;
 };
 
-// Typed lifecycle event keys emitted after a TransformGesture owns at least two pointers.
+// Typed lifecycle event keys emitted while a TransformGesture owns an active multi-pointer or trackpad transform.
 struct TransformEvents {
-  // Emitted once when the second compatible pointer accepts the transform.
+  // Emitted once with an identity delta when the transform starts.
   struct Started : Event<void(const TransformEvent&)> {};
-  // Emitted for geometry changes and identity rebases after the participating pointer set changes.
+  // Emitted for incremental geometry changes and pointer-set identity rebases.
   struct Changed : Event<void(const TransformEvent&)> {};
-  // Emitted when a normal pointer Up leaves fewer than two participating pointers.
+  // Emitted once with an identity delta when the transform completes normally.
   struct Ended : Event<void(const TransformEvent&)> {};
-  // Emitted once when an accepted transform is canceled without normal completion.
+  // Emitted once with an identity delta when an active transform is canceled without normal completion.
   struct Canceled : Event<void(const TransformEvent&)> {};
 };
 

@@ -406,7 +406,7 @@ Attach `PageTransition` to a page root to override Push/Pop/Replace effects (see
 
 ## Gestures
 
-Built-in controls and scrolling share the gesture arbitration system. Custom Views can attach click, multi-tap, long-press, drag, and multi-pointer transform recognizers:
+Built-in controls and scrolling share the gesture arbitration system. Custom Views can attach click, multi-tap, long-press, drag, and multi-pointer or desktop trackpad transform recognizers:
 
 ```cpp
 return Canvas(content)
@@ -418,7 +418,7 @@ return Canvas(content)
     });
 ```
 
-`TransformEvent` reports incremental pan, scale, and clockwise rotation around the centroid, with logical coordinates and explicit cancellation; avoid duplicating built-in recognizers with raw pointer state machines.
+`TransformEvent` reports incremental pan, scale, and clockwise rotation around the centroid from both multi-touch pointers and desktop trackpad pinch/rotation gestures (`device_kind == PointerDeviceKind::Trackpad`, `pointer_count == 0`), with logical coordinates and explicit cancellation; avoid duplicating built-in recognizers with raw pointer state machines or platform gesture hooks.
 
 For raw pointer input, `PointerEvent::changed_button` identifies the added/removed button, `pressed_buttons` and `IsButtonPressed()` report active chords (only the primary button drives built-in clicks, selection, drag, and scroll), `ViewEvents::Pointer` observes raw Down/Move/Up/Cancel on the deepest target, and `ViewEvents::PointerIntercept` returns `true` to claim exclusive ownership (canceling pending recognizers). Bind `ViewEvents::ContextMenuRequested` for context actions (receiving window-local position for secondary-button clicks or focused center for Context Menu / Shift+F10) without blocking primary clicks or scrolling behind the View.
 

@@ -98,6 +98,8 @@ enum class PointerDeviceKind {
   Touch,
   /// A pen or stylus.
   Pen,
+  /// An indirect multi-touch trackpad gesture surface.
+  Trackpad,
 };
 
 /// Identifies one phase of hover-capable pointer presence over a View.
@@ -264,6 +266,40 @@ struct ScrollInputEvent {
   KeyModifiers modifiers{};
 
   bool operator==(const ScrollInputEvent&) const = default;
+};
+
+/// Identifies the lifecycle phase of one platform-recognized transform gesture update.
+enum class TransformInputPhase {
+  /// Starts a transform gesture at the current focal position.
+  Begin,
+  /// Delivers incremental pan, scale, or rotation changes for the active gesture.
+  Update,
+  /// Completes the active transform gesture normally.
+  End,
+  /// Aborts the active transform gesture without normal completion.
+  Cancel,
+};
+
+/// Carries one platform-recognized trackpad pinch, rotation, or pan update in window logical coordinates.
+///
+/// Direct multi-touch contacts remain pointer input and do not produce this event.
+struct TransformInputEvent {
+  /// Lifecycle phase represented by this update.
+  TransformInputPhase phase = TransformInputPhase::Update;
+  /// Gesture focal position in window logical coordinates.
+  Point position{};
+  /// Incremental translation in window logical coordinates since the preceding update.
+  Point pan{};
+  /// Incremental multiplicative scale factor since the preceding update. One is the identity value.
+  float scale = 1.0F;
+  /// Incremental rotation in radians since the preceding update. Positive values rotate clockwise.
+  float rotation = 0.0F;
+  /// Source device kind associated with this gesture stream.
+  PointerDeviceKind device_kind = PointerDeviceKind::Trackpad;
+  /// Keyboard modifiers active during the update.
+  KeyModifiers modifiers{};
+
+  bool operator==(const TransformInputEvent&) const = default;
 };
 
 /// Identifies portable keyboard keys independently of layout-resolved text.

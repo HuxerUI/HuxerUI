@@ -286,6 +286,8 @@ public:
 
   Point HandleScrollInput(const ScrollInputEvent& event);
 
+  bool HandleTransformInput(const TransformInputEvent& event);
+
   bool HandleKeyEvent(const KeyEvent& event);
 
   void HandleApplicationActivation(huxerui::ApplicationActivation activation);

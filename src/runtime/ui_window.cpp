@@ -1358,6 +1358,11 @@ public:
     return HandleScrollInput(event);
   }
 
+  bool SendTransformInput(const TransformInputEvent& event) {
+    WithFrame([](const RenderFrame&) {});
+    return HandleTransformInput(event);
+  }
+
   bool SendKeyEvent(const KeyEvent& event) {
     WithFrame([](const RenderFrame&) {});
     return HandleKeyEvent(event);
@@ -1546,6 +1551,12 @@ Point OffscreenSession::SendScrollInput(const ScrollInputEvent& event) {
   if (!impl_) throw std::logic_error("HuxerUI offscreen session has been moved");
   auto window = impl_;
   return window->SendScrollInput(event);
+}
+
+bool OffscreenSession::SendTransformInput(const TransformInputEvent& event) {
+  if (!impl_) throw std::logic_error("HuxerUI offscreen session has been moved");
+  auto window = impl_;
+  return window->SendTransformInput(event);
 }
 
 bool OffscreenSession::SendKeyEvent(const KeyEvent& event) {
@@ -3272,6 +3283,11 @@ Point UiWindow::HandleScrollInput(const ScrollInputEvent& event) {
   consumed.x = apply_axis(Axis::Horizontal, event.delta_x);
   consumed.y = apply_axis(Axis::Vertical, event.delta_y);
   return consumed;
+}
+
+bool UiWindow::HandleTransformInput(const TransformInputEvent& event) {
+  ExecutionGuard execution_guard(state_->execution_);
+  return state_->pointer_->HandleTransformInput(event);
 }
 
 bool UiWindow::HandleKeyEvent(const KeyEvent& event) {

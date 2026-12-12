@@ -470,6 +470,10 @@ public:
   /// @return The scroll delta consumed by the session, in logical units.
   Point SendScrollInput(const ScrollInputEvent& event);
 
+  /// Delivers a platform-recognized trackpad transform gesture phase at a position in logical viewport coordinates.
+  /// @return True if an active TransformGesture target consumed the update.
+  bool SendTransformInput(const TransformInputEvent& event);
+
   /// Routes a key event through the session's focus and keyboard handling.
   /// @return True if the session consumed the event.
   bool SendKeyEvent(const KeyEvent& event);
@@ -1087,6 +1091,11 @@ public:
   /// @param event Normalized native scroll input in the contract's logical units and phases.
   /// @return The actual delta consumed by HuxerUI, for native propagation of any remaining input.
   Point HandleScrollInput(const ScrollInputEvent& event);
+
+  /// Dispatches one platform-recognized trackpad transform gesture phase through mounted TransformGesture targets.
+  /// @param event Normalized native pinch, rotation, or pan input in window logical coordinates.
+  /// @return True if an enabled TransformGesture target consumed the update; false lets the native host keep it.
+  bool HandleTransformInput(const TransformInputEvent& event);
 
   /// Dispatches one normalized keyboard event through the focused UI route.
   /// @param event Key identity, phase, and modifiers normalized by the native host.

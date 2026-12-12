@@ -208,6 +208,8 @@ struct InternalAccess {
       Transform2D frozen_node_to_window
   );
 
+  static bool AcceptsTransformInput(const NodeExtension& extension) noexcept;
+
   static const DragSourceCapability* GetDragSourceCapability(const NodeExtension& extension) noexcept;
 
   static const DropTargetCapability* GetDropTargetCapability(const NodeExtension& extension) noexcept;

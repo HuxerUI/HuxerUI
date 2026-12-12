@@ -64,7 +64,7 @@ SemanticNode semantic = submit.One();
 
 ## Input and controlled editing
 
-`Tap()` dispatches pointer Down and Up (default touch, pointer ID 1; customize with `UiPointerOptions`) at the target's center (or `visible_bounds` center if clipped) and pumps after each event; it requires one enabled visible node and follows normal hit testing and modal routing without retrying or auto-scrolling. `TapAt()` targets a window-local point, `Drag(start, end)` interpolates 10 steps over 200 ms, and `PressKey()` sends key Down and Up (without synthesizing text). High-level helpers reject colliding active pointers and send Cancel on error. Use raw `SendPointer`, `SendScroll`, `SendKey`, and `SendTextInput` when testing exact frame boundaries, multi-touch, cancellation, or rejected input without implicit pumping.
+`Tap()` dispatches pointer Down and Up (default touch, pointer ID 1; customize with `UiPointerOptions`) at the target's center (or `visible_bounds` center if clipped) and pumps after each event; it requires one enabled visible node and follows normal hit testing and modal routing without retrying or auto-scrolling. `TapAt()` targets a window-local point, `Drag(start, end)` interpolates 10 steps over 200 ms, and `PressKey()` sends key Down and Up (without synthesizing text). High-level helpers reject colliding active pointers and send Cancel on error. Use raw `SendPointer`, `SendScroll`, `SendTransform`, `SendKey`, and `SendTextInput` when testing exact frame boundaries, multi-touch, trackpad pinch/rotation, cancellation, or rejected input without implicit pumping.
 
 ```cpp
 auto editor = ui.Find(UiSelector::Key("name"));

@@ -340,6 +340,10 @@ std::shared_ptr<GestureRecognizer> InternalAccess::CreateGestureRecognizer(
   return extension.CreateGestureRecognizer(node, event, timestamp, settings, frozen_node_to_window);
 }
 
+bool InternalAccess::AcceptsTransformInput(const NodeExtension& extension) noexcept {
+  return extension.AcceptsTransformInput();
+}
+
 const DragSourceCapability* InternalAccess::GetDragSourceCapability(const NodeExtension& extension) noexcept {
   return extension.GetDragSourceCapability();
 }

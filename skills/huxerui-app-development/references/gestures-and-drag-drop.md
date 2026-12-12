@@ -7,13 +7,13 @@ Use recognizers in `<huxerui/gesture.h>` instead of building gesture state machi
 - `MultiTapGesture`: emits `MultiTapEvents::Recognized` after configured tap count.
 - `LongPressGesture`: emits `LongPressEvents::Started`, `Ended`, `Canceled`.
 - `DragGesture`: emits `DragEvents::Started`, `Changed`, `Ended`, `Canceled`; optional axis, distance, or positive `minimum_press_duration` (press-then-drag inside scroll views).
-- `TransformGesture`: emits `TransformEvents::Started`, `Changed`, `Ended`, `Canceled` with 2+ compatible pointers.
+- `TransformGesture`: emits `TransformEvents::Started`, `Changed`, `Ended`, `Canceled` for both 2+ compatible touch/pointer contacts and desktop trackpad pinch/rotation gestures (do not add platform-specific trackpad monitors when `TransformGesture` fits).
 
 Coordinates are logical pixels; local coordinates use the transform captured at recognition start. Always handle `Canceled` to clean up accepted state. Do not combine raw pointer handling with a built-in recognizer on the same physical operation, or combine `DragGesture` and `DragSource` on one node. Thresholds default to platform `GestureSettings`; override per gesture only when needed. All built-in gestures, Click, scrolling, and retained pointer behavior share one `PointerSession` ownership model (one accepted recognizer cancels competitors and raw delivery).
 
 ## Pointer events and context menus
 
-`PointerEvent` fields: `type` (`Down`, `Move`, `Up`, `Cancel`), `pointer_id`, window-logical `position`, `device_kind` (`Mouse`, `Touch`, `Pen`), `changed_button`, `pressed_buttons`, plus `IsButtonPressed(mask)`. `PointerButton` flags (`Primary`, `Secondary`, `Middle`, `Back`, `Forward`) follow system roles, not physical left/right. Raw events carry no click count (use `MultiTapGesture`).
+`PointerEvent` fields: `type` (`Down`, `Move`, `Up`, `Cancel`), `pointer_id`, window-logical `position`, `device_kind` (`Mouse`, `Touch`, `Pen`, `Trackpad`), `changed_button`, `pressed_buttons`, plus `IsButtonPressed(mask)`. `PointerButton` flags (`Primary`, `Secondary`, `Middle`, `Back`, `Forward`) follow system roles, not physical left/right. Raw events carry no click count (use `MultiTapGesture`).
 
 - `ViewEvents::Pointer`: void notification on the deepest eligible raw target; no capture, bubbling, or ownership. Receives `Cancel` if another recognizer accepts after `Down`. Built-in Click/selection/gestures/scroll recognize only unchorded `Primary`; `Middle`/`Back`/`Forward` stay available to raw `Pointer` and `PointerIntercept`.
 - `ViewEvents::ContextMenuRequested(Point)`: invoked on unchorded `Secondary` release (window-logical position) or Context Menu key / Shift+F10 (nearest enabled binding on focused route, View center). Binding presence claims the request. `PlatformView` keeps native context menus; Web keeps the browser menu outside bound HuxerUI content.
@@ -44,7 +44,7 @@ Bind `ViewEvents::PointerIntercept` (`Event<bool(const PointerEvent&)>`) only fo
 
 ## Multi-pointer transform and drag velocity
 
-`TransformEvent` delivers incremental values (`pan` delta, multiplicative `scale` with identity `1.0F`, clockwise radian `rotation`, `centroid`, `window_centroid`, `pointer_count`). Accumulate in app state (`offset += event.pan`, `scale *= event.scale`, `angle += event.rotation`); `Point` supports `+`, `-`, `*`, `/` and compound forms. Pointer count changes can emit identity `Changed` rebasing events.
+`TransformEvent` delivers incremental values (`pan` delta, multiplicative `scale` with identity `1.0F`, clockwise radian `rotation`, `centroid`, `window_centroid`, `pointer_count`, `device_kind`). Accumulate in app state (`offset += event.pan`, `scale *= event.scale`, `angle += event.rotation`); `Point` supports `+`, `-`, `*`, `/` and compound forms. Multi-pointer count changes can emit identity `Changed` rebasing events; desktop trackpad pinch/rotation reports `device_kind == PointerDeviceKind::Trackpad` and `pointer_count == 0`.
 
 `DragEvent` provides origin, local/window positions, `delta`, `translation`, and recent `velocity` (logical px/s)—feed terminal velocity into retained motion (there is no separate fling gesture).
 

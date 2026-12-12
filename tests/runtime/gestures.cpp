@@ -151,6 +151,66 @@ View TransformLifecycleApp() {
       .On<TransformEvents::Canceled>([](const TransformEvent&) { gesture_events.emplace_back("canceled"); });
 }
 
+State<float> trackpad_offset_x;
+State<float> trackpad_offset_y;
+State<bool> trackpad_child_enabled;
+State<bool> trackpad_keep_child_modifier;
+std::vector<std::string> trackpad_targets;
+
+View TrackpadTransformApp() {
+  auto offset_x = UseState(40.0F);
+  auto offset_y = UseState(20.0F);
+  trackpad_offset_x = offset_x;
+  trackpad_offset_y = offset_y;
+  return Column {
+    Text("canvas")
+        .With(
+            huxerui::Frame{100.0F, 80.0F},
+            Offset(Point{offset_x.Get(), offset_y.Get()}),
+            TransformGesture{}
+        )
+        .On<TransformEvents::Started>([](const TransformEvent& event) {
+          gesture_events.push_back("started");
+          transform_events.push_back(event);
+        })
+        .On<TransformEvents::Changed>([](const TransformEvent& event) {
+          gesture_events.push_back("changed");
+          transform_events.push_back(event);
+        })
+        .On<TransformEvents::Ended>([](const TransformEvent& event) {
+          gesture_events.push_back("ended");
+          transform_events.push_back(event);
+        })
+        .On<TransformEvents::Canceled>([](const TransformEvent& event) {
+          gesture_events.push_back("canceled");
+          transform_events.push_back(event);
+        }),
+  };
+}
+
+View TrackpadNestedTransformApp() {
+  auto child_enabled = UseState(true);
+  auto keep_child_modifier = UseState(true);
+  trackpad_child_enabled = child_enabled;
+  trackpad_keep_child_modifier = keep_child_modifier;
+  View child = Text("child")
+                   .With(huxerui::Frame{80.0F, 60.0F}, Enabled(child_enabled.Get()))
+                   .On<TransformEvents::Started>([](const TransformEvent&) { trackpad_targets.push_back("child:start"); })
+                   .On<TransformEvents::Changed>([](const TransformEvent&) { trackpad_targets.push_back("child:change"); })
+                   .On<TransformEvents::Ended>([](const TransformEvent&) { trackpad_targets.push_back("child:end"); })
+                   .On<TransformEvents::Canceled>([](const TransformEvent&) { trackpad_targets.push_back("child:cancel"); });
+  if (keep_child_modifier.Get()) {
+    child = std::move(child).With(TransformGesture{});
+  }
+  return Column {
+    std::move(child),
+  }
+      .With(huxerui::Frame{160.0F, 120.0F}, TransformGesture{})
+      .On<TransformEvents::Started>([](const TransformEvent&) { trackpad_targets.push_back("parent:start"); })
+      .On<TransformEvents::Canceled>([](const TransformEvent&) { trackpad_targets.push_back("parent:cancel"); })
+      .On<TransformEvents::Ended>([](const TransformEvent&) { trackpad_targets.push_back("parent:end"); });
+}
+
 View DelayedDragApp() {
   return Text("delayed drag")
       .With(
@@ -1107,6 +1167,141 @@ TEST_CASE("Gesture declarations and platform defaults reject invalid values") {
   invalid_settings.pointer_slop = std::numeric_limits<float>::quiet_NaN();
   invalid_platform.gesture_defaults = invalid_settings;
   REQUIRE_THROWS_AS(UiWindow(DragApp, invalid_platform), std::logic_error);
+}
+
+TEST_CASE("Trackpad TransformInput drives TransformGesture with frozen local coordinates") {
+  ResetGestureEvents();
+  TestPlatform platform;
+  UiWindow runtime{TrackpadTransformApp, platform};
+  runtime.SetWindowMetrics({.viewport = {240.0F, 180.0F}});
+  runtime.BuildFrame();
+
+  // Misses the translated canvas.
+  REQUIRE_FALSE(runtime.HandleTransformInput({
+      TransformInputPhase::Begin, {10.0F, 10.0F}, {}, 1.0F, 0.0F, PointerDeviceKind::Trackpad, {},
+  }));
+  REQUIRE(gesture_events.empty());
+
+  // Begin with an initial non-identity scale emits Started (identity) followed by Changed (delta).
+  REQUIRE(runtime.HandleTransformInput({
+      TransformInputPhase::Begin, {90.0F, 60.0F}, {}, 1.25F, 0.0F, PointerDeviceKind::Trackpad, {},
+  }));
+  REQUIRE(gesture_events == std::vector<std::string>{"started", "changed"});
+  REQUIRE(transform_events[0].device_kind == PointerDeviceKind::Trackpad);
+  REQUIRE(transform_events[0].pointer_count == 0U);
+  REQUIRE(transform_events[0].centroid == Point{50.0F, 40.0F});
+  REQUIRE(transform_events[0].window_centroid == Point{90.0F, 60.0F});
+  REQUIRE(transform_events[0].scale == Catch::Approx(1.0F));
+  REQUIRE(transform_events[1].scale == Catch::Approx(1.25F));
+
+  // Moving the node mid-gesture keeps the frozen node-to-window transform from Begin.
+  trackpad_offset_x = 120.0F;
+  trackpad_offset_y = 70.0F;
+  runtime.BuildFrame();
+  REQUIRE(runtime.HandleTransformInput({
+      TransformInputPhase::Update, {95.0F, 65.0F}, {4.0F, -2.0F}, 0.8F, 0.25F, PointerDeviceKind::Trackpad, {},
+  }));
+  REQUIRE(gesture_events == std::vector<std::string>{"started", "changed", "changed"});
+  REQUIRE(transform_events.back().centroid == Point{55.0F, 45.0F});
+  REQUIRE(transform_events.back().window_centroid == Point{95.0F, 65.0F});
+  REQUIRE(transform_events.back().pan == Point{4.0F, -2.0F});
+  REQUIRE(transform_events.back().scale == Catch::Approx(0.8F));
+  REQUIRE(transform_events.back().rotation == Catch::Approx(0.25F));
+
+  REQUIRE(runtime.HandleTransformInput({
+      TransformInputPhase::End, {95.0F, 65.0F}, {}, 1.0F, 0.0F, PointerDeviceKind::Trackpad, {},
+  }));
+  REQUIRE(gesture_events == std::vector<std::string>{"started", "changed", "changed", "ended"});
+  REQUIRE(transform_events.back().scale == Catch::Approx(1.0F));
+  REQUIRE(transform_events.back().rotation == Catch::Approx(0.0F));
+
+  // Further updates without Begin are ignored.
+  REQUIRE_FALSE(runtime.HandleTransformInput({
+      TransformInputPhase::Update, {95.0F, 65.0F}, {}, 1.5F, 0.0F, PointerDeviceKind::Trackpad, {},
+  }));
+}
+
+TEST_CASE("Trackpad TransformInput resolves deepest enabled target and handles lifecycle termination") {
+  ResetGestureEvents();
+  trackpad_targets.clear();
+  TestPlatform platform;
+  UiWindow runtime{TrackpadNestedTransformApp, platform};
+  runtime.SetWindowMetrics({.viewport = {160.0F, 120.0F}});
+  runtime.BuildFrame();
+
+  // Deepest enabled target wins.
+  REQUIRE(runtime.HandleTransformInput({
+      TransformInputPhase::Begin, {20.0F, 20.0F}, {}, 1.0F, 0.0F, PointerDeviceKind::Trackpad, {},
+  }));
+  REQUIRE(trackpad_targets == std::vector<std::string>{"child:start"});
+
+  // Disabling the active target cancels it once during frame reconciliation.
+  trackpad_child_enabled = false;
+  runtime.BuildFrame();
+  REQUIRE(trackpad_targets == std::vector<std::string>{"child:start", "child:cancel"});
+  REQUIRE_FALSE(runtime.HandleTransformInput({
+      TransformInputPhase::Update, {20.0F, 20.0F}, {}, 1.2F, 0.0F, PointerDeviceKind::Trackpad, {},
+  }));
+
+  // While child is disabled, a new Begin falls back to the enabled ancestor.
+  REQUIRE(runtime.HandleTransformInput({
+      TransformInputPhase::Begin, {20.0F, 20.0F}, {}, 1.0F, 0.0F, PointerDeviceKind::Trackpad, {},
+  }));
+  REQUIRE(runtime.HandleTransformInput({
+      TransformInputPhase::End, {20.0F, 20.0F}, {}, 1.0F, 0.0F, PointerDeviceKind::Trackpad, {},
+  }));
+  REQUIRE(trackpad_targets == std::vector<std::string>{"child:start", "child:cancel", "parent:start", "parent:end"});
+
+  // Removing TransformGesture from an active target ends it silently without calling the removed handler.
+  trackpad_child_enabled = true;
+  runtime.BuildFrame();
+  REQUIRE(runtime.HandleTransformInput({
+      TransformInputPhase::Begin, {20.0F, 20.0F}, {}, 1.0F, 0.0F, PointerDeviceKind::Trackpad, {},
+  }));
+  trackpad_keep_child_modifier = false;
+  runtime.BuildFrame();
+  REQUIRE_FALSE(runtime.HandleTransformInput({
+      TransformInputPhase::Update, {20.0F, 20.0F}, {}, 1.5F, 0.0F, PointerDeviceKind::Trackpad, {},
+  }));
+  REQUIRE(trackpad_targets ==
+          std::vector<std::string>{"child:start", "child:cancel", "parent:start", "parent:end", "child:start"});
+}
+
+TEST_CASE("Trackpad TransformInput rejects invalid payloads and quarantines throwing handlers") {
+  ResetGestureEvents();
+  TestPlatform platform;
+  UiWindow runtime{TransformApp, platform};
+  runtime.SetWindowMetrics({.viewport = {160.0F, 100.0F}});
+  runtime.BuildFrame();
+
+  REQUIRE_THROWS_AS(
+      runtime.HandleTransformInput({TransformInputPhase::Begin, {10.0F, 10.0F}, {}, 0.0F, 0.0F}),
+      std::invalid_argument
+  );
+  REQUIRE_THROWS_AS(
+      runtime.HandleTransformInput({TransformInputPhase::Begin, {10.0F, 10.0F}, {}, -1.0F, 0.0F}),
+      std::invalid_argument
+  );
+  REQUIRE_THROWS_AS(
+      runtime.HandleTransformInput(
+          {TransformInputPhase::Begin, {std::numeric_limits<float>::quiet_NaN(), 10.0F}, {}, 1.0F, 0.0F}
+      ),
+      std::invalid_argument
+  );
+  REQUIRE_THROWS_AS(
+      runtime.HandleTransformInput(
+          {static_cast<TransformInputPhase>(99), {10.0F, 10.0F}, {}, 1.0F, 0.0F}
+      ),
+      std::invalid_argument
+  );
+
+  throw_on_transform_started = true;
+  REQUIRE_THROWS_AS(
+      runtime.HandleTransformInput({TransformInputPhase::Begin, {40.0F, 40.0F}, {}, 1.2F, 0.0F}),
+      std::runtime_error
+  );
+  throw_on_transform_started = false;
+  REQUIRE_FALSE(runtime.HandleTransformInput({TransformInputPhase::Update, {40.0F, 40.0F}, {}, 1.3F, 0.0F}));
 }
 
 } // namespace huxerui::test

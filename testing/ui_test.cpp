@@ -787,6 +787,10 @@ Point UiTest::SendScroll(const ScrollInputEvent& event) {
   return session_->Mutate([&] { return session_->window.HandleScrollInput(event); });
 }
 
+bool UiTest::SendTransform(const TransformInputEvent& event) {
+  return session_->Mutate([&] { return session_->window.HandleTransformInput(event); });
+}
+
 bool UiTest::SendKey(const KeyEvent& event) {
   return session_->Mutate([&] { return session_->window.HandleKeyEvent(event); });
 }

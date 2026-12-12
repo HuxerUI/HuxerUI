@@ -1481,6 +1481,20 @@ private:
     g_signal_connect(scroll, "scroll", G_CALLBACK(Scrolled), this);
     gtk_widget_add_controller(input_area_, scroll);
 
+    GtkGesture* zoom = gtk_gesture_zoom_new();
+    g_signal_connect(zoom, "begin", G_CALLBACK(ZoomBegan), this);
+    g_signal_connect(zoom, "scale-changed", G_CALLBACK(ZoomChanged), this);
+    g_signal_connect(zoom, "end", G_CALLBACK(ZoomEnded), this);
+    g_signal_connect(zoom, "cancel", G_CALLBACK(ZoomCanceled), this);
+    gtk_widget_add_controller(input_area_, GTK_EVENT_CONTROLLER(zoom));
+
+    GtkGesture* rotate = gtk_gesture_rotate_new();
+    g_signal_connect(rotate, "begin", G_CALLBACK(RotateBegan), this);
+    g_signal_connect(rotate, "angle-changed", G_CALLBACK(RotateChanged), this);
+    g_signal_connect(rotate, "end", G_CALLBACK(RotateEnded), this);
+    g_signal_connect(rotate, "cancel", G_CALLBACK(RotateCanceled), this);
+    gtk_widget_add_controller(input_area_, GTK_EVENT_CONTROLLER(rotate));
+
     GtkEventController* key = gtk_event_controller_key_new();
     g_signal_connect(key, "key-pressed", G_CALLBACK(KeyPressed), this);
     g_signal_connect(key, "key-released", G_CALLBACK(KeyReleased), this);
@@ -2229,6 +2243,204 @@ private:
     return FALSE;
   }
 
+  Point GestureCenter(GtkGesture* gesture) const noexcept {
+    double center_x = 0.0;
+    double center_y = 0.0;
+    if (gesture != nullptr && gtk_gesture_get_bounding_box_center(gesture, &center_x, &center_y) != FALSE &&
+        std::isfinite(center_x) && std::isfinite(center_y)) {
+      return {static_cast<float>(center_x), static_cast<float>(center_y)};
+    }
+    return last_pointer_position_;
+  }
+
+  static PointerDeviceKind GestureDeviceKind(GtkGesture* gesture) noexcept {
+    GdkEvent* event = gesture != nullptr ? gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(gesture))
+                                         : nullptr;
+    GdkDevice* device = event != nullptr ? gdk_event_get_device(event) : nullptr;
+    if (device != nullptr && gdk_device_get_source(device) == GDK_SOURCE_TOUCHSCREEN) {
+      return PointerDeviceKind::Touch;
+    }
+    return PointerDeviceKind::Trackpad;
+  }
+
+  static KeyModifiers GestureModifiers(GtkGesture* gesture) noexcept {
+    GdkEvent* event = gesture != nullptr ? gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(gesture))
+                                         : nullptr;
+    return event != nullptr ? TranslateModifiers(gdk_event_get_modifier_state(event)) : KeyModifiers{};
+  }
+
+  void CancelActiveTransformGesture() noexcept {
+    const bool was_consumed = transform_consumed_;
+    zoom_active_ = false;
+    rotate_active_ = false;
+    transform_consumed_ = false;
+    last_zoom_scale_ = 1.0;
+    last_rotate_angle_ = 0.0;
+    if (!was_consumed || !IsInitialized()) {
+      return;
+    }
+    try {
+      HUXERUI_DISCARD(UiWindow::HandleTransformInput({
+          TransformInputPhase::Cancel,
+          last_transform_position_,
+          {},
+          1.0F,
+          0.0F,
+          transform_device_kind_,
+          {},
+      }));
+    } catch (...) {
+    }
+  }
+
+  void BeginTransformChannel(GtkGesture* gesture, bool is_rotate) {
+    if (!IsInitialized()) {
+      return;
+    }
+    bool& channel_active = is_rotate ? rotate_active_ : zoom_active_;
+    const bool had_any = zoom_active_ || rotate_active_;
+    channel_active = true;
+    if (is_rotate) {
+      last_rotate_angle_ = 0.0;
+    } else {
+      last_zoom_scale_ = 1.0;
+    }
+    const Point position = GestureCenter(gesture);
+    last_transform_position_ = position;
+    if (!had_any) {
+      transform_device_kind_ = GestureDeviceKind(gesture);
+      transform_consumed_ = UiWindow::HandleTransformInput({
+          TransformInputPhase::Begin,
+          position,
+          {},
+          1.0F,
+          0.0F,
+          transform_device_kind_,
+          GestureModifiers(gesture),
+      });
+    }
+    if (gesture != nullptr) {
+      gtk_gesture_set_state(
+          gesture, transform_consumed_ ? GTK_EVENT_SEQUENCE_CLAIMED : GTK_EVENT_SEQUENCE_DENIED
+      );
+    }
+  }
+
+  void EndTransformChannel(GtkGesture* gesture, bool is_rotate, bool canceled) {
+    bool& channel_active = is_rotate ? rotate_active_ : zoom_active_;
+    if (!channel_active) {
+      return;
+    }
+    channel_active = false;
+    if (is_rotate) {
+      last_rotate_angle_ = 0.0;
+    } else {
+      last_zoom_scale_ = 1.0;
+    }
+    const bool has_any = zoom_active_ || rotate_active_;
+    if (!transform_consumed_ || !IsInitialized()) {
+      if (!has_any) {
+        transform_consumed_ = false;
+      }
+      return;
+    }
+    const Point position = GestureCenter(gesture);
+    last_transform_position_ = position;
+    if (has_any) {
+      return;
+    }
+    transform_consumed_ = false;
+    HUXERUI_DISCARD(UiWindow::HandleTransformInput({
+        canceled ? TransformInputPhase::Cancel : TransformInputPhase::End,
+        position,
+        {},
+        1.0F,
+        0.0F,
+        transform_device_kind_,
+        GestureModifiers(gesture),
+    }));
+  }
+
+  static void ZoomBegan(GtkGesture* gesture, GdkEventSequence*, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.BeginTransformChannel(gesture, false);
+  }
+
+  static void ZoomChanged(GtkGestureZoom* gesture, double scale, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    if (!self.IsInitialized() || !self.zoom_active_ || !self.transform_consumed_ || !std::isfinite(scale) ||
+        scale <= 0.0) {
+      return;
+    }
+    const double previous = self.last_zoom_scale_ > 0.0 ? self.last_zoom_scale_ : 1.0;
+    const float delta_scale = std::clamp(static_cast<float>(scale / previous), 0.01F, 100.0F);
+    self.last_zoom_scale_ = scale;
+    const Point position = self.GestureCenter(GTK_GESTURE(gesture));
+    self.last_transform_position_ = position;
+    self.transform_consumed_ = self.UiWindow::HandleTransformInput({
+        TransformInputPhase::Update,
+        position,
+        {},
+        delta_scale,
+        0.0F,
+        self.transform_device_kind_,
+        GestureModifiers(GTK_GESTURE(gesture)),
+    });
+  }
+
+  static void ZoomEnded(GtkGesture* gesture, GdkEventSequence*, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.EndTransformChannel(gesture, false, false);
+  }
+
+  static void ZoomCanceled(GtkGesture* gesture, GdkEventSequence*, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.EndTransformChannel(gesture, false, true);
+  }
+
+  static void RotateBegan(GtkGesture* gesture, GdkEventSequence*, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.BeginTransformChannel(gesture, true);
+  }
+
+  static void RotateChanged(GtkGestureRotate* gesture, double angle, double, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    if (!self.IsInitialized() || !self.rotate_active_ || !self.transform_consumed_ || !std::isfinite(angle)) {
+      return;
+    }
+    const float delta_angle = static_cast<float>(angle - self.last_rotate_angle_);
+    self.last_rotate_angle_ = angle;
+    const Point position = self.GestureCenter(GTK_GESTURE(gesture));
+    self.last_transform_position_ = position;
+    self.transform_consumed_ = self.UiWindow::HandleTransformInput({
+        TransformInputPhase::Update,
+        position,
+        {},
+        1.0F,
+        delta_angle,
+        self.transform_device_kind_,
+        GestureModifiers(GTK_GESTURE(gesture)),
+    });
+  }
+
+  static void RotateEnded(GtkGesture* gesture, GdkEventSequence*, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.EndTransformChannel(gesture, true, false);
+  }
+
+  static void RotateCanceled(GtkGesture* gesture, GdkEventSequence*, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.EndTransformChannel(gesture, true, true);
+  }
+
   static gboolean KeyPressed(
       GtkEventControllerKey* controller, guint key_value, guint key_code, GdkModifierType state, gpointer data
   ) {
@@ -2292,6 +2504,7 @@ private:
   static void FocusLeft(GtkEventControllerFocus*, gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.CancelActiveTransformGesture();
     self.text_input_.SetFocus(false);
     self.key_tracker_.Reset();
   }
@@ -2328,6 +2541,13 @@ private:
   // Shared pointer routing only republishes changed requests, so retain the cursor hidden by resize feedback.
   PointerCursorKind requested_pointer_cursor_ = PointerCursorKind::Default;
   bool pointer_inside_ = false;
+  bool zoom_active_ = false;
+  bool rotate_active_ = false;
+  bool transform_consumed_ = false;
+  double last_zoom_scale_ = 1.0;
+  double last_rotate_angle_ = 0.0;
+  Point last_transform_position_;
+  PointerDeviceKind transform_device_kind_ = PointerDeviceKind::Trackpad;
   LinuxKeyTracker key_tracker_;
 };
 

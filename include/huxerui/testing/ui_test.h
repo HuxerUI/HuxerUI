@@ -704,6 +704,18 @@ public:
   /// @endcode
   Point SendScroll(const ScrollInputEvent& event);
 
+  /// Forwards a direct transform gesture event (such as a trackpad pinch or rotation) without pumping.
+  /// @param event Normalized transform increment in logical window coordinates.
+  /// @return True if an enabled TransformGesture target owns or consumed the session.
+  /// @throws std::invalid_argument If event contains non-finite values, non-positive scale, or invalid enum values.
+  /// @code
+  /// ui.SendTransform({.phase = TransformInputPhase::Begin, .position = {60.0F, 40.0F}});
+  /// ui.SendTransform({.phase = TransformInputPhase::Update, .position = {60.0F, 40.0F}, .scale = 1.25F});
+  /// ui.SendTransform({.phase = TransformInputPhase::End, .position = {60.0F, 40.0F}});
+  /// ui.Pump();
+  /// @endcode
+  bool SendTransform(const TransformInputEvent& event);
+
   /// Forwards a key without pumping and reports whether UiWindow handled it.
   /// @param event Normalized portable key event; this does not synthesize text.
   /// @return True if UiWindow handled the event; false if it remained unhandled.

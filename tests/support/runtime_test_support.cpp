@@ -176,6 +176,10 @@ Point UiWindow::HandleScrollInput(const ScrollInputEvent& event) {
   return runtime_.HandleScrollInput(event);
 }
 
+bool UiWindow::HandleTransformInput(const TransformInputEvent& event) {
+  return runtime_.HandleTransformInput(event);
+}
+
 bool UiWindow::HandleKeyEvent(const KeyEvent& event) {
   return runtime_.HandleKeyEvent(event);
 }

@@ -125,6 +125,56 @@ bool HasMultipleButtons(PointerButton buttons) noexcept {
   return std::popcount(static_cast<std::uint32_t>(buttons)) > 1;
 }
 
+bool IsValidTransformPhase(TransformInputPhase phase) noexcept {
+  switch (phase) {
+  case TransformInputPhase::Begin:
+  case TransformInputPhase::Update:
+  case TransformInputPhase::End:
+  case TransformInputPhase::Cancel:
+    return true;
+  }
+  return false;
+}
+
+bool IsValidPointerDeviceKind(PointerDeviceKind device_kind) noexcept {
+  switch (device_kind) {
+  case PointerDeviceKind::Mouse:
+  case PointerDeviceKind::Touch:
+  case PointerDeviceKind::Pen:
+  case PointerDeviceKind::Trackpad:
+    return true;
+  }
+  return false;
+}
+
+bool HasNonIdentityTransformDelta(Point pan, float scale, float rotation) noexcept {
+  return pan.x != 0.0F || pan.y != 0.0F || scale != 1.0F || rotation != 0.0F;
+}
+
+TransformEvent MakeTransformEvent(
+    const Transform2D& frozen_node_to_window,
+    PointerDeviceKind device_kind,
+    Point window_position,
+    Point window_pan,
+    float scale,
+    float rotation
+) {
+  const auto local = [&](Point point) {
+    return frozen_node_to_window.Inverse(point).value_or(point);
+  };
+  const Point local_centroid = local(window_position);
+  const Point local_after_pan = local({window_position.x + window_pan.x, window_position.y + window_pan.y});
+  return {
+      device_kind,
+      0U,
+      local_centroid,
+      window_position,
+      {local_after_pan.x - local_centroid.x, local_after_pan.y - local_centroid.y},
+      scale,
+      rotation,
+  };
+}
+
 void RecordScrollVelocitySample(PointerSession& session, Point position, double timestamp) {
   if (!std::isfinite(timestamp)) {
     return;
@@ -1832,6 +1882,172 @@ void detail::PointerInteraction::HandlePointerEvent(const PointerEvent& input_ev
   }
 }
 
+void detail::PointerInteraction::CancelTransformInput(std::optional<Point> position) {
+  if (!transform_input_.has_value()) {
+    return;
+  }
+  const TransformInputSession session = *transform_input_;
+  transform_input_.reset();
+  if (!runtime_state_.mounted_root_) {
+    return;
+  }
+  MountedNode* node = FindNode(*runtime_state_.mounted_root_, session.extension.node_identity);
+  if (!node || !FindExtension(*runtime_state_.mounted_root_, session.extension)) {
+    return;
+  }
+  const Point window_position = position.value_or(session.last_position);
+  detail::InteractionOriginScope interaction_origin(runtime_state_.current_interaction_origin_, window_position, true);
+  EmitEvent<TransformEvents::Canceled>(
+      node->event_bindings,
+      MakeTransformEvent(session.frozen_node_to_window, session.device_kind, window_position, {}, 1.0F, 0.0F)
+  );
+}
+
+bool detail::PointerInteraction::HandleTransformInput(const TransformInputEvent& event) {
+  if (!IsValidTransformPhase(event.phase)) {
+    throw std::invalid_argument("HuxerUI transform input phase is invalid");
+  }
+  if (!IsValidPointerDeviceKind(event.device_kind)) {
+    throw std::invalid_argument("HuxerUI transform input device kind is invalid");
+  }
+  if (!std::isfinite(event.position.x) || !std::isfinite(event.position.y) || !std::isfinite(event.pan.x) ||
+      !std::isfinite(event.pan.y) || !std::isfinite(event.scale) || event.scale <= 0.0F ||
+      !std::isfinite(event.rotation)) {
+    throw std::invalid_argument("HuxerUI transform input values must be finite with positive scale");
+  }
+  if (!runtime_state_.mounted_root_) {
+    transform_input_.reset();
+    return false;
+  }
+
+  if (event.phase == TransformInputPhase::Begin) {
+    if (transform_input_.has_value()) {
+      CancelTransformInput();
+    }
+    std::vector<MountedNode*> route;
+    if (!BuildPointerRoute(*runtime_state_.mounted_root_, event.position, route) || route.empty() ||
+        route.back()->kind == NodeKind::PlatformView) {
+      return false;
+    }
+    for (auto target = route.rbegin(); target != route.rend(); ++target) {
+      MountedNode& node = **target;
+      if (!node.interaction.enabled) {
+        continue;
+      }
+      const std::optional<Point> local_position = node.WindowToLocal(event.position);
+      if (!local_position.has_value()) {
+        continue;
+      }
+      for (std::size_t index = node.extensions.size(); index > 0; --index) {
+        NodeExtensionEntry& entry = node.extensions[index - 1];
+        if (!entry.extension || !InternalAccess::AcceptsTransformInput(*entry.extension) ||
+            !entry.extension->HitTest(node, *local_position)) {
+          continue;
+        }
+        transform_input_ = TransformInputSession{
+            NodeExtensionHandle{node.identity, index - 1, entry.descriptor},
+            event.device_kind,
+            node.presentation.resolved_transform,
+            event.position,
+        };
+        detail::InteractionOriginScope interaction_origin(
+            runtime_state_.current_interaction_origin_, event.position, true
+        );
+        try {
+          EmitEvent<TransformEvents::Started>(
+              node.event_bindings,
+              MakeTransformEvent(
+                  transform_input_->frozen_node_to_window, event.device_kind, event.position, {}, 1.0F, 0.0F
+              )
+          );
+          if (transform_input_.has_value() && HasNonIdentityTransformDelta(event.pan, event.scale, event.rotation)) {
+            MountedNode* live_node = FindNode(*runtime_state_.mounted_root_, transform_input_->extension.node_identity);
+            if (live_node && live_node->interaction.enabled &&
+                FindExtension(*runtime_state_.mounted_root_, transform_input_->extension)) {
+              EmitEvent<TransformEvents::Changed>(
+                  live_node->event_bindings,
+                  MakeTransformEvent(
+                      transform_input_->frozen_node_to_window,
+                      transform_input_->device_kind,
+                      event.position,
+                      event.pan,
+                      event.scale,
+                      event.rotation
+                  )
+              );
+            }
+          }
+        } catch (...) {
+          transform_input_.reset();
+          throw;
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (!transform_input_.has_value()) {
+    return false;
+  }
+  if (event.phase == TransformInputPhase::Cancel) {
+    CancelTransformInput(event.position);
+    return true;
+  }
+
+  MountedNode* node = FindNode(*runtime_state_.mounted_root_, transform_input_->extension.node_identity);
+  if (!node || !FindExtension(*runtime_state_.mounted_root_, transform_input_->extension)) {
+    transform_input_.reset();
+    return false;
+  }
+  if (!node->interaction.enabled) {
+    CancelTransformInput();
+    return false;
+  }
+
+  detail::InteractionOriginScope interaction_origin(runtime_state_.current_interaction_origin_, event.position, true);
+  if (event.phase == TransformInputPhase::Update) {
+    transform_input_->last_position = event.position;
+    try {
+      EmitEvent<TransformEvents::Changed>(
+          node->event_bindings,
+          MakeTransformEvent(
+              transform_input_->frozen_node_to_window,
+              transform_input_->device_kind,
+              event.position,
+              event.pan,
+              event.scale,
+              event.rotation
+          )
+      );
+    } catch (...) {
+      transform_input_.reset();
+      throw;
+    }
+    return true;
+  }
+
+  const TransformInputSession session = *transform_input_;
+  transform_input_.reset();
+  if (HasNonIdentityTransformDelta(event.pan, event.scale, event.rotation)) {
+    EmitEvent<TransformEvents::Changed>(
+        node->event_bindings,
+        MakeTransformEvent(
+            session.frozen_node_to_window, session.device_kind, event.position, event.pan, event.scale, event.rotation
+        )
+    );
+    node = FindNode(*runtime_state_.mounted_root_, session.extension.node_identity);
+    if (!node || !node->interaction.enabled || !FindExtension(*runtime_state_.mounted_root_, session.extension)) {
+      return true;
+    }
+  }
+  EmitEvent<TransformEvents::Ended>(
+      node->event_bindings,
+      MakeTransformEvent(session.frozen_node_to_window, session.device_kind, event.position, {}, 1.0F, 0.0F)
+  );
+  return true;
+}
+
 bool detail::PointerInteraction::CommitPendingPointerFocus(PointerSession& session, const PointerEvent& event) {
   if (!session.focus_pending) {
     return false;
@@ -2542,6 +2758,7 @@ void detail::PointerInteraction::Disconnect() noexcept {
     if (session.drag_drop && session.drag_drop->window_drag) session.drag_drop->window_drag->Cancel();
   }
   pointer_hover_.reset();
+  transform_input_.reset();
 }
 
 void detail::PointerInteraction::RefreshCursor() {
@@ -2554,6 +2771,7 @@ void detail::PointerInteraction::ValidateTargets() {
       pointer_hover_->event_nodes.clear();
       pointer_hover_->extensions.clear();
     }
+    transform_input_.reset();
     return;
   }
   std::vector<PointerEvent> cancellations;
@@ -2607,6 +2825,14 @@ void detail::PointerInteraction::ValidateTargets() {
   for (const PointerEvent& cancellation : cancellations) {
     QuarantinePointerSession(cancellation.pointer_id, cancellation);
   }
+  if (transform_input_.has_value()) {
+    if (!FindExtension(*runtime_state_.mounted_root_, transform_input_->extension)) {
+      transform_input_.reset();
+    } else if (!DeclaredEnabled(*runtime_state_.mounted_root_, transform_input_->extension.node_identity)
+                    .value_or(false)) {
+      CancelTransformInput();
+    }
+  }
 }
 
 void detail::PointerInteraction::DeactivateSubtree(const MountedNode& root) {
@@ -2623,6 +2849,9 @@ void detail::PointerInteraction::DeactivateSubtree(const MountedNode& root) {
   }
   for (const PointerEvent& cancellation : cancellations) {
     QuarantinePointerSession(cancellation.pointer_id, cancellation);
+  }
+  if (transform_input_.has_value() && ContainsNodeIdentity(root, transform_input_->extension.node_identity)) {
+    CancelTransformInput();
   }
 
   if (pointer_hover_) {

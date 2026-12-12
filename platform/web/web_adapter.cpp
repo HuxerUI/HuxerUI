@@ -505,6 +505,101 @@ EM_JS(
                       },
             true
         );
+        let wheelTransformActive = false;
+        let wheelTransformTimer = 0;
+        let wheelTransformPoint = [0, 0];
+        let safariGestureActive = false;
+        let safariGestureScale = 1;
+        let safariGestureRotation = 0;
+        const finishWheelTransform = (canceled) => {
+          if (wheelTransformTimer) {
+            clearTimeout(wheelTransformTimer);
+            wheelTransformTimer = 0;
+          }
+          if (!wheelTransformActive) {
+            return;
+          }
+          wheelTransformActive = false;
+          Module._huxerui_web_transform(
+              session_id, canceled ? 3 : 2, wheelTransformPoint[0], wheelTransformPoint[1], 1, 0,
+              false, false, false, false
+          );
+        };
+        session.listeners.push(() => {
+          if (wheelTransformTimer) {
+            clearTimeout(wheelTransformTimer);
+            wheelTransformTimer = 0;
+          }
+          wheelTransformActive = false;
+          safariGestureActive = false;
+        });
+        listen(
+            root,
+            "gesturestart",
+            (event) =>
+                      {
+                        const point = position(event);
+                        const token = platformToken(event.target);
+                        if (token && platformViewWins(token, point)) {
+                          return;
+                        }
+                        finishWheelTransform(false);
+                        safariGestureScale = event.scale > 0 ? event.scale : 1;
+                        safariGestureRotation = Number.isFinite(event.rotation) ? event.rotation : 0;
+                        safariGestureActive = !!Module._huxerui_web_transform(
+                            session_id, 0, point[0], point[1], 1, 0,
+                            !!event.shiftKey, !!event.ctrlKey, !!event.altKey, !!event.metaKey
+                        );
+                        if (safariGestureActive) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                        }
+                      },
+            {capture : true, passive : false}
+        );
+        listen(
+            root,
+            "gesturechange",
+            (event) =>
+                      {
+                        if (!safariGestureActive) {
+                          return;
+                        }
+                        const point = position(event);
+                        const nextScale = event.scale > 0 ? event.scale : safariGestureScale;
+                        const nextRotation = Number.isFinite(event.rotation) ? event.rotation : safariGestureRotation;
+                        const deltaScale = Math.min(100, Math.max(0.01, nextScale / safariGestureScale));
+                        const deltaRotation = ((nextRotation - safariGestureRotation) * Math.PI) / 180;
+                        safariGestureScale = nextScale;
+                        safariGestureRotation = nextRotation;
+                        safariGestureActive = !!Module._huxerui_web_transform(
+                            session_id, 1, point[0], point[1], deltaScale, deltaRotation,
+                            !!event.shiftKey, !!event.ctrlKey, !!event.altKey, !!event.metaKey
+                        );
+                        event.preventDefault();
+                        event.stopPropagation();
+                      },
+            {capture : true, passive : false}
+        );
+        listen(
+            root,
+            "gestureend",
+            (event) =>
+                      {
+                        if (!safariGestureActive) {
+                          return;
+                        }
+                        safariGestureActive = false;
+                        const point = position(event);
+                        Module._huxerui_web_transform(
+                            session_id, 2, point[0], point[1], 1, 0,
+                            !!event.shiftKey, !!event.ctrlKey, !!event.altKey, !!event.metaKey
+                        );
+                        event.preventDefault();
+                        event.stopPropagation();
+                      },
+            {capture : true, passive : false}
+        );
         listen(
             root,
             "wheel",
@@ -520,6 +615,25 @@ EM_JS(
                                                               : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
                                                                   ? root.clientHeight
                                                                   : 1;
+                        if (event.ctrlKey && !safariGestureActive && event.deltaY !== 0) {
+                          const scale = Math.min(100, Math.max(0.01, Math.exp(-event.deltaY * unit * 0.01)));
+                          const phase = wheelTransformActive ? 1 : 0;
+                          if (Module._huxerui_web_transform(
+                                  session_id, phase, point[0], point[1], scale, 0,
+                                  event.shiftKey, event.ctrlKey, event.altKey, event.metaKey
+                              )) {
+                            wheelTransformActive = true;
+                            wheelTransformPoint = point;
+                            if (wheelTransformTimer) {
+                              clearTimeout(wheelTransformTimer);
+                            }
+                            wheelTransformTimer = setTimeout(() => finishWheelTransform(false), 120);
+                            event.preventDefault();
+                            event.stopPropagation();
+                            return;
+                          }
+                          wheelTransformActive = false;
+                        }
                         if (Module._huxerui_web_wheel(
                                 session_id, point[0], point[1], event.deltaX * unit, event.deltaY * unit,
                                 event.shiftKey, event.ctrlKey, event.altKey, event.metaKey
@@ -1246,6 +1360,10 @@ public:
     return consumed.x != 0.0F || consumed.y != 0.0F;
   }
 
+  bool HandleTransform(TransformInputEvent event) {
+    return IsInitialized() && UiWindow::HandleTransformInput(event);
+  }
+
   bool HandleKey(KeyEvent event) {
     return IsInitialized() && UiWindow::HandleKeyEvent(event);
   }
@@ -1542,6 +1660,23 @@ EMSCRIPTEN_KEEPALIVE bool huxerui_web_wheel(std::uintptr_t session_id, float x, 
   bool handled = false;
   huxerui::detail::DispatchWebSession(session_id, "wheel input", [&](auto& platform) {
     handled = platform.HandleWheel({{x, y}, delta_x, delta_y, {shift, control, alt, meta}});
+  });
+  return handled;
+}
+
+EMSCRIPTEN_KEEPALIVE bool huxerui_web_transform(std::uintptr_t session_id, int phase, float x, float y, float scale,
+                                                float rotation, bool shift, bool control, bool alt, bool meta) {
+  bool handled = false;
+  huxerui::detail::DispatchWebSession(session_id, "transform input", [&](auto& platform) {
+    handled = platform.HandleTransform({
+        static_cast<huxerui::TransformInputPhase>(std::clamp(phase, 0, 3)),
+        {x, y},
+        {},
+        scale,
+        rotation,
+        huxerui::PointerDeviceKind::Trackpad,
+        {shift, control, alt, meta},
+    });
   });
   return handled;
 }

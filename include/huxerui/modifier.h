@@ -318,6 +318,8 @@ private:
       Transform2D frozen_node_to_window
   );
 
+  virtual bool AcceptsTransformInput() const noexcept;
+
   virtual const detail::DragSourceCapability* GetDragSourceCapability() const noexcept;
 
   virtual const detail::DropTargetCapability* GetDropTargetCapability() const noexcept;

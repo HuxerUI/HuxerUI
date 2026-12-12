@@ -712,8 +712,14 @@ private:
       return 1;
     case PointerDeviceKind::Pen:
       return 2;
+    case PointerDeviceKind::Trackpad:
+      return 3;
     }
     throw std::logic_error("HuxerUI pointer device kind is invalid");
+  }
+
+  bool AcceptsTransformInput() const noexcept override {
+    return true;
   }
 
   std::shared_ptr<detail::GestureRecognizer>
@@ -728,7 +734,7 @@ private:
     return recognizer;
   }
 
-  std::array<std::weak_ptr<TransformRecognizer>, 3> recognizers_;
+  std::array<std::weak_ptr<TransformRecognizer>, 4> recognizers_;
 };
 
 } // namespace
@@ -808,6 +814,10 @@ std::shared_ptr<detail::GestureRecognizer>
 NodeExtension::CreateGestureRecognizer(ViewNode&, const PointerEvent&, double, const GestureSettings&,
                                        Transform2D) {
   return {};
+}
+
+bool NodeExtension::AcceptsTransformInput() const noexcept {
+  return false;
 }
 
 const detail::DragSourceCapability* NodeExtension::GetDragSourceCapability() const noexcept {

@@ -1870,6 +1870,25 @@ TEST_CASE("An offscreen session routes scroll input and keyboard focus") {
     REQUIRE(session.SendKeyEvent({KeyEventType::Down, Key::Enter}));
     CHECK(activations == 1);
   }
+
+  SECTION("Transform input routes to mounted TransformGesture targets") {
+    float zoom = 1.0F;
+    auto transform_session = UseApplication().CreateOffscreenSession([&] {
+      return Text("Zoomable")
+          .With(Frame{80.0F, 40.0F}, TransformGesture{})
+          .On<TransformEvents::Changed>([&](const TransformEvent& event) { zoom *= event.scale; });
+    }, {100.0F, 60.0F});
+    REQUIRE(transform_session.SendTransformInput({
+        .phase = TransformInputPhase::Begin,
+        .position = {40.0F, 20.0F},
+        .scale = 1.5F,
+    }));
+    REQUIRE(transform_session.SendTransformInput({
+        .phase = TransformInputPhase::End,
+        .position = {40.0F, 20.0F},
+    }));
+    CHECK(zoom == Catch::Approx(1.5F));
+  }
   CHECK(platform.creations == 0);
 }
 #endif
