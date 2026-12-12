@@ -9,7 +9,10 @@ add_test(NAME HuxerUIProfilingBuildTests
                 "-DSDK_INSTALL_AVAILABLE=$<BOOL:${HUXERUI_SDK_HOST_PLATFORM}>"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/profiling.cmake"
 )
-set_tests_properties(HuxerUIProfilingBuildTests PROPERTIES LABELS "build")
+set_tests_properties(HuxerUIProfilingBuildTests PROPERTIES
+        LABELS "build"
+        RESOURCE_LOCK huxerui_build_install
+)
 
 if (CMAKE_CROSSCOMPILING)
     return()
@@ -125,18 +128,28 @@ if (TARGET huxerui_cli_core)
         unset(HUXERUI_GENERATED_LIBRARY_PLATFORM)
     endif ()
     if (TARGET huxerui_cli AND HUXERUI_GENERATED_LIBRARY_PLATFORM)
+        set(HUXERUI_GENERATED_LIBRARY_BUILD_ARGUMENTS)
+        if (NOT HUXERUI_ENABLE_PROFILING)
+            list(APPEND HUXERUI_GENERATED_LIBRARY_BUILD_ARGUMENTS
+                    "-DBUILD_DIRECTORY=${PROJECT_BINARY_DIR}"
+            )
+        endif ()
         add_test(NAME HuxerUIGeneratedLibraryTests
                 COMMAND "${CMAKE_COMMAND}"
                         "-DCLI_EXECUTABLE=$<TARGET_FILE:huxerui_cli>"
                         "-DSOURCE_DIRECTORY=${HUXERUI_PROJECT_DIR}"
                         "-DWORK_DIRECTORY=${HUXERUI_SOURCE_SUBDIRECTORY_WORK_DIRECTORY}"
                         "-DBUILD_CONFIG=$<CONFIG>"
+                        ${HUXERUI_GENERATED_LIBRARY_BUILD_ARGUMENTS}
                         "-DHOST_GENERATOR=${CMAKE_GENERATOR}"
                         "-DHOST_GENERATOR_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
                         "-DHOST_GENERATOR_TOOLSET=${CMAKE_GENERATOR_TOOLSET}"
                         "-DHOST_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
                         "-DPLATFORM_ID=${HUXERUI_GENERATED_LIBRARY_PLATFORM}"
                         -P "${CMAKE_CURRENT_SOURCE_DIR}/generated_library.cmake"
+        )
+        set_tests_properties(HuxerUIGeneratedLibraryTests PROPERTIES
+                RESOURCE_LOCK huxerui_build_install
         )
         if (MSVC AND CMAKE_GENERATOR MATCHES "^Ninja")
             set_tests_properties(HuxerUIGeneratedLibraryTests PROPERTIES
@@ -176,7 +189,10 @@ if (TARGET huxerui_cli AND NOT HUXERUI_ENABLE_PROFILING
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/installed_consumer.cmake"
     )
     # This test performs a fresh source build in addition to relocated SDK consumer checks.
-    set_tests_properties(HuxerUIInstalledConsumerTests PROPERTIES TIMEOUT 1200)
+    set_tests_properties(HuxerUIInstalledConsumerTests PROPERTIES
+            TIMEOUT 1200
+            RESOURCE_LOCK huxerui_build_install
+    )
 endif ()
 
 if (TARGET huxerui_cli AND HUXERUI_SDK_PACKAGE_FILE_NAME AND NOT HUXERUI_ENABLE_PROFILING)
@@ -187,11 +203,39 @@ if (TARGET huxerui_cli AND HUXERUI_SDK_PACKAGE_FILE_NAME AND NOT HUXERUI_ENABLE_
     else ()
         set(HUXERUI_SDK_ARCHIVE_WORK_DIRECTORY "/tmp")
     endif ()
+    set(HUXERUI_SDK_ARCHIVE_FIXTURE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sdk-archive-fixture")
+    add_test(NAME HuxerUISdkArchiveSetup
+            COMMAND "${CMAKE_COMMAND}"
+                    "-DACTION=setup"
+                    "-DARCHIVE_DIRECTORY=${HUXERUI_SDK_ARCHIVE_FIXTURE_DIRECTORY}"
+                    "-DBUILD_DIRECTORY=${PROJECT_BINARY_DIR}"
+                    "-DBUILD_CONFIG=$<CONFIG>"
+                    "-DCPACK_COMMAND=${CMAKE_CPACK_COMMAND}"
+                    "-DPACKAGE_FILE_NAME=${HUXERUI_SDK_PACKAGE_FILE_NAME}"
+                    "-DPACKAGE_GENERATOR=${HUXERUI_SDK_PACKAGE_GENERATOR}"
+                    "-DPACKAGE_EXTENSION=${HUXERUI_SDK_PACKAGE_EXTENSION}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/sdk_archive_fixture.cmake"
+    )
+    set_tests_properties(HuxerUISdkArchiveSetup PROPERTIES
+            FIXTURES_SETUP HuxerUISdkArchive
+            RESOURCE_LOCK huxerui_build_install
+    )
+    add_test(NAME HuxerUISdkArchiveCleanup
+            COMMAND "${CMAKE_COMMAND}"
+                    "-DACTION=cleanup"
+                    "-DARCHIVE_DIRECTORY=${HUXERUI_SDK_ARCHIVE_FIXTURE_DIRECTORY}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/sdk_archive_fixture.cmake"
+    )
+    set_tests_properties(HuxerUISdkArchiveCleanup PROPERTIES
+            FIXTURES_CLEANUP HuxerUISdkArchive
+    )
+
     add_test(NAME HuxerUISdkArchiveTests
             COMMAND "${CMAKE_COMMAND}"
                     "-DBUILD_DIRECTORY=${PROJECT_BINARY_DIR}"
                     "-DBUILD_CONFIG=$<CONFIG>"
                     "-DWORK_DIRECTORY=${HUXERUI_SDK_ARCHIVE_WORK_DIRECTORY}"
+                    "-DARCHIVE_DIRECTORY=${HUXERUI_SDK_ARCHIVE_FIXTURE_DIRECTORY}"
                     "-DCPACK_COMMAND=${CMAKE_CPACK_COMMAND}"
                     "-DPACKAGE_FILE_NAME=${HUXERUI_SDK_PACKAGE_FILE_NAME}"
                     "-DPACKAGE_GENERATOR=${HUXERUI_SDK_PACKAGE_GENERATOR}"
@@ -205,7 +249,9 @@ if (TARGET huxerui_cli AND HUXERUI_SDK_PACKAGE_FILE_NAME AND NOT HUXERUI_ENABLE_
                     "-DWINDOWS_DEBUG_INCLUDED=$<BOOL:${HUXERUI_INTERNAL_PACKAGE_WINDOWS_DEBUG}>"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/sdk_archive.cmake"
     )
-    set_tests_properties(HuxerUISdkArchiveTests PROPERTIES RUN_SERIAL TRUE)
+    set_tests_properties(HuxerUISdkArchiveTests PROPERTIES
+            FIXTURES_REQUIRED HuxerUISdkArchive
+    )
 
     add_test(NAME HuxerUISdkReleaseTests
             COMMAND "${CMAKE_COMMAND}"
@@ -222,6 +268,7 @@ if (TARGET huxerui_cli AND HUXERUI_SDK_PACKAGE_FILE_NAME AND NOT HUXERUI_ENABLE_
                         "-DBUILD_DIRECTORY=${PROJECT_BINARY_DIR}"
                         "-DBUILD_CONFIG=$<CONFIG>"
                         "-DWORK_DIRECTORY=${HUXERUI_SDK_ARCHIVE_WORK_DIRECTORY}"
+                        "-DARCHIVE_DIRECTORY=${HUXERUI_SDK_ARCHIVE_FIXTURE_DIRECTORY}"
                         "-DCPACK_COMMAND=${CMAKE_CPACK_COMMAND}"
                         "-DPACKAGE_FILE_NAME=${HUXERUI_SDK_PACKAGE_FILE_NAME}"
                         "-DPACKAGE_GENERATOR=${HUXERUI_SDK_PACKAGE_GENERATOR}"
@@ -231,7 +278,9 @@ if (TARGET huxerui_cli AND HUXERUI_SDK_PACKAGE_FILE_NAME AND NOT HUXERUI_ENABLE_
                         "-DHOST_ARCHITECTURE=${HUXERUI_SDK_HOST_ARCHITECTURE}"
                         -P "${CMAKE_CURRENT_SOURCE_DIR}/sdk_installer.cmake"
         )
-        set_tests_properties(HuxerUISdkInstallerTests PROPERTIES RUN_SERIAL TRUE)
+        set_tests_properties(HuxerUISdkInstallerTests PROPERTIES
+                FIXTURES_REQUIRED HuxerUISdkArchive
+        )
     endif ()
 endif ()
 

@@ -102,10 +102,32 @@ if (PLATFORM_ID STREQUAL "macos")
             "\nset_target_properties(example_camera_kit PROPERTIES OUTPUT_NAME renamed_preview)\n")
 endif ()
 
+set(PREVIEW_HUXERUI_HOME "${SOURCE_DIRECTORY}")
+if (DEFINED BUILD_DIRECTORY AND NOT BUILD_DIRECTORY STREQUAL "")
+    set(INSTALLED_SDK "${TEST_ROOT}/installed-sdk")
+    set(INSTALL_COMMAND
+            "${CMAKE_COMMAND}" --install "${BUILD_DIRECTORY}"
+            --prefix "${INSTALLED_SDK}"
+    )
+    if (BUILD_CONFIG)
+        list(APPEND INSTALL_COMMAND --config "${BUILD_CONFIG}")
+    endif ()
+    execute_process(
+            COMMAND ${INSTALL_COMMAND}
+            RESULT_VARIABLE INSTALL_RESULT
+            OUTPUT_VARIABLE INSTALL_OUTPUT
+            ERROR_VARIABLE INSTALL_ERROR
+    )
+    if (NOT INSTALL_RESULT EQUAL 0)
+        message(FATAL_ERROR "SDK installation for generated library preview failed:\n${INSTALL_OUTPUT}${INSTALL_ERROR}")
+    endif ()
+    set(PREVIEW_HUXERUI_HOME "${INSTALLED_SDK}")
+endif ()
+
 set(CONFIGURE_COMMAND
         "${CMAKE_COMMAND}" -S "${PREVIEW_SOURCE}" -B "${PREVIEW_BUILD}"
         -G "${HOST_GENERATOR}"
-        "-DHUXERUI_HOME=${SOURCE_DIRECTORY}"
+        "-DHUXERUI_HOME=${PREVIEW_HUXERUI_HOME}"
 )
 if (HOST_CXX_COMPILER AND NOT HOST_GENERATOR MATCHES "^(Visual Studio|Xcode)")
     list(APPEND CONFIGURE_COMMAND "-DCMAKE_CXX_COMPILER=${HOST_CXX_COMPILER}")

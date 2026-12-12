@@ -9,27 +9,32 @@ endforeach ()
 
 string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef TEST_NONCE)
 set(TEST_ROOT "${WORK_DIRECTORY}/hux-sdk-${TEST_NONCE}")
-set(PACKAGE_DIRECTORY "${TEST_ROOT}/packages")
 set(EXTRACT_DIRECTORY "${TEST_ROOT}/extract")
-file(MAKE_DIRECTORY "${PACKAGE_DIRECTORY}" "${EXTRACT_DIRECTORY}")
+file(MAKE_DIRECTORY "${EXTRACT_DIRECTORY}")
 
-set(PACKAGE_COMMAND
-        "${CPACK_COMMAND}"
-        --config "${BUILD_DIRECTORY}/CPackConfig.cmake"
-        -G "${PACKAGE_GENERATOR}"
-        -B "${PACKAGE_DIRECTORY}"
-)
-if (BUILD_CONFIG)
-    list(APPEND PACKAGE_COMMAND -C "${BUILD_CONFIG}")
-endif ()
-execute_process(
-        COMMAND ${PACKAGE_COMMAND}
-        RESULT_VARIABLE PACKAGE_RESULT
-        OUTPUT_VARIABLE PACKAGE_OUTPUT
-        ERROR_VARIABLE PACKAGE_ERROR
-)
-if (NOT PACKAGE_RESULT EQUAL 0)
-    message(FATAL_ERROR "SDK archive generation failed:\n${PACKAGE_OUTPUT}${PACKAGE_ERROR}")
+if (DEFINED ARCHIVE_DIRECTORY AND NOT ARCHIVE_DIRECTORY STREQUAL "")
+    set(PACKAGE_DIRECTORY "${ARCHIVE_DIRECTORY}")
+else ()
+    set(PACKAGE_DIRECTORY "${TEST_ROOT}/packages")
+    file(MAKE_DIRECTORY "${PACKAGE_DIRECTORY}")
+    set(PACKAGE_COMMAND
+            "${CPACK_COMMAND}"
+            --config "${BUILD_DIRECTORY}/CPackConfig.cmake"
+            -G "${PACKAGE_GENERATOR}"
+            -B "${PACKAGE_DIRECTORY}"
+    )
+    if (BUILD_CONFIG)
+        list(APPEND PACKAGE_COMMAND -C "${BUILD_CONFIG}")
+    endif ()
+    execute_process(
+            COMMAND ${PACKAGE_COMMAND}
+            RESULT_VARIABLE PACKAGE_RESULT
+            OUTPUT_VARIABLE PACKAGE_OUTPUT
+            ERROR_VARIABLE PACKAGE_ERROR
+    )
+    if (NOT PACKAGE_RESULT EQUAL 0)
+        message(FATAL_ERROR "SDK archive generation failed:\n${PACKAGE_OUTPUT}${PACKAGE_ERROR}")
+    endif ()
 endif ()
 
 set(ARCHIVE_NAME "${PACKAGE_FILE_NAME}.${PACKAGE_EXTENSION}")
