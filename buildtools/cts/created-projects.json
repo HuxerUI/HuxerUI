@@ -18,14 +18,20 @@
       "build-systems": [
         "cmake"
       ],
-      "platforms": "target"
+      "platforms": "target",
+      "targets": [
+        "linux"
+      ]
     },
     "created_mcpp_app": {
       "kind": "app",
       "build-systems": [
         "mcpp"
       ],
-      "platforms": "target"
+      "platforms": "target",
+      "targets": [
+        "linux"
+      ]
     },
     "created_dual_app": {
       "kind": "app",
@@ -41,14 +47,20 @@
         "cmake",
         "mcpp"
       ],
-      "platforms": "all"
+      "platforms": "all",
+      "targets": [
+        "linux"
+      ]
     },
     "created_mcpp_library": {
       "kind": "library",
       "build-systems": [
         "mcpp"
       ],
-      "platforms": "all"
+      "platforms": "all",
+      "targets": [
+        "linux"
+      ]
     }
   },
   "expected": {

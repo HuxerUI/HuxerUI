@@ -32,6 +32,8 @@ its head commit's message as a `CTS-Only:` line; a manual dispatch takes it as a
 import argparse
 
 import json
+import re
+import subprocess
 import sys
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
@@ -72,6 +74,16 @@ SUITE = (
 
 # Tested by the plan job before it selects; no checkpoint reads it.
 PLAN = (".github/workflows/scripts/conformance_plan.py",)
+
+# Generated module re-export shell updated on public header changes; mcpp-build.yml already validates
+# full desktop builds, so CTS checks the module contract on one fast Linux target.
+GENERATED_MODULE_SHELL = "modules/huxerui.cppm"
+
+VERSION_MANIFEST_NAMES = ("CMakeLists.txt", "mcpp.toml")
+VERSION_LINE_PATTERNS = (
+    re.compile(r"^\s*project\(\s*[^\s)]+\s+VERSION\s+(\d+\.\d+\.\d+)(?:\s+.*)?\)\s*$"),
+    re.compile(r'^\s*version\s*=\s*"(\d+\.\d+\.\d+)"\s*$'),
+)
 
 PROJECTS = "buildtools/cts/projects/"
 CREATED_PROJECTS = "buildtools/cts/created-projects.json"
@@ -154,12 +166,62 @@ def related_projects(name, root):
     return related
 
 
+def is_version_only_diff(path, diff_text):
+    """True when a CMakeLists.txt or mcpp.toml diff changes only a package/project version literal."""
+    if PurePosixPath(path).name not in VERSION_MANIFEST_NAMES:
+        return False
+    removed, added = [], []
+    for line in diff_text.splitlines():
+        if line.startswith(("---", "+++")):
+            continue
+        if line.startswith("-"):
+            removed.append(line[1:])
+        elif line.startswith("+"):
+            added.append(line[1:])
+    if not removed or len(removed) != len(added):
+        return False
+
+    def normalize(text):
+        for pattern in VERSION_LINE_PATTERNS:
+            match = pattern.match(text)
+            if match:
+                start, end = match.span(1)
+                return text[:start] + "<VERSION>" + text[end:]
+        return None
+
+    normalized_removed = [normalize(line) for line in removed]
+    normalized_added = [normalize(line) for line in added]
+    return all(item is not None for item in normalized_removed) and normalized_removed == normalized_added
+
+
+def filter_version_only_paths(paths, git_range, root=REPOSITORY):
+    """Drops manifest paths whose diff in `git_range` modifies only a version number."""
+    if not git_range:
+        return list(paths)
+    kept = []
+    for path in paths:
+        if PurePosixPath(path).name in VERSION_MANIFEST_NAMES:
+            completed = subprocess.run(
+                ["git", "-c", "core.quotepath=false", "diff", "--no-renames", "-U0", git_range, "--", path],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if completed.returncode == 0 and is_version_only_diff(path, completed.stdout):
+                continue
+        kept.append(path)
+    return kept
+
+
 def impact(path, root=REPOSITORY):
     """The jobs a changed path can affect, as (integration, target, host) keys, and the projects it is confined to."""
     if path in PLAN or path.lower().endswith(".md") or path == "cmake/ValidateSdkRelease.cmake":
         return set(), set()
     if path in SUITE:
         return every_job(), EVERY_PROJECT
+    if path == GENERATED_MODULE_SHELL:
+        return {("mcpp", "linux", "linux")}, {"app_modules"}
     if hosts := HOST_TOOL_SCRIPT_HOSTS.get(path):
         return {job for job in every_job() if job[0] == "cmake" and job[2] in hosts}, EVERY_PROJECT
     if path not in BUILD_INPUT_FILES and not path.startswith(BUILD_INPUT_PREFIXES):
@@ -168,7 +230,9 @@ def impact(path, root=REPOSITORY):
         suite = json.loads((root / path).read_text(encoding="utf-8"))
         jobs = {(integration, target, host) for project in suite["projects"].values()
                 for integration in project["build-systems"]
-                for target, hosts in suite["hosts"].items() for host in hosts}
+                for target, hosts in suite["hosts"].items()
+                if "targets" not in project or target in project["targets"]
+                for host in hosts}
         return jobs, set(suite["projects"])
     integrations = [owner(path)] if owner(path) else INTEGRATIONS
     targets = [target_owner(path)] if target_owner(path) else TARGETS
@@ -199,9 +263,10 @@ def selection(paths, root=REPOSITORY):
     return jobs, projects
 
 
-def outputs(paths, only=None, root=REPOSITORY):
+def outputs(paths, only=None, root=REPOSITORY, event="workflow_dispatch"):
     patterns = only_patterns(only)
-    selected, projects = (every_job(), EVERY_PROJECT) if patterns else selection(paths, root)
+    cleaned_paths = [path.strip() for path in paths if path.strip()]
+    selected, projects = (every_job(), EVERY_PROJECT) if patterns else selection(cleaned_paths, root)
 
     def wanted(name):
         return not patterns or any(fnmatch(name, pattern) for pattern in patterns)
@@ -217,10 +282,13 @@ def outputs(paths, only=None, root=REPOSITORY):
         if targets:
             macos_jobs.append({"integration": integration, "os": MACOS[integration], "targets": ",".join(targets),
                                "title": ", ".join(targets)})
-    # The sequence builds the suite's own projects, all of its targets in turn.
+    # The sequence builds the suite's own projects, all of its targets in turn. On ordinary PR/push runs it is
+    # reserved for suite changes or explicit `--only` selection; manual dispatches run it unconditionally.
+    suite_changed = not cleaned_paths or any(path in SUITE for path in cleaned_paths)
+    allow_sequence = bool(patterns) or event == "workflow_dispatch" or suite_changed
     builds_suite_projects = projects is EVERY_PROJECT or any((root / PROJECTS / name).is_dir() for name in projects)
     sequence = [integration for integration in INTEGRATIONS
-                if builds_suite_projects
+                if allow_sequence and builds_suite_projects
                 and all((integration, target, "linux") in selected for target in SEQUENCE_TARGETS)
                 and wanted(f"{integration}/sequence@linux")]
 
@@ -244,8 +312,18 @@ def outputs(paths, only=None, root=REPOSITORY):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", default="", help="comma-separated <integration>/<target>@<host> patterns")
+    parser.add_argument("--event", default="workflow_dispatch", help="GitHub Actions event name")
+    parser.add_argument("--git-range", default="", help="git diff range used to ignore version-only manifest bumps")
     arguments = parser.parse_args()
-    for name, value in outputs(sys.stdin.read().splitlines(), arguments.only).items():
+    raw_paths = [path.strip() for path in sys.stdin.read().splitlines() if path.strip()]
+    if raw_paths and arguments.git_range and not only_patterns(arguments.only):
+        paths = filter_version_only_paths(raw_paths, arguments.git_range)
+        if not paths:
+            # Every changed path was filtered as a version-only manifest bump; run no CTS jobs.
+            paths = list(PLAN)
+    else:
+        paths = raw_paths
+    for name, value in outputs(paths, arguments.only, event=arguments.event).items():
         print(f"{name}={value}")
 
 

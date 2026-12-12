@@ -738,8 +738,9 @@ def ios_launch_facts(expected: dict, work: Path, timeout: float) -> dict:
     return device_launch_result(observed, expected, log_path, "iOS Simulator")
 
 
-# What `huxerui package` may create inside a project; each one it creates is removed afterwards.
-PACKAGE_OUTPUTS = ("dist", "build", "target", ".huxerui")
+# Published distributable directory removed after copying results so later package checkpoints start clean,
+# while build caches (`build`, `target`, `.huxerui`) remain for `usage` and `package-shellless` to reuse.
+PACKAGE_OUTPUTS = ("dist",)
 
 
 def package_kind(dist: Path) -> str:
@@ -1083,6 +1084,8 @@ def command_create(arguments) -> int:
         if arguments.project and name not in arguments.project:
             continue
         if arguments.integration not in project["build-systems"]:
+            continue
+        if "targets" in project and arguments.target not in project["targets"]:
             continue
         log(f"== create  {name}: {project['kind']} with {','.join(project['build-systems'])}, {project['platforms']} platforms")
         command = [arguments.cli, "create", project["kind"], name, "--build-system", ",".join(project["build-systems"]),

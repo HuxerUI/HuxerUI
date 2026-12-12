@@ -60,6 +60,9 @@ class Adapter:
                           "-DANDROID_ABI=arm64-v8a", "-DANDROID_PLATFORM=android-23"]
         if self.launcher:
             configure += [f"-DCMAKE_C_COMPILER_LAUNCHER={self.launcher}", f"-DCMAKE_CXX_COMPILER_LAUNCHER={self.launcher}"]
+        launcher = self.launcher or os.environ.get("CMAKE_CXX_COMPILER_LAUNCHER")
+        if target == "windows" and launcher == "sccache":
+            configure += ["-DCMAKE_POLICY_DEFAULT_CMP0141=NEW", "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded"]
         if target == "ios":
             # What the Xcode shell's build phase passes for a Simulator destination.
             configure += ["-DCMAKE_SYSTEM_NAME=iOS", "-DCMAKE_OSX_SYSROOT=iphonesimulator", "-DCMAKE_OSX_ARCHITECTURES=arm64",

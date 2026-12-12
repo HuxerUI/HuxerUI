@@ -80,10 +80,56 @@ class IntegrationTests(unittest.TestCase):
                      "buildtools/cmake/cts_adapter.py"):
             with self.subTest(path=path):
                 self.assertEqual(every([path]), primary("cmake"))
-        for path in ("mcpp.toml", "build.mcpp", "modules/huxerui.cppm", "templates/app/src/app.cppm.in",
+        for path in ("mcpp.toml", "build.mcpp", "modules/extra.cppm", "templates/app/src/app.cppm.in",
                      "buildtools/mcpp/huxerui-build-rules/src/rules.cppm"):
             with self.subTest(path=path):
                 self.assertEqual(every([path]), primary("mcpp"))
+
+    def test_generated_module_shell_narrows_to_linux_modules_project(self):
+        outputs = plan.outputs(["modules/huxerui.cppm"], event="pull_request")
+        self.assertEqual(every(["modules/huxerui.cppm"]), ["mcpp/linux@linux"])
+        self.assertEqual(outputs["projects"], "--project app_modules")
+        self.assertEqual(outputs["run_macos_jobs"], "false")
+        self.assertEqual(outputs["run_sequence"], "false")
+        self.assertEqual(outputs["compare"], "false")
+
+    def test_version_only_manifest_diffs_are_detected(self):
+        cmake_bump = (
+            "--- a/CMakeLists.txt\n+++ b/CMakeLists.txt\n@@ -11 +11 @@\n"
+            "-project(huxerui VERSION 0.6.0 LANGUAGES NONE)\n"
+            "+project(huxerui VERSION 0.6.1 LANGUAGES NONE)\n"
+        )
+        mcpp_bump = (
+            "--- a/mcpp.toml\n+++ b/mcpp.toml\n@@ -11 +11 @@\n"
+            '-version     = "0.6.0"\n'
+            '+version     = "0.6.1"\n'
+        )
+        cmake_behavior_change = (
+            "--- a/CMakeLists.txt\n+++ b/CMakeLists.txt\n@@ -11 +11 @@\n"
+            "-project(huxerui VERSION 0.6.0 LANGUAGES NONE)\n"
+            "+project(huxerui VERSION 0.6.1 LANGUAGES CXX)\n"
+        )
+        mcpp_dep_change = (
+            "--- a/mcpp.toml\n+++ b/mcpp.toml\n@@ -11 +11 @@\n"
+            '-version = "0.6.0"\n'
+            '+version = "0.6.1"\n'
+            '+standard = "c++26"\n'
+        )
+        self.assertTrue(plan.is_version_only_diff("CMakeLists.txt", cmake_bump))
+        self.assertTrue(plan.is_version_only_diff("tools/huxerui_cli/CMakeLists.txt", cmake_bump))
+        self.assertTrue(plan.is_version_only_diff("mcpp.toml", mcpp_bump))
+        self.assertTrue(plan.is_version_only_diff("tools/codegen/mcpp.toml", mcpp_bump))
+        self.assertFalse(plan.is_version_only_diff("CMakeLists.txt", cmake_behavior_change))
+        self.assertFalse(plan.is_version_only_diff("mcpp.toml", mcpp_dep_change))
+        self.assertFalse(plan.is_version_only_diff("cmake/HuxerUIApp.cmake", cmake_bump))
+
+    def test_sequence_runs_on_dispatch_or_suite_changes_only(self):
+        self.assertEqual(plan.outputs(["tools/huxerui_cli/cli.cpp"], event="pull_request")["run_sequence"], "false")
+        self.assertEqual(plan.outputs(["tools/huxerui_cli/cli.cpp"], event="push")["run_sequence"], "false")
+        self.assertEqual(plan.outputs(["tools/huxerui_cli/cli.cpp"], event="workflow_dispatch")["run_sequence"], "true")
+        self.assertEqual(plan.outputs(["buildtools/cts/cts.py"], event="pull_request")["run_sequence"], "true")
+        self.assertEqual(plan.outputs(["tools/huxerui_cli/cli.cpp"], "cmake/sequence@linux",
+                                      event="pull_request")["run_sequence"], "true")
 
     def test_shared_tools_select_every_integration_whatever_their_name(self):
         for path in ("tools/huxerui_cli/cli.cpp", "tools/huxerui_cli/CMakeLists.txt", "tools/codegen/transform.cpp",

@@ -147,9 +147,11 @@ jobs:
           fi
           if [ -n "$base" ]; then
             git -c core.quotepath=false diff --no-renames --name-only "$base" HEAD | tee /dev/stderr \
-              | python3 -I .github/workflows/scripts/conformance_plan.py --only "$only" >> "$GITHUB_OUTPUT"
+              | python3 -I .github/workflows/scripts/conformance_plan.py \
+                  --event "${{ github.event_name }}" --git-range "$base..HEAD" --only "$only" >> "$GITHUB_OUTPUT"
           else
-            python3 -I .github/workflows/scripts/conformance_plan.py --only "$only" < /dev/null >> "$GITHUB_OUTPUT"
+            python3 -I .github/workflows/scripts/conformance_plan.py \
+              --event "${{ github.event_name }}" --only "$only" < /dev/null >> "$GITHUB_OUTPUT"
           fi
           cat "$GITHUB_OUTPUT"
 
@@ -240,8 +242,8 @@ jobs:
           if [ "${{ matrix.integration }}" = cmake ]; then brew install ninja ccache; fi
 
       # Every CMake build of a row -- each project's, and each `huxerui package` the CLI starts -- compiles the same
-      # framework; ccache reuses its objects across those build directories and across runs. The Web's compiler
-      # keeps its own cache, and MSVC's default debug information cannot be cached, so those rows compile in full.
+      # framework; ccache reuses its objects across build directories at any depth and across runs (absolute source
+      # paths stay identical when CCACHE_BASEDIR is unset). The Web's compiler keeps its own cache.
       - name: Use a compiler cache
         if: matrix.integration == 'cmake' && matrix.row.host != 'windows' && matrix.row.target != 'web'
         run: |
@@ -249,11 +251,8 @@ jobs:
             echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
             echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
             echo "CCACHE_DIR=$HOME/.cache/ccache"
-            # Builds below the runner's work directory hash their paths relative to it, so the same source compiled
-            # in two build directories of one depth is one cache entry.
-            echo "CCACHE_BASEDIR=$(dirname "$RUNNER_TEMP")"
             echo "CCACHE_NOHASHDIR=1"
-            echo "CCACHE_MAXSIZE=600M"
+            echo "CCACHE_MAXSIZE=1G"
           } >> "$GITHUB_ENV"
 
       - name: Cache compiler output
@@ -264,6 +263,34 @@ jobs:
           key: conformance-ccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-${{ github.sha }}
           restore-keys: |
             conformance-ccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-
+
+      # On Windows, sccache caches Release builds (such as `huxerui package`) and transparently passes Debug `/Zi`
+      # compilations through to cl.exe.
+      - name: Install sccache
+        if: matrix.integration == 'cmake' && matrix.row.host == 'windows' && matrix.row.target != 'web'
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Configure Windows compiler cache
+        if: matrix.integration == 'cmake' && matrix.row.host == 'windows' && matrix.row.target != 'web'
+        shell: pwsh
+        run: |
+          $cacheDir = Join-Path $env:USERPROFILE ".cache\sccache"
+          New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
+          @(
+            "CMAKE_C_COMPILER_LAUNCHER=sccache"
+            "CMAKE_CXX_COMPILER_LAUNCHER=sccache"
+            "SCCACHE_DIR=$cacheDir"
+            "SCCACHE_CACHE_SIZE=1G"
+          ) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Cache Windows compiler output
+        if: matrix.integration == 'cmake' && matrix.row.host == 'windows' && matrix.row.target != 'web'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/sccache
+          key: conformance-sccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-${{ github.sha }}
+          restore-keys: |
+            conformance-sccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-
 
       # The toolchains change with mcpp and the manifests; the build cache changes with every commit, so it is kept
       # apart, saved on each run, and trimmed before it is saved.
@@ -441,6 +468,9 @@ jobs:
         run: |
           if [ "${{ matrix.integration }}" = mcpp ]; then
             mcpp cache gc --max-size 1GiB || true
+          elif [ "${CMAKE_CXX_COMPILER_LAUNCHER:-}" = sccache ] && command -v sccache > /dev/null; then
+            sccache --show-stats || true
+            sccache --stop-server || true
           elif command -v ccache > /dev/null && [ -n "${CMAKE_CXX_COMPILER_LAUNCHER:-}" ]; then
             ccache --show-stats || true
           fi
@@ -494,11 +524,8 @@ jobs:
               echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
               echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
               echo "CCACHE_DIR=$HOME/.cache/ccache"
-              # Builds below the runner's work directory hash their paths relative to it, so the same source compiled
-              # in two build directories of one depth is one cache entry.
-              echo "CCACHE_BASEDIR=$(dirname "$RUNNER_TEMP")"
               echo "CCACHE_NOHASHDIR=1"
-              echo "CCACHE_MAXSIZE=600M"
+              echo "CCACHE_MAXSIZE=1G"
             } >> "$GITHUB_ENV"
           fi
 
@@ -573,6 +600,9 @@ jobs:
         run: |
           if [ "${{ matrix.integration }}" = mcpp ]; then
             mcpp cache gc --max-size 1GiB || true
+          elif [ "${CMAKE_CXX_COMPILER_LAUNCHER:-}" = sccache ] && command -v sccache > /dev/null; then
+            sccache --show-stats || true
+            sccache --stop-server || true
           elif command -v ccache > /dev/null && [ -n "${CMAKE_CXX_COMPILER_LAUNCHER:-}" ]; then
             ccache --show-stats || true
           fi
@@ -639,10 +669,8 @@ jobs:
           {
             echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
             echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_OBJCXX_COMPILER_LAUNCHER=ccache"
             echo "CCACHE_DIR=$HOME/.cache/ccache"
-            # Builds below the runner's work directory hash their paths relative to it, so the same source compiled
-            # in two build directories of one depth is one cache entry.
-            echo "CCACHE_BASEDIR=$(dirname "$RUNNER_TEMP")"
             echo "CCACHE_NOHASHDIR=1"
             echo "CCACHE_MAXSIZE=1500M"
           } >> "$GITHUB_ENV"
@@ -796,6 +824,9 @@ jobs:
         run: |
           if [ "${{ matrix.integration }}" = mcpp ]; then
             mcpp cache gc --max-size 1GiB || true
+          elif [ "${CMAKE_CXX_COMPILER_LAUNCHER:-}" = sccache ] && command -v sccache > /dev/null; then
+            sccache --show-stats || true
+            sccache --stop-server || true
           elif command -v ccache > /dev/null && [ -n "${CMAKE_CXX_COMPILER_LAUNCHER:-}" ]; then
             ccache --show-stats || true
           fi

@@ -143,6 +143,29 @@ class CreatedProjectTests(unittest.TestCase):
             self.assertEqual(cts.command_create(arguments), 0)
             self.assertEqual(cts.selected_projects(None, Path(out), "cmake", "web"), cts.selected_projects(None))
 
+    def test_target_scoped_created_projects_are_skipped_on_other_targets(self):
+        arguments = argparse.Namespace(integration="mcpp", target="web", host="linux", out=None, project=None,
+                                       cli="huxerui")
+        created_names = []
+
+        def fake_create(command, cwd, **_):
+            name = command[3]
+            created_names.append(name)
+            project_dir = Path(cwd) / name
+            project_dir.mkdir(parents=True)
+            (project_dir / "mcpp.toml").write_text("", encoding="utf-8")
+            (project_dir / "CMakeLists.txt").write_text("", encoding="utf-8")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with tempfile.TemporaryDirectory() as out:
+            arguments.out = out
+            with mock.patch.object(cts.subprocess, "run", side_effect=fake_create):
+                self.assertEqual(cts.command_create(arguments), 0)
+        self.assertEqual(created_names, ["created_dual_app"])
+
+    def test_package_cleanup_removes_dist_but_preserves_build_caches(self):
+        self.assertEqual(cts.PACKAGE_OUTPUTS, ("dist",))
+
 
 class DispatchTests(unittest.TestCase):
     def selection(self, files, integration):
