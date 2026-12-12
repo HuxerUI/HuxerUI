@@ -190,6 +190,7 @@ if (TARGET huxerui_cli AND NOT HUXERUI_ENABLE_PROFILING
     )
     # This test performs a fresh source build in addition to relocated SDK consumer checks.
     set_tests_properties(HuxerUIInstalledConsumerTests PROPERTIES
+            COST 1000
             TIMEOUT 1200
             RESOURCE_LOCK huxerui_build_install
     )

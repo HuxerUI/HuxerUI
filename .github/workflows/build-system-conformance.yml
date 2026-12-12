@@ -239,7 +239,20 @@ jobs:
           if [ -d /Applications/Xcode_26.2.app ]; then
             echo "DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer" >> "$GITHUB_ENV"
           fi
-          if [ "${{ matrix.integration }}" = cmake ]; then brew install ninja ccache; fi
+          if [ "${{ matrix.integration }}" = cmake ]; then
+            if ! command -v ninja >/dev/null 2>&1; then
+              HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install ninja
+            fi
+            if ! command -v ccache >/dev/null 2>&1; then
+              ccache_version="4.14.4"
+              ccache_root="$RUNNER_TEMP/ccache-$ccache_version"
+              mkdir -p "$ccache_root"
+              curl -fsSL "https://github.com/ccache/ccache/releases/download/v${ccache_version}/ccache-${ccache_version}-darwin.tar.gz" \
+                | tar -xz -C "$ccache_root" --strip-components=1
+              "$ccache_root/ccache" --version
+              echo "$ccache_root" >> "$GITHUB_PATH"
+            fi
+          fi
 
       # Every CMake build of a row -- each project's, and each `huxerui package` the CLI starts -- compiles the same
       # framework; ccache reuses its objects across build directories at any depth and across runs (absolute source
@@ -658,7 +671,20 @@ jobs:
           if [ -d /Applications/Xcode_26.2.app ]; then
             echo "DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer" >> "$GITHUB_ENV"
           fi
-          if [ "${{ matrix.integration }}" = cmake ]; then brew install ninja ccache; fi
+          if [ "${{ matrix.integration }}" = cmake ]; then
+            if ! command -v ninja >/dev/null 2>&1; then
+              HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install ninja
+            fi
+            if ! command -v ccache >/dev/null 2>&1; then
+              ccache_version="4.14.4"
+              ccache_root="$RUNNER_TEMP/ccache-$ccache_version"
+              mkdir -p "$ccache_root"
+              curl -fsSL "https://github.com/ccache/ccache/releases/download/v${ccache_version}/ccache-${ccache_version}-darwin.tar.gz" \
+                | tar -xz -C "$ccache_root" --strip-components=1
+              "$ccache_root/ccache" --version
+              echo "$ccache_root" >> "$GITHUB_PATH"
+            fi
+          fi
 
       # Every CMake build of a target -- each project's, and each `huxerui package` the CLI starts -- compiles the
       # same framework; ccache reuses its objects across those build directories and across runs. The Web's compiler

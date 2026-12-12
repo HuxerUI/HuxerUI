@@ -306,7 +306,7 @@ jobs:
             "CMAKE_C_COMPILER_LAUNCHER=sccache"
             "CMAKE_CXX_COMPILER_LAUNCHER=sccache"
             "SCCACHE_DIR=$cacheDir"
-            "SCCACHE_CACHE_SIZE=1G"
+            "SCCACHE_CACHE_SIZE=2G"
           ) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Cache compiler output
         uses: actions/cache@v4
@@ -326,7 +326,7 @@ jobs:
           -B build
           -G "Ninja Multi-Config"
           -DCMAKE_POLICY_DEFAULT_CMP0141=NEW
-          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+          '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>'
           -DHUXERUI_BUILD_CLI=ON
           -DHUXERUI_BUILD_EXAMPLES=OFF
           -DHUXERUI_BUILD_TESTS=ON
@@ -438,7 +438,18 @@ jobs:
           xcrun clang++ --version
       - name: Install build tools and configure compiler cache
         run: |
-          brew install ninja ccache
+          if ! command -v ninja >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install ninja
+          fi
+          if ! command -v ccache >/dev/null 2>&1; then
+            ccache_version="4.14.4"
+            ccache_root="$RUNNER_TEMP/ccache-$ccache_version"
+            mkdir -p "$ccache_root"
+            curl -fsSL "https://github.com/ccache/ccache/releases/download/v${ccache_version}/ccache-${ccache_version}-darwin.tar.gz" \
+              | tar -xz -C "$ccache_root" --strip-components=1
+            "$ccache_root/ccache" --version
+            echo "$ccache_root" >> "$GITHUB_PATH"
+          fi
           {
             echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
             echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
