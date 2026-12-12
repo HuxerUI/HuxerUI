@@ -81,7 +81,6 @@ jobs:
             echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
             echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
             echo "CCACHE_DIR=$HOME/.cache/ccache"
-            echo "CCACHE_BASEDIR=$(dirname "$RUNNER_TEMP")"
             echo "CCACHE_NOHASHDIR=1"
             echo "CCACHE_MAXSIZE=1G"
           } >> "$GITHUB_ENV"
@@ -102,6 +101,15 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: sdk-release-gradle-${{ runner.os }}-${{ hashFiles('platform/android/**/*.gradle*', 'platform/android/gradle.properties', 'platform/android/gradle/**') }}
+          restore-keys: |
+            sdk-release-gradle-${{ runner.os }}-
       - name: Install Android toolchain
         run: |
           set +o pipefail
@@ -327,6 +335,8 @@ jobs:
           -S .
           -B build
           -G "Ninja Multi-Config"
+          -DCMAKE_POLICY_DEFAULT_CMP0141=NEW
+          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
           -DHUXERUI_BUILD_CLI=ON
           -DHUXERUI_BUILD_EXAMPLES=OFF
           -DHUXERUI_BUILD_TESTS=ON
@@ -444,7 +454,6 @@ jobs:
             echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
             echo "CMAKE_OBJCXX_COMPILER_LAUNCHER=ccache"
             echo "CCACHE_DIR=$HOME/.cache/ccache"
-            echo "CCACHE_BASEDIR=$(dirname "$RUNNER_TEMP")"
             echo "CCACHE_NOHASHDIR=1"
             echo "CCACHE_MAXSIZE=1G"
           } >> "$GITHUB_ENV"
@@ -559,7 +568,6 @@ jobs:
             echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
             echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
             echo "CCACHE_DIR=$HOME/.cache/ccache"
-            echo "CCACHE_BASEDIR=$(dirname "$RUNNER_TEMP")"
             echo "CCACHE_NOHASHDIR=1"
             echo "CCACHE_MAXSIZE=1G"
           } >> "$GITHUB_ENV"
@@ -673,7 +681,6 @@ jobs:
             echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
             echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
             echo "CCACHE_DIR=$HOME/.cache/ccache"
-            echo "CCACHE_BASEDIR=$(dirname "$RUNNER_TEMP")"
             echo "CCACHE_NOHASHDIR=1"
             echo "CCACHE_MAXSIZE=1G"
           } >> "$GITHUB_ENV"
