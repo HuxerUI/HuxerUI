@@ -394,7 +394,7 @@ private:
       if (object == nullptr) {
         return E_POINTER;
       }
-      if (riid == IID_IUnknown || riid == __uuidof(IDirectManipulationViewportEventHandler)) {
+      if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, __uuidof(IDirectManipulationViewportEventHandler))) {
         *object = static_cast<IDirectManipulationViewportEventHandler*>(this);
         AddRef();
         return S_OK;
