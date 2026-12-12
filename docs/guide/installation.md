@@ -34,15 +34,15 @@ Download the installer before passing flags. Omitting the version installs the l
 
 ```powershell
 Invoke-WebRequest https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.ps1 -OutFile install.ps1
-.\install.ps1 -Version 0.6.0 -Prefix D:\Environment\HuxerUI -Yes
-.\install.ps1 -Archive .\huxerui-sdk-0.6.0-windows-x86_64.zip -Yes
+.\install.ps1 -Version 0.6.1 -Prefix D:\Environment\HuxerUI -Yes
+.\install.ps1 -Archive .\huxerui-sdk-0.6.1-windows-x86_64.zip -Yes
 ```
 
 ```bash
 curl -fsSLO https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.sh
-sh install.sh --version 0.6.0 --prefix "$HOME/Environment/HuxerUI" --yes
-sh install.sh --archive ./huxerui-sdk-0.6.0-linux-x86_64.tar.gz --yes
-sh install.sh --archive ./huxerui-sdk-0.6.0-android-arm64-v8a.tar.gz --yes
+sh install.sh --version 0.6.1 --prefix "$HOME/Environment/HuxerUI" --yes
+sh install.sh --archive ./huxerui-sdk-0.6.1-linux-x86_64.tar.gz --yes
+sh install.sh --archive ./huxerui-sdk-0.6.1-android-arm64-v8a.tar.gz --yes
 ```
 
 When using `-Archive` / `--archive`, place the matching `.sha256` file beside the archive. Both files must match the host platform and architecture.
@@ -53,7 +53,7 @@ Manage installed SDK versions from any directory (requires HuxerUI 0.4.0 or newe
 
 ```bash
 huxerui sdk list
-huxerui sdk use 0.6.0
+huxerui sdk use 0.6.1
 huxerui sdk update --check
 huxerui sdk update
 ```
