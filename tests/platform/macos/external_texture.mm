@@ -27,7 +27,8 @@ View MacExternalTextureApp() {
   };
 }
 
-CVPixelBufferRef CreatePixelBuffer(std::array<std::uint8_t, 4> bgra) {
+CVPixelBufferRef CreateOrientedPixelBuffer(std::array<std::uint8_t, 4> top_bgra,
+                                           std::array<std::uint8_t, 4> bottom_bgra) {
   CVPixelBufferRef pixel_buffer = nullptr;
   const CVReturn result = CVPixelBufferCreate(
       kCFAllocatorDefault,
@@ -47,12 +48,17 @@ CVPixelBufferRef CreatePixelBuffer(std::array<std::uint8_t, 4> bgra) {
   auto* bytes = static_cast<std::uint8_t*>(CVPixelBufferGetBaseAddress(pixel_buffer));
   const std::size_t bytes_per_row = CVPixelBufferGetBytesPerRow(pixel_buffer);
   for (std::size_t y = 0; y < 2; ++y) {
+    const auto& row_bgra = y == 0 ? top_bgra : bottom_bgra;
     for (std::size_t x = 0; x < 2; ++x) {
-      std::copy(bgra.begin(), bgra.end(), bytes + y * bytes_per_row + x * 4);
+      std::copy(row_bgra.begin(), row_bgra.end(), bytes + y * bytes_per_row + x * 4);
     }
   }
   CVPixelBufferUnlockBaseAddress(pixel_buffer, 0);
   return pixel_buffer;
+}
+
+CVPixelBufferRef CreatePixelBuffer(std::array<std::uint8_t, 4> bgra) {
+  return CreateOrientedPixelBuffer(bgra, bgra);
 }
 
 id<MTLTexture> CreateMetalTexture(id<MTLDevice> device, MTLPixelFormat format) {
@@ -81,7 +87,7 @@ std::array<std::uint8_t, 16> SolidMetalPixels(std::array<std::uint8_t, 4> bgra) 
 
 std::array<std::uint8_t, 16> RenderPixels(detail::AppKitRenderer& renderer, const RenderFrame& frame) {
   std::array<std::uint8_t, 16> pixels{};
-  CGColorSpaceRef color_space = CGColorSpaceCreateDeviceRGB();
+  CGColorSpaceRef color_space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
   CGContextRef context = CGBitmapContextCreate(
       pixels.data(),
       2,
@@ -98,6 +104,9 @@ std::array<std::uint8_t, 16> RenderPixels(detail::AppKitRenderer& renderer, cons
   if (context == nullptr) {
     throw std::runtime_error("HuxerUI test could not create a bitmap context");
   }
+  // Match HuxerUIView (isFlipped = YES) and AppKitRenderer::Rasterize top-left coordinates.
+  CGContextTranslateCTM(context, 0.0, 2.0);
+  CGContextScaleCTM(context, 1.0, -1.0);
   renderer.Draw(context, CGRectMake(0.0, 0.0, 2.0, 2.0), &frame);
   CGContextRelease(context);
   return pixels;
@@ -163,6 +172,19 @@ TEST_CASE("MacExternalTexturePublishesLatestFrameThroughAppKitRenderer") {
     REQUIRE(Near(updated_pixel[1], 0));
     REQUIRE(Near(updated_pixel[2], 255));
     REQUIRE(Near(updated_pixel[3], 255));
+
+    CVPixelBufferRef oriented = CreateOrientedPixelBuffer({0, 0, 255, 255}, {0, 255, 0, 255});
+    texture->Publish(oriented);
+    CVPixelBufferRelease(oriented);
+    platform.RunPlatformModuleTasks();
+    const RenderFrame& oriented_frame = runtime.BuildRenderFrame();
+    const std::array<std::uint8_t, 16> oriented_pixels = RenderPixels(renderer, oriented_frame);
+    const std::array<std::uint8_t, 4> oriented_top = PixelAt(oriented_pixels, 0, 0);
+    const std::array<std::uint8_t, 4> oriented_bottom = PixelAt(oriented_pixels, 0, 1);
+    REQUIRE(Near(oriented_top[0], 255));
+    REQUIRE(Near(oriented_top[1], 0));
+    REQUIRE(Near(oriented_bottom[0], 0));
+    REQUIRE(Near(oriented_bottom[1], 255));
 
     CVPixelBufferRef yellow = CreatePixelBuffer({0, 255, 255, 255});
     texture->Publish(yellow);
@@ -420,6 +442,109 @@ TEST_CASE("MacMetalTextureRejectsUnsupportedFramesWithoutAdvancing") {
         valid, macos::MetalTexture::Origin::TopLeft, static_cast<macos::MetalTexture::Alpha>(99)};
     REQUIRE_THROWS_AS(texture->Publish(invalid_alpha_frame), std::invalid_argument);
     REQUIRE(texture->Revision() == published_revision);
+  }
+}
+
+TEST_CASE("MacMetalTextureSnapshotAndRenderPreserveOriginAndSrgbColorSpace") {
+  @autoreleasepool {
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    REQUIRE(device != nil);
+    id<MTLTexture> unorm = CreateMetalTexture(device, MTLPixelFormatBGRA8Unorm);
+    id<MTLTexture> srgb = CreateMetalTexture(device, MTLPixelFormatBGRA8Unorm_sRGB);
+    const std::array<std::uint8_t, 16> oriented_pixels{
+        0, 0, 255, 255, 0, 0, 255, 255, 0, 255, 0, 255, 0, 255, 0, 255};
+    ReplaceMetalPixels(unorm, oriented_pixels);
+
+    const auto texture = std::make_shared<macos::MetalTexture>(Size{2.0F, 2.0F});
+    texture->Publish({unorm, macos::MetalTexture::Origin::TopLeft, macos::MetalTexture::Alpha::Opaque});
+    auto top_left_snapshot_task = texture->SnapshotAsync();
+    texture->Publish({unorm, macos::MetalTexture::Origin::BottomLeft, macos::MetalTexture::Alpha::Opaque});
+    auto bottom_left_snapshot_task = texture->SnapshotAsync();
+
+    // BGRA {64, 128, 192, 255} represents sRGB RGBA {192, 128, 64, 255}.
+    const std::array<std::uint8_t, 16> midtone_pixels = SolidMetalPixels({64, 128, 192, 255});
+    ReplaceMetalPixels(unorm, midtone_pixels);
+    ReplaceMetalPixels(srgb, midtone_pixels);
+
+    Task<std::optional<Bitmap>> unorm_snapshot_task;
+    Task<std::optional<Bitmap>> srgb_snapshot_task;
+    {
+      mac_external_texture = texture;
+      TestPlatform render_platform;
+      UiWindow runtime{MacExternalTextureApp, render_platform};
+      runtime.SetWindowMetrics({.viewport = {2.0F, 2.0F}});
+      detail::AppKitRenderer renderer;
+
+      texture->Publish({unorm, macos::MetalTexture::Origin::TopLeft, macos::MetalTexture::Alpha::Premultiplied});
+      render_platform.RunPlatformModuleTasks();
+      const std::array<std::uint8_t, 4> unorm_rendered = RenderPixel(renderer, runtime.BuildRenderFrame());
+      REQUIRE(Near(unorm_rendered[0], 192));
+      REQUIRE(Near(unorm_rendered[1], 128));
+      REQUIRE(Near(unorm_rendered[2], 64));
+      REQUIRE(Near(unorm_rendered[3], 255));
+      unorm_snapshot_task = texture->SnapshotAsync();
+
+      texture->Publish({srgb, macos::MetalTexture::Origin::TopLeft, macos::MetalTexture::Alpha::Premultiplied});
+      render_platform.RunPlatformModuleTasks();
+      const std::array<std::uint8_t, 4> srgb_rendered = RenderPixel(renderer, runtime.BuildRenderFrame());
+      REQUIRE(Near(srgb_rendered[0], 192));
+      REQUIRE(Near(srgb_rendered[1], 128));
+      REQUIRE(Near(srgb_rendered[2], 64));
+      REQUIRE(Near(srgb_rendered[3], 255));
+      srgb_snapshot_task = texture->SnapshotAsync();
+    }
+
+    TestPlatform async_platform([](std::function<void()> task) {
+      dispatch_async(dispatch_get_main_queue(), ^{ task(); });
+    });
+    const Application application(MacExternalTextureApp);
+    RuntimeLifetime async_runtime(application, async_platform);
+    bool complete = false;
+    std::exception_ptr failure;
+    const auto tasks = UseApplicationTaskScope();
+    tasks.Launch([&]() -> Task<void> {
+      try {
+        const auto top_left = co_await std::move(top_left_snapshot_task);
+        REQUIRE(top_left.has_value());
+        REQUIRE(Near(std::to_integer<std::uint8_t>(top_left->Pixels()[0]), 255));
+        REQUIRE(Near(std::to_integer<std::uint8_t>(top_left->Pixels()[1]), 0));
+        REQUIRE(Near(std::to_integer<std::uint8_t>(top_left->Pixels()[8]), 0));
+        REQUIRE(Near(std::to_integer<std::uint8_t>(top_left->Pixels()[9]), 255));
+
+        const auto bottom_left = co_await std::move(bottom_left_snapshot_task);
+        REQUIRE(bottom_left.has_value());
+        REQUIRE(Near(std::to_integer<std::uint8_t>(bottom_left->Pixels()[0]), 0));
+        REQUIRE(Near(std::to_integer<std::uint8_t>(bottom_left->Pixels()[1]), 255));
+        REQUIRE(Near(std::to_integer<std::uint8_t>(bottom_left->Pixels()[8]), 255));
+        REQUIRE(Near(std::to_integer<std::uint8_t>(bottom_left->Pixels()[9]), 0));
+
+        const auto unorm_snapshot = co_await std::move(unorm_snapshot_task);
+        REQUIRE(unorm_snapshot.has_value());
+        REQUIRE(Near(std::to_integer<std::uint8_t>(unorm_snapshot->Pixels()[0]), 192));
+        REQUIRE(Near(std::to_integer<std::uint8_t>(unorm_snapshot->Pixels()[1]), 128));
+        REQUIRE(Near(std::to_integer<std::uint8_t>(unorm_snapshot->Pixels()[2]), 64));
+        REQUIRE(Near(std::to_integer<std::uint8_t>(unorm_snapshot->Pixels()[3]), 255));
+
+        const auto srgb_snapshot = co_await std::move(srgb_snapshot_task);
+        REQUIRE(srgb_snapshot.has_value());
+        REQUIRE(Near(std::to_integer<std::uint8_t>(srgb_snapshot->Pixels()[0]), 192));
+        REQUIRE(Near(std::to_integer<std::uint8_t>(srgb_snapshot->Pixels()[1]), 128));
+        REQUIRE(Near(std::to_integer<std::uint8_t>(srgb_snapshot->Pixels()[2]), 64));
+        REQUIRE(Near(std::to_integer<std::uint8_t>(srgb_snapshot->Pixels()[3]), 255));
+      } catch (...) {
+        failure = std::current_exception();
+      }
+      complete = true;
+    });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!complete && std::chrono::steady_clock::now() < deadline) {
+      CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+    }
+    REQUIRE(complete);
+    if (failure) {
+      std::rethrow_exception(failure);
+    }
+    mac_external_texture.reset();
   }
 }
 

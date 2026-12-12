@@ -26,6 +26,12 @@ namespace huxerui::ios {
 
 namespace {
 
+using ColorSpaceRef = std::unique_ptr<std::remove_pointer_t<CGColorSpaceRef>, decltype(&CGColorSpaceRelease)>;
+
+ColorSpaceRef CreateSrgbColorSpace() {
+  return ColorSpaceRef(CGColorSpaceCreateWithName(kCGColorSpaceSRGB), CGColorSpaceRelease);
+}
+
 Bitmap CopyFramePixels(CIImage* image, CIContext* context) {
   if (image == nil || context == nil || CGRectIsEmpty(image.extent) || CGRectIsInfinite(image.extent)) {
     throw std::runtime_error("HuxerUI could not read the texture frame");
@@ -220,7 +226,7 @@ void MetalTexture::Publish(Frame frame) {
     if (command_buffer.status != MTLCommandBufferStatusCompleted) {
       ThrowMetalCommandError(command_buffer);
     }
-    if ([CIImage imageWithMTLTexture:snapshot options:nil] == nil) {
+    if (detail::MakeMetalFrameImage(snapshot, frame.origin) == nil) {
       throw std::runtime_error("HuxerUI iOS Metal texture cannot be imported by Core Image");
     }
 
@@ -256,11 +262,14 @@ Task<std::optional<Bitmap>> MetalTexture::SnapshotAsync() const {
   return RunWorker([frame, origin]() -> std::optional<Bitmap> {
     if (frame == nil) return std::nullopt;
     @autoreleasepool {
-      CIImage* image = [CIImage imageWithMTLTexture:frame options:nil];
-      if (origin == Origin::BottomLeft && image != nil) {
-        image = [image imageByApplyingTransform:CGAffineTransformMake(1, 0, 0, -1, 0, image.extent.size.height)];
+      CIImage* image = detail::MakeMetalFrameImage(frame, origin);
+      CIContext* context = [CIContext contextWithMTLDevice:frame.device options:nil];
+      auto cg_image = std::unique_ptr<std::remove_pointer_t<CGImageRef>, decltype(&CGImageRelease)>(
+          detail::CreateMetalFrameCGImage(context, image), CGImageRelease);
+      if (!cg_image) {
+        throw std::runtime_error("HuxerUI could not read the texture frame");
       }
-      return CopyFramePixels(image, [CIContext contextWithMTLDevice:frame.device options:nil]);
+      return huxerui::detail::CopyCGImagePixels(cg_image.get());
     }
   });
 }
@@ -302,6 +311,44 @@ std::shared_ptr<ExternalTexture> UnwrapExternalTexture(HUXExternalTexture* textu
     throw std::invalid_argument("HuxerUI Apple ExternalTexture must not be nil");
   }
   return [texture textureForHuxerUI];
+}
+
+CIImage* MakeMetalFrameImage(id<MTLTexture> frame, MetalTexture::Origin origin) {
+  if (frame == nil) {
+    return nil;
+  }
+  const ColorSpaceRef color_space = CreateSrgbColorSpace();
+  if (!color_space) {
+    return nil;
+  }
+  NSDictionary<CIImageOption, id>* options = @{
+      kCIImageColorSpace : (__bridge id)color_space.get(),
+  };
+  CIImage* image = [CIImage imageWithMTLTexture:frame options:options];
+  if (image == nil) {
+    return nil;
+  }
+  // Core Image interprets Metal texture row zero as the bottom edge, so logical top-left frames must be flipped.
+  if (origin == MetalTexture::Origin::TopLeft) {
+    image = [image imageByApplyingTransform:CGAffineTransformMake(1.0, 0.0, 0.0, -1.0, 0.0,
+                                                                  CGRectGetHeight(image.extent))];
+  }
+  return image;
+}
+
+CGImageRef CreateMetalFrameCGImage(CIContext* context, CIImage* image) {
+  if (context == nil || image == nil) {
+    return nullptr;
+  }
+  const CGRect extent = image.extent;
+  if (CGRectIsEmpty(extent) || CGRectIsInfinite(extent)) {
+    return nullptr;
+  }
+  const ColorSpaceRef color_space = CreateSrgbColorSpace();
+  if (!color_space) {
+    return nullptr;
+  }
+  return [context createCGImage:image fromRect:extent format:kCIFormatRGBA8 colorSpace:color_space.get()];
 }
 
 } // namespace huxerui::ios::detail

@@ -1539,6 +1539,7 @@ struct AppKitRenderer::Impl {
 
     __strong CIImage* image = nil;
     __strong CIContext* image_context = external_texture_context;
+    bool is_metal = false;
     if (pixel_buffer_texture) {
       CVPixelBufferRef frame = pixel_buffer_texture->AcquireFrame();
       if (frame == nullptr) {
@@ -1552,15 +1553,12 @@ struct AppKitRenderer::Impl {
       if (frame == nil) {
         return cached->cg_image.Get();
       }
-      image = [CIImage imageWithMTLTexture:frame options:nil];
+      image = macos::detail::MakeMetalFrameImage(frame, origin);
       if (image == nil) {
         return cached->cg_image.Get();
       }
-      if (origin == macos::MetalTexture::Origin::BottomLeft) {
-        image = [image imageByApplyingTransform:CGAffineTransformMake(1.0, 0.0, 0.0, -1.0, 0.0,
-                                                                      CGRectGetHeight(image.extent))];
-      }
       image_context = MetalContextFor(frame.device);
+      is_metal = true;
     }
     if (image == nil || image_context == nil) {
       return cached->cg_image.Get();
@@ -1569,7 +1567,9 @@ struct AppKitRenderer::Impl {
     if (CGRectIsEmpty(extent) || CGRectIsInfinite(extent)) {
       return cached->cg_image.Get();
     }
-    CFRef<CGImageRef> cg_image{[image_context createCGImage:image fromRect:extent]};
+    CFRef<CGImageRef> cg_image{
+        is_metal ? macos::detail::CreateMetalFrameCGImage(image_context, image)
+                 : [image_context createCGImage:image fromRect:extent]};
     if (cg_image.Get() != nullptr) {
       cached->cg_image = std::move(cg_image);
     }
