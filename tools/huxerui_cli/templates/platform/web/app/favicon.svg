@@ -1,14 +1,64 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 300 300" role="img" aria-labelledby="hui-app-title">
+  <title id="hui-app-title">HuxerUI</title>
   <defs>
-    <linearGradient id="brand" x1="56" y1="42" x2="203" y2="216" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#5a51e3" />
-      <stop offset="1" stop-color="#6949e5" />
+    <linearGradient id="blue-left" gradientUnits="userSpaceOnUse" x1="28" y1="21" x2="88" y2="141">
+      <stop offset="0" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="blue-right" gradientUnits="userSpaceOnUse" x1="152" y1="219" x2="212" y2="99">
+      <stop offset="0" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="aqua-left" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset=".52" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="aqua-right" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset=".52" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#0ea5e9"/>
+    </linearGradient>
+    <linearGradient id="sky-left" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0ea5e9"/>
+      <stop offset="1" stop-color="#7dd3fc"/>
+    </linearGradient>
+    <linearGradient id="sky-right" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#0ea5e9"/>
+      <stop offset="1" stop-color="#7dd3fc"/>
     </linearGradient>
   </defs>
-  <rect width="256" height="256" rx="56" fill="#171c37" />
-  <g transform="translate(128 128) scale(.9) translate(-128 -128)">
-    <path d="M38 23 105 67v27L70 70v116l35-23v29l-67 41V23Zm180 0-67 44v27l35-24v116l-35-23v29l67 41V23Z"
-          fill="url(#brand)" />
-    <path d="m77 84 24 17v19h54v-19l24-17v88l-24-17v-19h-54v19l-24 17V84Z" fill="#fefdfd" />
+  <style>
+    @media (max-width: 24px) {
+      .hui-standard { display: none; }
+      .hui-small { display: inline; }
+    }
+  </style>
+  <path fill="#fff" d="M92 0H208C240 0 256 0 271 9C279 13.8 286.2 21 291 29C300 44 300 60 300 92V208C300 240 300 256 291 271C286.2 279 279 286.2 271 291C256 300 240 300 208 300H92C60 300 44 300 29 291C21 286.2 13.8 279 9 271C0 256 0 240 0 208V92C0 60 0 44 9 29C13.8 21 21 13.8 29 9C44 0 60 0 92 0Z"/>
+  <g class="hui-standard" transform="translate(30 30)">
+    <path fill="url(#blue-left)" d="M28 81 88 21V81L28 141Z"/>
+    <path fill="url(#blue-right)" d="M212 159 152 219V159L212 99Z"/>
+    <path fill="#1d4ed8" fill-opacity=".22" d="M28 81l30 30-30 30ZM212 159l-30-30 30-30Z"/>
+    <path fill="url(#aqua-left)" d="M28 155 88 95h50L28 205Z"/>
+    <path fill="url(#aqua-right)" d="M212 85 152 145h-50L212 35Z"/>
+    <path fill="#fff" fill-opacity=".26" d="M28 155l25 25-25 25ZM212 85l-25-25 25-25Z"/>
+    <path fill="#fff" fill-opacity=".22" d="M88 95h50l-50 50Z"/>
+    <path fill="#0369a1" fill-opacity=".14" d="M152 145h-50l50-50Z"/>
+    <path fill="url(#sky-left)" d="M28 219 88 159V219Z"/>
+    <path fill="url(#sky-right)" d="M212 21 152 81V21Z"/>
+    <path fill="#0284c7" fill-opacity=".16" d="M88 159v60l-30-30ZM152 81V21l30 30Z"/>
+  </g>
+  <g class="hui-small" display="none" transform="translate(25 25) scale(1.0416667)">
+    <path fill="url(#blue-left)" d="M30 80 90 20V80L30 140Z"/>
+    <path fill="url(#blue-right)" d="M210 160 150 220V160L210 100Z"/>
+    <path fill="#1d4ed8" fill-opacity=".22" d="M30 80l30 30-30 30ZM210 160l-30-30 30-30Z"/>
+    <path fill="url(#aqua-left)" d="M30 160 90 100h40L30 200Z"/>
+    <path fill="url(#aqua-right)" d="M210 80 150 140h-40L210 40Z"/>
+    <path fill="#fff" fill-opacity=".26" d="M30 160l20 20-20 20ZM210 80l-20-20 20-20Z"/>
+    <path fill="#fff" fill-opacity=".22" d="M90 100h40l-40 40Z"/>
+    <path fill="#0369a1" fill-opacity=".14" d="M150 140h-40l40-40Z"/>
+    <path fill="url(#sky-left)" d="M30 220 90 160V220Z"/>
+    <path fill="url(#sky-right)" d="M210 20 150 80V20Z"/>
+    <path fill="#0284c7" fill-opacity=".16" d="M90 160v60l-30-30ZM150 80V20l30 30Z"/>
   </g>
 </svg>

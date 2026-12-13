@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 240 240" role="img" aria-labelledby="hui-title">
+  <title id="hui-title">HuxerUI</title>
+  <defs>
+    <linearGradient id="blue-left" gradientUnits="userSpaceOnUse" x1="28" y1="21" x2="88" y2="141">
+      <stop offset="0" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="blue-right" gradientUnits="userSpaceOnUse" x1="152" y1="219" x2="212" y2="99">
+      <stop offset="0" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="aqua-left" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset=".52" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="aqua-right" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset=".52" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#0ea5e9"/>
+    </linearGradient>
+    <linearGradient id="sky-left" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0ea5e9"/>
+      <stop offset="1" stop-color="#7dd3fc"/>
+    </linearGradient>
+    <linearGradient id="sky-right" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#0ea5e9"/>
+      <stop offset="1" stop-color="#7dd3fc"/>
+    </linearGradient>
+  </defs>
+  <style>
+    @media (max-width: 24px) {
+      .hui-standard { display: none; }
+      .hui-small { display: inline; }
+    }
+  </style>
+  <g class="hui-standard">
+    <path fill="url(#blue-left)" d="M28 81 88 21V81L28 141Z"/>
+    <path fill="url(#blue-right)" d="M212 159 152 219V159L212 99Z"/>
+    <path fill="#1d4ed8" fill-opacity=".22" d="M28 81l30 30-30 30ZM212 159l-30-30 30-30Z"/>
+    <path fill="url(#aqua-left)" d="M28 155 88 95h50L28 205Z"/>
+    <path fill="url(#aqua-right)" d="M212 85 152 145h-50L212 35Z"/>
+    <path fill="#fff" fill-opacity=".26" d="M28 155l25 25-25 25ZM212 85l-25-25 25-25Z"/>
+    <path fill="#fff" fill-opacity=".22" d="M88 95h50l-50 50Z"/>
+    <path fill="#0369a1" fill-opacity=".14" d="M152 145h-50l50-50Z"/>
+    <path fill="url(#sky-left)" d="M28 219 88 159V219Z"/>
+    <path fill="url(#sky-right)" d="M212 21 152 81V21Z"/>
+    <path fill="#0284c7" fill-opacity=".16" d="M88 159v60l-30-30ZM152 81V21l30 30Z"/>
+  </g>
+  <g class="hui-small" display="none">
+    <path fill="url(#blue-left)" d="M30 80 90 20V80L30 140Z"/>
+    <path fill="url(#blue-right)" d="M210 160 150 220V160L210 100Z"/>
+    <path fill="#1d4ed8" fill-opacity=".22" d="M30 80l30 30-30 30ZM210 160l-30-30 30-30Z"/>
+    <path fill="url(#aqua-left)" d="M30 160 90 100h40L30 200Z"/>
+    <path fill="url(#aqua-right)" d="M210 80 150 140h-40L210 40Z"/>
+    <path fill="#fff" fill-opacity=".26" d="M30 160l20 20-20 20ZM210 80l-20-20 20-20Z"/>
+    <path fill="#fff" fill-opacity=".22" d="M90 100h40l-40 40Z"/>
+    <path fill="#0369a1" fill-opacity=".14" d="M150 140h-40l40-40Z"/>
+    <path fill="url(#sky-left)" d="M30 220 90 160V220Z"/>
+    <path fill="url(#sky-right)" d="M210 20 150 80V20Z"/>
+    <path fill="#0284c7" fill-opacity=".16" d="M90 160v60l-30-30ZM150 80V20l30 30Z"/>
+  </g>
+</svg>

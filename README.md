@@ -1,4 +1,4 @@
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/HuxerUI-logo-dark.png"><source media="(prefers-color-scheme: light)" srcset="docs/assets/HuxerUI-logo-light.png"><img src="docs/assets/HuxerUI-logo-light.png" width="220" alt="HuxerUI logo"></picture></p>
+<p align="center"><img src="docs/assets/HuxerUI-logo.svg" width="220" alt="HuxerUI logo"></p>
 
 <h1 align="center">HuxerUI</h1>
 
