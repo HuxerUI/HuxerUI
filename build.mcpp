@@ -85,6 +85,12 @@ std::string pkg_config_libdir(std::set<std::filesystem::path>& payload_libdirs) 
     return dirs;
 }
 
+// Emit each directory on first use so pkg-config's search order takes precedence.
+void emit_runtime_search_dir(const std::filesystem::path& dir, std::set<std::filesystem::path>& seen) {
+    const auto [it, inserted] = seen.insert(dir.lexically_normal());
+    if (inserted) mcpp::runtime_search_dir(it->string().c_str());
+}
+
 // pkg-config's output, split into mcpp directives. `-l` and `-L` reach the
 // final link, which is what puts GTK on an application's link line without the
 // application naming it; `-I` colours this package's own TUs only.
@@ -96,11 +102,9 @@ std::string pkg_config_libdir(std::set<std::filesystem::path>& payload_libdirs) 
 // `--define-prefix` so distribution `.pc` files keep their authoritative
 // prefixes (including multiarch layouts), and no runtime search directories are
 // emitted so system `/usr/lib*` paths are never injected into `DT_RPATH`.
-bool probe(std::string_view module_spec,
-           const std::string& libdir,
+bool probe(std::string_view module_spec, const std::string& libdir,
            const std::set<std::filesystem::path>& payload_libdirs,
-           std::vector<std::filesystem::path>& runtime_search_dirs,
-           std::set<std::filesystem::path>& seen_runtime_search_dirs) {
+           std::set<std::filesystem::path>& runtime_search_dirs) {
     const std::string out = std::string(mcpp::out_dir()) + "/pkg-config.txt";
     const std::string prefix = libdir.empty() ? "pkg-config" :
         "env -u PKG_CONFIG_PATH -u PKG_CONFIG_SYSROOT_DIR PKG_CONFIG_LIBDIR='" + libdir + "' pkg-config --define-prefix";
@@ -142,12 +146,7 @@ bool probe(std::string_view module_spec,
                 dir = parent;
             }
             mcpp::link_search(dir.string().c_str());
-            if (!libdir.empty()) {
-                const auto normalized = dir.lexically_normal();
-                if (seen_runtime_search_dirs.insert(normalized).second) {
-                    runtime_search_dirs.push_back(normalized);
-                }
-            }
+            if (!libdir.empty()) emit_runtime_search_dir(dir, runtime_search_dirs);
         }
         // A linker flag is not a compile flag. Routing -Wl,... to cxxflag would
         // put it on every compile line, where it is at best ignored.
@@ -231,12 +230,11 @@ int main() {
         }
     }
 
+    std::set<std::filesystem::path> runtime_search_dirs;
     // Version floors match cmake/platform/Linux.cmake.
-    std::vector<std::filesystem::path> runtime_search_dirs;
-    std::set<std::filesystem::path> seen_runtime_search_dirs;
     for (std::string_view m : { "gtk4 >= 4.14", "epoxy >= 1.5",
                                 "gio-2.0", "libsoup-3.0 >= 3.0", "pangoft2", "fontconfig" }) {
-        if (!probe(m, libdir, payload_libdirs, runtime_search_dirs, seen_runtime_search_dirs)) return 1;
+        if (!probe(m, libdir, payload_libdirs, runtime_search_dirs)) return 1;
     }
     if (!libdir.empty()) {
         // pkg-config --libs omits indirect payload library directories, while
@@ -245,14 +243,7 @@ int main() {
         // contains shared libraries so the artifact's DT_RPATH closes both
         // direct and transitive DT_NEEDED entries under a private loader.
         for (const std::filesystem::path& dir : payload_libdirs) {
-            if (!has_shared_library(dir)) continue;
-            const auto normalized = dir.lexically_normal();
-            if (seen_runtime_search_dirs.insert(normalized).second) {
-                runtime_search_dirs.push_back(normalized);
-            }
-        }
-        for (const std::filesystem::path& dir : runtime_search_dirs) {
-            mcpp::runtime_search_dir(dir.string().c_str());
+            if (has_shared_library(dir)) emit_runtime_search_dir(dir, runtime_search_dirs);
         }
     }
     return 0;

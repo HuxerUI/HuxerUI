@@ -175,23 +175,7 @@ jobs:
           archive=$(find target/dist -name 'huxerui-*.tar.gz' -o -name 'huxerui-*.zip' | head -1)
           test -n "$archive" || { echo "mcpp pack produced no archive"; exit 1; }
           echo "packed $archive"
-          case "$archive" in
-            *.zip)
-              if command -v unzip >/dev/null 2>&1; then
-                list=$(unzip -Z1 "$archive")
-              elif command -v cmake >/dev/null 2>&1; then
-                list=$(cmake -E tar tf "$archive")
-              else
-                py=$(for c in python3 python; do "$c" -c 'import zipfile' >/dev/null 2>&1 && { echo "$c"; break; }; done || true)
-                test -n "$py" || { echo "no archive reader available for $archive"; exit 1; }
-                list=$("$py" -c 'import sys, zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$archive")
-              fi
-              ;;
-            *)
-              list=$(tar tzf "$archive")
-              ;;
-          esac
-          list=$(printf '%s\n' "$list" | tr '\\' '/')
+          list=$(cmake -E tar tf "$archive" | tr '\\' '/')
           for expected in 'include/huxerui/huxerui.h' 'interface/huxerui.cppm' 'mcpp.toml'; do
             echo "$list" | grep -q "$expected" \
               || { echo "the package omits $expected"; exit 1; }
@@ -455,23 +439,7 @@ jobs:
           archive=$(find target/dist -name 'huxerui-*.tar.gz' -o -name 'huxerui-*.zip' | head -1)
           test -n "$archive" || { echo "mcpp pack produced no archive"; exit 1; }
           echo "packed $archive"
-          case "$archive" in
-            *.zip)
-              if command -v unzip >/dev/null 2>&1; then
-                list=$(unzip -Z1 "$archive")
-              elif command -v cmake >/dev/null 2>&1; then
-                list=$(cmake -E tar tf "$archive")
-              else
-                py=$(for c in python3 python; do "$c" -c 'import zipfile' >/dev/null 2>&1 && { echo "$c"; break; }; done || true)
-                test -n "$py" || { echo "no archive reader available for $archive"; exit 1; }
-                list=$("$py" -c 'import sys, zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$archive")
-              fi
-              ;;
-            *)
-              list=$(tar tzf "$archive")
-              ;;
-          esac
-          list=$(printf '%s\n' "$list" | tr '\\' '/')
+          list=$(cmake -E tar tf "$archive" | tr '\\' '/')
           for expected in 'include/huxerui/huxerui.h' 'interface/huxerui.cppm' 'mcpp.toml'; do
             echo "$list" | grep -q "$expected" \
               || { echo "the package omits $expected"; exit 1; }
@@ -594,23 +562,7 @@ jobs:
           archive=$(find target/dist -name 'huxerui-*.tar.gz' -o -name 'huxerui-*.zip' | head -1)
           test -n "$archive" || { echo "mcpp pack produced no archive"; exit 1; }
           echo "packed $archive"
-          case "$archive" in
-            *.zip)
-              if command -v unzip >/dev/null 2>&1; then
-                list=$(unzip -Z1 "$archive")
-              elif command -v cmake >/dev/null 2>&1; then
-                list=$(cmake -E tar tf "$archive")
-              else
-                py=$(for c in python3 python; do "$c" -c 'import zipfile' >/dev/null 2>&1 && { echo "$c"; break; }; done || true)
-                test -n "$py" || { echo "no archive reader available for $archive"; exit 1; }
-                list=$("$py" -c 'import sys, zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$archive")
-              fi
-              ;;
-            *)
-              list=$(tar tzf "$archive")
-              ;;
-          esac
-          list=$(printf '%s\n' "$list" | tr '\\' '/')
+          list=$(cmake -E tar tf "$archive" | tr '\\' '/')
           for expected in 'include/huxerui/huxerui.h' 'interface/huxerui.cppm' 'mcpp.toml'; do
             echo "$list" | grep -q "$expected" \
               || { echo "the package omits $expected"; exit 1; }
