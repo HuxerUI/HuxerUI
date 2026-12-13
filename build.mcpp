@@ -31,6 +31,21 @@ constexpr std::string_view kLinuxPayloads[] = {
     "libXau", "libXdmcp", "libXext", "libXft", "libXrender", "xorgproto",
 };
 
+bool has_shared_library(const std::filesystem::path& dir) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dir, ec)) return false;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec) break;
+        std::error_code file_ec;
+        if (!entry.is_regular_file(file_ec)) continue;
+        const std::string name = entry.path().filename().string();
+        if (name.ends_with(".so") || name.find(".so.") != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // pkg-config searches THESE directories and nothing else in the default xlings
 // mode.
 //
@@ -48,6 +63,10 @@ std::string pkg_config_libdir(std::set<std::filesystem::path>& payload_libdirs) 
         if (root.empty()) continue;
         ++found;
         payload_libdirs.insert(std::filesystem::path(root) / "lib");
+        const auto lib64 = std::filesystem::path(root) / "lib64";
+        if (std::filesystem::is_directory(lib64)) {
+            payload_libdirs.insert(lib64);
+        }
         // xorgproto and friends install their .pc under share/, not lib/.
         for (const char* sub : { "/lib/pkgconfig", "/share/pkgconfig", "/lib64/pkgconfig" }) {
             const std::string d = root + sub;
@@ -70,10 +89,18 @@ std::string pkg_config_libdir(std::set<std::filesystem::path>& payload_libdirs) 
 // final link, which is what puts GTK on an application's link line without the
 // application naming it; `-I` colours this package's own TUs only.
 //
-// When `libdir` is empty, the host's default pkg-config database is used
-// without `--define-prefix` so distribution `.pc` files keep their authoritative
-// prefixes (including multiarch layouts).
-bool probe(std::string_view module_spec, const std::string& libdir, const std::set<std::filesystem::path>& payload_libdirs) {
+// In default xlings mode (`!libdir.empty()`), on-request payloads may reside in
+// the payload store without symlinks in `subos/default/lib`, so resolved `-L`
+// directories are also recorded for `mcpp::runtime_search_dir()`. When `libdir`
+// is empty, the host's default pkg-config database is used without
+// `--define-prefix` so distribution `.pc` files keep their authoritative
+// prefixes (including multiarch layouts), and no runtime search directories are
+// emitted so system `/usr/lib*` paths are never injected into `DT_RPATH`.
+bool probe(std::string_view module_spec,
+           const std::string& libdir,
+           const std::set<std::filesystem::path>& payload_libdirs,
+           std::vector<std::filesystem::path>& runtime_search_dirs,
+           std::set<std::filesystem::path>& seen_runtime_search_dirs) {
     const std::string out = std::string(mcpp::out_dir()) + "/pkg-config.txt";
     const std::string prefix = libdir.empty() ? "pkg-config" :
         "env -u PKG_CONFIG_PATH -u PKG_CONFIG_SYSROOT_DIR PKG_CONFIG_LIBDIR='" + libdir + "' pkg-config --define-prefix";
@@ -115,6 +142,12 @@ bool probe(std::string_view module_spec, const std::string& libdir, const std::s
                 dir = parent;
             }
             mcpp::link_search(dir.string().c_str());
+            if (!libdir.empty()) {
+                const auto normalized = dir.lexically_normal();
+                if (seen_runtime_search_dirs.insert(normalized).second) {
+                    runtime_search_dirs.push_back(normalized);
+                }
+            }
         }
         // A linker flag is not a compile flag. Routing -Wl,... to cxxflag would
         // put it on every compile line, where it is at best ignored.
@@ -199,9 +232,28 @@ int main() {
     }
 
     // Version floors match cmake/platform/Linux.cmake.
+    std::vector<std::filesystem::path> runtime_search_dirs;
+    std::set<std::filesystem::path> seen_runtime_search_dirs;
     for (std::string_view m : { "gtk4 >= 4.14", "epoxy >= 1.5",
                                 "gio-2.0", "libsoup-3.0 >= 3.0", "pangoft2", "fontconfig" }) {
-        if (!probe(m, libdir, payload_libdirs)) return 1;
+        if (!probe(m, libdir, payload_libdirs, runtime_search_dirs, seen_runtime_search_dirs)) return 1;
+    }
+    if (!libdir.empty()) {
+        // pkg-config --libs omits indirect payload library directories, while
+        // some transitive shared libraries (e.g. libpng16 -> libz) carry no
+        // DT_RUNPATH of their own. Publish every payload lib directory that
+        // contains shared libraries so the artifact's DT_RPATH closes both
+        // direct and transitive DT_NEEDED entries under a private loader.
+        for (const std::filesystem::path& dir : payload_libdirs) {
+            if (!has_shared_library(dir)) continue;
+            const auto normalized = dir.lexically_normal();
+            if (seen_runtime_search_dirs.insert(normalized).second) {
+                runtime_search_dirs.push_back(normalized);
+            }
+        }
+        for (const std::filesystem::path& dir : runtime_search_dirs) {
+            mcpp::runtime_search_dir(dir.string().c_str());
+        }
     }
     return 0;
 }
