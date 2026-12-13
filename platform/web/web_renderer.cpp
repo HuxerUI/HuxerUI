@@ -1476,8 +1476,8 @@ struct WebRenderer::CommandRange {
   std::size_t draw_index = 0;
 };
 
-void WebRenderer::RenderSequence(const PaintSequence& sequence, CommandRange* range) {
-  for (const PaintCommand& command : sequence.Commands()) {
+void WebRenderer::ReplayDrawing(const Drawing& drawing, CommandRange* range) {
+  for (const PaintCommand& command : drawing.Commands()) {
     if (std::holds_alternative<PlacePlatformViewCommand>(command)) {
       continue;
     }
@@ -1488,9 +1488,9 @@ void WebRenderer::RenderSequence(const PaintSequence& sequence, CommandRange* ra
     if (!selected) {
       continue;
     }
-    std::visit([this, &sequence, &command, range](const auto& value) {
+    std::visit([this, &drawing, &command, range](const auto& value) {
       if constexpr (std::same_as<std::remove_cvref_t<decltype(value)>, DrawTextCommand>) {
-        const auto* prepared = InternalAccess::TextLayoutForPaint(sequence, command);
+        const auto* prepared = InternalAccess::TextLayoutForPaint(drawing, command);
         RenderCommand(value, prepared);
       } else if constexpr (std::same_as<std::remove_cvref_t<decltype(value)>, DrawBackdropCommand>) {
         if (range != nullptr) RenderBackdrop(value, *range);
@@ -1537,7 +1537,7 @@ void WebRenderer::RenderSceneNode(const RenderNode& node, CommandRange* range, b
   ApplyTransform(context_, transform);
   context_.set("globalAlpha", context_["globalAlpha"].as<double>() * (apply_opacity ? opacity : 1.0F));
 
-  RenderSequence(node.content, range);
+  ReplayDrawing(node.content, range);
   for (const RenderClip& clip : node.child_clips) {
     std::visit([this](const auto& command) { RenderCommand(command); }, clip);
   }
@@ -1555,7 +1555,7 @@ void WebRenderer::RenderSceneNode(const RenderNode& node, CommandRange* range, b
   for (std::size_t index = 0; index < node.child_clips.size(); ++index) {
     RenderCommand(PopClipCommand{});
   }
-  RenderSequence(node.foreground, range);
+  ReplayDrawing(node.foreground, range);
   context_.call<void>("restore");
 }
 

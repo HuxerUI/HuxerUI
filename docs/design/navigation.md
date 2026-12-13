@@ -12,7 +12,7 @@ Factory stacks accept a root page factory (`NavigationStack(root_factory)`). `Na
 
 Pages are factories rather than pre-built `View`s so each entry composes inside its own `RecomposeScope` under the `NavigationStack`'s boundary `Environment` rather than a caller's narrower scope. Bound factory arguments are stored by value and must be safe to copy across recomposition. Factory stacks are non-serializable because factories can capture arbitrary state or handles.
 
-Each stack scope strongly owns one private `NavigationCoordinator`, while public controller handles hold weak references to prevent reference cycles. Controller mutations invalidate only that stack's scope, and parent `Environment` changes reconcile entries without replacing page scopes. Each `Push` or `Replace` assigns a monotonic entry ID wrapped in a keyed `Stack { Scope(factory) }.Key(id)` so pushing the same factory twice yields two independent scopes. Covered entries stay mounted (preserving local state, scroll offsets, extensions, and `PaintSequence`s) until popped or replaced; exiting entries stay mounted until their exit animation finishes; cancelled predictive pops unmount neither participant. `Depth()` and `CanPop()` reflect logical target history, excluding render-only exiting entries.
+Each stack scope strongly owns one private `NavigationCoordinator`, while public controller handles hold weak references to prevent reference cycles. Controller mutations invalidate only that stack's scope, and parent `Environment` changes reconcile entries without replacing page scopes. Each `Push` or `Replace` assigns a monotonic entry ID wrapped in a keyed `Stack { Scope(factory) }.Key(id)` so pushing the same factory twice yields two independent scopes. Covered entries stay mounted (preserving local state, scroll offsets, extensions, and `Drawing`s) until popped or replaced; exiting entries stay mounted until their exit animation finishes; cancelled predictive pops unmount neither participant. `Depth()` and `CanPop()` reflect logical target history, excluding render-only exiting entries.
 
 Only one visual transition executes at a time. Commands issued during an active transition update logical targets and enter a private queue. A predictive `Pop` reserves its logical decrement at `Begin` (using an uncommitted queue entry behind any active transition; `Commit` makes it executable and `Cancel` restores depth). Reduced motion settles queued operations without intermediate frames.
 
@@ -53,7 +53,7 @@ Page motion uses `TransitionSpec` from [Animation](animation.md#extensible-trans
 | `Pop` or predictive Back | Departing page's `pop` |
 | `Replace` or path replacement | Incoming page's `replace` |
 
-One retained controller drives both pages and shared elements. Predictive Back seeks progress directly and settles from the current sample without start delay (`Commit` settles to `1`, `Cancel` settles to `0`). Transition frames are presentation-only and do not recompose, remeasure, or rerecord clean `PaintSequence`s; viewport resizes remeasure the visible pair while keeping normalized progress.
+One retained controller drives both pages and shared elements. Predictive Back seeks progress directly and settles from the current sample without start delay (`Commit` settles to `1`, `Cancel` settles to `0`). Transition frames are presentation-only and do not recompose, remeasure, or rerecord clean `Drawing`s; viewport resizes remeasure the visible pair while keeping normalized progress.
 
 ## Shared-element transitions
 

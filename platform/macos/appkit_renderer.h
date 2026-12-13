@@ -59,7 +59,7 @@ private:
   struct Impl;
   struct CommandRange;
 
-  void RenderSequence(const PaintSequence& sequence, CGContextRef context, CommandRange* range);
+  void ReplayDrawing(const Drawing& drawing, CGContextRef context, CommandRange* range);
 
   void RenderSceneNode(const RenderNode& node, CGContextRef context, CommandRange* range, bool apply_opacity = true);
 

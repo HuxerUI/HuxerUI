@@ -2466,8 +2466,8 @@ struct Win32Renderer::Impl {
     }
   }
 
-  void RenderSequence(const PaintSequence& sequence) {
-    for (const PaintCommand& command : sequence.Commands()) {
+  void ReplayDrawing(const Drawing& drawing) {
+    for (const PaintCommand& command : drawing.Commands()) {
       if (backdrop_slice_ != nullptr) {
         if (std::holds_alternative<PlacePlatformViewCommand>(command)) continue;
         const auto index = backdrop_slice_->cursor++;
@@ -2480,9 +2480,9 @@ struct Win32Renderer::Impl {
           continue;
         }
       }
-      std::visit([this, &sequence, &command](const auto& value) {
+      std::visit([this, &drawing, &command](const auto& value) {
         if constexpr (std::same_as<std::remove_cvref_t<decltype(value)>, DrawTextCommand>) {
-          const auto* prepared = InternalAccess::TextLayoutForPaint(sequence, command);
+          const auto* prepared = InternalAccess::TextLayoutForPaint(drawing, command);
           RenderCommand(value, prepared);
         } else {
           RenderCommand(value);
@@ -2530,7 +2530,7 @@ struct Win32Renderer::Impl {
       );
     }
 
-    RenderSequence(node.content);
+    ReplayDrawing(node.content);
     for (const RenderClip& clip : node.child_clips) {
       std::visit([this](const auto& command) { RenderCommand(command); }, clip);
     }
@@ -2549,7 +2549,7 @@ struct Win32Renderer::Impl {
     for (std::size_t index = 0; index < node.child_clips.size(); ++index) {
       RenderCommand(PopClipCommand{});
     }
-    RenderSequence(node.foreground);
+    ReplayDrawing(node.foreground);
     if (opacity_layer != nullptr) {
       device_context_->PopLayer();
     }
@@ -2891,11 +2891,11 @@ struct Win32Renderer::Impl {
 
   using D3D11TextureList = std::vector<std::shared_ptr<windows::D3D11Texture>>;
 
-  void CollectD3D11Textures(const PaintSequence& sequence, D3D11TextureList& textures) {
-    if (!sequence.HasExternalTextureCommands()) {
+  void CollectD3D11Textures(const Drawing& drawing, D3D11TextureList& textures) {
+    if (!drawing.HasExternalTextureCommands()) {
       return;
     }
-    for (const PaintCommand& paint_command : sequence.Commands()) {
+    for (const PaintCommand& paint_command : drawing.Commands()) {
       const auto* command = std::get_if<DrawExternalTextureCommand>(&paint_command);
       if (command == nullptr || command->destination.IsEmpty() || command->source.IsEmpty() ||
           command->opacity <= 0.0F) {

@@ -66,7 +66,7 @@ Entering a state runs its `enter` animation, returning to normal runs the depart
 
 ## Frame flow, paint ordering, and invalidation
 
-Interaction never mutates a `PaintSequence` directly. `UiWindow` executes each frame in fixed stages:
+Interaction never mutates a `Drawing` directly. `UiWindow` executes each frame in fixed stages:
 
 ```text
 compose and reconcile Views
@@ -75,14 +75,14 @@ compose and reconcile Views
   -> advance retained extensions and indication animations
   -> resolve presentation and NodeExtension::PrepareGeometry
   -> publish resolved_border, resolved_corner_radii, indication_bounds_override
-  -> record dirty content and foreground PaintSequences
+  -> record dirty content and foreground drawings
   -> compute damage and commit RenderScene
 ```
 
-`NodeExtension` ([modifier.h](../../include/huxerui/modifier.h)) participates through `PrepareGeometry(ViewNode&, TextMeasurer&)`, `PaintBehindContent()`, and `PaintAboveContent()`, signaling retained paint dirtiness via `InvalidatePaint(PaintInvalidation)` (`None`, `Content`, `Foreground`, `Both`; default `Foreground`). `RenderNode` splits recording across its two `PaintSequence`s:
+`NodeExtension` ([modifier.h](../../include/huxerui/modifier.h)) participates through `PrepareGeometry(ViewNode&, TextMeasurer&)`, `PaintBehindContent()`, and `PaintAboveContent()`, signaling retained paint dirtiness via `InvalidatePaint(PaintInvalidation)` (`None`, `Content`, `Foreground`, `Both`; default `Foreground`). `RenderNode` splits recording across its two `Drawing`s:
 
 ```text
-Content PaintSequence:
+Content drawing:
   shadow
   normal background (resolved surface radii)
   BehindContent extensions (indication fill and ripple in indication geometry)
@@ -91,7 +91,7 @@ Content PaintSequence:
 
 Children (clipped to resolved surface radii when ClipChildren is set)
 
-Foreground PaintSequence:
+Foreground drawing:
   AboveContent extensions (indication fill and ripple in indication geometry)
   focus ring (resolved surface radii)
 ```

@@ -48,6 +48,7 @@ using huxerui::DrawArcCommand;
 using huxerui::DrawBorderCommand;
 using huxerui::DrawRectCommand;
 using huxerui::DrawTextCommand;
+using huxerui::Drawing;
 using huxerui::Easing;
 using huxerui::Enabled;
 using huxerui::Environment;
@@ -86,7 +87,6 @@ using huxerui::Offset;
 using huxerui::Opacity;
 using huxerui::PaintCommand;
 using huxerui::PaintContext;
-using huxerui::PaintSequence;
 using huxerui::Pager;
 using huxerui::Point;
 using huxerui::PointerEvent;
@@ -211,7 +211,7 @@ public:
   const std::vector<PaintCommand>& Commands() const noexcept;
 
 private:
-  void Append(const PaintSequence& sequence);
+  void Append(const Drawing& drawing);
 
   void Append(const RenderNode& node);
 

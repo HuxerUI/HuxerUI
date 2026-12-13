@@ -135,12 +135,12 @@ TEST_CASE("RetainedTextLayoutSharesLineGeometryAndPaintInputs") {
   REQUIRE(layout.RangeRects({2, 2}).empty());
   REQUIRE_THROWS_AS(layout.CaretRect({3}), std::invalid_argument);
 
-  PaintSequence sequence;
-  PaintContext paint(sequence, {0, 0, 100, 120});
+  Drawing drawing;
+  PaintContext paint(drawing, {0, 0, 100, 120});
   paint.DrawText({3, 7}, layout);
   paint.Finish();
-  REQUIRE(sequence.Commands().size() == 1);
-  const auto& command = std::get<DrawTextCommand>(sequence.Commands().front());
+  REQUIRE(drawing.Commands().size() == 1);
+  const auto& command = std::get<DrawTextCommand>(drawing.Commands().front());
   REQUIRE(command.text == text);
   REQUIRE(command.rect == Rect{3, 7, 20, layout.Metrics().size.height});
   REQUIRE(command.options.shaping.locale == "ja");
@@ -152,14 +152,14 @@ TEST_CASE("RetainedTextLayoutSharesLineGeometryAndPaintInputs") {
   REQUIRE_THROWS_AS(platform.CreateTextLayout(text, style, 0.0F), std::invalid_argument);
 }
 
-TEST_CASE("PaintSequenceRetainsEachPreparedTextLayoutUntilRerecorded") {
-  PaintSequence sequence;
+TEST_CASE("DrawingRetainsEachPreparedTextLayoutUntilRerecorded") {
+  Drawing drawing;
   const Rect bounds{0, 0, 160, 120};
   const auto style = TextStyle::Default();
   {
     ParagraphPlatform platform;
     UiWindow window{AttributedParagraphApp, platform};
-    PaintContext paint(sequence, bounds);
+    PaintContext paint(drawing, bounds);
     paint.DrawText({0, 0}, platform.CreateTextLayout(AttributedText("first"), style, 80.0F));
     paint.DrawRect({0, 20, 8, 8}, Color::Black());
     paint.DrawText(Rect{0, 30, 80, 20}, "portable", style);
@@ -167,27 +167,27 @@ TEST_CASE("PaintSequenceRetainsEachPreparedTextLayoutUntilRerecorded") {
     paint.Finish();
   }
 
-  const auto& commands = sequence.Commands();
+  const auto& commands = drawing.Commands();
   REQUIRE(commands.size() == 4);
-  const auto* first = detail::InternalAccess::TextLayoutForPaint(sequence, commands[0]);
-  const auto* second = detail::InternalAccess::TextLayoutForPaint(sequence, commands[3]);
+  const auto* first = detail::InternalAccess::TextLayoutForPaint(drawing, commands[0]);
+  const auto* second = detail::InternalAccess::TextLayoutForPaint(drawing, commands[3]);
   REQUIRE(first);
   REQUIRE(second);
   CHECK(first != second);
   CHECK(first->Measure().width == 50.0F);
   CHECK(second->Measure().width == 60.0F);
-  CHECK(detail::InternalAccess::TextLayoutForPaint(sequence, commands[2]) == nullptr);
+  CHECK(detail::InternalAccess::TextLayoutForPaint(drawing, commands[2]) == nullptr);
 
-  const auto frozen = detail::FrozenScene::CopyPaintSequence(sequence);
+  const auto frozen = detail::FrozenScene::CopyDrawing(drawing);
   REQUIRE(frozen.Commands() == commands);
   CHECK(detail::InternalAccess::TextLayoutForPaint(frozen, frozen.Commands()[0]) == nullptr);
   CHECK(detail::InternalAccess::TextLayoutForPaint(frozen, frozen.Commands()[3]) == nullptr);
 
-  PaintContext replacement(sequence, bounds);
+  PaintContext replacement(drawing, bounds);
   replacement.DrawText(bounds, "replacement", style);
   replacement.Finish();
-  REQUIRE(sequence.Commands().size() == 1);
-  CHECK(detail::InternalAccess::TextLayoutForPaint(sequence, sequence.Commands().front()) == nullptr);
+  REQUIRE(drawing.Commands().size() == 1);
+  CHECK(detail::InternalAccess::TextLayoutForPaint(drawing, drawing.Commands().front()) == nullptr);
 }
 
 TEST_CASE("TextOverflowUsesNaturalLineHeightAndCompleteGraphemes") {

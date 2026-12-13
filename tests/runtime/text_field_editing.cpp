@@ -880,8 +880,8 @@ TEST_CASE("TestTextFieldPaintDoesNotMutateScrollState") {
   REQUIRE(text_field.scroll_state);
   REQUIRE(text_field.scroll_state->offset_y == 0.0F);
 
-  PaintSequence sequence;
-  PaintContext context{sequence, text_field.bounds};
+  Drawing drawing;
+  PaintContext context{drawing, text_field.bounds};
   for (const detail::NodeExtensionEntry& entry : text_field.extensions) {
     if (entry.extension) {
       entry.extension->PaintBehindContent(text_field, context);

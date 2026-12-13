@@ -249,11 +249,11 @@ struct InternalAccess {
 
 #pragma region Paint
 
-  static PaintContext CreatePaintContext(PaintSequence& sequence, Rect bounds, std::string default_shaping_locale);
+  static PaintContext CreatePaintContext(Drawing& drawing, Rect bounds, std::string default_shaping_locale);
 
-  // command belongs to sequence.Commands().
+  // command belongs to drawing.Commands().
   static const TextLayoutBackend* TextLayoutForPaint(
-      const PaintSequence& sequence, const PaintCommand& command) noexcept;
+      const Drawing& drawing, const PaintCommand& command) noexcept;
 
 #pragma endregion
 
@@ -361,7 +361,7 @@ struct InternalAccess {
 
   static bool IsVectorPayload(const RawAsset& asset) noexcept;
 
-  static const PaintSequence& Sequence(const VectorAsset& asset) noexcept;
+  static const Drawing& VectorDrawing(const VectorAsset& asset) noexcept;
 
 #pragma endregion
 

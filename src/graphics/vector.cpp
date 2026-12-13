@@ -229,13 +229,13 @@ void RequireGeometry(Rect view_box, Size intrinsic_size) {
 struct VectorAsset::Data {
   Rect view_box;
   Size intrinsic_size;
-  PaintSequence sequence;
+  Drawing drawing;
 };
 
 struct VectorBuilder::Impl {
-  explicit Impl(Rect view_box) : context(sequence, view_box) {}
+  explicit Impl(Rect view_box) : context(drawing, view_box) {}
 
-  PaintSequence sequence;
+  Drawing drawing;
   PaintContext context;
 };
 
@@ -290,7 +290,7 @@ VectorAsset VectorAsset::Create(Rect view_box, Size intrinsic_size, const std::f
   VectorBuilder builder(view_box);
   build(builder);
   builder.impl_->context.Finish();
-  data->sequence = std::move(builder.impl_->sequence);
+  data->drawing = std::move(builder.impl_->drawing);
   return VectorAsset(std::move(data));
 }
 
@@ -309,12 +309,12 @@ bool VectorAsset::HasValue() const noexcept {
 bool VectorAsset::operator==(const VectorAsset& other) const noexcept {
   return data_ == other.data_ || (data_ && other.data_ && data_->view_box == other.data_->view_box &&
                                   data_->intrinsic_size == other.data_->intrinsic_size &&
-                                  data_->sequence.Commands() == other.data_->sequence.Commands());
+                                  data_->drawing.Commands() == other.data_->drawing.Commands());
 }
 
-const PaintSequence& detail::InternalAccess::Sequence(const VectorAsset& asset) noexcept {
-  static const PaintSequence empty;
-  return asset.data_ ? asset.data_->sequence : empty;
+const Drawing& detail::InternalAccess::VectorDrawing(const VectorAsset& asset) noexcept {
+  static const Drawing empty;
+  return asset.data_ ? asset.data_->drawing : empty;
 }
 
 bool detail::InternalAccess::IsVectorPayload(const RawAsset& asset) noexcept {

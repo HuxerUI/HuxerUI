@@ -316,7 +316,7 @@ void SceneTransitionService::Run(
   const RenderNode* const committed_root = runtime_state_->frame_commit_.render_frame.scene.root;
   if (!reduced_motion && !request.transition.IsImmediate() && committed_root &&
       InternalAccess::HasTransitionPaint(request.transition)) {
-    PaintSequence preflight;
+    Drawing preflight;
     PaintContext paint{preflight, {0.0F, 0.0F, viewport.width, viewport.height}};
     request.transition.Paint(paint, {0.0F, paint.Bounds(), request.origin});
     paint.Finish();

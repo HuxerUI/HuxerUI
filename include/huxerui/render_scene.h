@@ -30,13 +30,13 @@ struct RenderNode {
   // Applied after child_clips to child render nodes without affecting this node's content or foreground.
   Transform2D children_transform;
   // Content and foreground commands use this node's local logical coordinates.
-  PaintSequence content;
+  Drawing content;
   // Child pointers are non-owning and remain valid until the next UiWindow frame construction or UiWindow destruction.
   std::vector<const RenderNode*> children;
-  PaintSequence foreground;
-  // True when a recorded paint sequence or at least one descendant contributes visible output.
+  Drawing foreground;
+  // True when a drawing or at least one descendant contributes visible output.
   bool visible = true;
-  // Changes when a paint sequence is rerecorded or retained scene properties change.
+  // Changes when a drawing is rerecorded or retained scene properties change.
   std::uint64_t revision = 0;
 };
 

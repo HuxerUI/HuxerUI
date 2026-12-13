@@ -2428,7 +2428,7 @@ std::vector<RasterRange> SnapshotTextureRanges(const RenderNode& root, std::vect
     const bool starts_group = group_texture == nullptr && node.opacity < 1.0F;
     bool contains_texture = false;
     if (starts_group) group_texture = &contains_texture;
-    const auto sequence = [&](const PaintSequence& paint) {
+    const auto visit_drawing = [&](const Drawing& paint) {
       for (const auto& command : paint.Commands()) {
         if (std::holds_alternative<PlacePlatformViewCommand>(command)) continue;
         if (std::holds_alternative<DrawExternalTextureCommand>(command)) {
@@ -2440,11 +2440,11 @@ std::vector<RasterRange> SnapshotTextureRanges(const RenderNode& root, std::vect
         ++cursor;
       }
     };
-    sequence(node.content);
+    visit_drawing(node.content);
     for (const auto* child : node.children) {
       if (child) self(self, *child, group_texture);
     }
-    sequence(node.foreground);
+    visit_drawing(node.foreground);
     // GTK composites an opacity group once, including textures and paint that overlap within it.
     if (starts_group && contains_texture) ranges.push_back({first, cursor});
   };
@@ -2466,7 +2466,7 @@ public:
     Transform(node.transform);
     const bool isolated = node.opacity < 1.0F;
     if (isolated) cairo_push_group(context_);
-    DrawSequence(node.content);
+    ReplayDrawing(node.content);
     cairo_save(context_);
     for (const auto& clip : node.child_clips) {
       std::visit([this](const auto& value) { Clip(value); }, clip);
@@ -2476,7 +2476,7 @@ public:
       if (child) DrawNode(*child);
     }
     cairo_restore(context_);
-    DrawSequence(node.foreground);
+    ReplayDrawing(node.foreground);
     if (isolated) {
       cairo_pop_group_to_source(context_);
       cairo_paint_with_alpha(context_, node.opacity);
@@ -2503,8 +2503,8 @@ private:
     cairo_clip(context_);
   }
 
-  void DrawSequence(const PaintSequence& sequence) {
-    for (const PaintCommand& command : sequence.Commands()) {
+  void ReplayDrawing(const Drawing& drawing) {
+    for (const PaintCommand& command : drawing.Commands()) {
       if (std::holds_alternative<PlacePlatformViewCommand>(command)) continue;
       const auto index = cursor_++;
       const bool visible = index >= range_.first && index < range_.end;
@@ -2522,7 +2522,7 @@ private:
           if constexpr (std::same_as<Command, DrawBackdropCommand>) {
             DrawBackdrop(value, index);
           } else if constexpr (std::same_as<Command, DrawTextCommand>) {
-            painter_.Draw(value, InternalAccess::TextLayoutForPaint(sequence, command));
+            painter_.Draw(value, InternalAccess::TextLayoutForPaint(drawing, command));
           } else if constexpr (CairoPaintCommand<Command>) {
             painter_.Draw(value);
           }
@@ -2587,7 +2587,7 @@ public:
 
 private:
   struct CairoBatch {
-    const PaintSequence& sequence;
+    const Drawing& drawing;
     std::vector<const PaintCommand*> commands;
     Rect bounds;
   };
@@ -2605,7 +2605,7 @@ private:
     if (opacity < 1.0F) {
       gtk_snapshot_push_opacity(snapshot_, opacity);
     }
-    DrawSequence(node.content);
+    ReplayDrawing(node.content);
     for (const RenderClip& clip : node.child_clips) {
       std::visit([this](const auto& value) { PushClip(value); }, clip);
     }
@@ -2620,17 +2620,17 @@ private:
     for (std::size_t index = 0; index < node.child_clips.size(); ++index) {
       gtk_snapshot_pop(snapshot_);
     }
-    DrawSequence(node.foreground);
+    ReplayDrawing(node.foreground);
     if (opacity < 1.0F) {
       gtk_snapshot_pop(snapshot_);
     }
     gtk_snapshot_restore(snapshot_);
   }
 
-  void DrawSequence(const PaintSequence& sequence) {
-    CairoBatch batch{sequence, {}, {}};
-    batch.commands.reserve(sequence.Commands().size());
-    for (const PaintCommand& command : sequence.Commands()) {
+  void ReplayDrawing(const Drawing& drawing) {
+    CairoBatch batch{drawing, {}, {}};
+    batch.commands.reserve(drawing.Commands().size());
+    for (const PaintCommand& command : drawing.Commands()) {
       if (range_) {
         if (std::holds_alternative<PlacePlatformViewCommand>(command)) continue;
         const auto index = cursor_++;
@@ -2749,7 +2749,7 @@ private:
           [&painter, &batch, command](const auto& value) {
             using Value = std::decay_t<decltype(value)>;
             if constexpr (std::same_as<Value, DrawTextCommand>) {
-              const auto* prepared = InternalAccess::TextLayoutForPaint(batch.sequence, *command);
+              const auto* prepared = InternalAccess::TextLayoutForPaint(batch.drawing, *command);
               painter.Draw(value, prepared);
             } else if constexpr (CairoPaintCommand<Value>) {
               painter.Draw(value);

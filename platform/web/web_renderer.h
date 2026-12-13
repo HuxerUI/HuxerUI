@@ -76,7 +76,7 @@ private:
 
   void RenderSceneNode(const RenderNode& node, CommandRange* range, bool apply_opacity = true);
 
-  void RenderSequence(const PaintSequence& sequence, CommandRange* range);
+  void ReplayDrawing(const Drawing& drawing, CommandRange* range);
 
   void RenderCommand(const DrawRectCommand& command);
 

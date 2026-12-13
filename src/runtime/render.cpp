@@ -121,8 +121,8 @@ void FragmentRenderGroup::Update(
   source_ids.resize(used);
 }
 
-PaintSequence FrozenScene::CopyPaintSequence(const PaintSequence& source) {
-  PaintSequence copy;
+Drawing FrozenScene::CopyDrawing(const Drawing& source) {
+  Drawing copy;
   copy.commands_ = source.commands_;
   copy.bounds_ = source.bounds_;
   copy.revision_ = source.revision_;
@@ -145,8 +145,8 @@ RenderNode* FreezeRenderNode(const RenderNode& source, FrozenScene& scene, std::
   frozen->opacity = source.opacity;
   frozen->child_clips = source.child_clips;
   frozen->children_transform = source.children_transform;
-  frozen->content = FrozenScene::CopyPaintSequence(source.content);
-  frozen->foreground = FrozenScene::CopyPaintSequence(source.foreground);
+  frozen->content = FrozenScene::CopyDrawing(source.content);
+  frozen->foreground = FrozenScene::CopyDrawing(source.foreground);
   frozen->visible = source.visible;
   frozen->revision = source.revision;
   scene.nodes.push_back(std::move(frozen));
@@ -160,12 +160,12 @@ RenderNode* FreezeRenderNode(const RenderNode& source, FrozenScene& scene, std::
 }
 
 bool RenderNodeHasPlatformViews(const RenderNode& node) {
-  const auto sequence_has_platform_view = [](const PaintSequence& sequence) {
-    return std::any_of(sequence.Commands().begin(), sequence.Commands().end(), [](const PaintCommand& command) {
+  const auto drawing_has_platform_view = [](const Drawing& drawing) {
+    return std::any_of(drawing.Commands().begin(), drawing.Commands().end(), [](const PaintCommand& command) {
       return std::holds_alternative<PlacePlatformViewCommand>(command);
     });
   };
-  if (sequence_has_platform_view(node.content) || sequence_has_platform_view(node.foreground)) {
+  if (drawing_has_platform_view(node.content) || drawing_has_platform_view(node.foreground)) {
     return true;
   }
   return std::any_of(node.children.begin(), node.children.end(), [](const RenderNode* child) {
@@ -377,17 +377,17 @@ struct BackdropRead {
   Rect output;
 };
 
-void SnapshotPaintReads(const PaintSequence& sequence, const Transform2D& world_transform,
+void SnapshotPaintReads(const Drawing& drawing, const Transform2D& world_transform,
                         const std::optional<Rect>& world_clip, std::vector<ExternalTextureUseSnapshot>& textures,
                         std::vector<BackdropRead>& backdrops) {
-  if (!sequence.HasExternalTextureCommands() && !BackdropAccess::HasCommands(sequence)) {
+  if (!drawing.HasExternalTextureCommands() && !BackdropAccess::HasCommands(drawing)) {
     return;
   }
   Transform2D transform = world_transform;
   std::optional<Rect> clip = world_clip;
   std::vector<Transform2D> transforms;
   std::vector<std::optional<Rect>> clips;
-  for (const PaintCommand& command : sequence.Commands()) {
+  for (const PaintCommand& command : drawing.Commands()) {
     std::visit(
         [&](const auto& value) {
           using Command = std::decay_t<decltype(value)>;
@@ -1171,12 +1171,12 @@ std::vector<BackdropBatch> PlanBackdropBatches(
       }
     }
 
-    void Sequence(const PaintSequence& sequence, Transform2D transform, std::optional<Rect> clip, bool isolated,
-                  bool complex_clip) {
-      const Rect sequence_bounds = TransformBounds(transform, sequence.Bounds());
+    void VisitDrawing(const Drawing& drawing, Transform2D transform, std::optional<Rect> clip, bool isolated,
+                      bool complex_clip) {
+      const Rect drawing_bounds = TransformBounds(transform, drawing.Bounds());
       std::vector<Transform2D> transforms;
       std::vector<std::pair<std::optional<Rect>, bool>> clips;
-      for (const auto& command : sequence.Commands()) {
+      for (const auto& command : drawing.Commands()) {
         if (std::holds_alternative<PlacePlatformViewCommand>(command)) {
           leading = false;
           Barrier();
@@ -1206,7 +1206,7 @@ std::vector<BackdropBatch> PlanBackdropBatches(
               leading = false;
               Add(value, index, transform, clip, isolated || complex_clip);
             } else {
-              Rect bounds = sequence_bounds;
+              Rect bounds = drawing_bounds;
               if constexpr (std::same_as<Command, DrawRectCommand> || std::same_as<Command, DrawTextCommand>) {
                 bounds = TransformBounds(transform, value.rect);
               } else if constexpr (std::same_as<Command, DrawImageCommand>) {
@@ -1214,7 +1214,7 @@ std::vector<BackdropBatch> PlanBackdropBatches(
               }
               if (replay != nullptr) {
                 // Use the recording's bounds for text, shadows, and other paint that can extend past its geometry.
-                const Rect replay_bounds = std::same_as<Command, DrawRectCommand> ? bounds : sequence_bounds;
+                const Rect replay_bounds = std::same_as<Command, DrawRectCommand> ? bounds : drawing_bounds;
                 const auto slot = index - first;
                 if (replay->ordinary.size() <= slot) replay->ordinary.resize(slot + 1);
                 replay->ordinary[slot] = {clip ? replay_bounds.Intersection(*clip) : replay_bounds, isolated};
@@ -1248,7 +1248,7 @@ std::vector<BackdropBatch> PlanBackdropBatches(
       if (node.opacity < 1.0F) Barrier();
       isolated |= node.opacity < 1.0F;
       transform = ComposeTransform(transform, ComposeTransform(TranslationTransform(node.offset), node.transform));
-      Sequence(node.content, transform, clip, isolated, complex_clip);
+      VisitDrawing(node.content, transform, clip, isolated, complex_clip);
       const auto child_clip = ResolveClip(clip, transform, node.child_clips);
       const bool complex_child_clip = complex_clip || std::ranges::any_of(node.child_clips, [&](const RenderClip& local) {
         return std::visit([&](const auto& command) { return !IsRectangular(command, transform); }, local);
@@ -1257,7 +1257,7 @@ std::vector<BackdropBatch> PlanBackdropBatches(
       for (const RenderNode* child : node.children) {
         if (child != nullptr) Node(*child, child_transform, child_clip, isolated, complex_child_clip);
       }
-      Sequence(node.foreground, transform, clip, isolated, complex_clip);
+      VisitDrawing(node.foreground, transform, clip, isolated, complex_clip);
       if (node.opacity < 1.0F) Barrier();
     }
   };
@@ -1318,7 +1318,7 @@ DamageRegion ComputeDamageRegion(
           current.content_revision != previous.content_revision ||
           current.foreground_revision != previous.foreground_revision
       ) {
-        // A rerecorded sequence affects this node's content or foreground only; unchanged descendants remain valid.
+        // A rerecorded drawing affects this node's content or foreground only; unchanged descendants remain valid.
         AddSnapshotBounds(damage, previous, false, viewport_bounds);
         AddSnapshotBounds(damage, current, false, viewport_bounds);
       } else {

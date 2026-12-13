@@ -610,15 +610,15 @@ TEST_CASE("SvgResourcesPreserveNormalizedDashStyles") {
   auto& resources = *resources_owner;
   const huxerui::VectorAsset vector =
       resources.ResolveVector(huxerui::ImageResource("test_app", "images/dashed"), huxerui::Locale::Default());
-  huxerui::PaintSequence sequence;
-  huxerui::PaintContext context(sequence, {0.0F, 0.0F, 24.0F, 16.0F});
+  huxerui::Drawing drawing;
+  huxerui::PaintContext context(drawing, {0.0F, 0.0F, 24.0F, 16.0F});
   context.DrawImage(vector, {0.0F, 0.0F, 24.0F, 16.0F});
   context.Finish();
 
-  const auto stroke = std::ranges::find_if(sequence.Commands(), [](const huxerui::PaintCommand& command) {
+  const auto stroke = std::ranges::find_if(drawing.Commands(), [](const huxerui::PaintCommand& command) {
     return std::holds_alternative<huxerui::StrokePathCommand>(command);
   });
-  REQUIRE(stroke != sequence.Commands().end());
+  REQUIRE(stroke != drawing.Commands().end());
   const huxerui::StrokeStyle& style = std::get<huxerui::StrokePathCommand>(*stroke).style;
   REQUIRE(style.width == 2.0F);
   REQUIRE(style.cap == huxerui::StrokeCap::Round);
@@ -712,15 +712,15 @@ TEST_CASE("SvgStylesAllowTrailingWhitespaceAndSmoothCurvesDoNotReflectArcControl
   auto& resources = *resources_owner;
   const huxerui::VectorAsset vector =
       resources.ResolveVector(huxerui::ImageResource("test_app", "images/mark"), huxerui::Locale::Default());
-  huxerui::PaintSequence sequence;
-  huxerui::PaintContext context(sequence, {0.0F, 0.0F, 40.0F, 20.0F});
+  huxerui::Drawing drawing;
+  huxerui::PaintContext context(drawing, {0.0F, 0.0F, 40.0F, 20.0F});
   context.DrawImage(vector, {0.0F, 0.0F, 40.0F, 20.0F});
   context.Finish();
 
-  const auto fill = std::ranges::find_if(sequence.Commands(), [](const huxerui::PaintCommand& command) {
+  const auto fill = std::ranges::find_if(drawing.Commands(), [](const huxerui::PaintCommand& command) {
     return std::holds_alternative<huxerui::FillPathCommand>(command);
   });
-  REQUIRE(fill != sequence.Commands().end());
+  REQUIRE(fill != drawing.Commands().end());
   const std::span<const huxerui::detail::PathElement> elements =
       huxerui::detail::InternalAccess::Elements(std::get<huxerui::FillPathCommand>(*fill).path);
   REQUIRE_FALSE(elements.empty());
@@ -742,7 +742,7 @@ TEST_CASE("SvgResourcesExpandForwardUseReferencesAndCompilePathClips") {
 </svg>)svg"
   );
 
-  const std::vector<huxerui::PaintCommand>& commands = huxerui::detail::InternalAccess::Sequence(vector).Commands();
+  const auto& commands = huxerui::detail::InternalAccess::VectorDrawing(vector).Commands();
   REQUIRE(std::ranges::count_if(commands, [](const huxerui::PaintCommand& command) {
     return std::holds_alternative<huxerui::FillPathCommand>(command);
   }) == 3);
@@ -813,7 +813,7 @@ TEST_CASE("SvgResourcesCompileAspectRatioVisibilityUnitsColorsAndSkew") {
   );
 
   REQUIRE(vector.IntrinsicSize() == huxerui::Size{96.0F, 96.0F});
-  const std::vector<huxerui::PaintCommand>& commands = huxerui::detail::InternalAccess::Sequence(vector).Commands();
+  const auto& commands = huxerui::detail::InternalAccess::VectorDrawing(vector).Commands();
   REQUIRE(std::ranges::count_if(commands, [](const huxerui::PaintCommand& command) {
     return std::holds_alternative<huxerui::FillPathCommand>(command);
   }) == 2);
@@ -842,7 +842,7 @@ TEST_CASE("SvgResourcesCompileNoneAndSliceAspectRatioModes") {
       "aspect-none"
   );
   REQUIRE(std::ranges::none_of(
-      huxerui::detail::InternalAccess::Sequence(unscaled).Commands(),
+      huxerui::detail::InternalAccess::VectorDrawing(unscaled).Commands(),
       [](const huxerui::PaintCommand& command) {
         return std::holds_alternative<huxerui::PushTransformCommand>(command);
       }
@@ -856,7 +856,7 @@ TEST_CASE("SvgResourcesCompileNoneAndSliceAspectRatioModes") {
       "aspect-slice"
   );
   const auto transform = std::ranges::find_if(
-      huxerui::detail::InternalAccess::Sequence(sliced).Commands(),
+      huxerui::detail::InternalAccess::VectorDrawing(sliced).Commands(),
       [](const huxerui::PaintCommand& command) {
         if (!std::holds_alternative<huxerui::PushTransformCommand>(command)) {
           return false;
@@ -865,7 +865,7 @@ TEST_CASE("SvgResourcesCompileNoneAndSliceAspectRatioModes") {
         return value.m11 == 2.0F && value.m22 == 1.0F && value.translate_x == -5.0F;
       }
   );
-  REQUIRE(transform != huxerui::detail::InternalAccess::Sequence(sliced).Commands().end());
+  REQUIRE(transform != huxerui::detail::InternalAccess::VectorDrawing(sliced).Commands().end());
 }
 
 TEST_CASE("SvgResourcesCompileGradientPathFillsInHuxvecVersionOne") {
@@ -906,7 +906,7 @@ TEST_CASE("SvgResourcesCompileGradientPathFillsInHuxvecVersionOne") {
   auto& resources = *resources_owner;
   const huxerui::VectorAsset vector =
       resources.ResolveVector(huxerui::ImageResource("test_app", "images/gradient"), huxerui::Locale::Default());
-  const std::vector<huxerui::PaintCommand>& commands = huxerui::detail::InternalAccess::Sequence(vector).Commands();
+  const auto& commands = huxerui::detail::InternalAccess::VectorDrawing(vector).Commands();
   const auto linear = std::ranges::find_if(commands, [](const huxerui::PaintCommand& command) {
     const auto* fill = std::get_if<huxerui::FillPathCommand>(&command);
     return fill != nullptr && std::holds_alternative<huxerui::LinearGradient>(fill->brush.Get());
@@ -973,7 +973,7 @@ TEST_CASE("SvgResourcesCompileInheritedObjectAndUserSpaceGradientTransforms") {
   auto& resources = *resources_owner;
   const huxerui::VectorAsset vector =
       resources.ResolveVector(huxerui::ImageResource("test_app", "images/transformed"), huxerui::Locale::Default());
-  const std::vector<huxerui::PaintCommand>& commands = huxerui::detail::InternalAccess::Sequence(vector).Commands();
+  const auto& commands = huxerui::detail::InternalAccess::VectorDrawing(vector).Commands();
   REQUIRE(commands.size() == 3);
   const auto& inherited =
       std::get<huxerui::LinearGradient>(std::get<huxerui::FillPathCommand>(commands[0]).brush.Get()).transform;
@@ -1032,7 +1032,7 @@ TEST_CASE("SvgResourcesCompileGradientPathStrokesInHuxvecVersionOne") {
   auto& resources = *resources_owner;
   const huxerui::VectorAsset vector =
       resources.ResolveVector(huxerui::ImageResource("test_app", "images/gradient_stroke"), huxerui::Locale::Default());
-  const std::vector<huxerui::PaintCommand>& commands = huxerui::detail::InternalAccess::Sequence(vector).Commands();
+  const auto& commands = huxerui::detail::InternalAccess::VectorDrawing(vector).Commands();
   REQUIRE(commands.size() == 2);
   const auto& linear = std::get<huxerui::StrokePathCommand>(commands[0]);
   const auto& linear_gradient = std::get<huxerui::LinearGradient>(linear.brush.Get());

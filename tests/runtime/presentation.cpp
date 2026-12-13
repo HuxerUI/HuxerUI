@@ -33,8 +33,8 @@ constexpr Color updated_dialog_update_theme = Color::Rgb(220, 70, 50);
 constexpr Color initial_dialog_update_scrim = Color::Rgb(20, 30, 40, 0.2F);
 constexpr Color updated_dialog_update_scrim = Color::Rgb(80, 20, 100, 0.45F);
 
-bool PaintsText(const PaintSequence& sequence, std::string_view text) {
-  return std::ranges::any_of(sequence.Commands(), [text](const PaintCommand& command) {
+bool PaintsText(const Drawing& drawing, std::string_view text) {
+  return std::ranges::any_of(drawing.Commands(), [text](const PaintCommand& command) {
     const auto* draw_text = std::get_if<DrawTextCommand>(&command);
     return draw_text != nullptr && draw_text->text.PlainText() == text;
   });

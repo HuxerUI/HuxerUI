@@ -632,7 +632,7 @@ TEST_CASE("RenderSceneRerecordsOnlyChangedDeclarativePaint") {
   }));
 }
 
-TEST_CASE("PresentationAnimationReusesPaintSequences") {
+TEST_CASE("PresentationAnimationReusesDrawings") {
   TestPlatform platform;
   UiWindow runtime{PresentationReuseApp, platform};
   runtime.SetWindowMetrics({.viewport = {160.0F, 100.0F}});

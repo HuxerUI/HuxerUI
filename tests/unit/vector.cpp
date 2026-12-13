@@ -26,20 +26,20 @@ TEST_CASE("VectorAssetsRetainImmutableDrawingData") {
 TEST_CASE("PaintContextExpandsVectorImagesIntoPlatformNeutralPathCommands") {
   const VectorAsset vector =
       VectorAsset::Create({20.0F, 10.0F}, [](VectorBuilder& builder) { builder.FillPath(Triangle(), Color::Black()); });
-  PaintSequence sequence;
-  PaintContext context(sequence, {0.0F, 0.0F, 100.0F, 100.0F});
+  Drawing drawing;
+  PaintContext context(drawing, {0.0F, 0.0F, 100.0F, 100.0F});
 
   context.DrawImage(vector, {10.0F, 20.0F, 40.0F, 20.0F}, Color::Rgb(20, 40, 60, 0.5F), 0.5F);
   context.Finish();
 
-  REQUIRE(sequence.Bounds() == Rect{10.0F, 20.0F, 40.0F, 20.0F});
-  REQUIRE(sequence.Commands().size() == 5);
-  REQUIRE(std::holds_alternative<PushClipCommand>(sequence.Commands()[0]));
-  REQUIRE(std::holds_alternative<PushTransformCommand>(sequence.Commands()[1]));
-  const auto& fill = std::get<FillPathCommand>(sequence.Commands()[2]);
+  REQUIRE(drawing.Bounds() == Rect{10.0F, 20.0F, 40.0F, 20.0F});
+  REQUIRE(drawing.Commands().size() == 5);
+  REQUIRE(std::holds_alternative<PushClipCommand>(drawing.Commands()[0]));
+  REQUIRE(std::holds_alternative<PushTransformCommand>(drawing.Commands()[1]));
+  const auto& fill = std::get<FillPathCommand>(drawing.Commands()[2]);
   REQUIRE(std::get<Color>(fill.brush.Get()) == Color::Rgb(20, 40, 60, 0.25F));
-  REQUIRE(std::holds_alternative<PopTransformCommand>(sequence.Commands()[3]));
-  REQUIRE(std::holds_alternative<PopClipCommand>(sequence.Commands()[4]));
+  REQUIRE(std::holds_alternative<PopTransformCommand>(drawing.Commands()[3]));
+  REQUIRE(std::holds_alternative<PopClipCommand>(drawing.Commands()[4]));
 }
 
 TEST_CASE("VectorAssetsRetainNormalizedStrokeStyles") {
@@ -52,12 +52,12 @@ TEST_CASE("VectorAssetsRetainNormalizedStrokeStyles") {
                            .dash_offset = -2.0F,
                        });
   });
-  PaintSequence sequence;
-  PaintContext context(sequence, {0.0F, 0.0F, 20.0F, 10.0F});
+  Drawing drawing;
+  PaintContext context(drawing, {0.0F, 0.0F, 20.0F, 10.0F});
   context.DrawImage(vector, {0.0F, 0.0F, 20.0F, 10.0F});
   context.Finish();
 
-  const auto& command = std::get<StrokePathCommand>(sequence.Commands()[2]);
+  const auto& command = std::get<StrokePathCommand>(drawing.Commands()[2]);
   REQUIRE(command.style.width == 2.0F);
   REQUIRE(command.style.cap == StrokeCap::Round);
   REQUIRE(command.style.dash_pattern == std::vector<float>{3.0F, 1.0F, 2.0F, 3.0F, 1.0F, 2.0F});
@@ -72,12 +72,12 @@ TEST_CASE("VectorAssetsPreserveGradientPathFillsAndResolveTint") {
   const VectorAsset vector = VectorAsset::Create({20.0F, 10.0F}, [&](VectorBuilder& builder) {
     builder.FillPath(Triangle(), gradient, {0.0F, 0.0F, 40.0F, 20.0F});
   });
-  PaintSequence sequence;
-  PaintContext context(sequence, {0.0F, 0.0F, 40.0F, 20.0F});
+  Drawing drawing;
+  PaintContext context(drawing, {0.0F, 0.0F, 40.0F, 20.0F});
   context.DrawImage(vector, {0.0F, 0.0F, 40.0F, 20.0F}, Color::Rgb(20, 40, 60, 0.5F), 0.5F);
   context.Finish();
 
-  const auto& command = std::get<FillPathCommand>(sequence.Commands()[2]);
+  const auto& command = std::get<FillPathCommand>(drawing.Commands()[2]);
   const auto& resolved = std::get<LinearGradient>(command.brush.Get());
   REQUIRE(command.brush_bounds == Rect{0.0F, 0.0F, 40.0F, 20.0F});
   REQUIRE(resolved.transform == gradient.transform);
@@ -96,12 +96,12 @@ TEST_CASE("VectorAssetsPreserveGradientPathStrokesAndResolveTint") {
   const VectorAsset vector = VectorAsset::Create({20.0F, 10.0F}, [&](VectorBuilder& builder) {
     builder.StrokePath(Triangle(), gradient, {0.0F, 0.0F, 40.0F, 20.0F}, style);
   });
-  PaintSequence sequence;
-  PaintContext context(sequence, {0.0F, 0.0F, 40.0F, 20.0F});
+  Drawing drawing;
+  PaintContext context(drawing, {0.0F, 0.0F, 40.0F, 20.0F});
   context.DrawImage(vector, {0.0F, 0.0F, 40.0F, 20.0F}, Color::Rgb(20, 40, 60, 0.5F), 0.5F);
   context.Finish();
 
-  const auto& command = std::get<StrokePathCommand>(sequence.Commands()[2]);
+  const auto& command = std::get<StrokePathCommand>(drawing.Commands()[2]);
   const auto& resolved = std::get<RadialGradient>(command.brush.Get());
   REQUIRE(command.brush_bounds == Rect{0.0F, 0.0F, 40.0F, 20.0F});
   REQUIRE(resolved.transform == gradient.transform);

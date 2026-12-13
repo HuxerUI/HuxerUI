@@ -23,7 +23,7 @@ class ExternalTextureFrameRequester;
 /// state. A platform-specific subclass owns the actual frame mailbox. Share an instance through std::shared_ptr; the
 /// object itself is intentionally non-copyable.
 ///
-/// Publishing a frame does not recompose the View or rerecord its PaintSequence. Active Runtimes observe Revision(),
+/// Publishing a frame does not recompose the View or rerecord its Drawing. Active Runtimes observe Revision(),
 /// damage the visible destination, and let their renderer acquire the newest platform frame.
 /// Subclassing alone does not add rendering support: the active platform renderer must explicitly recognize the
 /// concrete texture type and its mailbox contract.

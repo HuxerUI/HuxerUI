@@ -1260,12 +1260,12 @@ bool IsGpuTexture(const std::shared_ptr<ExternalTexture>& texture) {
          std::dynamic_pointer_cast<android::SurfaceStreamTexture>(texture) != nullptr;
 }
 
-void CollectSequence(
-    const PaintSequence& sequence, std::uint64_t node_identity, bool foreground, bool drawable,
+void CollectDrawing(
+    const Drawing& drawing, std::uint64_t node_identity, bool foreground, bool drawable,
     std::vector<TextureLayerDescriptor>& descriptors
 ) {
   std::size_t texture_ordinal = 0;
-  for (const PaintCommand& command : sequence.Commands()) {
+  for (const PaintCommand& command : drawing.Commands()) {
     const auto* texture = std::get_if<DrawExternalTextureCommand>(&command);
     if (texture == nullptr) {
       continue;
@@ -1289,13 +1289,13 @@ void CollectSequence(
 
 void CollectNode(const RenderNode& node, bool parent_drawable, std::vector<TextureLayerDescriptor>& descriptors) {
   const bool drawable = parent_drawable && node.visible && std::clamp(node.opacity, 0.0F, 1.0F) > 0.0F;
-  CollectSequence(node.content, node.id, false, drawable, descriptors);
+  CollectDrawing(node.content, node.id, false, drawable, descriptors);
   for (const RenderNode* child : node.children) {
     if (child != nullptr) {
       CollectNode(*child, drawable, descriptors);
     }
   }
-  CollectSequence(node.foreground, node.id, true, drawable, descriptors);
+  CollectDrawing(node.foreground, node.id, true, drawable, descriptors);
 }
 
 } // namespace

@@ -2007,8 +2007,8 @@ struct UIKitRenderer::CommandRange {
   CGRect filtered_bounds{};
 };
 
-void UIKitRenderer::RenderSequence(const PaintSequence& sequence, CGContextRef context, CommandRange* range) {
-  for (const PaintCommand& command : sequence.Commands()) {
+void UIKitRenderer::ReplayDrawing(const Drawing& drawing, CGContextRef context, CommandRange* range) {
+  for (const PaintCommand& command : drawing.Commands()) {
     if (std::holds_alternative<PlacePlatformViewCommand>(command)) {
       continue;
     }
@@ -2019,10 +2019,10 @@ void UIKitRenderer::RenderSequence(const PaintSequence& sequence, CGContextRef c
     if (!selected) {
       continue;
     }
-    std::visit([this, context, &sequence, &command, range](const auto& value) {
+    std::visit([this, context, &drawing, &command, range](const auto& value) {
       using Command = std::remove_cvref_t<decltype(value)>;
       if constexpr (std::same_as<Command, DrawTextCommand>) {
-        RenderCommand(context, value, InternalAccess::TextLayoutForPaint(sequence, command));
+        RenderCommand(context, value, InternalAccess::TextLayoutForPaint(drawing, command));
       } else if constexpr (std::same_as<Command, DrawBackdropCommand>) {
         if (range != nullptr) {
           RenderBackdrop(context, value, *range);
@@ -2076,7 +2076,7 @@ void UIKitRenderer::RenderSceneNode(
     CGContextBeginTransparencyLayer(context, nullptr);
   }
 
-  RenderSequence(node.content, context, range);
+  ReplayDrawing(node.content, context, range);
   for (const RenderClip& clip : node.child_clips) {
     std::visit([&](const auto& command) { RenderCommand(context, command); }, clip);
   }
@@ -2095,7 +2095,7 @@ void UIKitRenderer::RenderSceneNode(
   for (std::size_t index = 0; index < node.child_clips.size(); ++index) {
     RenderCommand(context, PopClipCommand{});
   }
-  RenderSequence(node.foreground, context, range);
+  ReplayDrawing(node.foreground, context, range);
   if (translucent) {
     CGContextEndTransparencyLayer(context);
     CGContextRestoreGState(context);

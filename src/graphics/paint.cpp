@@ -362,8 +362,8 @@ Rect detail::BackdropAccess::SampleBounds(const DrawBackdropCommand& command) no
           rect.width + outsets.Horizontal() + 2.0F * halo, rect.height + outsets.Vertical() + 2.0F * halo};
 }
 
-bool detail::BackdropAccess::HasCommands(const PaintSequence& sequence) noexcept {
-  return sequence.has_backdrop_commands_;
+bool detail::BackdropAccess::HasCommands(const Drawing& drawing) noexcept {
+  return drawing.has_backdrop_commands_;
 }
 
 detail::BackdropBlurPlan detail::PlanBackdropBlur(int width, int height, float sigma_x, float sigma_y) {
@@ -401,22 +401,22 @@ detail::BackdropBlurPlan detail::PlanBackdropBlur(int width, int height, float s
   return plan;
 }
 
-PaintContext::PaintContext(PaintSequence& sequence, Rect bounds) : PaintContext(sequence, bounds, {}) {}
+PaintContext::PaintContext(Drawing& drawing, Rect bounds) : PaintContext(drawing, bounds, {}) {}
 
 PaintContext detail::InternalAccess::CreatePaintContext(
-    PaintSequence& sequence, Rect bounds, std::string default_shaping_locale
+    Drawing& drawing, Rect bounds, std::string default_shaping_locale
 ) {
-  return PaintContext{sequence, bounds, std::move(default_shaping_locale)};
+  return PaintContext{drawing, bounds, std::move(default_shaping_locale)};
 }
 
-PaintContext::PaintContext(PaintSequence& sequence, Rect bounds, std::string default_shaping_locale)
-    : sequence_(sequence), bounds_(bounds), default_shaping_locale_(std::move(default_shaping_locale)) {
+PaintContext::PaintContext(Drawing& drawing, Rect bounds, std::string default_shaping_locale)
+    : drawing_(drawing), bounds_(bounds), default_shaping_locale_(std::move(default_shaping_locale)) {
   RequireRect(bounds);
-  sequence_.commands_.clear();
-  sequence_.prepared_text_.clear();
-  sequence_.bounds_ = {};
-  sequence_.has_external_texture_commands_ = false;
-  sequence_.has_backdrop_commands_ = false;
+  drawing_.commands_.clear();
+  drawing_.prepared_text_.clear();
+  drawing_.bounds_ = {};
+  drawing_.has_external_texture_commands_ = false;
+  drawing_.has_backdrop_commands_ = false;
 }
 
 void PaintContext::DrawRect(Rect rect, Brush brush, CornerRadii corner_radii) {
@@ -429,7 +429,7 @@ void PaintContext::DrawRect(Rect rect, Brush brush, CornerRadii corner_radii) {
     return;
   }
   detail::ValidateBrush(brush);
-  sequence_.commands_.emplace_back(DrawRectCommand{rect, std::move(brush), corner_radii.top_left});
+  drawing_.commands_.emplace_back(DrawRectCommand{rect, std::move(brush), corner_radii.top_left});
   Include(rect);
 }
 
@@ -447,7 +447,7 @@ void PaintContext::DrawText(Rect rect, AttributedText text, TextStyle style, Tex
     throw std::invalid_argument("HuxerUI text paragraph offset must be finite");
   }
   ApplyDefaultShapingLocale(options.shaping, default_shaping_locale_);
-  sequence_.commands_.emplace_back(
+  drawing_.commands_.emplace_back(
       DrawTextCommand{rect, std::move(text), std::move(style), std::move(options), paragraph_offset}
   );
   Include(rect);
@@ -460,23 +460,23 @@ void PaintContext::DrawText(Point origin, const TextLayout& layout) {
   RequireRect(rect);
   RequireTextStyle(data.style);
   // The retained layout already resolved shaping. Do not inherit the Canvas locale here.
-  sequence_.commands_.emplace_back(DrawTextCommand{rect, data.text, data.style, data.options, {}});
+  drawing_.commands_.emplace_back(DrawTextCommand{rect, data.text, data.style, data.options, {}});
   RetainTextLayout(std::shared_ptr<const detail::TextLayoutBackend>(layout.data_, data.backend.get()));
   Include(rect);
 }
 
 void PaintContext::RetainTextLayout(std::shared_ptr<const detail::TextLayoutBackend> layout) {
-  sequence_.prepared_text_.push_back({sequence_.commands_.size() - 1, std::move(layout)});
+  drawing_.prepared_text_.push_back({drawing_.commands_.size() - 1, std::move(layout)});
 }
 
 const detail::TextLayoutBackend* detail::InternalAccess::TextLayoutForPaint(
-    const PaintSequence& sequence, const PaintCommand& command) noexcept {
-  const auto& layouts = sequence.prepared_text_;
+    const Drawing& drawing, const PaintCommand& command) noexcept {
+  const auto& layouts = drawing.prepared_text_;
   if (layouts.empty()) {
     return nullptr;
   }
-  const auto index = static_cast<std::size_t>(&command - sequence.commands_.data());
-  const auto entry = std::ranges::lower_bound(layouts, index, {}, &PaintSequence::PreparedText::command_index);
+  const auto index = static_cast<std::size_t>(&command - drawing.commands_.data());
+  const auto entry = std::ranges::lower_bound(layouts, index, {}, &Drawing::PreparedText::command_index);
   return entry != layouts.end() && entry->command_index == index ? entry->layout.get() : nullptr;
 }
 
@@ -495,14 +495,14 @@ void PaintContext::DrawTextRun(
   }
   ApplyDefaultShapingLocale(shaping, default_shaping_locale_);
   TextRun run{bounds, baseline_origin, std::move(text), std::move(style), std::move(shaping)};
-  if (!sequence_.commands_.empty()) {
-    if (auto* command = std::get_if<DrawTextRunsCommand>(&sequence_.commands_.back())) {
+  if (!drawing_.commands_.empty()) {
+    if (auto* command = std::get_if<DrawTextRunsCommand>(&drawing_.commands_.back())) {
       command->runs.push_back(std::move(run));
       Include(bounds);
       return;
     }
   }
-  sequence_.commands_.emplace_back(DrawTextRunsCommand{{std::move(run)}});
+  drawing_.commands_.emplace_back(DrawTextRunsCommand{{std::move(run)}});
   Include(bounds);
 }
 
@@ -529,14 +529,14 @@ void PaintContext::DrawTextRuns(std::vector<TextRun> runs) {
   for (const TextRun& run : runs) {
     Include(run.bounds);
   }
-  if (!sequence_.commands_.empty()) {
-    if (auto* command = std::get_if<DrawTextRunsCommand>(&sequence_.commands_.back())) {
+  if (!drawing_.commands_.empty()) {
+    if (auto* command = std::get_if<DrawTextRunsCommand>(&drawing_.commands_.back())) {
       command->runs
           .insert(command->runs.end(), std::make_move_iterator(runs.begin()), std::make_move_iterator(runs.end()));
       return;
     }
   }
-  sequence_.commands_.emplace_back(DrawTextRunsCommand{std::move(runs)});
+  drawing_.commands_.emplace_back(DrawTextRunsCommand{std::move(runs)});
 }
 
 std::uint64_t detail::RasterImageIdentity(const RasterImage& image) noexcept {
@@ -583,7 +583,7 @@ void PaintContext::DrawRasterImage(
   if (source.IsEmpty() || destination.IsEmpty() || opacity <= 0.0F) {
     return;
   }
-  sequence_.commands_.emplace_back(
+  drawing_.commands_.emplace_back(
       DrawImageCommand{
           std::move(image),
           source,
@@ -626,8 +626,8 @@ void PaintContext::DrawImageRect(std::shared_ptr<ExternalTexture> texture, Rect 
   if (source.IsEmpty() || destination.IsEmpty() || opacity <= 0.0F) {
     return;
   }
-  sequence_.has_external_texture_commands_ = true;
-  sequence_.commands_.emplace_back(
+  drawing_.has_external_texture_commands_ = true;
+  drawing_.commands_.emplace_back(
       DrawExternalTextureCommand{
           std::move(texture),
           source,
@@ -681,7 +681,7 @@ void PaintContext::DrawImageRect(
   };
   PushClip(destination);
   PushTransform(placement);
-  for (const PaintCommand& command : detail::InternalAccess::Sequence(image).Commands()) {
+  for (const PaintCommand& command : detail::InternalAccess::VectorDrawing(image).Commands()) {
     std::visit(
         [this, tint, opacity](const auto& value) {
           using Command = std::decay_t<decltype(value)>;
@@ -717,7 +717,7 @@ void PaintContext::DrawCircle(Point center, float radius, Color color) {
   }
   RequireNonNegative(radius, "HuxerUI paint circle radius must be finite and non-negative");
   RequireColor(color);
-  sequence_.commands_.emplace_back(DrawCircleCommand{center, radius, color});
+  drawing_.commands_.emplace_back(DrawCircleCommand{center, radius, color});
   Include({
       center.x - radius,
       center.y - radius,
@@ -733,8 +733,8 @@ void PaintContext::DrawLine(Point start, Point end, Color color, StrokeStyle sty
   }
   RequireColor(color);
   style = NormalizeStrokeStyle(std::move(style));
-  sequence_.commands_.emplace_back(DrawLineCommand{start, end, color, std::move(style)});
-  const auto& command = std::get<DrawLineCommand>(sequence_.commands_.back());
+  drawing_.commands_.emplace_back(DrawLineCommand{start, end, color, std::move(style)});
+  const auto& command = std::get<DrawLineCommand>(drawing_.commands_.back());
   if (start == end || command.style.width <= 0.0F) {
     return;
   }
@@ -760,7 +760,7 @@ void PaintContext::DrawArc(Point center, float radius, float start_angle, float 
   }
   RequireColor(color);
   style = NormalizeStrokeStyle(std::move(style));
-  sequence_.commands_.emplace_back(
+  drawing_.commands_.emplace_back(
       DrawArcCommand{
           center,
           radius,
@@ -770,7 +770,7 @@ void PaintContext::DrawArc(Point center, float radius, float start_angle, float 
           std::move(style),
       }
   );
-  const auto& command = std::get<DrawArcCommand>(sequence_.commands_.back());
+  const auto& command = std::get<DrawArcCommand>(drawing_.commands_.back());
   if (command.style.width <= 0.0F || radius <= 0.0F || sweep_angle == 0.0F) {
     return;
   }
@@ -797,7 +797,7 @@ void PaintContext::DrawBorder(Rect rect, Color color, StrokeStyle style, CornerR
     return;
   }
   const float width = style.width;
-  sequence_.commands_.emplace_back(DrawBorderCommand{rect, color, std::move(style), corner_radii.top_left});
+  drawing_.commands_.emplace_back(DrawBorderCommand{rect, color, std::move(style), corner_radii.top_left});
   if (width <= 0.0F || rect.IsEmpty()) {
     return;
   }
@@ -839,7 +839,7 @@ void PaintContext::DrawShadow(
     return;
   }
   const DrawShadowCommand command{rect, color, offset, blur_radius, spread, corner_radii.top_left};
-  sequence_.commands_.emplace_back(command);
+  drawing_.commands_.emplace_back(command);
   const detail::ResolvedShadow resolved = detail::ResolveShadow(command);
   if (!resolved.IsEmpty()) {
     Include(resolved.bounds);
@@ -855,8 +855,8 @@ void PaintContext::DrawBackdrop(Rect rect, BackdropFilter filter, CornerRadii co
     return;
   }
   corner_radii = detail::NormalizeCornerRadii(rect, corner_radii);
-  sequence_.commands_.emplace_back(DrawBackdropCommand{rect, std::move(filter), corner_radii});
-  sequence_.has_backdrop_commands_ = true;
+  drawing_.commands_.emplace_back(DrawBackdropCommand{rect, std::move(filter), corner_radii});
+  drawing_.has_backdrop_commands_ = true;
   Include(rect);
 }
 
@@ -873,7 +873,7 @@ void PaintContext::FillPath(Path path, Brush brush, Rect brush_bounds, PathFillR
     return;
   }
   const Rect path_bounds = path.Bounds();
-  sequence_.commands_.emplace_back(FillPathCommand{std::move(path), std::move(brush), brush_bounds, fill_rule});
+  drawing_.commands_.emplace_back(FillPathCommand{std::move(path), std::move(brush), brush_bounds, fill_rule});
   Include(path_bounds);
 }
 
@@ -891,7 +891,7 @@ void PaintContext::StrokePath(Path path, Brush brush, Rect brush_bounds, StrokeS
     return;
   }
   const Rect bounds = StrokeBounds(path, style);
-  sequence_.commands_.emplace_back(
+  drawing_.commands_.emplace_back(
       StrokePathCommand{std::move(path), std::move(brush), brush_bounds, std::move(style)}
   );
   Include(bounds);
@@ -904,7 +904,7 @@ void PaintContext::DrawPathShadow(Path path, Color color, Point offset, float bl
     throw std::invalid_argument("HuxerUI path shadow offset must be finite");
   }
   RequireNonNegative(blur_radius, "HuxerUI path shadow blur radius must be finite and non-negative");
-  sequence_.commands_.emplace_back(
+  drawing_.commands_.emplace_back(
       DrawPathShadowCommand{
           std::move(path),
           color,
@@ -913,7 +913,7 @@ void PaintContext::DrawPathShadow(Path path, Color color, Point offset, float bl
           fill_rule,
       }
   );
-  const auto& command = std::get<DrawPathShadowCommand>(sequence_.commands_.back());
+  const auto& command = std::get<DrawPathShadowCommand>(drawing_.commands_.back());
   if (command.path.IsEmpty()) {
     return;
   }
@@ -935,7 +935,7 @@ void PaintContext::PushClip(Rect rect, CornerRadii corner_radii) {
     PushPathClip(Path::RoundedRect(rect, corner_radii));
     return;
   }
-  sequence_.commands_.emplace_back(PushClipCommand{rect, corner_radii.top_left});
+  drawing_.commands_.emplace_back(PushClipCommand{rect, corner_radii.top_left});
   clip_stack_.push_back(clip_);
   command_stack_.push_back(StackEntry::Clip);
   const Rect transformed = detail::TransformBounds(transform_, rect);
@@ -945,7 +945,7 @@ void PaintContext::PushClip(Rect rect, CornerRadii corner_radii) {
 void PaintContext::PushPathClip(Path path, PathFillRule fill_rule) {
   RequireOpen();
   const Rect bounds = path.Bounds();
-  sequence_.commands_.emplace_back(PushPathClipCommand{std::move(path), fill_rule});
+  drawing_.commands_.emplace_back(PushPathClipCommand{std::move(path), fill_rule});
   clip_stack_.push_back(clip_);
   command_stack_.push_back(StackEntry::Clip);
   const Rect transformed = detail::TransformBounds(transform_, bounds);
@@ -957,7 +957,7 @@ void PaintContext::PopClip() {
   if (clip_stack_.empty() || command_stack_.empty() || command_stack_.back() != StackEntry::Clip) {
     throw std::logic_error("HuxerUI paint clip stack is unbalanced");
   }
-  sequence_.commands_.emplace_back(PopClipCommand{});
+  drawing_.commands_.emplace_back(PopClipCommand{});
   clip_ = clip_stack_.back();
   clip_stack_.pop_back();
   command_stack_.pop_back();
@@ -968,7 +968,7 @@ void PaintContext::PushTransform(Transform2D transform) {
   if (!detail::IsFiniteTransform(transform)) {
     throw std::invalid_argument("HuxerUI paint transform must be finite");
   }
-  sequence_.commands_.emplace_back(PushTransformCommand{transform});
+  drawing_.commands_.emplace_back(PushTransformCommand{transform});
   transform_stack_.push_back(transform_);
   command_stack_.push_back(StackEntry::Transform);
   transform_ = detail::ComposeTransform(transform_, transform);
@@ -979,7 +979,7 @@ void PaintContext::PopTransform() {
   if (transform_stack_.empty() || command_stack_.empty() || command_stack_.back() != StackEntry::Transform) {
     throw std::logic_error("HuxerUI paint transform stack is unbalanced");
   }
-  sequence_.commands_.emplace_back(PopTransformCommand{});
+  drawing_.commands_.emplace_back(PopTransformCommand{});
   transform_ = transform_stack_.back();
   transform_stack_.pop_back();
   command_stack_.pop_back();
@@ -990,7 +990,7 @@ void PaintContext::Finish() {
   if (!command_stack_.empty()) {
     throw std::logic_error("HuxerUI paint command stack is unbalanced");
   }
-  ++sequence_.revision_;
+  ++drawing_.revision_;
   finished_ = true;
 }
 
@@ -1002,15 +1002,15 @@ void PaintContext::Include(Rect rect) noexcept {
   if (rect.IsEmpty()) {
     return;
   }
-  if (sequence_.bounds_.IsEmpty()) {
-    sequence_.bounds_ = rect;
+  if (drawing_.bounds_.IsEmpty()) {
+    drawing_.bounds_ = rect;
     return;
   }
-  const float left = std::min(sequence_.bounds_.x, rect.x);
-  const float top = std::min(sequence_.bounds_.y, rect.y);
-  const float right = std::max(sequence_.bounds_.x + sequence_.bounds_.width, rect.x + rect.width);
-  const float bottom = std::max(sequence_.bounds_.y + sequence_.bounds_.height, rect.y + rect.height);
-  sequence_.bounds_ = {
+  const float left = std::min(drawing_.bounds_.x, rect.x);
+  const float top = std::min(drawing_.bounds_.y, rect.y);
+  const float right = std::max(drawing_.bounds_.x + drawing_.bounds_.width, rect.x + rect.width);
+  const float bottom = std::max(drawing_.bounds_.y + drawing_.bounds_.height, rect.y + rect.height);
+  drawing_.bounds_ = {
       left,
       top,
       right - left,
@@ -1026,7 +1026,7 @@ void PaintContext::RequireOpen() const {
 
 bool detail::CanReplayOffscreen(const RenderNode* node) {
   if (!node || !node->visible || node->opacity <= 0.0F) return true;
-  const auto replayable = [](const PaintSequence& paint) {
+  const auto replayable = [](const Drawing& paint) {
     return !paint.HasExternalTextureCommands() &&
            std::ranges::none_of(paint.Commands(), [](const PaintCommand& command) {
              return std::holds_alternative<PlacePlatformViewCommand>(command);
@@ -1046,7 +1046,7 @@ Size detail::BitmapDimensions(Rect bounds, float scale) {
   return {static_cast<float>(width), static_cast<float>(height)};
 }
 
-Result<Bitmap, SnapshotError> PaintSequence::RenderBitmap(Size size, float scale) const {
+Result<Bitmap, SnapshotError> Drawing::RenderBitmap(Size size, float scale) const {
   RenderNode node;
   node.content = *this;
   RenderFrame frame;

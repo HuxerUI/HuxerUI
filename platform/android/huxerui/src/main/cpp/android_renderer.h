@@ -60,7 +60,7 @@ private:
     std::uint64_t draw_epoch = 0;
   };
 
-  bool RenderSequence(JNIEnv* environment, jobject view, jobject canvas, const PaintSequence& sequence,
+  bool ReplayDrawing(JNIEnv* environment, jobject view, jobject canvas, const Drawing& drawing,
     std::uint64_t node_identity, bool foreground, CommandRange* range);
 
   bool RenderSceneNode(JNIEnv* environment, jobject view, jobject canvas, const RenderNode& node, CommandRange* range,

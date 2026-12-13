@@ -277,7 +277,7 @@ View CanvasDemo() {
 
   return Column {
     Text("Canvas Effects", TextRole::Title),
-    Text("Retained transforms animate reusable Canvas paint sequences."),
+    Text("Transforms animate Canvas drawings without rerecording them."),
     Tabs({"Taiji", "Orbit", "Path"}, selected)
         .OnChanged([selected](std::size_t index) { selected = index; }),
     Stack {

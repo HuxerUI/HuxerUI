@@ -42,7 +42,7 @@ Generic view configuration separates four channels: `With()` applies ordered mod
 
 ## Frame lifecycle
 
-Each frame updates dirty composition, reconciles mounted state, measures and places affected subtrees, resolves presentation geometry, and records changed `PaintSequence`s while reusing clean layout and paint results. Hit testing, carets, layers, and semantic bounds consume the resolved window geometry.
+Each frame updates dirty composition, reconciles mounted state, measures and places affected subtrees, resolves presentation geometry, and records changed `Drawing`s while reusing clean layout and paint results. Hit testing, carets, layers, and semantic bounds consume the resolved window geometry.
 
 A `FrameCommit` ([render_scene.h](../../include/huxerui/render_scene.h)) publishes one `RenderFrame` and one immutable `SemanticFrame`. Platform renderers consume committed data at the host boundary. Built-in hosts call `BuildFrameOrErrorPage()` to isolate composition failures into a built-in error page, whereas `BuildFrame()` propagates the original exception to callers owning error policy. See [Rendering](rendering.md) and [Semantics](semantics.md).
 

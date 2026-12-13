@@ -293,12 +293,12 @@ TEST_CASE("TransitionFragmentsAndDecorationsShareReversedProgress") {
   REQUIRE(frame.incoming.fragments.size() == 1);
   REQUIRE(frame.incoming.fragments.front().transform.translate_x == Catch::Approx(15.0F));
   REQUIRE(frame.incoming == effect.Evaluate({0.75F, context.bounds}).outgoing);
-  PaintSequence sequence;
-  PaintContext paint{sequence, context.bounds};
+  Drawing drawing;
+  PaintContext paint{drawing, context.bounds};
   reversed.Paint(paint, context);
   paint.Finish();
-  REQUIRE(sequence.Commands().size() == 1);
-  REQUIRE(std::get<DrawRectCommand>(sequence.Commands().front()).rect.x == Catch::Approx(75.0F));
+  REQUIRE(drawing.Commands().size() == 1);
+  REQUIRE(std::get<DrawRectCommand>(drawing.Commands().front()).rect.x == Catch::Approx(75.0F));
   REQUIRE(effect == reversed.Reversed());
 }
 
@@ -312,11 +312,11 @@ TEST_CASE("TransitionFragmentsValidateEveryVisualAndKeepOptionalPaintEmpty") {
       .Evaluate(context)), std::invalid_argument);
   REQUIRE_THROWS_AS((TransitionSpec{FragmentEffect{1.0F, std::numeric_limits<float>::infinity()}, TweenSpec{1.0}}
       .Evaluate(context)), std::invalid_argument);
-  PaintSequence sequence;
-  PaintContext paint{sequence, context.bounds};
+  Drawing drawing;
+  PaintContext paint{drawing, context.bounds};
   TransitionSpec{FadeTransition{}, TweenSpec{1.0}}.Paint(paint, context);
   paint.Finish();
-  REQUIRE(sequence.Commands().empty());
+  REQUIRE(drawing.Commands().empty());
 }
 
 namespace {

@@ -86,15 +86,15 @@ struct FrameInfo {
 /// @endcode
 class NodeExtension {
 public:
-  /// Selects which retained paint sequence must be recorded again.
+  /// Selects which retained drawing must be recorded again.
   enum class PaintInvalidation {
-    /// Keeps both retained paint sequences unchanged.
+    /// Keeps both retained drawings unchanged.
     None,
-    /// Invalidates the sequence behind node content.
+    /// Invalidates the drawing behind node content.
     Content,
-    /// Invalidates the sequence above node content.
+    /// Invalidates the drawing above node content.
     Foreground,
-    /// Invalidates both retained paint sequences.
+    /// Invalidates both retained drawings.
     Both,
   };
 

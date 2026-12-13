@@ -792,8 +792,8 @@ struct AndroidRenderer::GpuBackdropRenderer {
   static std::size_t IndexSubtrees(const RenderNode& node, std::size_t cursor,
                                    std::vector<CommandRange::Subtree>& subtrees) {
     if (!node.visible || node.opacity <= 0.0F) return cursor;
-    const auto raster_count = [](const PaintSequence& sequence) {
-      return std::ranges::count_if(sequence.Commands(), [](const PaintCommand& command) {
+    const auto raster_count = [](const Drawing& drawing) {
+      return std::ranges::count_if(drawing.Commands(), [](const PaintCommand& command) {
         return !std::holds_alternative<PlacePlatformViewCommand>(command);
       });
     };
@@ -1402,12 +1402,12 @@ void AndroidRenderer::BeginDraw() {
   });
 }
 
-bool AndroidRenderer::RenderSequence(
-    JNIEnv* environment, jobject view, jobject canvas, const PaintSequence& sequence, std::uint64_t node_identity,
+bool AndroidRenderer::ReplayDrawing(
+    JNIEnv* environment, jobject view, jobject canvas, const Drawing& drawing, std::uint64_t node_identity,
     bool foreground, CommandRange* range
 ) {
   std::size_t texture_ordinal = 0;
-  for (const PaintCommand& command : sequence.Commands()) {
+  for (const PaintCommand& command : drawing.Commands()) {
     if (std::holds_alternative<PlacePlatformViewCommand>(command)) {
       continue;
     }
@@ -1440,10 +1440,10 @@ bool AndroidRenderer::RenderSequence(
       );
     } else {
       std::visit(
-          [this, environment, view, canvas, &sequence, &command, range](const auto& value) {
+          [this, environment, view, canvas, &drawing, &command, range](const auto& value) {
             using Command = std::remove_cvref_t<decltype(value)>;
             if constexpr (std::same_as<Command, DrawTextCommand>) {
-              const auto* prepared = InternalAccess::TextLayoutForPaint(sequence, command);
+              const auto* prepared = InternalAccess::TextLayoutForPaint(drawing, command);
               RenderCommand(environment, view, canvas, value, prepared);
             } else if constexpr (std::same_as<Command, DrawBackdropCommand>) {
               if (range != nullptr) RenderBackdrop(environment, view, canvas, value, *range);
@@ -1511,7 +1511,7 @@ bool AndroidRenderer::RenderSceneNode(
     }
   }
 
-  if (!RenderSequence(environment, view, canvas, node.content, node.id, false, range)) {
+  if (!ReplayDrawing(environment, view, canvas, node.content, node.id, false, range)) {
     return false;
   }
   for (const RenderClip& clip : node.child_clips) {
@@ -1544,7 +1544,7 @@ bool AndroidRenderer::RenderSceneNode(
       return false;
     }
   }
-  if (!RenderSequence(environment, view, canvas, node.foreground, node.id, true, range)) {
+  if (!ReplayDrawing(environment, view, canvas, node.foreground, node.id, true, range)) {
     return false;
   }
   if (translucent) {
@@ -2237,7 +2237,7 @@ void AndroidRenderer::DrawSlice(
     const auto first = std::max(cursor, first_command);
     bool contains_texture = false;
     if (!group_has_texture && node.opacity < 1.0F) group_has_texture = &contains_texture;
-    const auto sequence = [&](const PaintSequence& paint) {
+    const auto visit_drawing = [&](const Drawing& paint) {
       for (const auto& command : paint.Commands()) {
         if (std::holds_alternative<PlacePlatformViewCommand>(command)) continue;
         const auto index = cursor++;
@@ -2249,11 +2249,11 @@ void AndroidRenderer::DrawSlice(
         }
       }
     };
-    sequence(node.content);
+    visit_drawing(node.content);
     for (const auto* child : node.children) {
       if (child != nullptr) self(self, *child, group_has_texture);
     }
-    sequence(node.foreground);
+    visit_drawing(node.foreground);
     if (contains_texture) texture_ranges.emplace_back(first, std::min(cursor, end));
   };
   if (texture_layers_ != nullptr) visit(visit, *root, nullptr);

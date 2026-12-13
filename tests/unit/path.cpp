@@ -207,8 +207,8 @@ TEST_CASE("PathArcToPreservesCopyOnWriteAndPaintSnapshots") {
   path.MoveTo({10.0F, 0.0F})
       .ArcTo({10.0F, 10.0F}, 0.0F, ArcSize::Small, ArcDirection::Clockwise, {0.0F, 10.0F});
   const Path copy = path;
-  PaintSequence sequence;
-  PaintContext context(sequence, {0.0F, 0.0F, 20.0F, 20.0F});
+  Drawing drawing;
+  PaintContext context(drawing, {0.0F, 0.0F, 20.0F, 20.0F});
   context.FillPath(path, Color::Black());
   context.StrokePath(path, Color::Black(), StrokeStyle{.width = 2.0F, .dash_pattern = {2.0F, 1.0F}});
   context.DrawPathShadow(path, Color::Black(), {}, 2.0F);
@@ -219,13 +219,13 @@ TEST_CASE("PathArcToPreservesCopyOnWriteAndPaintSnapshots") {
   path.ArcTo({10.0F, 10.0F}, 0.0F, ArcSize::Large, ArcDirection::Clockwise, {10.0F, 0.0F});
 
   REQUIRE(path != copy);
-  REQUIRE(sequence.Commands().size() == 5);
-  REQUIRE(std::get<FillPathCommand>(sequence.Commands()[0]).path == copy);
-  REQUIRE(std::get<StrokePathCommand>(sequence.Commands()[1]).path == copy);
-  REQUIRE(std::get<StrokePathCommand>(sequence.Commands()[1]).style.dash_pattern == std::vector<float>{2.0F, 1.0F});
-  REQUIRE(std::get<DrawPathShadowCommand>(sequence.Commands()[2]).path == copy);
-  REQUIRE(std::get<PushPathClipCommand>(sequence.Commands()[3]).path == copy);
-  REQUIRE(std::holds_alternative<PopClipCommand>(sequence.Commands()[4]));
+  REQUIRE(drawing.Commands().size() == 5);
+  REQUIRE(std::get<FillPathCommand>(drawing.Commands()[0]).path == copy);
+  REQUIRE(std::get<StrokePathCommand>(drawing.Commands()[1]).path == copy);
+  REQUIRE(std::get<StrokePathCommand>(drawing.Commands()[1]).style.dash_pattern == std::vector<float>{2.0F, 1.0F});
+  REQUIRE(std::get<DrawPathShadowCommand>(drawing.Commands()[2]).path == copy);
+  REQUIRE(std::get<PushPathClipCommand>(drawing.Commands()[3]).path == copy);
+  REQUIRE(std::holds_alternative<PopClipCommand>(drawing.Commands()[4]));
   REQUIRE(detail::InternalAccess::Elements(copy).size() == 2);
   REQUIRE(detail::InternalAccess::Elements(path).size() == 5);
   path.Reset();
@@ -351,8 +351,8 @@ TEST_CASE("PathContainsValidatesWithoutMutatingPathOrSnapshots") {
   Path path = Path::RoundedRect({0.0F, 0.0F, 20.0F, 20.0F}, CornerRadii{4.0F});
   const Path copy = path;
   const auto* storage = detail::InternalAccess::Elements(path).data();
-  PaintSequence sequence;
-  PaintContext context(sequence, {0.0F, 0.0F, 20.0F, 20.0F});
+  Drawing drawing;
+  PaintContext context(drawing, {0.0F, 0.0F, 20.0F, 20.0F});
   context.FillPath(path, Color::Black());
   context.Finish();
 
@@ -365,7 +365,7 @@ TEST_CASE("PathContainsValidatesWithoutMutatingPathOrSnapshots") {
 
   path.MoveTo({30.0F, 30.0F}).LineTo({40.0F, 40.0F});
   REQUIRE(path != copy);
-  REQUIRE(std::get<FillPathCommand>(sequence.Commands()[0]).path == copy);
+  REQUIRE(std::get<FillPathCommand>(drawing.Commands()[0]).path == copy);
 }
 
 TEST_CASE("RoundedRectUsesCubicCircularCorners") {

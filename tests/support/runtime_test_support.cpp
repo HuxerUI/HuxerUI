@@ -18,8 +18,8 @@ const std::vector<PaintCommand>& FlattenedScene::Commands() const noexcept {
   return commands_;
 }
 
-void FlattenedScene::Append(const PaintSequence& sequence) {
-  commands_.insert(commands_.end(), sequence.Commands().begin(), sequence.Commands().end());
+void FlattenedScene::Append(const Drawing& drawing) {
+  commands_.insert(commands_.end(), drawing.Commands().begin(), drawing.Commands().end());
 }
 
 void FlattenedScene::Append(const RenderNode& node) {

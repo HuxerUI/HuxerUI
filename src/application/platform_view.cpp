@@ -27,7 +27,7 @@ void PaintContext::PlacePlatformView(PlacePlatformViewCommand command) {
       !std::isfinite(bounds.height) || bounds.width < 0.0F || bounds.height < 0.0F) {
     throw std::logic_error("HuxerUI PlatformView placement bounds are invalid");
   }
-  sequence_.commands_.emplace_back(std::move(command));
+  drawing_.commands_.emplace_back(std::move(command));
   Include(bounds);
 }
 
@@ -104,8 +104,8 @@ void FlushSlice(CompositionState& state, std::optional<std::uint64_t> following_
   state.slice_has_commands = false;
 }
 
-void VisitSequence(const PaintSequence& sequence, const TraversalState& traversal, CompositionState& state) {
-  for (const PaintCommand& paint_command : sequence.Commands()) {
+void VisitDrawing(const Drawing& drawing, const TraversalState& traversal, CompositionState& state) {
+  for (const PaintCommand& paint_command : drawing.Commands()) {
     const auto* placement = std::get_if<PlacePlatformViewCommand>(&paint_command);
     if (placement == nullptr) {
       if (traversal.visible) {
@@ -160,7 +160,7 @@ void VisitNode(const RenderNode& node, const TraversalState& parent, Composition
   own.transform = ComposeTransform(parent.transform, local_transform);
   own.opacity *= node.opacity;
   own.visible = parent.visible && node.visible && node.opacity > 0.0F;
-  VisitSequence(node.content, own, state);
+  VisitDrawing(node.content, own, state);
 
   TraversalState children = own;
   for (const RenderClip& clip : node.child_clips) {
@@ -180,7 +180,7 @@ void VisitNode(const RenderNode& node, const TraversalState& parent, Composition
       VisitNode(*child, children, state);
     }
   }
-  VisitSequence(node.foreground, own, state);
+  VisitDrawing(node.foreground, own, state);
 }
 
 } // namespace

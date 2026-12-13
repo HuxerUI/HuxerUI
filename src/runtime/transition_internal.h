@@ -31,7 +31,7 @@ struct SharedVisual;
 struct MountedNode;
 
 struct FrozenScene {
-  static PaintSequence CopyPaintSequence(const PaintSequence& source);
+  static Drawing CopyDrawing(const Drawing& source);
 
   const RenderNode* root = nullptr;
   std::vector<std::unique_ptr<RenderNode>> nodes;

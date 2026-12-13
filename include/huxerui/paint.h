@@ -619,11 +619,11 @@ enum class SnapshotError {
   BackendFailure,
 };
 
-/// Stores one finished ordered recording of platform-neutral paint commands.
+/// Stores platform-neutral paint commands for replay by a renderer or RenderBitmap().
 ///
-/// UiWindow retains and reuses an unchanged sequence across frames. Platform renderers read Commands() in order, honor
+/// UiWindow retains and reuses an unchanged drawing across frames. Platform renderers read Commands() in order, honor
 /// balanced clip and transform commands, and may use Bounds() for conservative culling and damage.
-class PaintSequence {
+class Drawing {
 public:
   /// Returns commands in renderer replay order.
   const std::vector<PaintCommand>& Commands() const noexcept {
@@ -635,12 +635,12 @@ public:
     return bounds_;
   }
 
-  /// Returns the revision incremented each time a PaintContext successfully finishes recording this sequence.
+  /// Returns the revision incremented each time a PaintContext successfully finishes recording this drawing.
   std::uint64_t Revision() const noexcept {
     return revision_;
   }
 
-  /// Returns whether the sequence contains at least one live ExternalTexture draw command.
+  /// Returns whether the drawing contains at least one live ExternalTexture draw command.
   bool HasExternalTextureCommands() const noexcept {
     return has_external_texture_commands_;
   }
@@ -670,22 +670,23 @@ private:
   friend struct detail::InternalAccess;
 };
 
-/// Records one complete PaintSequence in a caller-provided logical coordinate space.
+/// Records commands into a Drawing in a caller-provided logical coordinate space.
 ///
-/// Construction clears the destination sequence. The supplied bounds must be finite with non-negative dimensions and
+/// Construction clears the destination drawing. The supplied bounds must be finite with non-negative dimensions and
 /// do not implicitly clip drawing. Call Finish() exactly once after recording, with every pushed clip and transform
 /// popped in strict last-in, first-out order. The context is callback-scoped and must not be retained.
 /// @code
-/// PaintSequence sequence;
-/// PaintContext paint(sequence, {0.0F, 0.0F, 120.0F, 80.0F});
+/// Drawing drawing;
+/// PaintContext paint(drawing, {0.0F, 0.0F, 120.0F, 80.0F});
 /// paint.DrawRect({0.0F, 0.0F, 120.0F, 80.0F}, Color::Black(), CornerRadii{8.0F});
 /// paint.DrawLine({12.0F, 40.0F}, {108.0F, 40.0F}, Color::White(),
 ///                StrokeStyle{.width = 2.0F, .cap = StrokeCap::Round, .dash_pattern = {8.0F, 4.0F}});
 /// paint.Finish();
+/// auto image = drawing.RenderBitmap({120.0F, 80.0F}, 2.0F);
 /// @endcode
 class PaintContext {
 public:
-  PaintContext(PaintSequence& sequence, Rect bounds);
+  PaintContext(Drawing& drawing, Rect bounds);
   PaintContext(const PaintContext&) = delete;
   PaintContext& operator=(const PaintContext&) = delete;
   PaintContext(PaintContext&&) = delete;
@@ -828,13 +829,13 @@ public:
   /// Restores the transform active before the matching PushTransform().
   void PopTransform();
 
-  /// Completes recording, verifies balanced stacks, and increments the sequence revision.
+  /// Completes recording, verifies balanced stacks, and increments the drawing revision.
   ///
   /// Recording or finishing again after success throws std::logic_error.
   void Finish();
 
 private:
-  PaintContext(PaintSequence& sequence, Rect bounds, std::string default_shaping_locale);
+  PaintContext(Drawing& drawing, Rect bounds, std::string default_shaping_locale);
 
   enum class StackEntry {
     Clip,
@@ -852,7 +853,7 @@ private:
 
   void RetainTextLayout(std::shared_ptr<const detail::TextLayoutBackend> layout);
 
-  PaintSequence& sequence_;
+  Drawing& drawing_;
   Rect bounds_;
   std::string default_shaping_locale_;
   Transform2D transform_;

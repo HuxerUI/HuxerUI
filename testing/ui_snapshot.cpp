@@ -356,10 +356,10 @@ public:
     return Fields("platform-view", {"content", "type", "bounds"}, "uncaptured", c.Type(), c.Bounds());
   }
 
-  SnapshotNode Sequence(std::string name, const PaintSequence& sequence) {
+  SnapshotNode DrawingNode(std::string name, const Drawing& drawing) {
     SnapshotNode result{std::move(name)};
     result.sequence = true;
-    for (const auto& command : sequence.Commands())
+    for (const auto& command : drawing.Commands())
       result.children.push_back(std::visit([&](const auto& value) { return Command(value); }, command));
     return result;
   }
@@ -369,7 +369,7 @@ public:
       return {"node", "null"};
     auto result = Fields("node", {"offset", "transform", "opacity", "visible"}, node->offset, node->transform,
                          node->opacity, node->visible);
-    result.children.push_back(Sequence("content", node->content));
+    result.children.push_back(DrawingNode("content", node->content));
     SnapshotNode clips{"children-clips"}, children{"children"};
     clips.sequence = children.sequence = true;
     for (const auto& clip : node->child_clips)
@@ -379,7 +379,7 @@ public:
     for (const auto* child : node->children)
       children.children.push_back(Render(child));
     result.children.push_back(std::move(children));
-    result.children.push_back(Sequence("foreground", node->foreground));
+    result.children.push_back(DrawingNode("foreground", node->foreground));
     return result;
   }
 

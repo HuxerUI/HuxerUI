@@ -134,6 +134,7 @@ export namespace huxerui {
     using huxerui::DrawerLayout;
     using huxerui::DrawerMotion;
     using huxerui::DrawerStyle;
+    using huxerui::Drawing;
     using huxerui::DropEvent;
     using huxerui::DropEvents;
     using huxerui::DropTarget;
@@ -308,7 +309,6 @@ export namespace huxerui {
     using huxerui::PagerEvents;
     using huxerui::PaintCommand;
     using huxerui::PaintContext;
-    using huxerui::PaintSequence;
     using huxerui::Path;
     using huxerui::PathFillRule;
     using huxerui::Permission;

@@ -88,7 +88,7 @@ struct BackdropAccess {
 
   static Rect SampleBounds(const DrawBackdropCommand& command) noexcept;
 
-  static bool HasCommands(const PaintSequence& sequence) noexcept;
+  static bool HasCommands(const Drawing& drawing) noexcept;
 };
 
 bool RenderSceneHasBackdrop(const RenderNode* root);
