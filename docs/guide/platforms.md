@@ -81,7 +81,19 @@ Complete producer command buffers before publishing, and use `Origin::BottomLeft
 
 ## Linux
 
-The Linux backend requires GTK 4.14 or later (x86_64 and aarch64) and uses GTK for windows, the event loop, GSK presentation, and `GtkIMContext`, alongside libepoxy (OpenGL), Pango (text), Cairo (drawing), GIO, and libsoup 3 (HTTP). Install the distribution's development packages before configuring CMake; the SDK does not bundle these system libraries. Official Linux SDK binaries require glibc 2.38 or later (validated on Ubuntu 24.04); see [Desktop system requirements](packaging.md#desktop-system-requirements) for packaged app ABI rules.
+The official Linux SDK supports `x86_64` and `aarch64` and requires glibc 2.38 or later and a compatible C++ runtime. The Linux backend requires GTK 4.14 or later.
+
+| Distribution | Minimum reference version | Validation |
+|---|---|---|
+| Ubuntu | 24.04 LTS | Official SDK build and CI validation on both architectures |
+| Debian | 13 | Lib-Office AppImage launch verified on `x86_64` |
+| Fedora | 40 | Expected to work based on distribution packages |
+| Linux Mint | 22 | Expected to work based on the Ubuntu 24.04 package base |
+| Arch Linux | Rolling release | Expected to work with up-to-date packages |
+
+These versions reflect the dependencies available from each distribution. Choose a release that still receives updates. Other glibc-based distributions may also work if they meet the same requirements. Packaged applications can have [additional runtime requirements](packaging.md#desktop-system-requirements).
+
+GTK provides windows, the event loop, GSK presentation, and `GtkIMContext`. The backend also uses libepoxy (OpenGL), Pango (text), Fontconfig, Cairo (drawing), GIO, and libsoup 3 (HTTP). Install the distribution's [development packages](../development/building.md#requirements) before configuring CMake. The SDK does not bundle these system libraries.
 
 Text scales with GTK's effective text DPI (`Font::Size() * DPI / 96`, defaulting to 96 if unavailable) before GTK applies window device scale, independent of `ResourceConfiguration::display_scale`. Desktop font changes live-refresh measurement, wrapping, selection, and TextField/IME geometry without resetting controlled text; padding, fixed frames, icons, and pointer coordinates do not apply text DPI.
 
