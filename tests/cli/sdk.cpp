@@ -60,6 +60,43 @@ TEST_CASE("HuxerUICliSdkManagementRequiresTheSelectedInstallationsExecutable") {
                       Catch::Matchers::ContainsSubstring("source workflow"));
 }
 
+TEST_CASE("HuxerUICliSdkManagementRecoversFromStaleEnvironmentHome") {
+  using namespace huxerui::cli;
+  TemporaryDirectory temporary;
+  const auto root = temporary.Path() / "active";
+  const auto other_root = temporary.Path() / "other";
+  for (const auto& candidate : {root, other_root}) {
+    for (const auto path : {"bin", "include/huxerui", "lib/cmake/HuxerUI", "share/huxerui/tools",
+                            "share/huxerui/resources/huxerui", "share/huxerui/skills/huxerui-app-development"}) {
+      std::filesystem::create_directories(candidate / path);
+    }
+#if defined(_WIN32)
+    const auto bin = candidate / "bin/huxerui.exe";
+#else
+    const auto bin = candidate / "bin/huxerui";
+#endif
+    for (const auto& path : {bin, candidate / "include/huxerui/huxerui.h",
+                             candidate / "lib/cmake/HuxerUI/HuxerUIConfig.cmake",
+                             candidate / "share/huxerui/resources/huxerui/resources.bin"}) {
+      std::ofstream(path) << "fixture";
+    }
+  }
+#if defined(_WIN32)
+  const auto executable = root / "bin/huxerui.exe";
+#else
+  const auto executable = root / "bin/huxerui";
+#endif
+  const SdkLocation stale{temporary.Path() / "deleted-0.6.0", SdkLocationSource::Environment};
+  const SdkLocation recovered = ResolveManagedSdk(stale, executable);
+  REQUIRE(recovered.source == SdkLocationSource::Executable);
+  REQUIRE(std::filesystem::equivalent(recovered.home, root));
+
+  REQUIRE_THROWS_WITH(ResolveManagedSdk(stale, ExecutablePath({})),
+                      Catch::Matchers::ContainsSubstring("require an installed SDK"));
+  REQUIRE_THROWS_WITH(ResolveManagedSdk({other_root, SdkLocationSource::Environment}, executable),
+                      Catch::Matchers::ContainsSubstring("different installations"));
+}
+
 TEST_CASE("HuxerUICliDoctorAcceptsAReorganizedSourceDirectory") {
   TemporaryDirectory temporary;
   REQUIRE(Invoke(temporary.Path(), {"create", "app", "sample", "--platform", "windows"}).result == 0);

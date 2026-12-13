@@ -57,6 +57,13 @@ SdkLocation LocateHuxerUIHome(const std::filesystem::path& executable_path);
 /// @throws std::runtime_error if SDK management cannot identify the current installation.
 void ValidateManagedSdk(const SdkLocation& sdk, const std::filesystem::path& executable_path);
 
+/// Resolves the SDK to manage, falling back to the running CLI's installed layout when `HUXERUI_HOME` is stale.
+/// @param sdk Initial SDK location from environment or executable discovery.
+/// @param executable_path Running CLI executable, resolved independently of `HUXERUI_HOME`.
+/// @return Validated SDK location for `sdk` management commands.
+/// @throws std::runtime_error if no valid managed SDK matches `executable_path`.
+SdkLocation ResolveManagedSdk(const SdkLocation& sdk, const std::filesystem::path& executable_path);
+
 /// Runs an SDK management command through the embedded installer.
 /// @param sdk Installed SDK selected by the running CLI.
 /// @param command Validated `list`, `use`, or `update` command.

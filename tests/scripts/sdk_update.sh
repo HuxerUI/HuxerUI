@@ -294,4 +294,62 @@ test -f "$expected_install_profile"
 test ! -e "$unexpected_install_profile"
 grep -Fq "Restart the terminal, or run: . '$expected_install_profile' && hash -r" "$test_root/output"
 
+if [ "$host" = linux ]; then
+  migrate_home="$test_root/migrate-home"
+  mkdir "$migrate_home"
+  printf 'export KEEP_ZPROFILE=1\n' >"$migrate_home/.zprofile"
+  printf 'export KEEP_ZSHRC=1\n' >"$migrate_home/.zshrc"
+  HOME="$migrate_home" SHELL=/bin/zsh sh "$installer" \
+    --sdk use --prefix "$TEST_PREFIX" --version "$current_version" --profile "$migrate_home/.zprofile" \
+    >"$test_root/output"
+  HOME="$migrate_home" SHELL=/bin/zsh _HUXERUI_SDK_PROFILE="$migrate_home/.zprofile" \
+    "$TEST_PREFIX/bin/huxerui" sdk use "$current_version" >"$test_root/output"
+  grep -Fq "Shell profile: $migrate_home/.zshrc" "$test_root/output"
+  grep -Fqx 'export KEEP_ZPROFILE=1' "$migrate_home/.zprofile"
+  ! grep -Fq '# huxerui-sdk environment begin' "$migrate_home/.zprofile"
+  grep -Fqx 'export KEEP_ZSHRC=1' "$migrate_home/.zshrc"
+  grep -Fq '# huxerui-sdk environment begin' "$migrate_home/.zshrc"
+fi
+
+symlink_home="$test_root/symlink-home"
+mkdir "$symlink_home"
+if [ "$host" = macos ]; then
+  symlink_default_prefix="$symlink_home/Library/Developer/HuxerUI"
+else
+  symlink_default_prefix="$symlink_home/.local/share/HuxerUI"
+fi
+export TEST_NETWORK_FAILURE=false
+export TEST_LATEST="$current_version"
+test_default_pkg="huxerui-sdk-0.1.0-$host-$arch"
+HOME="$symlink_home" SHELL=/bin/zsh TEST_NETWORK_FAILURE=false sh "$installer" \
+  --version 0.1.0 --yes >"$test_root/output"
+test -L "$symlink_home/.local/bin/huxerui"
+test "$(readlink "$symlink_home/.local/bin/huxerui")" = "$symlink_default_prefix/bin/huxerui"
+
+cp "$cli" "$symlink_default_prefix/bin/huxerui"
+export TEST_LATEST=9.0.0
+HOME="$symlink_home" SHELL=/bin/zsh env -u HUXERUI_HOME -u _HUXERUI_SDK_PROFILE \
+  "$symlink_home/.local/bin/huxerui" sdk update --yes >"$test_root/output"
+test -L "$symlink_home/.local/bin/huxerui"
+test "$(readlink "$symlink_home/.local/bin/huxerui")" = "$symlink_default_prefix-versions/$TEST_LATEST/bin/huxerui"
+
+cp "$cli" "$symlink_default_prefix-versions/$TEST_LATEST/bin/huxerui"
+HOME="$symlink_home" SHELL=/bin/zsh HUXERUI_HOME="$symlink_home/.local/share/HuxerUI-versions/0.0.0" \
+  "$symlink_home/.local/bin/huxerui" sdk list >"$test_root/output"
+test "$(awk '$1 == "*" { print $2 }' "$test_root/output")" = "$current_version"
+test "$(awk '$1 == "*" { print $3 }' "$test_root/output")" = "$symlink_default_prefix-versions/$TEST_LATEST"
+
+HOME="$symlink_home" SHELL=/bin/zsh sh "$installer" \
+  --uninstall --prefix "$symlink_default_prefix-versions/$TEST_LATEST" --yes >"$test_root/output"
+test ! -e "$symlink_home/.local/bin/huxerui"
+
+mkdir -p "$symlink_home/.local/bin"
+printf '#!/bin/sh\nexit 0\n' >"$symlink_home/.local/bin/huxerui"
+chmod +x "$symlink_home/.local/bin/huxerui"
+HOME="$symlink_home" SHELL=/bin/zsh sh "$installer" \
+  --version 0.1.0 --yes >"$test_root/output" 2>"$test_root/stderr"
+test -f "$symlink_home/.local/bin/huxerui"
+test ! -L "$symlink_home/.local/bin/huxerui"
+grep -Fq 'leaving non-symlink' "$test_root/stderr"
+
 printf 'SDK update tests passed.\n'
