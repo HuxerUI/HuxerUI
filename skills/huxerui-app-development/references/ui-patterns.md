@@ -34,7 +34,7 @@ View InfoCard(const std::string& title, const std::string& subtitle) {
 ```cpp
 return Column {
   Text("Tasks", TextRole::Title),
-  show_banner.Get() ? View(BannerView().Key("banner")) : View{},
+  show_banner ? View(BannerView().Key("banner")) : View{},
   ForEach(items, [](const TaskItem& item) {
     return TaskRow(item).Key(item.id);
   }),
@@ -56,6 +56,6 @@ When building many conditional branches, collect into `std::vector<View>` and pa
 - **Give scrollables and canvases bounded constraints**: `ScrollView`, `VirtualList`, `VirtualGrid`, `TreeView`, `Canvas`, and `PlatformView` need a bounded viewport—attach `.With(Grow())` inside `Column`/`Row` or an explicit `Frame`. Never nest unbounded same-axis scrollables accidentally.
 - **Budget vertical height on multi-section dashboards**: give middle chart/summary rows an explicit `Frame{.height = ...}` and reserve `Grow()` for the bottom `VirtualList` or scrollable panel—giving an unconstrained `Grow()` to an upper chart pushes lower lists off-screen.
 - **Pass `TextEditingValue` to `TextField` / `ComboBox`**: keep `State<TextEditingValue>`, not `State<std::string>`, and write back the full value in `.OnChanged`.
-- **Resolve `State<T>` explicitly in deduced contexts**: bind a typed local (`const bool open = is_open;`) or call `.Get()` in ternary expressions, `std::max`/`std::min`, or overloaded templates.
+- **Use a typed local for template deduction** when mixing `State<T>` and `T`, e.g. `const int value = count;` before `std::max(value, 0)`.
 - **Check alignment target**: `Text::Align` / `TextField::Align` align text inside the text box; position Views with parent `MainAlign`, `CrossAlign`, or `Stack`'s `Align`.
 - **Verify non-trivial UI**: after implementing or redesigning a screen, add or run a windowless `HuxerUI::testing` (`UiTest`) check for key flows, empty/error states, and dark/compact viewports, or run `huxerui run <platform>` to inspect layout visually.

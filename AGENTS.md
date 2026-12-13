@@ -54,6 +54,10 @@ refactor(runtime): consolidate platform adapter ownership
 
 Repository prose, documentation, diagnostics, identifiers, examples, and new comments are English; preserve the language of existing comments during unrelated work. Comments explain non-obvious invariants, lifetimes, platform limitations, or algorithmic reasons—never restate code or add numbered procedural comments, `Step` comments, decorative separators (`// ---`, `// ===`), or generated-sounding narration.
 
+Document public C++ APIs with `///` Doxygen comments. Include a short `@code` / `@endcode` example when it clarifies usage. Self-explanatory operators such as a defaulted `operator==` need no comment.
+
+Group constructors, the destructor, and copy/move assignment operators together in declarations and definitions. Separate functions with a blank line.
+
 Omit unused parameter names in function definitions and keep unused-parameter warnings enabled; use private `HUXERUI_UNUSED(name)` only when a parameter name must remain (for example, when another platform branch uses it). Follow each called API's contract for ignored return values, using private `HUXERUI_DISCARD(expression)` when a discard must be explicit (such as `[[nodiscard]]`). Keep one-off helper macros in the implementation file that uses them.
 
 Use `.clang-format` as the baseline for non-DSL code:
@@ -69,6 +73,7 @@ Run `clang-format` only when required and limit it to the smallest non-DSL range
 Follow local naming:
 
 - Types, concepts, enum values, and public methods: `PascalCase`.
+- Prefer `Impl` or a role-specific name for a PImpl. Avoid `State` as a generic implementation name to prevent confusion with `State<T>`.
 - Locals, parameters, and data members: `snake_case` (private fields normally have a trailing `_`).
 - Local and core constants: `snake_case` (preserve established platform-specific conventions).
 - C++ source and header files: lowercase `snake_case`; Java class files follow Java naming.
@@ -124,9 +129,11 @@ Organize shared implementation under `src/runtime`, `src/components`, `src/text`
 
 ## Public API and state
 
-A component is an ordinary function returning `View`; the application root already owns a scope. Mark a reusable function `[[huxerui::composable]]` when it directly calls a composition-bound `UseXxx()` facility or needs an independent local recomposition lifetime. A custom hook named `UseXxx()` may return a non-`View` value and share its composable caller's active scope—do not wrap it in a `View`-producing composable solely because it calls another hook.
+A component is an ordinary function returning `View`; the application root already owns a scope. Mark a reusable function `[[huxerui::composable]]` when it directly calls a composition-bound `UseXxx()` facility or needs an independent local recomposition lifetime. Place the attribute only on the definition in a codegen-processed source or module unit. Leave header and forward declarations unannotated. A custom hook named `UseXxx()` may return a non-`View` value and share its composable caller's active scope—do not wrap it in a `View`-producing composable solely because it calls another hook.
 
-`UseState` identity belongs to the current `RecomposeScope`, source location, and occurrence at that location; reordered dynamic content requires stable child scopes or keys. `UseEnvironment`, `UseTheme`, and `UseEvents` do not allocate ordered state slots. State reads subscribe the current scope and writes invalidate subscribed scopes. Pass `State<T>` by value, read via conversion or `Get()`, and update via assignment or supported mutation operators; do not add another setter convention. Unkeyed siblings reconcile by position; dynamic siblings that insert, remove, or reorder stateful content use stable semantic keys unique among the parent's children.
+`UseState` identity belongs to the current `RecomposeScope`, source location, and occurrence at that location; reordered dynamic content requires stable child scopes or keys. `UseEnvironment`, `UseTheme`, and `UseEvents` do not allocate ordered state slots. State reads subscribe the current scope and writes invalidate subscribed scopes. Unkeyed siblings reconcile by position; dynamic siblings that insert, remove, or reorder stateful content use stable semantic keys unique among the parent's children.
+
+Pass `State<T>` by value and update it via assignment or supported mutation operators. Do not add another setter convention. Prefer implicit reads and `state->member` for read-only access. In examples, avoid `state.Get()` and bind a typed local value or reference when deduction or overload resolution requires `T`.
 
 `View` is a transient copy-on-write value; retained mutable state belongs in mounted runtime objects, not `ViewSpec`. Keep the generic `View` surface centered on:
 

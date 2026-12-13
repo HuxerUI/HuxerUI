@@ -1,5 +1,11 @@
 # Fundamentals
 
+## C++ conventions
+
+- Prefer `Impl` or a role-specific name for a PImpl. Avoid `State` as a generic implementation name to prevent confusion with `State<T>`.
+- Group constructors, the destructor, and copy/move assignment operators together in declarations and definitions. Separate functions with a blank line.
+- Document public APIs with `///` Doxygen comments. Include a short `@code` / `@endcode` example when it clarifies usage. Self-explanatory operators such as a defaulted `operator==` need no comment.
+
 ## Components and composition
 
 A component is an ordinary function returning `View` by value. The application root passed to `Application` already owns a scope—do not annotate it.
@@ -37,7 +43,7 @@ return Column {
 
 - `UseState(initial)` returns copyable `State<T>`. Reads subscribe the current scope; writes compare `==` before invalidating subscribers, so custom structs (and nested member structs) stored in `State<T>` or `State<std::vector<T>>` must define `operator==` (`bool operator==(const T&) const = default;`). Identity depends on scope, source location, and occurrence.
 - Pass `State<T>` directly where `T`, `const T&`, or `State<T>` is accepted (including `Text::Format("Count: {}", count)`). Use `state->member` / `state->Method()` for read-only access.
-- When template deduction or overload resolution needs `T`, bind a typed local (`const int value = count;`) or use `.Get()`. Note `auto copy = count;` copies the handle, sharing the cell.
+- Avoid `state.Get()` in examples. When template deduction or overload resolution needs `T`, bind a typed local value or reference (`const int value = count;`). `auto copy = count;` copies the handle, sharing the cell.
 - Write with `=`, supported compound assignments (`+=`, `-=`, etc.), `++`/`--`, or `state.Update([](T& v) { ... })`. Copy one `State` into another through a typed local.
 - Update `State` directly inside UI event callbacks (recomposition runs on a later frame; do not wrap plain writes in `Launch`, `Post`, or `Delay(0)`).
 - `StateList<T>` supports `PushBack`, `Insert`, `Set`, `Erase`, `Move`, `PopBack`, `Clear`. `ForEach` expands ranges into `Views`; attach stable `.Key(...)` to dynamic stateful siblings that insert, remove, or reorder.
