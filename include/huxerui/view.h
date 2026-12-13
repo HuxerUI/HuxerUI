@@ -24,6 +24,7 @@
 #include <variant>
 #include <vector>
 
+#include <huxerui/bitmap.h>
 #include <huxerui/color.h>
 #include <huxerui/event.h>
 #include <huxerui/external_texture.h>
@@ -44,7 +45,6 @@
 namespace huxerui {
 
 class Environment;
-class PaintContext;
 class UiWindow;
 struct TreeViewStyle;
 
@@ -1102,9 +1102,6 @@ public:
   /// Applies a color tint to vector images and vector-backed image resources.
   Image Tint(Color tint) &&;
 };
-
-/// Paint callback invoked with the current canvas size in local DIPs.
-using CanvasPainter = std::function<void(PaintContext&, Size)>;
 
 /// Records platform-neutral drawing commands through a PaintContext.
 /// @code

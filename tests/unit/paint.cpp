@@ -37,6 +37,55 @@ std::shared_ptr<ExternalTexture> TestExternalTexture() {
 
 static_assert(std::equality_comparable<Color>);
 
+TEST_CASE("Bitmap::Render validates the output before painting and finishes the recording") {
+  int calls = 0;
+  const CanvasPainter painter = [&](PaintContext& paint, Size) {
+    ++calls;
+    paint.PushClip(paint.Bounds());
+  };
+  const Size size{8, 4};
+  REQUIRE_THROWS_AS(Bitmap::Render(size, {}), std::invalid_argument);
+  REQUIRE_THROWS_AS(Bitmap::Render({}, painter), std::invalid_argument);
+  REQUIRE_THROWS_AS(Bitmap::Render(size, 0.0F, painter), std::invalid_argument);
+  REQUIRE_THROWS_AS(Bitmap::Render(size, 4096.0F, painter), std::invalid_argument);
+  CHECK(calls == 0);
+  REQUIRE_THROWS_AS(Bitmap::Render(size, painter), std::logic_error);
+  CHECK(calls == 1);
+}
+
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+TEST_CASE("Bitmap::Render preserves logical coordinates and transparent pixels at both scales") {
+  const Size size{8, 4};
+  int calls = 0;
+  const CanvasPainter painter = [&](PaintContext& paint, Size logical_size) {
+    ++calls;
+    CHECK(logical_size == size);
+    CHECK(paint.Bounds() == Rect{0, 0, size.width, size.height});
+    paint.DrawRect({0, 0, size.width / 2, size.height}, Color::Black());
+  };
+  const auto normal = Bitmap::Render(size, painter);
+  REQUIRE(normal.Succeeded());
+  CHECK(normal->Scale() == 1.0F);
+  CHECK(normal->IntrinsicSize() == size);
+  const auto scaled = Bitmap::Render(size, 2.0F, painter);
+  REQUIRE(scaled.Succeeded());
+  CHECK(calls == 2);
+  CHECK(scaled->Scale() == 2.0F);
+  CHECK(scaled->PixelWidth() == 16);
+  CHECK(scaled->PixelHeight() == 8);
+  CHECK(scaled->Pixels()[7 * 4 + 3] == std::byte{255});
+  CHECK(scaled->Pixels()[8 * 4 + 3] == std::byte{0});
+}
+
+TEST_CASE("Bitmap::Render reports unsupported live content") {
+  const auto image = Bitmap::Render({20, 10}, [](PaintContext& paint, Size) {
+    paint.DrawImage(TestExternalTexture(), paint.Bounds());
+  });
+  REQUIRE_FALSE(image.Succeeded());
+  CHECK(image.Error() == SnapshotError::UnsupportedContent);
+}
+#endif
+
 #if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 TEST_CASE("A worker can measure and replay a prepared paragraph at two scales") {
   std::optional<Result<Bitmap, SnapshotError>> normal;

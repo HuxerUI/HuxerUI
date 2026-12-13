@@ -1046,12 +1046,16 @@ Size detail::BitmapDimensions(Rect bounds, float scale) {
   return {static_cast<float>(width), static_cast<float>(height)};
 }
 
+Result<Bitmap, SnapshotError> detail::RenderDrawing(const RenderNode& node, Rect bounds, float scale) {
+  RenderFrame frame;
+  frame.scene.root = &node;
+  return OffscreenRenderer::Create()->RenderBitmap(frame, bounds, scale);
+}
+
 Result<Bitmap, SnapshotError> Drawing::RenderBitmap(Size size, float scale) const {
   RenderNode node;
   node.content = *this;
-  RenderFrame frame;
-  frame.scene.root = &node;
-  return detail::OffscreenRenderer::Create()->RenderBitmap(frame, {0, 0, size.width, size.height}, scale);
+  return detail::RenderDrawing(node, {0, 0, size.width, size.height}, scale);
 }
 
 void detail::OffscreenRenderer::RequireThread() const {

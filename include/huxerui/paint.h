@@ -24,8 +24,6 @@
 
 namespace huxerui {
 
-class PaintContext;
-
 namespace detail {
 struct BackdropAccess;
 struct CachedParagraphLayout;
@@ -608,16 +606,6 @@ using PaintCommand = std::variant<
     PushTransformCommand,
     PopTransformCommand,
     PlacePlatformViewCommand>;
-
-/// Explains why a bitmap could not be produced.
-enum class SnapshotError {
-  /// The target has retired, has no committed frame, or has no visible area.
-  Unavailable,
-  /// The destination cannot reproduce all of the requested content.
-  UnsupportedContent,
-  /// The renderer could not create or read the destination.
-  BackendFailure,
-};
 
 /// Stores platform-neutral paint commands for replay by a renderer or RenderBitmap().
 ///

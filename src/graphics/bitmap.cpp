@@ -10,9 +10,12 @@
 #include <utility>
 
 #include <huxerui/file.h>
+#include <huxerui/paint.h>
+#include <huxerui/render_scene.h>
 
 #include "bitmap_internal.h"
 #include "internal_access.h"
+#include "paint_internal.h"
 
 namespace huxerui {
 
@@ -187,6 +190,23 @@ Bitmap Bitmap::CopyPixels(std::uint32_t width, std::uint32_t height, std::span<c
   }
   return detail::CopyBitmapRows(width, height, pixels.data(), bytes_per_row, format, detail::PixelAlpha::Straight,
                                 scale);
+}
+
+Result<Bitmap, SnapshotError> Bitmap::Render(Size size, const CanvasPainter& painter) {
+  return Render(size, 1.0F, painter);
+}
+
+Result<Bitmap, SnapshotError> Bitmap::Render(Size size, float scale, const CanvasPainter& painter) {
+  if (!painter) {
+    throw std::invalid_argument("HuxerUI bitmap painter must not be empty");
+  }
+  const Rect bounds{0, 0, size.width, size.height};
+  detail::BitmapDimensions(bounds, scale);
+  RenderNode node;
+  PaintContext paint(node.content, bounds);
+  painter(paint, size);
+  paint.Finish();
+  return detail::RenderDrawing(node, bounds, scale);
 }
 
 bool Bitmap::HasValue() const noexcept {

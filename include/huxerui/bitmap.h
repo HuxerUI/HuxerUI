@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 
@@ -13,6 +14,7 @@
 namespace huxerui {
 
 class File;
+class PaintContext;
 
 namespace detail {
 struct InternalAccess;
@@ -39,6 +41,20 @@ struct ImageEncodeOptions {
   /// Opaque sRGB background composited under the bitmap for JPEG output.
   Color jpeg_background = Color::White();
 };
+
+/// Explains why a bitmap could not be produced.
+enum class SnapshotError {
+  /// The target has retired, has no committed frame, or has no visible area.
+  Unavailable,
+  /// The destination cannot reproduce all of the requested content.
+  UnsupportedContent,
+  /// The renderer could not create or read the destination.
+  BackendFailure,
+};
+
+/// Records drawing commands for Canvas or Bitmap::Render() in local DIPs.
+/// The caller owns the context and finishes recording when the callback returns.
+using CanvasPainter = std::function<void(PaintContext&, Size)>;
 
 /// Immutable sRGB RGBA8 pixels with straight alpha and a logical density.
 /// Copies share storage and compare by storage identity. A default bitmap has no pixels.
@@ -74,6 +90,28 @@ public:
   /// @throws std::invalid_argument If the dimensions, buffer, stride, format, or scale are invalid.
   static Bitmap CopyPixels(std::uint32_t width, std::uint32_t height, std::span<const std::byte> pixels,
                            std::size_t bytes_per_row, PixelFormat format, float scale = 1.0F);
+
+  /// Renders the painter onto a transparent bitmap at one pixel per logical unit.
+  /// Equivalent to Render(size, 1.0F, painter).
+  static Result<Bitmap, SnapshotError> Render(Size size, const CanvasPainter& painter);
+
+  /// Renders the painter once onto a transparent bitmap at the requested pixel density.
+  ///
+  /// The callback runs synchronously with the original logical size and origin (0, 0).
+  /// Do not retain the context or call Finish(). Exceptions from the painter propagate to the caller.
+  /// Follow the same thread requirements as Drawing::RenderBitmap(). Android and Web require the application thread.
+  /// @param size Finite, positive width and height in DIPs.
+  /// @param scale Finite, positive pixels per DIP. Each pixel dimension rounds up.
+  /// @param painter Non-empty callback that can also draw a Canvas.
+  /// @return The rendered bitmap or a SnapshotError if the renderer cannot reproduce the drawing.
+  /// @throws std::invalid_argument For an empty painter, invalid size or scale, or output over 16384 pixels per axis.
+  /// @throws std::logic_error If the painter leaves a clip or transform unbalanced.
+  /// @code
+  /// auto image = Bitmap::Render({120, 80}, 2.0F, [](PaintContext& paint, Size size) {
+  ///   paint.DrawRect({0, 0, size.width, size.height}, Color::Black());
+  /// });
+  /// @endcode
+  static Result<Bitmap, SnapshotError> Render(Size size, float scale, const CanvasPainter& painter);
 
   /// Reports whether this value has pixel storage.
   bool HasValue() const noexcept;

@@ -10,13 +10,13 @@
 #include <utility>
 #include <vector>
 
+#include <huxerui/bitmap.h>
 #include <huxerui/color.h>
 #include <huxerui/environment.h>
 #include <huxerui/event.h>
 #include <huxerui/geometry.h>
 #include <huxerui/layer.h>
 #include <huxerui/lifecycle.h>
-#include <huxerui/paint.h>
 #include <huxerui/resource.h>
 #include <huxerui/task.h>
 #include <huxerui/view.h>

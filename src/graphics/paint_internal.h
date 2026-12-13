@@ -70,6 +70,8 @@ bool CanReplayOffscreen(const RenderNode* root);
 
 Size BitmapDimensions(Rect bounds, float scale);
 
+Result<Bitmap, SnapshotError> RenderDrawing(const RenderNode& node, Rect bounds, float scale);
+
 struct BackdropAccess {
   struct ShaderSource {
     BackdropShader::Language language;

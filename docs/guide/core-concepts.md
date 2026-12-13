@@ -230,13 +230,26 @@ Use `WindowChromeMode::None` for borderless windows, `WindowDragRegion{}` to mar
 
 ## Offscreen rendering and snapshots
 
+Use `Bitmap::Render()` to draw once on a transparent background. The same painter works with `Canvas` on screen.
+
+```cpp
+const CanvasPainter badge = [](PaintContext& paint, Size size) {
+  paint.DrawCircle({size.width / 2, size.height / 2}, 12.0F, Color::Rgb(33, 111, 219));
+};
+auto image = Bitmap::Render({32, 32}, 2.0F, badge);
+```
+
+The painter receives 32 × 32 logical units and the result contains 64 × 64 pixels on success. Omit the scale for one pixel per logical unit. The callback runs synchronously and HuxerUI calls `Finish()` for you. Check `image.Succeeded()` before using the bitmap.
+
+To reuse recorded commands at several scales, record a `Drawing` with `PaintContext`, call `Finish()`, then call `drawing.RenderBitmap(size, scale)` for each output. Use `TextMeasurer::Create()` to prepare text layouts when needed. Both rendering paths require the application thread on Android and Web.
+
 Render a component into a bitmap without opening a native window using `CreateOffscreenSession()`:
 
 ```cpp
 auto image = application.CreateOffscreenSession([] { return Text("Preview"); }, {320.0F, 200.0F}).RenderBitmap(2.0F);
 ```
 
-Retain the `OffscreenSession` for interactive previews: attach `SetFrameCallback()`, feed logical viewport events via `SendPointerEvent()`, `SendScrollInput()`, `SendTransformInput()`, and `SendKeyEvent()`, and read frames synchronously with `WithFrame()`. For offscreen IME, attach a `PlatformTextInput` via `SetPlatformTextInput()` on the application thread and interact through `SendTextInputCommands()` and `QueryTextInputContext()` (pass `nullptr` to detach). For standalone graphics, record a `Drawing` with `PaintContext`, call `Finish()`, then call `drawing.RenderBitmap(size, scale)`. Use `TextMeasurer::Create()` to prepare text layouts when needed.
+Retain the `OffscreenSession` for interactive previews: attach `SetFrameCallback()`, feed logical viewport events via `SendPointerEvent()`, `SendScrollInput()`, `SendTransformInput()`, and `SendKeyEvent()`, and read frames synchronously with `WithFrame()`. For offscreen IME, attach a `PlatformTextInput` via `SetPlatformTextInput()` on the application thread and interact through `SendTextInputCommands()` and `QueryTextInputContext()` (pass `nullptr` to detach).
 
 For live windows, `window.RenderViewBitmap(view, scale)` renders a mounted subtree onto transparency, while `window.SnapshotAsync()` captures the latest committed client frame (optionally cropped to a rect or view bounds, returning `SnapshotError` if unavailable). See [Offscreen rendering and snapshots](../design/rendering.md#offscreen-rendering-snapshots-and-remote-sessions).
 

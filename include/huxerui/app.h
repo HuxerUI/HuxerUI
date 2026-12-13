@@ -18,6 +18,7 @@
 #include <variant>
 #include <vector>
 
+#include <huxerui/bitmap.h>
 #include <huxerui/clipboard.h>
 #include <huxerui/data.h>
 #include <huxerui/environment.h>
@@ -26,7 +27,6 @@
 #include <huxerui/file_drop.h>
 #include <huxerui/layer.h>
 #include <huxerui/lifecycle.h>
-#include <huxerui/paint.h>
 #include <huxerui/platform_registry.h>
 #include <huxerui/presentation.h>
 #include <huxerui/render_scene.h>
