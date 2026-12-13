@@ -93,8 +93,11 @@ sources = ["platform/linux/*.cpp"]
 # the host's glibc instead, and build.mcpp probes the host's pkg-config so
 # distribution packages (`mcpp pack --sysroot path:/ --mode system`) link the
 # distribution's shared GTK libraries. `provision = "on-request"` keeps these
-# payloads from being downloaded in that mode while preserving zero-setup
-# provisioning for the default xlings build.
+# payloads from being downloaded in host sysroot mode while preserving
+# zero-setup provisioning for the default xlings build. Because on-request
+# payloads may reside in the payload store without symlinks in
+# `subos/default/lib`, build.mcpp also publishes their shared-library
+# directories via `mcpp::runtime_search_dir()` in default xlings mode.
 #
 # The list is the transitive .pc closure of GTK, epoxy, libsoup and custom-font support, pinned. A
 # missing entry surfaces as `Package <x> was not found in the pkg-config search

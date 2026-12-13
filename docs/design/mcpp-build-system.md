@@ -58,8 +58,8 @@ Because macros do not cross module boundaries:
 
 `build.mcpp` ties Linux GTK provenance directly to `mcpp::toolchain_sysroot()` because mixing payload glibc with host GTK headers or libraries breaks `<time.h>` and ELF linkage:
 
-- **Default payload sysroot (`!= "/"`)**: `build.mcpp` requests the transitive `.pc` closure of `gtk4 + epoxy + libsoup + pangoft2 + fontconfig` from `[target.'cfg(all(os = "linux", not(env = "android")))'.xlings.workspace]` (`provision = "on-request"`) via `mcpp::xpkg_request()` and isolates `PKG_CONFIG_LIBDIR` (with `--define-prefix`) to those payloads.
-- **Host sysroot (`"/"`, via `--sysroot path:/` or `glibc@system`)**: native Linux builds use host `pkg-config` directly; cross-targets cannot use host GTK packages.
+- **Default payload sysroot (`!= "/"`)**: `build.mcpp` requests the transitive `.pc` closure of `gtk4 + epoxy + libsoup + pangoft2 + fontconfig` from `[target.'cfg(all(os = "linux", not(env = "android")))'.xlings.workspace]` (`provision = "on-request"`) via `mcpp::xpkg_request()`, isolates `PKG_CONFIG_LIBDIR` (with `--define-prefix`) to those payloads, and publishes the resolved xlings shared-library directories through `mcpp::runtime_search_dir()` so artifacts satisfy ELF runtime closure checks without relying on `subos/default/lib` symlinks.
+- **Host sysroot (`"/"`, via `--sysroot path:/` or `glibc@system`)**: native Linux builds use host `pkg-config` directly without emitting `mcpp::runtime_search_dir()` entries; cross-targets cannot use host GTK packages.
 
 `-pthread` is declared in `[build] dialect_cxxflags` (applied across the entire module graph) and `-msse`/`-msse2`/`-mfpmath=sse` from `pkg-config` are dropped because clang records thread model and target features in BMIs and rejects mismatched consumer compilations.
 
