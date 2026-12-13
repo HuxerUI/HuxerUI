@@ -3,7 +3,7 @@
 ## C++ conventions
 
 - Prefer `Impl` or a role-specific name for a PImpl. Avoid `State` as a generic implementation name to prevent confusion with `State<T>`.
-- Group constructors, the destructor, and copy/move assignment operators together in declarations and definitions. Separate functions with a blank line.
+- Group constructors, the destructor, and copy/move assignment operators together in declarations and definitions. Separate functions with a blank line. Within this group, consecutive declarations, `= default` or `= delete` members, and simple one-line definitions need no blank lines unless individually documented.
 - Document public APIs with `///` Doxygen comments. Include a short `@code` / `@endcode` example when it clarifies usage. Self-explanatory operators such as a defaulted `operator==` need no comment.
 
 ## Components and composition

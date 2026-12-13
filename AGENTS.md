@@ -56,7 +56,7 @@ Repository prose, documentation, diagnostics, identifiers, examples, and new com
 
 Document public C++ APIs with `///` Doxygen comments. Include a short `@code` / `@endcode` example when it clarifies usage. Self-explanatory operators such as a defaulted `operator==` need no comment.
 
-Group constructors, the destructor, and copy/move assignment operators together in declarations and definitions. Separate functions with a blank line.
+Group constructors, the destructor, and copy/move assignment operators together in declarations and definitions. Separate functions with a blank line. Within this group, consecutive declarations, `= default` or `= delete` members, and simple one-line definitions need no blank lines unless individually documented.
 
 Omit unused parameter names in function definitions and keep unused-parameter warnings enabled; use private `HUXERUI_UNUSED(name)` only when a parameter name must remain (for example, when another platform branch uses it). Follow each called API's contract for ignored return values, using private `HUXERUI_DISCARD(expression)` when a discard must be explicit (such as `[[nodiscard]]`). Keep one-off helper macros in the implementation file that uses them.
 
