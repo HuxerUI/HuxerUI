@@ -92,6 +92,15 @@ Explore more components in the [UI Gallery](examples/ui_gallery/) and complete a
 
 For build requirements and backend capabilities, see [Platform Support](docs/guide/platforms.md).
 
+## IDE Support
+
+Official plugins for Visual Studio Code and CLion live in [IDE-Plugins](https://github.com/HuxerUI/IDE-Plugins), providing project creation, SDK management, multi-platform run and debug, `[[huxerui::composable]]` and resource completion, and live `View` previews.
+
+| IDE | Version | Install |
+|---|---|---|
+| [Visual Studio Code](https://github.com/HuxerUI/IDE-Plugins/blob/main/VSCode/README.md) | 1.96+ | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=huxerui.huxerui) |
+| [CLion](https://github.com/HuxerUI/IDE-Plugins/blob/main/CLion/README.md) | 2025.3+ | Search **HuxerUI** in **Settings → Plugins → Marketplace** |
+
 ## Official Libraries
 
 ### UI, Editors, and Documents
