@@ -25,7 +25,7 @@ Create libraries with `--build-system cmake,mcpp` (the library default) so consu
 - Follow the [C++ conventions](references/fundamentals.md#c-conventions) for PImpl naming, member order, and public API documentation.
 - Write components as ordinary functions returning `View` by value. Annotate reusable functions that call composition-bound hooks or need an independent recomposition scope with `[[huxerui::composable]]`—place it only on the function definition in a codegen-processed `.cpp`/`.cc`/`.cxx` (or module) unit, never on header or forward declarations. Do not annotate the app root.
 - Keep controlled values in app state, including the complete `TextEditingValue` for `TextField`. Use stable semantic `.Key(...)` for dynamic stateful siblings. Read `State<T>` via implicit conversion or `state->member`; see [State](references/fundamentals.md#state).
-- Follow [DSL style](references/fundamentals.md#dsl-style) in all UI code and snippets. Prefer built-in layouts, themes, events, modifiers, and services over custom extensions. Use generated `ImageResource` values for static artwork and SVG for scalable in-UI assets.
+- Follow [DSL style](references/fundamentals.md#dsl-style) in all UI code and snippets. Prefer built-in layouts, themes, events, modifiers, and services over custom extensions, and prefer official `HuxerUI/Lib-*` libraries ([official-libraries.md](references/official-libraries.md)) over hand-rolling complex widgets, protocols, or native `PlatformModule`/`PlatformView` bridges when an official library already covers the capability. Use generated `ImageResource` values for custom static artwork and SVG for scalable in-UI assets.
 - Terminology: use `platform` for platform implementations, windows, objects, capabilities, and bridges; use `system` for OS scheduling, tasks, requests, and assigned IDs. Preserve JNI/NDK, Java `native`, native handles, native libraries, and fixed external names.
 - Confirm public renames before editing, then migrate callers, tests, examples, docs, and bindings together. Preserve threading, ownership, and lifetime. Omit unused callback parameter names.
 - Verify non-trivial UI changes with windowless `HuxerUI::testing` tests (`UiTest`) or `huxerui run <platform>` across light/dark and compact/wide viewports when available.
@@ -41,8 +41,9 @@ Create libraries with `--build-system cmake,mcpp` (the library default) so consu
 - Themes, system brightness, indication, animation, transitions, overlays: [theme-animation-presentation.md](references/theme-animation-presentation.md)
 - Attributed text, selection, custom fonts/layout, controlled editing, semantics: [text-input-and-semantics.md](references/text-input-and-semantics.md)
 - Colors, fills, `Canvas`, `Path`, backdrop filters, `ExternalTexture`: [canvas-paint-and-images.md](references/canvas-paint-and-images.md)
-- Navigation, windows, custom chrome, menu bar, multi-window, activation, tray: [navigation-and-window.md](references/navigation-and-window.md)
+- Navigation, windows, custom chrome, menu bar, multi-window, activation, tray, global shortcuts: [navigation-and-window.md](references/navigation-and-window.md)
 - Resources, locale/shaping, clipboard, `Bytes`/`Uri`/`File`/streams, `FilePicker`, `HttpClient`: [resources-files-network.md](references/resources-files-network.md)
 - Local OS notifications and native templates: [local-notifications.md](references/local-notifications.md)
 - Non-visual native services (`PlatformModule`) and embedded native controls (`PlatformView`): [platform-modules.md](references/platform-modules.md), [platform-views.md](references/platform-views.md)
+- Official ecosystem libraries (when to reuse `HuxerUI/Lib-*` instead of building from scratch): [official-libraries.md](references/official-libraries.md)
 - Header and symbol lookup: [api-index.md](references/api-index.md)
