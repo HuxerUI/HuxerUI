@@ -188,6 +188,12 @@ export namespace huxerui {
     using huxerui::FrameCommit;
     using huxerui::FrameInfo;
     using huxerui::GestureSettings;
+    using huxerui::GlobalShortcut;
+    using huxerui::GlobalShortcutActivation;
+    using huxerui::GlobalShortcutBinding;
+    using huxerui::GlobalShortcutCapabilities;
+    using huxerui::GlobalShortcutHandle;
+    using huxerui::GlobalShortcutStatus;
     using huxerui::GradientStop;
     using huxerui::GridColumns;
     using huxerui::Grow;
@@ -234,6 +240,7 @@ export namespace huxerui {
     using huxerui::IoErrorCode;
     using huxerui::IoResult;
     using huxerui::Key;
+    using huxerui::KeyCombination;
     using huxerui::KeyEvent;
     using huxerui::KeyEventType;
     using huxerui::KeyModifiers;

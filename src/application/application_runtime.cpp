@@ -21,6 +21,7 @@
 #include <huxerui/http.h>
 
 #include "application_internal.h"
+#include "global_shortcut_internal.h"
 #include "io/http_internal.h"
 #include "macros_internal.h"
 #include "resources/resource_internal.h"
@@ -355,7 +356,9 @@ void Runtime::InitializeApplication(const Application& application,
         *this, std::move(startup_activation), initial_lifecycle,
         std::make_shared<PermissionController>(platform.CreatePermissionTransport(), dispatch),
         LocalNotificationService::Create(platform.CreateLocalNotificationTransport(), dispatch, state_->resources),
-        SystemTrayService::Create(platform.CreateSystemTrayTransport(), state_->resources), platform.Clipboard(),
+        SystemTrayService::Create(platform.CreateSystemTrayTransport(), state_->resources),
+        GlobalShortcutService::Create(platform.CreateGlobalShortcutTransport(), dispatch, state_->resources),
+        platform.Clipboard(),
         std::move(directories));
     state_->services->Provide(typeid(ApplicationService), state_->application_service);
     state_->services->Provide(typeid(HttpClient), std::shared_ptr<HttpClient>(new HttpClient(state_->http_transport)));
@@ -878,6 +881,8 @@ std::function<void()> Runtime::ScheduleTimerAt(std::chrono::steady_clock::time_p
 std::optional<AppDirectories> Runtime::CreateAppDirectories() { return {}; }
 
 std::shared_ptr<detail::FileAccessStore> Runtime::CreateFileAccessStore(const AppDirectories&) { return {}; }
+
+std::shared_ptr<detail::GlobalShortcutTransport> Runtime::CreateGlobalShortcutTransport() { return {}; }
 
 std::shared_ptr<detail::HttpTransport> Runtime::CreateHttpTransport() { return {}; }
 

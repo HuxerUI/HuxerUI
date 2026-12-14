@@ -16,6 +16,7 @@
 
 namespace huxerui::detail {
 
+class GlobalShortcutTransport;
 class PermissionTransport;
 class LocalNotificationTransport;
 struct ResolvedLocalNotification;
@@ -76,6 +77,12 @@ bool TryForwardWin32ApplicationActivation(
     std::wstring_view window_class_name,
     std::span<const std::wstring> arguments
 );
+
+std::optional<unsigned int> MapWin32GlobalShortcutVirtualKey(Key key) noexcept;
+
+unsigned int MapWin32GlobalShortcutModifiers(const KeyModifiers& modifiers) noexcept;
+
+std::shared_ptr<GlobalShortcutTransport> CreateWin32GlobalShortcutTransport();
 
 std::shared_ptr<PermissionTransport> CreateWin32PermissionTransport();
 

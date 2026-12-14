@@ -59,3 +59,12 @@ return Button("New window")
 
 - Install once in an `ApplicationHook`: `Show(icon, options)` (`SystemTrayOptions` reuses `MenuEntry`, `MenuItem`, `MenuSection`; icons must resolve to raster `ImageAsset`), `Hide()`, and `OnActivate(handler)` (single nonempty handler, rejects duplicates, survives window close, no implicit `UseWindow()`—capture a `WindowHandle` or controller).
 - For minimize-to-tray, combine tray + `OnMinimizeRequest`/`OnCloseRequest` and return `false` when `!IsAvailable()`.
+
+## Global shortcuts
+
+`UseApplication().GlobalShortcuts()` provides app-level OS-sanctioned desktop global shortcuts (`<huxerui/system.h>`, `<huxerui/event.h>`), independent of window focus or mounted `UiWindow` lifetimes.
+
+- Check `Capabilities()` (`available`, `system_managed_bindings`). Android, iOS, and Web report `{false, false}` and resolve `SetShortcutsAsync()` with `GlobalShortcutStatus::Unavailable` without throwing.
+- Register the single non-repeating activation handler once via `OnActivated(handler)` (normally in an `ApplicationHook`; rejects empty or duplicate handlers; capture services or `WindowHandle` instead of calling `UseWindow()`).
+- Declare the full shortcut set via `co_await SetShortcutsAsync(std::vector<GlobalShortcut>)` (unique UTF-8 `identifier`, non-empty `description`, optional `KeyCombination preferred_trigger` with a valid non-modifier `Key`) and inspect per-item `GlobalShortcutBinding` status (`Bound`, `Unbound`, `Conflict`, `Unsupported`, `Denied`, `Unavailable`, `Failed`). Call `co_await ClearAsync()` to unregister all bindings; `Runtime` retirement unregisters automatically.
+- Read `Bindings()` during composition to subscribe to binding updates from `SetShortcutsAsync()`, `ClearAsync()`, and external system-managed changes (such as Linux Wayland XDG `GlobalShortcuts` portal). Use `WindowHandle::OnShortcut()` for in-window focused shortcuts instead.

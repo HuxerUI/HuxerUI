@@ -368,7 +368,8 @@ public:
   ApplicationService(Runtime& runtime, std::optional<ApplicationActivation> startup_activation, ApplicationLifecycleState initial_lifecycle,
                      std::shared_ptr<PermissionController> permissions,
                      std::shared_ptr<LocalNotificationService> local_notifications,
-                     std::shared_ptr<SystemTrayService> system_tray, PlatformClipboard* platform_clipboard,
+                     std::shared_ptr<SystemTrayService> system_tray,
+                     std::shared_ptr<GlobalShortcutService> global_shortcuts, PlatformClipboard* platform_clipboard,
                      std::optional<AppDirectories> directories);
 
   const std::optional<ApplicationActivation>& StartupActivation() const noexcept;
@@ -391,6 +392,8 @@ public:
   const std::shared_ptr<LocalNotificationService>& LocalNotifications() const noexcept;
 
   const std::shared_ptr<SystemTrayService>& SystemTray() const noexcept;
+
+  const std::shared_ptr<GlobalShortcutService>& GlobalShortcuts() const noexcept;
 
   const std::shared_ptr<huxerui::Clipboard>& Clipboard() const noexcept;
 
@@ -431,6 +434,7 @@ private:
   std::shared_ptr<PermissionController> permissions_;
   std::shared_ptr<LocalNotificationService> local_notifications_;
   std::shared_ptr<SystemTrayService> system_tray_;
+  std::shared_ptr<GlobalShortcutService> global_shortcuts_;
   std::shared_ptr<huxerui::Clipboard> clipboard_;
   std::optional<AppDirectories> directories_;
   std::deque<ApplicationActivation> pending_activations_;

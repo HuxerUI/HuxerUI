@@ -13,6 +13,7 @@ target_sources(huxerui_windows_tests PRIVATE
         damage.cpp
         external_texture.cpp
         file.cpp
+        global_shortcut.cpp
         http.cpp
         platform_module.cpp
         platform_view.cpp

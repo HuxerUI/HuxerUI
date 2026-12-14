@@ -29,6 +29,7 @@ The application API separates four timing contracts:
 - `Clipboard()` returns the Runtime's shared `Clipboard` without requiring an active composition once obtained. Disconnecting the application service invalidates captured instances before platform Runtime teardown; platform integration uses `PlatformClipboard`.
 - `Directories()` returns the `AppDirectories` initialized by the platform Runtime and registered with deletion safeguards; hosts without the capability throw `std::logic_error`. Retained directory handles and copied `File` values stay usable after Runtime destruction because they represent paths rather than live platform access. `CurrentDirectory()` queries the process working directory on each call, including outside composition and after Runtime destruction.
 - `SystemTray()` and `Quit()` expose desktop tray presentation and orderly application termination; see [Windowing](windowing.md).
+- `GlobalShortcuts()` returns `GlobalShortcutHandle` for OS-sanctioned desktop global shortcuts (`RegisterHotKey` on Windows including Win7 compat, Carbon `RegisterEventHotKey` on macOS, `org.freedesktop.portal.GlobalShortcuts` with X11 `XGrabKey` fallback on Linux; `Unavailable` on Android, iOS, and Web). Operations serialize in submission order on the application thread, `Bindings()` is observable during composition, `OnActivated()` installs one non-repeating application-lifetime handler independently of mounted windows, and `Runtime::Retire()` unregisters all shortcuts automatically.
 
 ## Startup and subsequent delivery
 

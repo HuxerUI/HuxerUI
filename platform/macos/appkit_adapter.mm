@@ -746,6 +746,10 @@ public:
     return CreateMacPermissionTransport();
   }
 
+  std::shared_ptr<GlobalShortcutTransport> CreateGlobalShortcutTransport() override {
+    return CreateMacGlobalShortcutTransport();
+  }
+
   std::shared_ptr<SystemTrayTransport> CreateSystemTrayTransport() override {
     return std::make_shared<AppKitSystemTrayTransport>();
   }

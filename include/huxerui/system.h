@@ -8,7 +8,9 @@
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
+#include <huxerui/event.h>
 #include <huxerui/platform_registry.h>
 #include <huxerui/resource.h>
 #include <huxerui/task.h>
@@ -88,6 +90,7 @@ class ApplicationHandle;
 class Environment;
 
 namespace detail {
+class GlobalShortcutService;
 class LocalNotificationService;
 }
 
@@ -261,6 +264,151 @@ private:
   explicit LocalNotificationHandle(std::shared_ptr<detail::LocalNotificationService> service) : service_(std::move(service)) {}
 
   std::shared_ptr<detail::LocalNotificationService> service_;
+
+  friend class ApplicationHandle;
+};
+
+/// Reports desktop global-shortcut capabilities for the currently connected host.
+struct GlobalShortcutCapabilities {
+  /// Whether the connected host can register system-wide shortcuts.
+  bool available = false;
+  /// Whether the operating system owns and may modify bindings outside the application (for example, Linux Wayland
+  /// XDG GlobalShortcuts portal).
+  bool system_managed_bindings = false;
+
+  bool operator==(const GlobalShortcutCapabilities&) const = default;
+};
+
+/// Describes the binding outcome of one declared global shortcut.
+enum class GlobalShortcutStatus {
+  /// The shortcut is actively registered with the operating system.
+  Bound,
+  /// The shortcut is declared without an active trigger (for example, no preferred trigger was supplied or the user
+  /// cleared it in system settings).
+  Unbound,
+  /// The requested trigger is already reserved by another application or the operating system.
+  Conflict,
+  /// The requested key or modifier combination cannot be represented by the host global-shortcut API.
+  Unsupported,
+  /// The user or system policy declined the shortcut binding request.
+  Denied,
+  /// Global shortcuts are unavailable on the current host, session, or disconnected Runtime.
+  Unavailable,
+  /// The host supports global shortcuts, but registration failed unexpectedly.
+  Failed,
+};
+
+/// Declares one application-owned desktop global shortcut.
+///
+/// Global shortcuts are registered declaratively as one set through `GlobalShortcutHandle::SetShortcutsAsync()`.
+/// Each entry has a stable application-owned `identifier`, a human-readable `description` shown in system shortcut
+/// settings where applicable (such as Linux XDG Desktop Portal), and an optional `preferred_trigger` suggestion.
+struct GlobalShortcut {
+  /// Non-empty stable application-owned UTF-8 identifier, without null characters, unique within the declared set.
+  std::string identifier{};
+  /// Human-readable description resolved against the effective resource configuration when `SetShortcutsAsync()` runs.
+  StringVariant description{};
+  /// Optional suggested trigger combination. Platforms with system-managed bindings treat this as a hint and may keep
+  /// or assign another user-chosen binding.
+  std::optional<KeyCombination> preferred_trigger = std::nullopt;
+};
+
+/// Reports the effective host-side binding state of one declared global shortcut.
+struct GlobalShortcutBinding {
+  /// Stable application-owned identifier matching the declared `GlobalShortcut`.
+  std::string identifier{};
+  /// Current binding status reported by the host.
+  GlobalShortcutStatus status = GlobalShortcutStatus::Unavailable;
+  /// Effective portable key combination when the host exposes a direct binding, or `std::nullopt` when unbound or
+  /// managed opaquely by the system.
+  std::optional<KeyCombination> trigger = std::nullopt;
+  /// Human-readable shortcut label supplied by the host or formatted from `trigger` for UI display.
+  std::string trigger_description{};
+
+  bool operator==(const GlobalShortcutBinding&) const = default;
+};
+
+/// Represents one non-repeating system-wide activation of a bound global shortcut.
+struct GlobalShortcutActivation {
+  /// Stable application-owned identifier of the triggered shortcut.
+  std::string identifier{};
+
+  bool operator==(const GlobalShortcutActivation&) const = default;
+};
+
+/// Provides application access to operating-system global shortcuts for the current Runtime.
+///
+/// Obtain this handle through `UseApplication().GlobalShortcuts()`. Global shortcuts use OS-sanctioned registration
+/// mechanisms rather than low-level keyboard hooks and remain active independently of individual `UiWindow` lifetimes
+/// (including while running windowless with a system tray icon).
+///
+/// Register the single activation handler once via `OnActivated()`, then declare the full desired shortcut set via
+/// `SetShortcutsAsync()`. Operations serialize in submission order on the owning application thread and unregister
+/// automatically when the Runtime retires.
+/// @code{.cpp}
+/// auto shortcuts = UseApplication().GlobalShortcuts();
+/// shortcuts.OnActivated([](const GlobalShortcutActivation& activation) {
+///   if (activation.identifier == "quick_capture") {
+///     OpenQuickCapture();
+///   }
+/// });
+/// co_await shortcuts.SetShortcutsAsync({
+///     GlobalShortcut{
+///         .identifier = "quick_capture",
+///         .description = "Open Quick Capture",
+///         .preferred_trigger = KeyCombination{
+///             .key = Key::K,
+///             .modifiers = {.shift = true, .control = true},
+///         },
+///     },
+/// });
+/// @endcode
+class GlobalShortcutHandle final {
+public:
+  /// Returns the connected host's global-shortcut capabilities.
+  ///
+  /// Returns all flags false after Runtime disconnection or on platforms without desktop global-shortcut support.
+  GlobalShortcutCapabilities Capabilities() const;
+
+  /// Returns the most recently reported global-shortcut bindings.
+  ///
+  /// Reading this value during composition subscribes the current scope to updates from `SetShortcutsAsync()`,
+  /// `ClearAsync()`, and external system-managed binding changes.
+  std::vector<GlobalShortcutBinding> Bindings() const;
+
+  /// Replaces the application's declared global-shortcut set and returns the per-item host binding results.
+  ///
+  /// Unchanged active bindings are preserved without disruptive re-registration when the backend supports diffing.
+  /// Localized descriptions are resolved when called. On unsupported hosts or after Runtime retirement, resolves
+  /// cleanly with `GlobalShortcutStatus::Unavailable` for each entry without throwing.
+  ///
+  /// @param shortcuts Desired shortcut set with unique, non-empty UTF-8 identifiers and non-empty resolved
+  /// descriptions. Any supplied `preferred_trigger` must name a valid non-modifier `Key`.
+  /// @return A Task resolving on the application thread to one `GlobalShortcutBinding` per input entry in order.
+  /// @throws std::invalid_argument If an identifier is empty/malformed/duplicated, a resolved description is
+  /// empty/malformed, or a preferred trigger uses `Key::Unknown`, a modifier/lock key, or an invalid enum value.
+  /// @throws std::logic_error If called from another thread or another application context.
+  Task<std::vector<GlobalShortcutBinding>> SetShortcutsAsync(std::vector<GlobalShortcut> shortcuts) const;
+
+  /// Unregisters every global shortcut currently owned by this application.
+  ///
+  /// Idempotent when no shortcuts are registered or on unsupported/disconnected hosts.
+  /// @throws std::logic_error If called from another thread or another application context.
+  Task<void> ClearAsync() const;
+
+  /// Installs the application's single global-shortcut activation handler.
+  ///
+  /// Activations are delivered non-repeating on the application thread independently of mounted `UiWindow` lifetimes.
+  /// @param handler Non-empty callback invoked on each activation until Runtime retirement.
+  /// @throws std::invalid_argument If `handler` is empty.
+  /// @throws std::logic_error If called on another thread, after disconnection, or when a handler is already installed.
+  void OnActivated(std::function<void(const GlobalShortcutActivation&)> handler) const;
+
+private:
+  explicit GlobalShortcutHandle(std::shared_ptr<detail::GlobalShortcutService> service)
+      : service_(std::move(service)) {}
+
+  std::shared_ptr<detail::GlobalShortcutService> service_;
 
   friend class ApplicationHandle;
 };

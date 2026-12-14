@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "application_internal.h"
+#include "global_shortcut_internal.h"
 #include "io/file_internal.h"
 #include "platform_registry_internal.h"
 #include "runtime/ui_window_internal.h"
@@ -434,11 +435,13 @@ ApplicationService::ApplicationService(Runtime& runtime, std::optional<Applicati
                                        std::shared_ptr<PermissionController> permissions,
                                        std::shared_ptr<LocalNotificationService> local_notifications,
                                        std::shared_ptr<SystemTrayService> system_tray,
+                                       std::shared_ptr<GlobalShortcutService> global_shortcuts,
                                        PlatformClipboard* platform_clipboard, std::optional<AppDirectories> directories)
     : runtime_(&runtime), startup_activation_(std::move(startup_activation)),
       lifecycle_state_(std::make_shared<StateCell<ApplicationLifecycleState>>(initial_lifecycle)),
       permissions_(std::move(permissions)), local_notifications_(std::move(local_notifications)),
-      system_tray_(std::move(system_tray)), clipboard_(new huxerui::Clipboard(platform_clipboard)),
+      system_tray_(std::move(system_tray)), global_shortcuts_(std::move(global_shortcuts)),
+      clipboard_(new huxerui::Clipboard(platform_clipboard)),
       directories_(std::move(directories)) {
   if (startup_activation_) {
     ValidateApplicationActivation(*startup_activation_);
@@ -452,6 +455,9 @@ ApplicationService::ApplicationService(Runtime& runtime, std::optional<Applicati
   }
   if (!system_tray_) {
     throw std::invalid_argument("HuxerUI application system tray service must not be empty");
+  }
+  if (!global_shortcuts_) {
+    throw std::invalid_argument("HuxerUI application global shortcut service must not be empty");
   }
   if (directories_) {
     ProtectAppDirectories(*directories_);
@@ -518,6 +524,10 @@ ApplicationService::ConnectLifecycle(std::function<void(ApplicationLifecycleStat
 
 const std::shared_ptr<SystemTrayService>& ApplicationService::SystemTray() const noexcept {
   return system_tray_;
+}
+
+const std::shared_ptr<GlobalShortcutService>& ApplicationService::GlobalShortcuts() const noexcept {
+  return global_shortcuts_;
 }
 
 const std::shared_ptr<LocalNotificationService>& ApplicationService::LocalNotifications() const noexcept {
@@ -635,6 +645,7 @@ void ApplicationService::Disconnect() noexcept {
   permissions_->Disconnect();
   local_notifications_->Disconnect();
   system_tray_->Disconnect();
+  global_shortcuts_->Disconnect();
   runtime_ = nullptr;
   pending_activations_.clear();
   pending_lifecycle_states_.clear();
@@ -681,6 +692,10 @@ File ApplicationHandle::CurrentDirectory() const {
 
 SystemTrayHandle ApplicationHandle::SystemTray() const {
   return SystemTrayHandle{service_->SystemTray()};
+}
+
+GlobalShortcutHandle ApplicationHandle::GlobalShortcuts() const {
+  return GlobalShortcutHandle{service_->GlobalShortcuts()};
 }
 
 LocalNotificationHandle ApplicationHandle::LocalNotifications() const {

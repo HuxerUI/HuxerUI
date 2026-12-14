@@ -184,6 +184,8 @@ App packages own required manifest declarations, privacy descriptions, and entit
 
 On desktop, `application.SystemTray()` manages one tray item using `MenuItem`, `MenuEntry`, and `MenuSection` (with raster `ImageAsset` icons). Register the primary click handler once via `SystemTrayHandle::OnActivate(handler)` in an `ApplicationHook` on the app thread; capture a specific `WindowHandle` or service instead of calling `UseWindow()` inside it. Combine with `UseWindow()` visibility, minimize, and close handlers to implement minimize-to-tray behavior cleanly.
 
+For system-wide desktop shortcuts that work even when the app is unfocused or minimized to the tray, use `application.GlobalShortcuts()` (`<huxerui/system.h>`). Install the single activation handler via `OnActivated()`, declare the full desired set declaratively via `co_await SetShortcutsAsync(...)` (using `GlobalShortcut` and `KeyCombination`), inspect per-item `GlobalShortcutStatus` results (`Bound`, `Unbound`, `Conflict`, `Unsupported`, `Denied`, `Unavailable`, `Failed`), observe `Bindings()` during composition for UI display or Wayland portal updates, and call `ClearAsync()` when removing all bindings. Desktop platforms use OS-sanctioned mechanisms (Windows `RegisterHotKey`, macOS Carbon `RegisterEventHotKey` without Accessibility permissions, Linux XDG `GlobalShortcuts` portal with X11 `XGrabKey` fallback); Android, iOS, and Web report unavailable capabilities cleanly without throwing.
+
 ## Multiple windows
 
 One Runtime drives all windows on the application UI thread. Check `SupportsMultipleWindows()` and open additional desktop windows with `OpenWindow(content, options)`:

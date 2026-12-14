@@ -1559,6 +1559,10 @@ public:
     return std::make_shared<ProcessLocalSystemTasks>();
   }
 
+  std::shared_ptr<GlobalShortcutTransport> CreateGlobalShortcutTransport() override {
+    return CreateWin32GlobalShortcutTransport();
+  }
+
   std::shared_ptr<SystemTrayTransport> CreateSystemTrayTransport() override {
     if (!system_tray_) {
       system_tray_ = std::make_shared<Win32SystemTrayTransport>();

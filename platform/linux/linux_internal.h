@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <string>
 #include <unordered_set>
 
 #include <huxerui/app.h>
@@ -124,5 +126,13 @@ private:
   std::unordered_set<std::uint32_t> pressed_keys_;
   std::unordered_set<std::uint32_t> filtered_keys_;
 };
+
+class GlobalShortcutTransport;
+
+std::optional<std::string> MapLinuxGlobalShortcutKeySymName(Key key);
+
+std::optional<std::string> FormatXdgGlobalShortcutTrigger(const KeyCombination& combination);
+
+std::shared_ptr<GlobalShortcutTransport> CreateLinuxGlobalShortcutTransport();
 
 } // namespace huxerui::detail

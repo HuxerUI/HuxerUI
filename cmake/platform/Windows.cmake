@@ -19,6 +19,7 @@ set(HUXERUI_PLATFORM_SOURCE_FILES
         "${HUXERUI_PROJECT_DIR}/platform/windows/win32_file.cpp"
         "${HUXERUI_PROJECT_DIR}/platform/windows/win32_file_drop.cpp"
         "${HUXERUI_PROJECT_DIR}/platform/windows/win32_file_picker.cpp"
+        "${HUXERUI_PROJECT_DIR}/platform/windows/win32_global_shortcut.cpp"
         "${HUXERUI_PROJECT_DIR}/platform/windows/win32_http.cpp"
         "${HUXERUI_PROJECT_DIR}/platform/windows/win32_platform_view.cpp"
         "${HUXERUI_PROJECT_DIR}/platform/windows/win32_renderer.cpp"

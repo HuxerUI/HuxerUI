@@ -695,6 +695,10 @@ ScrollPhysics TestPlatform::ScrollDefaults() const noexcept {
   return scroll_defaults ? *scroll_defaults : huxerui::UiWindow::ScrollDefaults();
 }
 
+std::shared_ptr<huxerui::detail::GlobalShortcutTransport> TestPlatform::CreateGlobalShortcutTransport() {
+  return global_shortcut_transport;
+}
+
 std::shared_ptr<huxerui::detail::SystemTrayTransport> TestPlatform::CreateSystemTrayTransport() {
   return system_tray_transport;
 }

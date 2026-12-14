@@ -10,6 +10,7 @@ target_sources(huxerui_linux_tests PRIVATE
         external_texture.cpp
         file.cpp
         file_picker.cpp
+        global_shortcut.cpp
         http.cpp
         platform_module.cpp
         platform_view.cpp

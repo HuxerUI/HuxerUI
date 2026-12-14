@@ -12,6 +12,7 @@ huxerui_add_test_suite(huxerui_runtime_tests HuxerUIRuntimeTests
             file_picker.cpp
             file_drop.cpp
             gestures.cpp
+            global_shortcut.cpp
             drag_drop.cpp
             http.cpp
             interaction.cpp

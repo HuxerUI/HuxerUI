@@ -99,6 +99,7 @@ namespace detail {
 class ExternalTextureFrameRequester;
 class ApplicationTimerQueue;
 class FilePickerTransport;
+class GlobalShortcutTransport;
 class HttpTransport;
 class LocalNotificationTransport;
 class PlatformChannelEndpoint;
@@ -186,6 +187,7 @@ namespace detail {
 class ApplicationService;
 class FileAccessStore;
 class FileDropReceiver;
+class GlobalShortcutService;
 class PointerInteraction;
 class SemanticTree;
 class SystemTrayService;
@@ -635,6 +637,10 @@ protected:
   /// Creates optional application-owned storage for restorable file references.
   virtual std::shared_ptr<detail::FileAccessStore> CreateFileAccessStore(const AppDirectories& directories);
 
+  /// Creates the application's native global-shortcut capability during initialization.
+  /// @return An application-owned transport, or null if the platform has no global-shortcut support.
+  virtual std::shared_ptr<detail::GlobalShortcutTransport> CreateGlobalShortcutTransport();
+
   /// Creates the application's shared native HTTP capability during initialization.
   /// @return A transport shared by default HttpClient instances, or null when native HTTP is unavailable.
   virtual std::shared_ptr<detail::HttpTransport> CreateHttpTransport();
@@ -818,6 +824,11 @@ public:
   /// @return A handle retaining the original application's tray service, independently of UI retirement.
   /// Register primary activation once through SystemTrayHandle::OnActivate, normally in an ApplicationHook.
   SystemTrayHandle SystemTray() const;
+
+  /// Acquires the application's shared desktop global-shortcut handle without requiring active composition.
+  /// @return A handle retaining the original application's global-shortcut service, independently of UI retirement.
+  /// Register activation once through `GlobalShortcutHandle::OnActivated()`, normally in an `ApplicationHook`.
+  GlobalShortcutHandle GlobalShortcuts() const;
 
   /// Acquires the application's notification service without capturing the current Environment.
   /// @return A handle whose Show/Schedule calls resolve text using the calling context's current resource

@@ -449,6 +449,16 @@ enum class Key {
   NumpadClear,
 };
 
+/// Combines one portable key identity with keyboard modifiers.
+struct KeyCombination {
+  /// Portable primary key identity.
+  Key key = Key::Unknown;
+  /// Modifiers required alongside `key`.
+  KeyModifiers modifiers{};
+
+  bool operator==(const KeyCombination&) const = default;
+};
+
 /// Identifies whether a key is being pressed or released.
 enum class KeyEventType {
   /// The key transitioned to the pressed state.
