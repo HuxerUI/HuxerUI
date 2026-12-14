@@ -33,4 +33,78 @@ TEST_CASE("MacTitleBarControlsCenterWithinTheResolvedHeight") {
   REQUIRE(detail::ResolveMacTitleBarControlOriginY(16.0F, 14.0F) == 1.0F);
 }
 
+TEST_CASE("MacTitleBarDoubleClickActionHonorsSystemPreference") {
+  using detail::MacTitleBarDoubleClickAction;
+  using detail::ResolveMacTitleBarDoubleClickAction;
+
+  REQUIRE(ResolveMacTitleBarDoubleClickAction(std::nullopt) == MacTitleBarDoubleClickAction::Zoom);
+  REQUIRE(ResolveMacTitleBarDoubleClickAction("") == MacTitleBarDoubleClickAction::Zoom);
+  REQUIRE(ResolveMacTitleBarDoubleClickAction("Maximize") == MacTitleBarDoubleClickAction::Zoom);
+  REQUIRE(ResolveMacTitleBarDoubleClickAction("maximize") == MacTitleBarDoubleClickAction::Zoom);
+  REQUIRE(ResolveMacTitleBarDoubleClickAction("Fill") == MacTitleBarDoubleClickAction::Zoom);
+  REQUIRE(ResolveMacTitleBarDoubleClickAction("Minimize") == MacTitleBarDoubleClickAction::Minimize);
+  REQUIRE(ResolveMacTitleBarDoubleClickAction("minimize") == MacTitleBarDoubleClickAction::Minimize);
+  REQUIRE(ResolveMacTitleBarDoubleClickAction("None") == MacTitleBarDoubleClickAction::None);
+  REQUIRE(ResolveMacTitleBarDoubleClickAction("none") == MacTitleBarDoubleClickAction::None);
+}
+
+TEST_CASE("MacTitleBarDoubleClickBehaviorChecksWindowChromeAndCapabilities") {
+  using detail::MacTitleBarDoubleClickAction;
+  using detail::ResolveMacTitleBarDoubleClickBehavior;
+
+  REQUIRE(
+      ResolveMacTitleBarDoubleClickBehavior(true, false, true, true, true, "Maximize") ==
+      MacTitleBarDoubleClickAction::Zoom
+  );
+  REQUIRE(
+      ResolveMacTitleBarDoubleClickBehavior(true, false, true, true, true, "Fill") ==
+      MacTitleBarDoubleClickAction::Zoom
+  );
+  REQUIRE(
+      ResolveMacTitleBarDoubleClickBehavior(true, false, true, true, true, "Minimize") ==
+      MacTitleBarDoubleClickAction::Minimize
+  );
+  REQUIRE(
+      ResolveMacTitleBarDoubleClickBehavior(true, false, true, true, true, "None") ==
+      MacTitleBarDoubleClickAction::None
+  );
+
+  // Borderless, fullscreen, non-activating, non-resizable, and non-miniaturizable guards.
+  REQUIRE(
+      ResolveMacTitleBarDoubleClickBehavior(false, false, true, true, true, "Maximize") ==
+      MacTitleBarDoubleClickAction::None
+  );
+  REQUIRE(
+      ResolveMacTitleBarDoubleClickBehavior(true, true, true, true, true, "Maximize") ==
+      MacTitleBarDoubleClickAction::None
+  );
+  REQUIRE(
+      ResolveMacTitleBarDoubleClickBehavior(true, false, false, true, true, "Maximize") ==
+      MacTitleBarDoubleClickAction::None
+  );
+  REQUIRE(
+      ResolveMacTitleBarDoubleClickBehavior(true, false, true, false, true, "Maximize") ==
+      MacTitleBarDoubleClickAction::None
+  );
+  REQUIRE(
+      ResolveMacTitleBarDoubleClickBehavior(true, false, true, false, true, "Minimize") ==
+      MacTitleBarDoubleClickAction::Minimize
+  );
+  REQUIRE(
+      ResolveMacTitleBarDoubleClickBehavior(true, false, true, true, false, "Minimize") ==
+      MacTitleBarDoubleClickAction::None
+  );
+}
+
+TEST_CASE("MacTitleBarDoubleClickTriggerRequiresCustomChromeAndStationaryFirstClick") {
+  using detail::ShouldHandleMacTitleBarDoubleClick;
+
+  REQUIRE(ShouldHandleMacTitleBarDoubleClick(true, 2, false, true));
+  REQUIRE_FALSE(ShouldHandleMacTitleBarDoubleClick(false, 2, false, true));
+  REQUIRE_FALSE(ShouldHandleMacTitleBarDoubleClick(true, 1, false, true));
+  REQUIRE_FALSE(ShouldHandleMacTitleBarDoubleClick(true, 3, false, true));
+  REQUIRE_FALSE(ShouldHandleMacTitleBarDoubleClick(true, 2, true, true));
+  REQUIRE_FALSE(ShouldHandleMacTitleBarDoubleClick(true, 2, false, false));
+}
+
 } // namespace huxerui::test
