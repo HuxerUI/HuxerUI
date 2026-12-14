@@ -4,6 +4,14 @@
 
 <p align="center"><strong>Build human-centered user experiences.</strong></p>
 
+<p align="center">
+  <strong>English</strong> ·
+  <a href="docs/i18n/README.zh-CN.md">简体中文</a> ·
+  <a href="docs/i18n/README.zh-TW.md">繁體中文</a> ·
+  <a href="docs/i18n/README.ja.md">日本語</a> ·
+  <a href="docs/i18n/README.ko.md">한국어</a>
+</p>
+
 HuxerUI is a declarative, cross-platform UI framework for C++20. The name *Huxer* combines **H** for *Human*, **UX** for *User Experience*, and **-er** for the person who creates that experience.
 
 ## Quick Start
