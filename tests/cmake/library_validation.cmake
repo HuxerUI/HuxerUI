@@ -83,6 +83,26 @@ expect_library_configure_failure(
         "set(ANDROID TRUE)\n_huxerui_select_framework_target(framework_target)"
         "HuxerUI Android integration requires the static component"
 )
+expect_library_configure_failure(
+        configure_library_rejects_executable
+        "huxerui_configure_library(library_app)"
+        "huxerui_configure_library\\(\\) requires a compiled library target"
+)
+expect_library_configure_failure(
+        add_library_rejects_unknown_argument
+        "huxerui_add_library(bad_lib UNKNOWN_OPTION value SOURCES main.cpp)"
+        "huxerui_add_library\\(\\) received unknown arguments"
+)
+expect_library_configure_failure(
+        add_library_rejects_resources_without_namespace
+        "add_library(framework INTERFACE)\nadd_library(HuxerUI::huxerui_static ALIAS framework)\nhuxerui_add_library(bad_lib SOURCES main.cpp RESOURCES resources)"
+        "huxerui_add_library\\(\\) requires RESOURCE_NAMESPACE when RESOURCES is present"
+)
+expect_library_configure_failure(
+        add_app_rejects_unknown_argument
+        "include(\"${SOURCE_DIRECTORY}/cmake/HuxerUIApp.cmake\")\nhuxerui_add_app(bad_app UNKNOWN_OPTION value SOURCES main.cpp)"
+        "huxerui_add_app\\(\\) received unknown arguments"
+)
 
 set(ANDROID_STATIC_PROJECT_ROOT "${TEST_ROOT}/android-static-source")
 set(ANDROID_STATIC_BUILD_ROOT "${TEST_ROOT}/android-static-build")

@@ -68,6 +68,16 @@ function(huxerui_resolve_host_tool tool_name output_variable)
     set(${output_variable} "${HUXERUI_HOST_TOOL}" PARENT_SCOPE)
 endfunction()
 
+function(_huxerui_apply_scheduled_codegen)
+    get_property(HUXERUI_CODEGEN_TARGETS
+            DIRECTORY
+            PROPERTY HUXERUI_CODEGEN_TARGETS
+    )
+    foreach (HUXERUI_CODEGEN_TARGET IN LISTS HUXERUI_CODEGEN_TARGETS)
+        _huxerui_apply_codegen(${HUXERUI_CODEGEN_TARGET})
+    endforeach ()
+endfunction()
+
 function(huxerui_enable_codegen target_name)
     if (NOT TARGET ${target_name})
         message(FATAL_ERROR
@@ -82,11 +92,40 @@ function(huxerui_enable_codegen target_name)
     if (HUXERUI_CODEGEN_ALREADY_SCHEDULED)
         return()
     endif ()
+
+    get_target_property(HUXERUI_CODEGEN_TARGET_SOURCE_DIR ${target_name} SOURCE_DIR)
+    get_target_property(HUXERUI_CODEGEN_TARGET_BINARY_DIR ${target_name} BINARY_DIR)
+    set(HUXERUI_CODEGEN_SCHEDULE_DIR "${HUXERUI_CODEGEN_TARGET_SOURCE_DIR}")
+    if (NOT HUXERUI_CODEGEN_TARGET_BINARY_DIR STREQUAL CMAKE_CURRENT_BINARY_DIR)
+        set(HUXERUI_CURRENT_BIN_PATH "${CMAKE_CURRENT_BINARY_DIR}")
+        cmake_path(IS_PREFIX HUXERUI_CURRENT_BIN_PATH
+                "${HUXERUI_CODEGEN_TARGET_BINARY_DIR}"
+                NORMALIZE
+                HUXERUI_TARGET_IN_CHILD_DIRECTORY
+        )
+        if (HUXERUI_TARGET_IN_CHILD_DIRECTORY)
+            set(HUXERUI_CODEGEN_SCHEDULE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+        endif ()
+    endif ()
     set_property(TARGET ${target_name} PROPERTY HUXERUI_CODEGEN_SCHEDULED TRUE)
-    # DEFER evaluates arguments after function locals expire, so bind the target name into the deferred call now.
-    cmake_language(EVAL CODE
-            "cmake_language(DEFER CALL _huxerui_apply_codegen [[${target_name}]])"
+    set_property(DIRECTORY "${HUXERUI_CODEGEN_SCHEDULE_DIR}" APPEND PROPERTY
+            HUXERUI_CODEGEN_TARGETS
+            "${target_name}"
     )
+
+    get_property(HUXERUI_CODEGEN_CALLBACK_SCHEDULED
+            DIRECTORY "${HUXERUI_CODEGEN_SCHEDULE_DIR}"
+            PROPERTY HUXERUI_CODEGEN_CALLBACK_SCHEDULED
+    )
+    if (NOT HUXERUI_CODEGEN_CALLBACK_SCHEDULED)
+        set_property(DIRECTORY "${HUXERUI_CODEGEN_SCHEDULE_DIR}" PROPERTY
+                HUXERUI_CODEGEN_CALLBACK_SCHEDULED TRUE
+        )
+        cmake_language(DEFER
+                DIRECTORY "${HUXERUI_CODEGEN_SCHEDULE_DIR}"
+                CALL _huxerui_apply_scheduled_codegen
+        )
+    endif ()
 endfunction()
 
 function(_huxerui_apply_codegen target_name)

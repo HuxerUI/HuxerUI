@@ -1,6 +1,6 @@
-function(huxerui_configure_web_app target_name)
+function(huxerui_configure_platform_app target_name install_component)
     if (NOT TARGET ${target_name})
-        message(FATAL_ERROR "huxerui_configure_web_app() target does not exist: ${target_name}")
+        message(FATAL_ERROR "huxerui_configure_platform_app() target does not exist: ${target_name}")
     endif ()
 
     set_target_properties(${target_name} PROPERTIES SUFFIX ".js")

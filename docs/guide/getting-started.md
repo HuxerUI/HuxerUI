@@ -145,7 +145,7 @@ huxerui_use_library(my_app
 )
 ```
 
-Use `URL` (HTTPS) with `COMMIT` (full SHA) or `TAG` for Git dependencies, or `TARGET` alone for an already declared target. Linkage defaults to `PRIVATE`; pass `PUBLIC` if your public headers expose the dependency. Keep library targets, aliases, and `huxerui_use_library()` calls active during `HUXERUI_LIBRARY_GRAPH_ONLY`, and put compilation and platform discovery after that guard so the CLI can wire Android Gradle modules and iOS Swift packages (`platform/ios/<Swift product>/`, such as `platform/ios/Camera/` for `HuxerUI::Camera`). See [Libraries and platform integration](../design/sdk-cli.md#libraries-and-platform-integration) and [Extending HuxerUI](extending.md).
+Use `URL` (HTTPS) with `COMMIT` (full SHA) or `TAG` for Git dependencies, or `TARGET` alone for an already declared target. Linkage defaults to `PRIVATE`; pass `PUBLIC` if your public headers expose the dependency. Libraries declared with `huxerui_add_library` (using `PUBLIC_INCLUDES` for public header paths) or existing CMake libraries configured with `huxerui_configure_library` propagate their resources automatically through both `huxerui_use_library` and standard `target_link_libraries`. Keep `huxerui_add_library()`, aliases, and `huxerui_use_library()` active during `HUXERUI_LIBRARY_GRAPH_ONLY` so the CLI can wire Android Gradle modules and iOS Swift packages (`platform/ios/<Swift product>/`, such as `platform/ios/Camera/` for `HuxerUI::Camera`). See [Libraries and platform integration](../design/sdk-cli.md#libraries-and-platform-integration) and [Extending HuxerUI](extending.md).
 
 ## Project commands
 

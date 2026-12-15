@@ -4,14 +4,8 @@
 huxerui_add_library(gauge
         SOURCES
             src/gauge.cpp
+        PUBLIC_INCLUDES
+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
 
 add_library(Gauge::Gauge ALIAS gauge)
-
-if (HUXERUI_LIBRARY_GRAPH_ONLY)
-    return()
-endif ()
-
-target_include_directories(gauge PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}/include"
-)

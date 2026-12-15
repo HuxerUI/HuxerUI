@@ -1,4 +1,7 @@
-function(huxerui_configure_linux_project_package target_name install_component)
+function(huxerui_configure_platform_app target_name install_component)
+    if (NOT TARGET ${target_name})
+        message(FATAL_ERROR "huxerui_configure_platform_app() target does not exist: ${target_name}")
+    endif ()
     if (NOT HUXERUI_PACKAGE)
         return()
     endif ()

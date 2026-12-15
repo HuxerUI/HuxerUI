@@ -150,11 +150,18 @@ function(huxerui_add_windows_installer target_name)
             SOURCES
                 ${HUXERUI_INSTALLER_SOURCES}
                 "${HUXERUI_WINDOWS_INSTALLER_SOURCE_DIRECTORY}/windows_installer.cpp"
-            RESOURCES
-                ${HUXERUI_INSTALLER_RESOURCES}
-            RESOURCE_NAMESPACE
-                "${HUXERUI_INSTALLER_RESOURCE_NAMESPACE}"
     )
+    if (HUXERUI_INSTALLER_RESOURCES)
+        if (NOT HUXERUI_INSTALLER_RESOURCE_NAMESPACE)
+            message(FATAL_ERROR "huxerui_add_windows_installer() requires RESOURCE_NAMESPACE when RESOURCES is present")
+        endif ()
+        foreach (HUXERUI_INSTALLER_RESOURCE_ROOT IN LISTS HUXERUI_INSTALLER_RESOURCES)
+            huxerui_add_resources(${target_name}
+                    ROOT "${HUXERUI_INSTALLER_RESOURCE_ROOT}"
+                    NAMESPACE "${HUXERUI_INSTALLER_RESOURCE_NAMESPACE}"
+            )
+        endforeach ()
+    endif ()
     target_include_directories(${target_name} PRIVATE
             "${HUXERUI_WINDOWS_INSTALLER_SOURCE_DIRECTORY}"
             "${HUXERUI_WIX_BOOTSTRAPPER_INCLUDE}"

@@ -58,14 +58,6 @@ if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
     endif ()
 endif ()
 
-set(HUXERUI_APP_RESOURCE_OUTPUT_ARGUMENTS)
-if (ANDROID AND HUXERUI_ANDROID_RESOURCE_OUTPUT_ROOT)
-    list(APPEND HUXERUI_APP_RESOURCE_OUTPUT_ARGUMENTS
-            RESOURCE_OUTPUT_DIRECTORY
-            "${HUXERUI_ANDROID_RESOURCE_OUTPUT_ROOT}/${ANDROID_ABI}"
-    )
-endif ()
-
 function(huxerui_configure_project_app target_name)
     if (NOT TARGET ${target_name})
         message(FATAL_ERROR "huxerui_configure_project_app() target does not exist: ${target_name}")
@@ -83,38 +75,10 @@ function(huxerui_configure_project_app target_name)
         message(FATAL_ERROR "HuxerUI application target is missing its install component: ${target_name}")
     endif ()
 
-    if (WIN32)
-        target_sources(${target_name} PRIVATE
-                "${HUXERUI_WINDOWS_MANIFEST}"
-                "${HUXERUI_WINDOWS_RESOURCE}"
-        )
-    endif ()
-    if (WIN32 AND COMMAND huxerui_configure_windows_project_package)
-        huxerui_configure_windows_project_package(
+    if (COMMAND huxerui_configure_platform_app)
+        huxerui_configure_platform_app(
                 ${target_name}
                 "${HUXERUI_PROJECT_APP_INSTALL_COMPONENT}"
         )
-    endif ()
-    if (APPLE AND NOT IOS AND HUXERUI_MACOS_INFO_PLIST)
-        set_target_properties(${target_name} PROPERTIES
-                MACOSX_BUNDLE_INFO_PLIST "${HUXERUI_MACOS_INFO_PLIST}"
-                MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-                MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
-        )
-    endif ()
-    if (APPLE AND NOT IOS AND COMMAND huxerui_configure_macos_project_package)
-        huxerui_configure_macos_project_package(
-                ${target_name}
-                "${HUXERUI_PROJECT_APP_INSTALL_COMPONENT}"
-        )
-    endif ()
-    if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND COMMAND huxerui_configure_linux_project_package)
-        huxerui_configure_linux_project_package(
-                ${target_name}
-                "${HUXERUI_PROJECT_APP_INSTALL_COMPONENT}"
-        )
-    endif ()
-    if (EMSCRIPTEN AND COMMAND huxerui_configure_web_app)
-        huxerui_configure_web_app(${target_name})
     endif ()
 endfunction()

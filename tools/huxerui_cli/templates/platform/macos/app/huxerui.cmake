@@ -1,7 +1,15 @@
-set(HUXERUI_MACOS_INFO_PLIST "${CMAKE_CURRENT_LIST_DIR}/Info.plist.in")
-set(HUXERUI_MACOS_APP_ICON "${CMAKE_CURRENT_LIST_DIR}/AppIcon.icns")
+function(huxerui_configure_platform_app target_name install_component)
+    if (NOT TARGET ${target_name})
+        message(FATAL_ERROR "huxerui_configure_platform_app() target does not exist: ${target_name}")
+    endif ()
 
-function(huxerui_configure_macos_project_package target_name install_component)
+    set(HUXERUI_MACOS_INFO_PLIST "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Info.plist.in")
+    set(HUXERUI_MACOS_APP_ICON "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/AppIcon.icns")
+    set_target_properties(${target_name} PROPERTIES
+            MACOSX_BUNDLE_INFO_PLIST "${HUXERUI_MACOS_INFO_PLIST}"
+            MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+            MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+    )
     target_sources(${target_name} PRIVATE "${HUXERUI_MACOS_APP_ICON}")
     set_source_files_properties("${HUXERUI_MACOS_APP_ICON}" PROPERTIES
             MACOSX_PACKAGE_LOCATION Resources

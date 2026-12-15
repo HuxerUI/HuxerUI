@@ -11,9 +11,6 @@ endif ()
 project(@TARGET_NAME@ VERSION 0.1.0 LANGUAGES NONE)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/HuxerUIProject.cmake")
-if (HUXERUI_PROJECT_PLAN_ONLY)
-    return()
-endif ()
 
 file(GLOB_RECURSE LIBRARY_SOURCE_FILES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
@@ -65,19 +62,14 @@ endif ()
 huxerui_add_library(@LIBRARY_IMPLEMENTATION_TARGET@
         SOURCES
             ${LIBRARY_SOURCE_FILES}
-        RESOURCES
-            resources
-        RESOURCE_NAMESPACE
-            @LIBRARY_RESOURCE_NAMESPACE@
+        PUBLIC_INCLUDES
+            "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+            "$<INSTALL_INTERFACE:include>"
 )
 
 @LIBRARY_ALIAS@
 
-if (HUXERUI_LIBRARY_GRAPH_ONLY)
-    return()
-endif ()
-
-target_include_directories(@LIBRARY_IMPLEMENTATION_TARGET@ PUBLIC
-        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
-        "$<INSTALL_INTERFACE:include>"
+huxerui_add_resources(@LIBRARY_IMPLEMENTATION_TARGET@
+        ROOT resources
+        NAMESPACE @LIBRARY_RESOURCE_NAMESPACE@
 )

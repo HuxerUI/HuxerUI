@@ -480,9 +480,13 @@ TEST_CASE("HuxerUICliCreatesSelectedPlatformShells") {
   REQUIRE(cmake.find("huxerui_add_app(sample_app") != std::string::npos);
   REQUIRE(cmake.find("src/*.cpp") != std::string::npos);
   REQUIRE(cmake.find("SOURCES\n            ${APP_SOURCE_FILES}") != std::string::npos);
-  REQUIRE(cmake.find("RESOURCES\n            resources") != std::string::npos);
+  REQUIRE(cmake.find("huxerui_add_resources(sample_app") != std::string::npos);
+  REQUIRE(cmake.find("ROOT resources") != std::string::npos);
+  REQUIRE(cmake.find("NAMESPACE app") != std::string::npos);
   REQUIRE(cmake.find("project(sample_app VERSION 0.1.0 LANGUAGES NONE)") != std::string::npos);
   REQUIRE(cmake.find("huxerui_configure_project_app(sample_app)") != std::string::npos);
+  REQUIRE(cmake.find("HUXERUI_LIBRARY_GRAPH_ONLY") == std::string::npos);
+  REQUIRE(cmake.find("HUXERUI_PROJECT_PLAN_ONLY") == std::string::npos);
   REQUIRE(cmake.find("set(CMAKE_CXX_STANDARD") == std::string::npos);
   const std::string project_cmake = Read(project / "HuxerUIProject.cmake");
   REQUIRE(project_cmake.find("NO_CMAKE_FIND_ROOT_PATH") != std::string::npos);
@@ -492,10 +496,11 @@ TEST_CASE("HuxerUICliCreatesSelectedPlatformShells") {
   REQUIRE(project_cmake.find("if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)\n    enable_language(CXX)") !=
           std::string::npos);
   REQUIRE(project_cmake.find("enable_language(RC)") != std::string::npos);
-  REQUIRE(project_cmake.find("\"${HUXERUI_WINDOWS_RESOURCE}\"") != std::string::npos);
+  REQUIRE(project_cmake.find("huxerui_configure_platform_app(") != std::string::npos);
+  REQUIRE(Read(project / "platform/windows/huxerui.cmake").find("function(huxerui_configure_platform_app") !=
+          std::string::npos);
   REQUIRE(project_cmake.find("set(HUXERUI_BUILD_SHARED OFF") != std::string::npos);
   REQUIRE(project_cmake.find("set(HUXERUI_BUILD_STATIC ON") != std::string::npos);
-  REQUIRE(project_cmake.find("RESOURCE_OUTPUT_DIRECTORY") != std::string::npos);
   REQUIRE(project_cmake.find("function(huxerui_configure_project_app target_name)") != std::string::npos);
   const std::string application = Read(project / "src/app.cpp");
   REQUIRE(application.find("const Application application") != std::string::npos);
@@ -544,9 +549,11 @@ TEST_CASE("HuxerUICliCreatesLibraryAndPreviewProjects") {
   const std::string library_cmake = Read(library / "CMakeLists.txt");
   const std::string library_project_cmake = Read(library / "HuxerUIProject.cmake");
   REQUIRE(library_cmake.find("huxerui_add_library(huxeruicamerakit") != std::string::npos);
-  REQUIRE(library_cmake.find("RESOURCES\n            resources") != std::string::npos);
-  REQUIRE(library_cmake.find("RESOURCE_NAMESPACE\n            huxeruicamerakit") != std::string::npos);
-  REQUIRE(library_cmake.find("huxerui_add_resources") == std::string::npos);
+  REQUIRE(library_cmake.find("PUBLIC_INCLUDES") != std::string::npos);
+  REQUIRE(library_cmake.find("huxerui_add_resources(huxeruicamerakit") != std::string::npos);
+  REQUIRE(library_cmake.find("NAMESPACE huxeruicamerakit") != std::string::npos);
+  REQUIRE(library_cmake.find("HUXERUI_LIBRARY_GRAPH_ONLY") == std::string::npos);
+  REQUIRE(library_cmake.find("HUXERUI_PROJECT_PLAN_ONLY") == std::string::npos);
   REQUIRE(
       library_cmake.find("add_library(HuxerUICameraKit::HuxerUICameraKit ALIAS huxeruicamerakit)") !=
       std::string::npos
@@ -634,7 +641,7 @@ TEST_CASE("HuxerUICliCreatesLibrariesWithIndependentPublicIdentities") {
   REQUIRE(library_project_cmake.find("\"namespace\": \"scave::camera\"") != std::string::npos);
   REQUIRE(library_project_cmake.find("\"publicTarget\": \"Scave::Camera\"") != std::string::npos);
   REQUIRE(library_cmake.find("huxerui_add_library(scave_camera") != std::string::npos);
-  REQUIRE(library_cmake.find("RESOURCE_NAMESPACE\n            scave_camera") != std::string::npos);
+  REQUIRE(library_cmake.find("NAMESPACE scave_camera") != std::string::npos);
   REQUIRE(library_cmake.find("add_library(Scave::Camera ALIAS scave_camera)") != std::string::npos);
 
   const std::string preview_cmake = Read(preview / "CMakeLists.txt");
@@ -681,7 +688,7 @@ TEST_CASE("HuxerUICliUsesUnqualifiedLibraryTargetsDirectly") {
   REQUIRE(std::filesystem::is_regular_file(library / "include/scave/scave.h"));
   const std::string cmake = Read(library / "CMakeLists.txt");
   REQUIRE(cmake.find("huxerui_add_library(scave") != std::string::npos);
-  REQUIRE(cmake.find("RESOURCE_NAMESPACE\n            scave") != std::string::npos);
+  REQUIRE(cmake.find("NAMESPACE scave") != std::string::npos);
   REQUIRE(cmake.find("\nadd_library(") == std::string::npos);
   REQUIRE(Read(library / "examples/preview/CMakeLists.txt").find("TARGET scave") != std::string::npos);
 
@@ -694,7 +701,7 @@ TEST_CASE("HuxerUICliUsesUnqualifiedLibraryTargetsDirectly") {
   REQUIRE(std::filesystem::is_regular_file(mixed_case_library / "include/camerakit/camerakit.h"));
   const std::string mixed_case_cmake = Read(mixed_case_library / "CMakeLists.txt");
   REQUIRE(mixed_case_cmake.find("huxerui_add_library(CameraKit") != std::string::npos);
-  REQUIRE(mixed_case_cmake.find("RESOURCE_NAMESPACE\n            camerakit") != std::string::npos);
+  REQUIRE(mixed_case_cmake.find("NAMESPACE camerakit") != std::string::npos);
   REQUIRE(mixed_case_cmake.find("\nadd_library(") == std::string::npos);
   REQUIRE(Read(mixed_case_library / "examples/preview/CMakeLists.txt").find("TARGET CameraKit") !=
           std::string::npos);

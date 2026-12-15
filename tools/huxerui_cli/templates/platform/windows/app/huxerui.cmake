@@ -1,19 +1,27 @@
-set(HUXERUI_WINDOWS_MANIFEST "${CMAKE_CURRENT_LIST_DIR}/app.manifest")
-set(HUXERUI_WINDOWS_ICON "${CMAKE_CURRENT_LIST_DIR}/app.ico")
-set(HUXERUI_WINDOWS_RESOURCE_DIRECTORY
-        "${CMAKE_CURRENT_BINARY_DIR}/huxerui-platform/windows"
-)
-file(MAKE_DIRECTORY "${HUXERUI_WINDOWS_RESOURCE_DIRECTORY}")
-configure_file(
-        "${CMAKE_CURRENT_LIST_DIR}/app.rc.in"
-        "${HUXERUI_WINDOWS_RESOURCE_DIRECTORY}/app.rc"
-        @ONLY
-)
-set(HUXERUI_WINDOWS_RESOURCE
-        "${HUXERUI_WINDOWS_RESOURCE_DIRECTORY}/app.rc"
-)
+function(huxerui_configure_platform_app target_name install_component)
+    if (NOT TARGET ${target_name})
+        message(FATAL_ERROR "huxerui_configure_platform_app() target does not exist: ${target_name}")
+    endif ()
 
-function(huxerui_configure_windows_project_package target_name install_component)
+    set(HUXERUI_WINDOWS_MANIFEST "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/app.manifest")
+    set(HUXERUI_WINDOWS_ICON "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/app.ico")
+    set(HUXERUI_WINDOWS_RESOURCE_DIRECTORY
+            "${CMAKE_CURRENT_BINARY_DIR}/huxerui-platform/windows"
+    )
+    file(MAKE_DIRECTORY "${HUXERUI_WINDOWS_RESOURCE_DIRECTORY}")
+    configure_file(
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/app.rc.in"
+            "${HUXERUI_WINDOWS_RESOURCE_DIRECTORY}/app.rc"
+            @ONLY
+    )
+    set(HUXERUI_WINDOWS_RESOURCE
+            "${HUXERUI_WINDOWS_RESOURCE_DIRECTORY}/app.rc"
+    )
+    target_sources(${target_name} PRIVATE
+            "${HUXERUI_WINDOWS_MANIFEST}"
+            "${HUXERUI_WINDOWS_RESOURCE}"
+    )
+
     if (NOT HUXERUI_PACKAGE)
         return()
     endif ()

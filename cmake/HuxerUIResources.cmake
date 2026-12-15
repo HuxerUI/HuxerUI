@@ -82,26 +82,15 @@ function(_huxerui_compile_builtin_resources target_name output_variable)
     set(${output_variable} "${HUXERUI_BUILTIN_RESOURCE_PACKAGE}" PARENT_SCOPE)
 endfunction()
 
-function(_huxerui_get_library_resource_package target_name output_variable)
-    get_property(package TARGET ${target_name} PROPERTY HUXERUI_RESOURCE_PACKAGE)
-    if (NOT package)
-        # A forwarding library may be configured after its consumer in the same directory.
-        set(dependencies "")
-        set(requested_targets "")
-        _huxerui_collect_library_dependencies("${target_name}" "" dependencies requested_targets)
-        foreach (dependency IN LISTS dependencies)
-            get_property(dependency_package TARGET ${dependency} PROPERTY HUXERUI_RESOURCE_PACKAGE)
-            if (dependency_package)
-                _huxerui_get_resource_output(${target_name} resource_output)
-                set(package "${resource_output}/package")
-                break()
-            endif ()
-        endforeach ()
-    endif ()
-    set(${output_variable} "${package}" PARENT_SCOPE)
-endfunction()
-
 function(_huxerui_configure_resources target_name)
+    get_property(HUXERUI_RESOURCE_GRAPH_ONLY
+            TARGET ${target_name}
+            PROPERTY HUXERUI_LIBRARY_GRAPH_ONLY
+    )
+    if (HUXERUI_RESOURCE_GRAPH_ONLY)
+        return()
+    endif ()
+
     get_property(HUXERUI_RESOURCE_PACKAGE_INPUTS
             TARGET ${target_name}
             PROPERTY HUXERUI_RESOURCE_PACKAGE_INPUTS
@@ -114,13 +103,31 @@ function(_huxerui_configure_resources target_name)
             TARGET ${target_name}
             PROPERTY HUXERUI_RESOURCE_NAMESPACES
     )
-    get_property(libraries TARGET ${target_name} PROPERTY HUXERUI_LIBRARIES)
-    foreach (library IN LISTS libraries)
-        _huxerui_get_library_resource_package(${library} package)
-        if (package)
-            list(APPEND HUXERUI_RESOURCE_PACKAGE_INPUTS "${package}")
-        endif ()
-    endforeach ()
+    get_property(HUXERUI_RESOURCE_IS_LIBRARY
+            TARGET ${target_name}
+            PROPERTY HUXERUI_LIBRARY
+    )
+
+    set(HUXERUI_RESOURCE_LIBRARY_TARGETS)
+    if (NOT HUXERUI_RESOURCE_IS_LIBRARY AND COMMAND _huxerui_collect_library_dependencies)
+        set(HUXERUI_TRANSITIVE_LIBRARIES "")
+        set(HUXERUI_TRANSITIVE_REQUESTED "")
+        _huxerui_collect_library_dependencies("${target_name}" ""
+                HUXERUI_TRANSITIVE_LIBRARIES HUXERUI_TRANSITIVE_REQUESTED
+                POST_ORDER
+        )
+        foreach (library IN LISTS HUXERUI_TRANSITIVE_LIBRARIES)
+            get_property(package TARGET ${library} PROPERTY HUXERUI_RESOURCE_PACKAGE)
+            if (package)
+                list(APPEND HUXERUI_RESOURCE_PACKAGE_INPUTS "${package}")
+                get_property(library_resource_target TARGET ${library} PROPERTY HUXERUI_RESOURCE_TARGET)
+                if (library_resource_target AND TARGET ${library_resource_target})
+                    list(APPEND HUXERUI_RESOURCE_LIBRARY_TARGETS "${library_resource_target}")
+                endif ()
+            endif ()
+        endforeach ()
+    endif ()
+
     if (NOT HUXERUI_RESOURCE_PACKAGE_INPUTS AND NOT HUXERUI_RESOURCE_ROOTS)
         return()
     endif ()
@@ -178,6 +185,7 @@ function(_huxerui_configure_resources target_name)
                     -P "${HUXERUI_RESOURCE_DRIVER}"
             DEPENDS
                     ${HUXERUI_RESOURCE_PACKAGE_INDEXES}
+                    ${HUXERUI_RESOURCE_LIBRARY_TARGETS}
                     ${HUXERUI_RESOURCE_INPUTS}
                     "${HUXERUI_RESOURCE_PLAN}"
                     "${HUXERUI_RESOURCE_COMPILER_COMMAND}"
@@ -185,34 +193,50 @@ function(_huxerui_configure_resources target_name)
             COMMENT "Generating HuxerUI resources for ${target_name}"
             VERBATIM
     )
+    set(HUXERUI_RESOURCE_BUILD_TARGET "${target_name}_huxerui_resources")
+    add_custom_target(${HUXERUI_RESOURCE_BUILD_TARGET}
+            DEPENDS "${HUXERUI_RESOURCE_INDEX}"
+    )
+    if (HUXERUI_RESOURCE_LIBRARY_TARGETS)
+        add_dependencies(${HUXERUI_RESOURCE_BUILD_TARGET}
+                ${HUXERUI_RESOURCE_LIBRARY_TARGETS}
+        )
+    endif ()
+    set_property(TARGET ${target_name} PROPERTY
+            HUXERUI_RESOURCE_TARGET
+            "${HUXERUI_RESOURCE_BUILD_TARGET}"
+    )
     target_include_directories(${target_name} PRIVATE
             "${HUXERUI_RESOURCE_OUTPUT}/include"
     )
 
     set(HUXERUI_RESOURCE_TARGET_OUTPUT "${HUXERUI_RESOURCE_INDEX}")
     set(HUXERUI_RESOURCE_STAGE_DIRECTORY)
-    # Gradle stages Android packages after all ABI builds; CMake stages desktop targets with one output package.
-    if (EMSCRIPTEN)
-        target_link_options(${target_name} PRIVATE
-                "$<$<NOT:$<BOOL:$<TARGET_PROPERTY:_HUXERUI_WEB_TEST>>>:SHELL:--preload-file \"${HUXERUI_RESOURCE_OUTPUT}/package@/\">"
-        )
-        set_property(TARGET ${target_name} APPEND PROPERTY LINK_DEPENDS
-                "${HUXERUI_RESOURCE_INDEX}"
-        )
-    elseif (APPLE AND NOT IOS)
-        get_target_property(HUXERUI_RESOURCE_TARGET_IS_BUNDLE
-                ${target_name}
-                MACOSX_BUNDLE
-        )
-        if (HUXERUI_RESOURCE_TARGET_IS_BUNDLE)
+    get_target_property(HUXERUI_RESOURCE_TARGET_TYPE ${target_name} TYPE)
+    # Only executable/bundle consumers stage desktop .resources or preload Web assets; libraries export packages only.
+    if (NOT HUXERUI_RESOURCE_IS_LIBRARY)
+        if (EMSCRIPTEN)
+            target_link_options(${target_name} PRIVATE
+                    "$<$<NOT:$<BOOL:$<TARGET_PROPERTY:_HUXERUI_WEB_TEST>>>:SHELL:--preload-file \"${HUXERUI_RESOURCE_OUTPUT}/package@/\">"
+            )
+            set_property(TARGET ${target_name} APPEND PROPERTY LINK_DEPENDS
+                    "${HUXERUI_RESOURCE_INDEX}"
+            )
+        elseif (APPLE AND NOT IOS)
+            get_target_property(HUXERUI_RESOURCE_TARGET_IS_BUNDLE
+                    ${target_name}
+                    MACOSX_BUNDLE
+            )
+            if (HUXERUI_RESOURCE_TARGET_IS_BUNDLE)
+                set(HUXERUI_RESOURCE_STAGE_DIRECTORY
+                        "$<TARGET_BUNDLE_DIR:${target_name}>/Contents/Resources/HuxerUI"
+                )
+            endif ()
+        elseif ((WIN32 OR (UNIX AND NOT APPLE)) AND HUXERUI_RESOURCE_TARGET_TYPE STREQUAL "EXECUTABLE")
             set(HUXERUI_RESOURCE_STAGE_DIRECTORY
-                    "$<TARGET_BUNDLE_DIR:${target_name}>/Contents/Resources/HuxerUI"
+                    "$<TARGET_FILE_DIR:${target_name}>/$<TARGET_FILE_BASE_NAME:${target_name}>.resources"
             )
         endif ()
-    elseif (WIN32 OR (UNIX AND NOT APPLE))
-        set(HUXERUI_RESOURCE_STAGE_DIRECTORY
-                "$<TARGET_FILE_DIR:${target_name}>/$<TARGET_FILE_BASE_NAME:${target_name}>.resources"
-        )
     endif ()
 
     if (HUXERUI_RESOURCE_STAGE_DIRECTORY)
@@ -250,6 +274,7 @@ function(_huxerui_configure_resources target_name)
     target_sources(${target_name} PRIVATE
             "${HUXERUI_RESOURCE_TARGET_OUTPUT}"
     )
+    add_dependencies(${target_name} ${HUXERUI_RESOURCE_BUILD_TARGET})
 endfunction()
 
 function(_huxerui_configure_scheduled_resources)
@@ -257,8 +282,18 @@ function(_huxerui_configure_scheduled_resources)
             DIRECTORY
             PROPERTY HUXERUI_RESOURCE_TARGETS
     )
+    # Configure libraries before consumers in the same directory so library resource packages and targets exist first.
     foreach (HUXERUI_RESOURCE_TARGET IN LISTS HUXERUI_RESOURCE_TARGETS)
-        _huxerui_configure_resources(${HUXERUI_RESOURCE_TARGET})
+        get_property(is_library TARGET ${HUXERUI_RESOURCE_TARGET} PROPERTY HUXERUI_LIBRARY)
+        if (is_library)
+            _huxerui_configure_resources(${HUXERUI_RESOURCE_TARGET})
+        endif ()
+    endforeach ()
+    foreach (HUXERUI_RESOURCE_TARGET IN LISTS HUXERUI_RESOURCE_TARGETS)
+        get_property(is_library TARGET ${HUXERUI_RESOURCE_TARGET} PROPERTY HUXERUI_LIBRARY)
+        if (NOT is_library)
+            _huxerui_configure_resources(${HUXERUI_RESOURCE_TARGET})
+        endif ()
     endforeach ()
 endfunction()
 
@@ -272,22 +307,36 @@ function(_huxerui_schedule_resources target_name)
     endif ()
 
     get_target_property(HUXERUI_RESOURCE_TARGET_SOURCE_DIR ${target_name} SOURCE_DIR)
+    get_target_property(HUXERUI_RESOURCE_TARGET_BINARY_DIR ${target_name} BINARY_DIR)
+    set(HUXERUI_RESOURCE_SCHEDULE_DIR "${HUXERUI_RESOURCE_TARGET_SOURCE_DIR}")
+    if (NOT HUXERUI_RESOURCE_TARGET_BINARY_DIR STREQUAL CMAKE_CURRENT_BINARY_DIR)
+        set(HUXERUI_CURRENT_BIN_PATH "${CMAKE_CURRENT_BINARY_DIR}")
+        cmake_path(IS_PREFIX HUXERUI_CURRENT_BIN_PATH
+                "${HUXERUI_RESOURCE_TARGET_BINARY_DIR}"
+                NORMALIZE
+                HUXERUI_TARGET_IN_CHILD_DIRECTORY
+        )
+        if (HUXERUI_TARGET_IN_CHILD_DIRECTORY)
+            # A finished child subdirectory cannot accept new DEFER calls; schedule on the active parent directory.
+            set(HUXERUI_RESOURCE_SCHEDULE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+        endif ()
+    endif ()
     set_property(TARGET ${target_name} PROPERTY HUXERUI_RESOURCES_SCHEDULED TRUE)
-    set_property(DIRECTORY "${HUXERUI_RESOURCE_TARGET_SOURCE_DIR}" APPEND PROPERTY
+    set_property(DIRECTORY "${HUXERUI_RESOURCE_SCHEDULE_DIR}" APPEND PROPERTY
             HUXERUI_RESOURCE_TARGETS
             "${target_name}"
     )
 
     get_property(HUXERUI_RESOURCE_CALLBACK_SCHEDULED
-            DIRECTORY "${HUXERUI_RESOURCE_TARGET_SOURCE_DIR}"
+            DIRECTORY "${HUXERUI_RESOURCE_SCHEDULE_DIR}"
             PROPERTY HUXERUI_RESOURCE_CALLBACK_SCHEDULED
     )
     if (NOT HUXERUI_RESOURCE_CALLBACK_SCHEDULED)
-        set_property(DIRECTORY "${HUXERUI_RESOURCE_TARGET_SOURCE_DIR}" PROPERTY
+        set_property(DIRECTORY "${HUXERUI_RESOURCE_SCHEDULE_DIR}" PROPERTY
                 HUXERUI_RESOURCE_CALLBACK_SCHEDULED TRUE
         )
         cmake_language(DEFER
-                DIRECTORY "${HUXERUI_RESOURCE_TARGET_SOURCE_DIR}"
+                DIRECTORY "${HUXERUI_RESOURCE_SCHEDULE_DIR}"
                 CALL _huxerui_configure_scheduled_resources
         )
     endif ()
@@ -303,6 +352,11 @@ function(_huxerui_append_resource_package_input target_name resource_package)
     set_property(TARGET ${target_name} APPEND PROPERTY
             HUXERUI_RESOURCE_PACKAGE_INPUTS
             "${resource_package}"
+    )
+    _huxerui_get_resource_output(${target_name} HUXERUI_RESOURCE_OUTPUT)
+    set_property(TARGET ${target_name} PROPERTY
+            HUXERUI_RESOURCE_PACKAGE
+            "${HUXERUI_RESOURCE_OUTPUT}/package"
     )
     _huxerui_schedule_resources(${target_name})
 endfunction()
@@ -320,6 +374,11 @@ function(huxerui_add_resources target_name)
             ""
             ${ARGN}
     )
+    if (HUXERUI_RESOURCES_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR
+                "huxerui_add_resources() received unknown arguments: ${HUXERUI_RESOURCES_UNPARSED_ARGUMENTS}"
+        )
+    endif ()
     if (NOT HUXERUI_RESOURCES_ROOT OR NOT HUXERUI_RESOURCES_NAMESPACE)
         message(FATAL_ERROR
                 "huxerui_add_resources() requires ROOT and NAMESPACE"
@@ -329,6 +388,14 @@ function(huxerui_add_resources target_name)
         message(FATAL_ERROR
                 "huxerui_add_resources() NAMESPACE must be a C++ identifier"
         )
+    endif ()
+
+    get_property(HUXERUI_RESOURCE_GRAPH_ONLY
+            TARGET ${target_name}
+            PROPERTY HUXERUI_LIBRARY_GRAPH_ONLY
+    )
+    if (HUXERUI_RESOURCE_GRAPH_ONLY)
+        return()
     endif ()
 
     file(REAL_PATH
@@ -385,4 +452,35 @@ function(huxerui_add_resources target_name)
             "${HUXERUI_RESOURCE_OUTPUT}/package"
     )
     _huxerui_schedule_resources(${target_name})
+endfunction()
+
+function(_huxerui_register_deprecated_inline_resources caller target_name resource_roots resource_namespace)
+    if (NOT resource_roots AND NOT resource_namespace)
+        return()
+    endif ()
+    if (resource_roots AND NOT resource_namespace)
+        message(FATAL_ERROR
+                "${caller}() requires RESOURCE_NAMESPACE when RESOURCES is present"
+        )
+    endif ()
+    if (resource_namespace AND NOT resource_roots)
+        message(FATAL_ERROR
+                "${caller}() RESOURCE_NAMESPACE requires RESOURCES"
+        )
+    endif ()
+    list(LENGTH resource_roots resource_root_count)
+    if (resource_root_count GREATER 1)
+        message(FATAL_ERROR
+                "${caller}() currently accepts one resource root"
+        )
+    endif ()
+    message(DEPRECATION
+            "${caller}() RESOURCES and RESOURCE_NAMESPACE are deprecated; "
+            "call huxerui_add_resources(${target_name} ROOT ... NAMESPACE ...) instead"
+    )
+    list(GET resource_roots 0 resource_root)
+    huxerui_add_resources(${target_name}
+            ROOT "${resource_root}"
+            NAMESPACE "${resource_namespace}"
+    )
 endfunction()

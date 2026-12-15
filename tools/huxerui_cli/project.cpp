@@ -1047,19 +1047,27 @@ ProjectTemplate LoadProjectTemplate(const Project& project) {
   TemporaryTree cleanup(temporary);
   std::filesystem::create_directories(temporary);
   const std::filesystem::path plan = temporary / "project.json";
-  const std::filesystem::path build = temporary / "build";
-  const ProcessCommand command{
-      "cmake",
-      {
-          "-S",
-          project.root.string(),
-          "-B",
-          build.string(),
-          "-DHUXERUI_PROJECT_PLAN_ONLY=ON",
-          "-DHUXERUI_PROJECT_PLAN_OUTPUT=" + plan.string(),
-      },
-      project.root,
-  };
+  const std::filesystem::path project_cmake = project.root / "HuxerUIProject.cmake";
+  std::vector<std::string> arguments;
+  if (std::filesystem::is_regular_file(project_cmake)) {
+    arguments = {
+        "-DHUXERUI_PROJECT_PLAN_ONLY=ON",
+        "-DHUXERUI_PROJECT_PLAN_OUTPUT=" + plan.string(),
+        "-P",
+        project_cmake.string(),
+    };
+  } else {
+    const std::filesystem::path build = temporary / "build";
+    arguments = {
+        "-S",
+        project.root.string(),
+        "-B",
+        build.string(),
+        "-DHUXERUI_PROJECT_PLAN_ONLY=ON",
+        "-DHUXERUI_PROJECT_PLAN_OUTPUT=" + plan.string(),
+    };
+  }
+  const ProcessCommand command{"cmake", std::move(arguments), project.root};
   const ProcessResult result = RunProcessCapture(command);
   if (result.exit_code != 0) {
     throw std::runtime_error("cannot generate HuxerUI project plan:\n" + result.output);

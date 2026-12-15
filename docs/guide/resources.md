@@ -2,7 +2,7 @@
 
 ## Package application resources
 
-Register the application's `resources` directory with `huxerui_add_app(... RESOURCES resources RESOURCE_NAMESPACE app)` and organize static files as follows:
+Register an application or library `resources` directory with `huxerui_add_resources(<target> ROOT resources NAMESPACE <ns>)` and organize static files as follows:
 
 ```text
 resources/
@@ -19,16 +19,20 @@ resources/
 
 Include the generated `<app_resources.h>` for typed keys in `app::images`, `app::raw`, and `app::strings`. `Image(app::images::logo)` and `Text(app::strings::welcome)` resolve under the mounted `Environment`, while Apple asset catalogs, Android manifests, and other shell assets stay in their platform projects.
 
-Libraries register their primary resource root with `huxerui_add_library`; add extra roots to any target in precedence order with `huxerui_add_resources`:
+Call `huxerui_add_resources` as many times as needed on any application or library target in precedence order:
 
 ```cmake
+huxerui_add_resources(my_app
+        ROOT "${CMAKE_CURRENT_SOURCE_DIR}/resources"
+        NAMESPACE app
+)
 huxerui_add_resources(my_app
         ROOT "${CMAKE_CURRENT_SOURCE_DIR}/branding"
         NAMESPACE app
 )
 ```
 
-`NAMESPACE` names both the resource domain and generated C++ namespace. Later roots override matching variants while keeping others, roots on the same target must not overlap, and library resources flow into the application package through `huxerui_use_library`.
+`NAMESPACE` names both the resource domain and generated C++ namespace. Later roots override matching variants while keeping others, roots on the same target must not overlap, and library resources flow into the application package automatically through `huxerui_use_library` or `target_link_libraries`.
 
 PNG, JPEG, and SVG files under `images/` generate image keys. Name density variants with `@2x` or `@3x` using the same logical size at each declared scale; SVGs provide one scale-independent variant (see the [compiled SVG subset](../design/resources.md#rawresource-raster-and-vector-assets)).
 

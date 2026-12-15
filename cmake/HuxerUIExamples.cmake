@@ -10,19 +10,10 @@ function(huxerui_add_example target_name bundle_name bundle_identifier)
         )
     endif ()
 
-    set(HUXERUI_EXAMPLE_RESOURCE_OUTPUT_ARGUMENTS)
-    if (ANDROID AND HUXERUI_ANDROID_RESOURCE_OUTPUT_ROOT)
-        list(APPEND HUXERUI_EXAMPLE_RESOURCE_OUTPUT_ARGUMENTS
-                RESOURCE_OUTPUT_DIRECTORY
-                "${HUXERUI_ANDROID_RESOURCE_OUTPUT_ROOT}/${ANDROID_ABI}"
-        )
-    endif ()
-
     huxerui_add_app(${target_name}
             SOURCES ${HUXERUI_EXAMPLE_SOURCES}
             BUNDLE_NAME "${bundle_name}"
             BUNDLE_IDENTIFIER "${bundle_identifier}"
-            ${HUXERUI_EXAMPLE_RESOURCE_OUTPUT_ARGUMENTS}
     )
 
     if (EMSCRIPTEN)

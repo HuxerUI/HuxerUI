@@ -123,6 +123,16 @@ function(_huxerui_schedule_ios_app_core target_name)
     endif ()
 endfunction()
 
+function(_huxerui_write_scheduled_library_graphs)
+    get_property(HUXERUI_LIBRARY_GRAPH_TARGETS
+            DIRECTORY
+            PROPERTY HUXERUI_LIBRARY_GRAPH_TARGETS
+    )
+    foreach (HUXERUI_LIBRARY_GRAPH_TARGET IN LISTS HUXERUI_LIBRARY_GRAPH_TARGETS)
+        _huxerui_write_library_graph(${HUXERUI_LIBRARY_GRAPH_TARGET})
+    endforeach ()
+endfunction()
+
 function(huxerui_add_app target_name)
     cmake_parse_arguments(HUXERUI_APP
             ""
@@ -130,6 +140,11 @@ function(huxerui_add_app target_name)
             "SOURCES;RESOURCES"
             ${ARGN}
     )
+    if (HUXERUI_APP_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR
+                "huxerui_add_app() received unknown arguments: ${HUXERUI_APP_UNPARSED_ARGUMENTS}"
+        )
+    endif ()
 
     if (TARGET ${target_name})
         message(FATAL_ERROR
@@ -139,17 +154,6 @@ function(huxerui_add_app target_name)
     if (NOT HUXERUI_APP_SOURCES)
         message(FATAL_ERROR
                 "huxerui_add_app() requires at least one source"
-        )
-    endif ()
-    if (HUXERUI_APP_RESOURCES AND NOT HUXERUI_APP_RESOURCE_NAMESPACE)
-        message(FATAL_ERROR
-                "huxerui_add_app() requires RESOURCE_NAMESPACE when RESOURCES is present"
-        )
-    endif ()
-    list(LENGTH HUXERUI_APP_RESOURCES HUXERUI_APP_RESOURCE_ROOT_COUNT)
-    if (HUXERUI_APP_RESOURCE_ROOT_COUNT GREATER 1)
-        message(FATAL_ERROR
-                "huxerui_add_app() currently accepts one resource root"
         )
     endif ()
     set(HUXERUI_APP_INSTALL_COMPONENT "HuxerUIApplication")
@@ -177,8 +181,29 @@ function(huxerui_add_app target_name)
                 HUXERUI_LIBRARY_GRAPH_OUTPUT
                 "${HUXERUI_APP_LIBRARY_GRAPH_OUTPUT}"
         )
-        cmake_language(EVAL CODE
-                "cmake_language(DEFER CALL _huxerui_write_library_graph [[${target_name}]])"
+        get_target_property(HUXERUI_GRAPH_TARGET_SOURCE_DIR ${target_name} SOURCE_DIR)
+        set_property(DIRECTORY "${HUXERUI_GRAPH_TARGET_SOURCE_DIR}" APPEND PROPERTY
+                HUXERUI_LIBRARY_GRAPH_TARGETS
+                "${target_name}"
+        )
+        get_property(HUXERUI_GRAPH_CALLBACK_SCHEDULED
+                DIRECTORY "${HUXERUI_GRAPH_TARGET_SOURCE_DIR}"
+                PROPERTY HUXERUI_LIBRARY_GRAPH_CALLBACK_SCHEDULED
+        )
+        if (NOT HUXERUI_GRAPH_CALLBACK_SCHEDULED)
+            set_property(DIRECTORY "${HUXERUI_GRAPH_TARGET_SOURCE_DIR}" PROPERTY
+                    HUXERUI_LIBRARY_GRAPH_CALLBACK_SCHEDULED TRUE
+            )
+            cmake_language(DEFER
+                    DIRECTORY "${HUXERUI_GRAPH_TARGET_SOURCE_DIR}"
+                    CALL _huxerui_write_scheduled_library_graphs
+            )
+        endif ()
+        _huxerui_register_deprecated_inline_resources(
+                "huxerui_add_app"
+                ${target_name}
+                "${HUXERUI_APP_RESOURCES}"
+                "${HUXERUI_APP_RESOURCE_NAMESPACE}"
         )
         return()
     endif ()
@@ -220,13 +245,13 @@ function(huxerui_add_app target_name)
             "${HUXERUI_APP_INSTALL_COMPONENT}"
     )
 
-    target_compile_features(${target_name} PRIVATE cxx_std_20)
-    target_compile_options(${target_name} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
-    _huxerui_configure_optimization(${target_name})
-    target_link_libraries(${target_name} PRIVATE
-            ${HUXERUI_APP_FRAMEWORK_TARGET}
-    )
+    _huxerui_configure_common_target(${target_name} ${HUXERUI_APP_FRAMEWORK_TARGET})
 
+    if (NOT HUXERUI_APP_RESOURCE_OUTPUT_DIRECTORY AND ANDROID AND HUXERUI_ANDROID_RESOURCE_OUTPUT_ROOT)
+        set(HUXERUI_APP_RESOURCE_OUTPUT_DIRECTORY
+                "${HUXERUI_ANDROID_RESOURCE_OUTPUT_ROOT}/${ANDROID_ABI}"
+        )
+    endif ()
     if (HUXERUI_APP_RESOURCE_OUTPUT_DIRECTORY)
         get_filename_component(HUXERUI_APP_RESOURCE_OUTPUT_DIRECTORY
                 "${HUXERUI_APP_RESOURCE_OUTPUT_DIRECTORY}"
@@ -260,18 +285,16 @@ function(huxerui_add_app target_name)
         endif ()
     endif ()
 
-    huxerui_enable_codegen(${target_name})
     _huxerui_append_resource_package_input(
             ${target_name}
             "${HUXERUI_APP_FRAMEWORK_RESOURCE_PACKAGE}"
     )
-    if (HUXERUI_APP_RESOURCES)
-        list(GET HUXERUI_APP_RESOURCES 0 HUXERUI_APP_RESOURCE_ROOT)
-        huxerui_add_resources(${target_name}
-                ROOT "${HUXERUI_APP_RESOURCE_ROOT}"
-                NAMESPACE "${HUXERUI_APP_RESOURCE_NAMESPACE}"
-        )
-    endif ()
+    _huxerui_register_deprecated_inline_resources(
+            "huxerui_add_app"
+            ${target_name}
+            "${HUXERUI_APP_RESOURCES}"
+            "${HUXERUI_APP_RESOURCE_NAMESPACE}"
+    )
 
     if (IOS)
         set_property(TARGET ${target_name} PROPERTY

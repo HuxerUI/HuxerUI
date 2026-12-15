@@ -13,6 +13,8 @@ file(MAKE_DIRECTORY
         "${PROJECT_ROOT}/framework-override/raw"
         "${PROJECT_ROOT}/leaf/include"
         "${PROJECT_ROOT}/leaf/resources/raw"
+        "${PROJECT_ROOT}/plain_lib/resources/raw"
+        "${PROJECT_ROOT}/legacy_lib/resources/raw"
         "${PROJECT_ROOT}/library/resources/raw"
         "${PROJECT_ROOT}/override/raw"
         "${PROJECT_ROOT}/resources/raw"
@@ -25,6 +27,10 @@ file(WRITE "${PROJECT_ROOT}/leaf/include/leaf.h" "#pragma once\nint leaf();\n")
 file(WRITE "${PROJECT_ROOT}/leaf/leaf.cpp" "#include <leaf.h>\nint leaf() { return 42; }\n")
 file(WRITE "${PROJECT_ROOT}/leaf/resources/raw/transitive.txt" "leaf")
 file(WRITE "${PROJECT_ROOT}/leaf/resources/raw/override.txt" "library")
+file(WRITE "${PROJECT_ROOT}/plain_lib/plain.cpp" "int plain_lib_value() { return 7; }\n")
+file(WRITE "${PROJECT_ROOT}/plain_lib/resources/raw/native_link.txt" "via_target_link_libraries")
+file(WRITE "${PROJECT_ROOT}/legacy_lib/legacy.cpp" "int legacy_lib_value() { return 3; }\n")
+file(WRITE "${PROJECT_ROOT}/legacy_lib/resources/raw/legacy.txt" "via_deprecated_inline_resources")
 file(WRITE "${PROJECT_ROOT}/transitive-override/raw/override.txt" "application")
 file(WRITE "${PROJECT_ROOT}/base/raw/config.txt" "base")
 file(WRITE "${PROJECT_ROOT}/base/raw/kept.txt" "kept")
@@ -40,8 +46,16 @@ file(WRITE "${PROJECT_ROOT}/library/CMakeLists.txt"
         ")\n"
 )
 file(WRITE "${PROJECT_ROOT}/leaf/CMakeLists.txt"
-        "huxerui_add_library(resource_leaf SOURCES leaf.cpp RESOURCES resources RESOURCE_NAMESPACE leaf)\n"
-        "target_include_directories(resource_leaf PUBLIC \"${PROJECT_ROOT}/leaf/include\")\n"
+        "huxerui_add_library(resource_leaf SOURCES leaf.cpp PUBLIC_INCLUDES \"${PROJECT_ROOT}/leaf/include\")\n"
+        "huxerui_add_resources(resource_leaf ROOT resources NAMESPACE leaf)\n"
+)
+file(WRITE "${PROJECT_ROOT}/plain_lib/CMakeLists.txt"
+        "add_library(plain_huxerui_lib STATIC plain.cpp)\n"
+        "huxerui_configure_library(plain_huxerui_lib)\n"
+        "huxerui_add_resources(plain_huxerui_lib ROOT resources NAMESPACE plain)\n"
+)
+file(WRITE "${PROJECT_ROOT}/legacy_lib/CMakeLists.txt"
+        "huxerui_add_library(legacy_huxerui_lib SOURCES legacy.cpp RESOURCES resources RESOURCE_NAMESPACE legacy)\n"
 )
 file(WRITE "${PROJECT_ROOT}/CMakeLists.txt"
         "cmake_minimum_required(VERSION 3.20)\n"
@@ -56,6 +70,10 @@ file(WRITE "${PROJECT_ROOT}/CMakeLists.txt"
         "add_executable(resource_app MACOSX_BUNDLE resource_app.cpp)\n"
         "_huxerui_compile_builtin_resources(resource_app HUXERUI_BUILTIN_RESOURCE_PACKAGE)\n"
         "_huxerui_append_resource_package_input(resource_app \"\${HUXERUI_BUILTIN_RESOURCE_PACKAGE}\")\n"
+        "add_subdirectory(plain_lib)\n"
+        "target_link_libraries(resource_app PRIVATE plain_huxerui_lib)\n"
+        "add_subdirectory(legacy_lib)\n"
+        "target_link_libraries(resource_app PRIVATE legacy_huxerui_lib)\n"
         "huxerui_add_library(resource_wrapper SOURCES wrapper.cpp)\n"
         "huxerui_use_library(resource_app TARGET resource_wrapper)\n"
         "huxerui_use_library(resource_wrapper PUBLIC TARGET resource_leaf PATH leaf)\n"
@@ -81,6 +99,11 @@ if (NOT CONFIGURE_RESULT EQUAL 0)
             "Resource merge configure failed:\n${CONFIGURE_OUTPUT}${CONFIGURE_ERROR}"
     )
 endif ()
+if (NOT "${CONFIGURE_OUTPUT}${CONFIGURE_ERROR}" MATCHES "huxerui_add_library\\(\\) RESOURCES and RESOURCE_NAMESPACE are deprecated")
+    message(FATAL_ERROR
+            "Deprecated inline RESOURCES did not emit a deprecation warning:\n${CONFIGURE_OUTPUT}${CONFIGURE_ERROR}"
+    )
+endif ()
 
 execute_process(
         COMMAND "${CMAKE_COMMAND}" --build "${BUILD_ROOT}"
@@ -98,6 +121,14 @@ endif ()
 if (EXISTS "${BUILD_ROOT}/huxerui-resources/no_resource_app")
     message(FATAL_ERROR "Resource scheduling created output for a target without resources")
 endif ()
+if (EXISTS "${BUILD_ROOT}/huxerui-resources/resource_wrapper")
+    message(FATAL_ERROR "Forwarding library without own resources should not generate an intermediate resource package")
+endif ()
+file(GLOB_RECURSE STAGED_LIBRARY_RESOURCES LIST_DIRECTORIES true "${BUILD_ROOT}/*")
+list(FILTER STAGED_LIBRARY_RESOURCES INCLUDE REGEX "(plain_huxerui_lib|resource_leaf)[^/]*\\.resources$")
+if (STAGED_LIBRARY_RESOURCES)
+    message(FATAL_ERROR "Static libraries must not stage desktop .resources directories: ${STAGED_LIBRARY_RESOURCES}")
+endif ()
 
 set(RESOURCE_OUTPUT "${BUILD_ROOT}/huxerui-resources/resource_app")
 set(BUILTIN_RESOURCE_OUTPUT "${BUILD_ROOT}/huxerui-builtin-resources")
@@ -108,6 +139,8 @@ file(READ "${RESOURCE_OUTPUT}/package/huxerui/huxerui/raw/framework.txt" FRAMEWO
 file(READ "${RESOURCE_OUTPUT}/package/huxerui/huxerui/raw/framework-kept.txt" FRAMEWORK_KEPT_VALUE)
 file(READ "${RESOURCE_OUTPUT}/package/huxerui/leaf/raw/transitive.txt" TRANSITIVE_VALUE)
 file(READ "${RESOURCE_OUTPUT}/package/huxerui/leaf/raw/override.txt" TRANSITIVE_OVERRIDE_VALUE)
+file(READ "${RESOURCE_OUTPUT}/package/huxerui/plain/raw/native_link.txt" NATIVE_LINK_VALUE)
+file(READ "${RESOURCE_OUTPUT}/package/huxerui/legacy/raw/legacy.txt" LEGACY_LINK_VALUE)
 file(READ "${RESOURCE_OUTPUT}/include/app_resources.h" APP_HEADER)
 file(READ "${RESOURCE_OUTPUT}/include/editor_resources.h" LIBRARY_HEADER)
 file(READ "${RESOURCE_OUTPUT}/include/huxerui_resources.h" FRAMEWORK_HEADER)
@@ -118,7 +151,9 @@ if (NOT CONFIG_VALUE STREQUAL "override"
         OR NOT FRAMEWORK_VALUE STREQUAL "application"
         OR NOT FRAMEWORK_KEPT_VALUE STREQUAL "framework-kept"
         OR NOT TRANSITIVE_VALUE STREQUAL "leaf"
-        OR NOT TRANSITIVE_OVERRIDE_VALUE STREQUAL "application")
+        OR NOT TRANSITIVE_OVERRIDE_VALUE STREQUAL "application"
+        OR NOT NATIVE_LINK_VALUE STREQUAL "via_target_link_libraries"
+        OR NOT LEGACY_LINK_VALUE STREQUAL "via_deprecated_inline_resources")
     message(FATAL_ERROR "Ordered resource merge produced unexpected payloads")
 endif ()
 if (NOT APP_HEADER MATCHES "namespace app \\{"

@@ -53,31 +53,105 @@ function(_huxerui_json_escape input output)
     set(${output} "${value}" PARENT_SCOPE)
 endfunction()
 
-function(_huxerui_collect_library_dependencies target_name dependency_path libraries_variable requested_targets_variable)
-    get_property(libraries TARGET ${target_name} PROPERTY HUXERUI_LIBRARIES)
-    get_property(requested_targets TARGET ${target_name} PROPERTY HUXERUI_REQUESTED_LIBRARY_TARGETS)
-    list(LENGTH libraries library_count)
-    list(LENGTH requested_targets requested_target_count)
-    if (NOT library_count EQUAL requested_target_count)
+function(_huxerui_configure_common_target target_name framework_target)
+    target_compile_features(${target_name} PRIVATE cxx_std_20)
+    set_target_properties(${target_name} PROPERTIES CXX_EXTENSIONS OFF)
+    target_compile_options(${target_name} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+    _huxerui_configure_optimization(${target_name})
+    target_link_libraries(${target_name} PRIVATE ${framework_target})
+    huxerui_enable_codegen(${target_name})
+endfunction()
+
+function(_huxerui_collect_direct_link_targets target_name resolved_variable requested_variable)
+    get_property(explicit_libraries TARGET ${target_name} PROPERTY HUXERUI_LIBRARIES)
+    get_property(explicit_requested TARGET ${target_name} PROPERTY HUXERUI_REQUESTED_LIBRARY_TARGETS)
+    list(LENGTH explicit_libraries explicit_count)
+    list(LENGTH explicit_requested requested_count)
+    if (NOT explicit_count EQUAL requested_count)
         message(FATAL_ERROR
                 "HuxerUI library graph target identity is inconsistent for ${target_name}"
         )
     endif ()
 
+    set(resolved_edges ${explicit_libraries})
+    set(requested_edges ${explicit_requested})
+
+    get_target_property(target_type ${target_name} TYPE)
+    set(native_links)
+    if (NOT target_type STREQUAL "INTERFACE_LIBRARY")
+        get_property(link_libs TARGET ${target_name} PROPERTY LINK_LIBRARIES)
+        if (link_libs)
+            list(APPEND native_links ${link_libs})
+        endif ()
+    endif ()
+    get_property(interface_link_libs TARGET ${target_name} PROPERTY INTERFACE_LINK_LIBRARIES)
+    if (interface_link_libs)
+        list(APPEND native_links ${interface_link_libs})
+    endif ()
+
+    foreach (raw_entry IN LISTS native_links)
+        set(entry "${raw_entry}")
+        if (entry MATCHES "^\\$<LINK_ONLY:([^<>]+)>$")
+            set(entry "${CMAKE_MATCH_1}")
+        endif ()
+        if (NOT entry OR entry MATCHES "^\\$<" OR entry MATCHES "^::@"
+                OR entry STREQUAL "debug" OR entry STREQUAL "optimized" OR entry STREQUAL "general")
+            continue()
+        endif ()
+        if (NOT TARGET "${entry}")
+            continue()
+        endif ()
+        _huxerui_resolve_library_target("${entry}" resolved_entry)
+        if (resolved_entry STREQUAL target_name OR resolved_entry IN_LIST resolved_edges)
+            continue()
+        endif ()
+        list(APPEND resolved_edges "${resolved_entry}")
+        list(APPEND requested_edges "${entry}")
+    endforeach ()
+
+    set(${resolved_variable} "${resolved_edges}" PARENT_SCOPE)
+    set(${requested_variable} "${requested_edges}" PARENT_SCOPE)
+endfunction()
+
+function(_huxerui_collect_library_dependencies target_name dependency_path libraries_variable requested_targets_variable)
+    set(traversal_order "PRE_ORDER")
+    if (ARGC GREATER 4 AND "${ARGV4}" STREQUAL "POST_ORDER")
+        set(traversal_order "POST_ORDER")
+    endif ()
+
+    _huxerui_collect_direct_link_targets("${target_name}" libraries requested_targets)
+
     list(APPEND dependency_path "${target_name}")
     foreach (library requested_target IN ZIP_LISTS libraries requested_targets)
+        get_property(is_huxerui_library TARGET ${library} PROPERTY HUXERUI_LIBRARY)
+        get_property(is_imported TARGET ${library} PROPERTY IMPORTED)
+        if (is_imported AND NOT is_huxerui_library)
+            continue()
+        endif ()
         if (library IN_LIST dependency_path)
-            list(JOIN dependency_path " -> " cycle)
-            message(FATAL_ERROR "HuxerUI library dependency cycle: ${cycle} -> ${library}")
+            if (is_huxerui_library)
+                list(JOIN dependency_path " -> " cycle)
+                message(FATAL_ERROR "HuxerUI library dependency cycle: ${cycle} -> ${library}")
+            endif ()
+            continue()
         endif ()
         if (library IN_LIST ${libraries_variable})
             continue()
         endif ()
-        list(APPEND ${libraries_variable} "${library}")
-        list(APPEND ${requested_targets_variable} "${requested_target}")
+        if (is_huxerui_library AND traversal_order STREQUAL "PRE_ORDER")
+            list(APPEND ${libraries_variable} "${library}")
+            list(APPEND ${requested_targets_variable} "${requested_target}")
+        endif ()
         _huxerui_collect_library_dependencies("${library}" "${dependency_path}"
                 "${libraries_variable}" "${requested_targets_variable}"
+                "${traversal_order}"
         )
+        if (is_huxerui_library AND traversal_order STREQUAL "POST_ORDER")
+            if (NOT library IN_LIST ${libraries_variable})
+                list(APPEND ${libraries_variable} "${library}")
+                list(APPEND ${requested_targets_variable} "${requested_target}")
+            endif ()
+        endif ()
     endforeach ()
     set(${libraries_variable} "${${libraries_variable}}" PARENT_SCOPE)
     set(${requested_targets_variable} "${${requested_targets_variable}}" PARENT_SCOPE)
@@ -133,11 +207,56 @@ function(_huxerui_write_library_graph target_name)
     )
 endfunction()
 
+function(huxerui_configure_library target_name)
+    if (NOT TARGET ${target_name})
+        message(FATAL_ERROR
+                "huxerui_configure_library() target does not exist: ${target_name}"
+        )
+    endif ()
+    if (ARGC GREATER 1)
+        message(FATAL_ERROR
+                "huxerui_configure_library() received unknown arguments: ${ARGN}"
+        )
+    endif ()
+
+    get_target_property(HUXERUI_LIBRARY_TARGET_TYPE ${target_name} TYPE)
+    if (NOT HUXERUI_LIBRARY_GRAPH_ONLY
+            AND (HUXERUI_LIBRARY_TARGET_TYPE STREQUAL "EXECUTABLE"
+            OR HUXERUI_LIBRARY_TARGET_TYPE STREQUAL "UTILITY"
+            OR HUXERUI_LIBRARY_TARGET_TYPE STREQUAL "INTERFACE_LIBRARY"))
+        message(FATAL_ERROR
+                "huxerui_configure_library() requires a compiled library target: ${target_name}"
+        )
+    endif ()
+
+    get_target_property(HUXERUI_LIBRARY_TARGET_SOURCE_DIR ${target_name} SOURCE_DIR)
+    file(REAL_PATH
+            "${HUXERUI_LIBRARY_TARGET_SOURCE_DIR}"
+            HUXERUI_LIBRARY_SOURCE_ROOT
+    )
+    set_property(TARGET ${target_name} PROPERTY HUXERUI_LIBRARY TRUE)
+    set_property(TARGET ${target_name} PROPERTY
+            HUXERUI_LIBRARY_SOURCE_ROOT
+            "${HUXERUI_LIBRARY_SOURCE_ROOT}"
+    )
+    set_property(TARGET ${target_name} APPEND PROPERTY EXPORT_PROPERTIES
+            HUXERUI_LIBRARY
+    )
+    if (HUXERUI_LIBRARY_GRAPH_ONLY)
+        set_property(TARGET ${target_name} PROPERTY HUXERUI_LIBRARY_GRAPH_ONLY TRUE)
+        return()
+    endif ()
+
+    set_target_properties(${target_name} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    _huxerui_select_framework_target(HUXERUI_LIBRARY_FRAMEWORK_TARGET)
+    _huxerui_configure_common_target(${target_name} ${HUXERUI_LIBRARY_FRAMEWORK_TARGET})
+endfunction()
+
 function(huxerui_add_library target_name)
     cmake_parse_arguments(HUXERUI_LIBRARY
             ""
             "RESOURCE_NAMESPACE"
-            "SOURCES;RESOURCES"
+            "SOURCES;PUBLIC_INCLUDES;RESOURCES"
             ${ARGN}
     )
     if (HUXERUI_LIBRARY_UNPARSED_ARGUMENTS)
@@ -155,60 +274,25 @@ function(huxerui_add_library target_name)
                 "huxerui_add_library() requires at least one source"
         )
     endif ()
-    if (HUXERUI_LIBRARY_RESOURCES AND NOT HUXERUI_LIBRARY_RESOURCE_NAMESPACE)
-        message(FATAL_ERROR
-                "huxerui_add_library() requires RESOURCE_NAMESPACE when RESOURCES is present"
-        )
-    endif ()
-    if (HUXERUI_LIBRARY_RESOURCE_NAMESPACE AND NOT HUXERUI_LIBRARY_RESOURCES)
-        message(FATAL_ERROR
-                "huxerui_add_library() RESOURCE_NAMESPACE requires RESOURCES"
-        )
-    endif ()
-    list(LENGTH HUXERUI_LIBRARY_RESOURCES HUXERUI_LIBRARY_RESOURCE_ROOT_COUNT)
-    if (HUXERUI_LIBRARY_RESOURCE_ROOT_COUNT GREATER 1)
-        message(FATAL_ERROR
-                "huxerui_add_library() currently accepts one resource root"
-        )
-    endif ()
     if (HUXERUI_LIBRARY_GRAPH_ONLY)
         add_library(${target_name} INTERFACE)
-        set_property(TARGET ${target_name} PROPERTY HUXERUI_LIBRARY_GRAPH_ONLY TRUE)
     else ()
         add_library(${target_name} STATIC ${HUXERUI_LIBRARY_SOURCES})
-        target_compile_features(${target_name} PRIVATE cxx_std_20)
-        set_target_properties(${target_name} PROPERTIES
-                CXX_EXTENSIONS OFF
-                POSITION_INDEPENDENT_CODE ON
-        )
     endif ()
-    file(REAL_PATH
-            "${CMAKE_CURRENT_SOURCE_DIR}"
-            HUXERUI_LIBRARY_SOURCE_ROOT
-    )
-    set_property(TARGET ${target_name} PROPERTY HUXERUI_LIBRARY TRUE)
-    set_property(TARGET ${target_name} PROPERTY
-            HUXERUI_LIBRARY_SOURCE_ROOT
-            "${HUXERUI_LIBRARY_SOURCE_ROOT}"
-    )
-    set_property(TARGET ${target_name} APPEND PROPERTY EXPORT_PROPERTIES
-            HUXERUI_LIBRARY
-    )
-    if (HUXERUI_LIBRARY_GRAPH_ONLY)
-        return()
+    huxerui_configure_library(${target_name})
+    if (HUXERUI_LIBRARY_PUBLIC_INCLUDES)
+        if (HUXERUI_LIBRARY_GRAPH_ONLY)
+            target_include_directories(${target_name} INTERFACE ${HUXERUI_LIBRARY_PUBLIC_INCLUDES})
+        else ()
+            target_include_directories(${target_name} PUBLIC ${HUXERUI_LIBRARY_PUBLIC_INCLUDES})
+        endif ()
     endif ()
-    _huxerui_select_framework_target(HUXERUI_LIBRARY_FRAMEWORK_TARGET)
-    target_link_libraries(${target_name} PRIVATE ${HUXERUI_LIBRARY_FRAMEWORK_TARGET})
-    _huxerui_configure_optimization(${target_name})
-    huxerui_enable_codegen(${target_name})
-
-    if (HUXERUI_LIBRARY_RESOURCES)
-        list(GET HUXERUI_LIBRARY_RESOURCES 0 HUXERUI_LIBRARY_RESOURCE_ROOT)
-        huxerui_add_resources(${target_name}
-                ROOT "${HUXERUI_LIBRARY_RESOURCE_ROOT}"
-                NAMESPACE "${HUXERUI_LIBRARY_RESOURCE_NAMESPACE}"
-        )
-    endif ()
+    _huxerui_register_deprecated_inline_resources(
+            "huxerui_add_library"
+            ${target_name}
+            "${HUXERUI_LIBRARY_RESOURCES}"
+            "${HUXERUI_LIBRARY_RESOURCE_NAMESPACE}"
+    )
 endfunction()
 
 function(huxerui_use_library target_name)
@@ -416,14 +500,9 @@ function(huxerui_use_library target_name)
             set(link_scope PRIVATE)
         endif ()
         target_link_libraries(${target_name} ${link_scope} ${HUXERUI_USE_LIBRARY_TARGET})
-        get_target_property(consumer_directory ${target_name} BINARY_DIR)
-        if (NOT consumer_directory STREQUAL CMAKE_CURRENT_BINARY_DIR)
-            # A resource-free link may be declared after the consumer's directory has finished.
-            _huxerui_get_library_resource_package(${HUXERUI_RESOLVED_LIBRARY_TARGET} dependency_package)
-            if (NOT dependency_package)
-                return()
-            endif ()
+        get_property(consumer_is_library TARGET ${target_name} PROPERTY HUXERUI_LIBRARY)
+        if (NOT consumer_is_library)
+            _huxerui_schedule_resources(${target_name})
         endif ()
-        _huxerui_schedule_resources(${target_name})
     endif ()
 endfunction()

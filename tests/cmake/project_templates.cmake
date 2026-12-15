@@ -34,7 +34,11 @@ endif ()
             set(project_arguments -DHUXERUI_LIBRARY_GRAPH_ONLY=ON)
         else ()
             set(source "${TEST_ROOT}/${project}")
-            set(project_arguments -DHUXERUI_PROJECT_PLAN_ONLY=ON)
+            set(project_arguments
+                    -DHUXERUI_LIBRARY_GRAPH_ONLY=ON
+                    "-DHUXERUI_HOME=${SOURCE_DIRECTORY}"
+                    "-DHUXERUI_LIBRARY_GRAPH_OUTPUT=${TEST_ROOT}/libraries.json"
+            )
         endif ()
         foreach (mode IN ITEMS default explicit environment toolchain cross_toolchain)
             set(build "${TEST_ROOT}/${project}/check-${mode}")
@@ -86,7 +90,7 @@ project(web_shell LANGUAGES CXX)
 add_executable(sample main.cpp)
 set_target_properties(sample PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output/$<CONFIG>")
 include(platform/web/huxerui.cmake)
-huxerui_configure_web_app(sample)
+huxerui_configure_platform_app(sample "HuxerUIApplication")
 ]=])
 run_checked("${CMAKE_COMMAND}" -S "${PROJECT_ROOT}" -B "${BUILD_ROOT}" -G "${HOST_GENERATOR}"
         "-DCMAKE_CXX_COMPILER=${HOST_CXX_COMPILER}" -DCMAKE_BUILD_TYPE=Release)

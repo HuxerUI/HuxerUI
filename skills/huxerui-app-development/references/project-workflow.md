@@ -25,9 +25,9 @@ huxerui run windows --config debug
 - `--java-home <path>` selects a JDK for Android without modifying `JAVA_HOME` or Gradle files.
 - `--agent` selects the Skill root copied into the project (`.agents/skills` default; also `.claude/skills`, `.zcode/skills`).
 
-Generated app layout: `CMakeLists.txt`, `src/app.cpp`, `resources/{images,raw,strings/default.properties}`, `platform/<platform>/`, `<skill-root>/huxerui-app-development/`. Root CMake globs `src/`, calls `huxerui_add_app`, registers `resources` under namespace `app`, and enables composable codegen.
+Generated app layout: `CMakeLists.txt`, `src/app.cpp`, `resources/{images,raw,strings/default.properties}`, `platform/<platform>/`, `<skill-root>/huxerui-app-development/`. Root CMake globs `src/` and `platform/<platform>/`, calls `huxerui_add_app`, registers `resources` with `huxerui_add_resources(... ROOT resources NAMESPACE app)`, and enables composable codegen.
 
-Generated library layout adds `include/<pkg>/<prod>.h`, `src/<id>.cpp`, and `examples/preview/` (a consumer app linking via `huxerui_use_library`). `--namespace` sets the C++ namespace; `--target` sets the public CMake target and projects header path, implementation target, and resource namespace (e.g., `--namespace acme::camera --target Acme::Camera` → `<acme/camera.h>`, target/resource namespace `acme_camera`, alias `Acme::Camera`; unqualified `camera` → `<camera/camera.h>` without alias). Root uses `huxerui_add_library`.
+Generated library layout adds `include/<pkg>/<prod>.h`, `src/<id>.cpp`, and `examples/preview/` (a consumer app linking via `huxerui_use_library`). `--namespace` sets the C++ namespace; `--target` sets the public CMake target and projects header path, implementation target, and resource namespace (e.g., `--namespace acme::camera --target Acme::Camera` → `<acme/camera.h>`, target/resource namespace `acme_camera`, alias `Acme::Camera`; unqualified `camera` → `<camera/camera.h>` without alias). Root uses `huxerui_add_library` (with `PUBLIC_INCLUDES`) and `huxerui_add_resources`; existing `add_library()` targets can call `huxerui_configure_library(target)` directly.
 
 Before editing an existing app, inspect root/nested `CMakeLists.txt`, `HuxerUI_DIR`/generator/compiler in the build dir, app root, theme boundary, state ownership, codegen sources, and resource namespaces. Preserve generated structure; do not re-scaffold for small edits.
 
@@ -37,7 +37,7 @@ Before editing an existing app, inspect root/nested `CMakeLists.txt`, `HuxerUI_D
 find_package(HuxerUI CONFIG REQUIRED)
 ```
 
-- Exported targets: `HuxerUI::huxerui` (shared) and `HuxerUI::huxerui_static` (static). Android uses shared; Web and iOS use static; desktop may expose both. Prefer `huxerui_add_app` to select the target, C++20, codegen, and resources.
+- Exported targets: `HuxerUI::huxerui` (shared) and `HuxerUI::huxerui_static` (static). Android uses shared; Web and iOS use static; desktop may expose both. Use `huxerui_add_app` for apps, `huxerui_add_library` or `add_library()` + `huxerui_configure_library` for libraries, and `huxerui_add_resources` for resource roots.
 - macOS SDK ships iOS slices in `share/huxerui/platform/ios/HuxerUI.xcframework`; consume via the CMake target, never by linking the archive directly.
 - Manual targets: call `huxerui_enable_codegen(target)` after adding all marked sources. Never include SDK-private paths or hand-link binaries.
 
