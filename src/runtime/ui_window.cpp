@@ -1807,6 +1807,7 @@ void UiWindow::InitializeWindow(Runtime& application_runtime, ViewFactory conten
     } else {
       state_->window_service_ = std::make_shared<WindowService>(*this);
     }
+    state_->window_service_->UpdateTitle(window_options.title);
     state_->window_service_->UpdateLifecycleState(initial_lifecycle);
     root.Provide(state_->window_service_);
     state_->scene_transition_service_ = std::make_shared<SceneTransitionService>(*state_);
@@ -2144,6 +2145,9 @@ void UiWindow::SetWindowMetrics(WindowMetrics metrics) {
   }
   const WindowMetrics previous = state_->window_->metrics;
   state_->window_->metrics = metrics;
+  if (previous.viewport != metrics.viewport) {
+    state_->window_service_->UpdateClientSize(metrics.viewport);
+  }
   if (previous.keyboard_bounds != metrics.keyboard_bounds) {
     state_->window_service_->UpdateKeyboardBounds(metrics.keyboard_bounds);
   }
@@ -2750,6 +2754,34 @@ void UiWindow::UpdateFullscreen(bool fullscreen) {
   state_->application_->RequireThread();
   ExecutionGuard guard(state_->execution_);
   state_->window_service_->UpdateFullscreen(fullscreen);
+}
+
+void UiWindow::UpdateWindowMaximized(bool maximized) {
+  if (!IsInitialized()) return;
+  state_->application_->RequireThread();
+  ExecutionGuard guard(state_->execution_);
+  state_->window_service_->UpdateMaximized(maximized);
+}
+
+void UiWindow::UpdateWindowMinimized(bool minimized) {
+  if (!IsInitialized()) return;
+  state_->application_->RequireThread();
+  ExecutionGuard guard(state_->execution_);
+  state_->window_service_->UpdateMinimized(minimized);
+}
+
+void UiWindow::UpdateWindowPosition(std::optional<Point> position) {
+  if (!IsInitialized()) return;
+  state_->application_->RequireThread();
+  ExecutionGuard guard(state_->execution_);
+  state_->window_service_->UpdatePosition(position);
+}
+
+void UiWindow::UpdateWindowDisplay(std::optional<DisplayInfo> display) {
+  if (!IsInitialized()) return;
+  state_->application_->RequireThread();
+  ExecutionGuard guard(state_->execution_);
+  state_->window_service_->UpdateDisplay(std::move(display));
 }
 
 bool UiWindow::HandleFullscreenShortcut(const KeyEvent& event) {

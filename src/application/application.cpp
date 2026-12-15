@@ -794,6 +794,7 @@ ApplicationService::ApplicationService(Runtime& runtime, std::optional<Applicati
                                        PlatformClipboard* platform_clipboard, std::optional<AppDirectories> directories)
     : runtime_(&runtime), startup_activation_(std::move(startup_activation)),
       lifecycle_state_(std::make_shared<StateCell<ApplicationLifecycleState>>(initial_lifecycle)),
+      displays_(std::make_shared<StateCell<std::vector<DisplayInfo>>>(runtime.QueryDisplays())),
       permissions_(std::move(permissions)), external_open_(std::move(external_open)),
       local_notifications_(std::move(local_notifications)), system_tray_(std::move(system_tray)),
       global_shortcuts_(std::move(global_shortcuts)),
@@ -949,6 +950,21 @@ bool ApplicationService::SupportsMultipleWindows() const {
 
 WindowCapabilities ApplicationService::WindowSupport() const {
   return SupportsMultipleWindows() ? runtime_->QueryWindowSupport() : WindowCapabilities{};
+}
+
+std::vector<DisplayInfo> ApplicationService::Displays() const {
+  if (!runtime_) return {};
+  runtime_->state_->RequireThread();
+  if (runtime_->state_->phase == ApplicationRuntimeState::Phase::Stopped) return {};
+  ObserveState(displays_);
+  return displays_->value;
+}
+
+void ApplicationService::UpdateDisplays(std::vector<DisplayInfo> displays) {
+  if (!runtime_ || displays_->value == displays) return;
+  displays_->value = std::move(displays);
+  ++displays_->version;
+  NotifyState(displays_);
 }
 
 WindowHandle ApplicationService::OpenWindow(ViewFactory content, WindowOptions options) const {
@@ -1129,6 +1145,10 @@ bool ApplicationHandle::SupportsMultipleWindows() const {
 
 WindowCapabilities ApplicationHandle::WindowSupport() const {
   return service_->WindowSupport();
+}
+
+std::vector<DisplayInfo> ApplicationHandle::Displays() const {
+  return service_->Displays();
 }
 
 WindowHandle ApplicationHandle::OpenWindow(ViewFactory content, WindowOptions options) const {

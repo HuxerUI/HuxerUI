@@ -166,6 +166,8 @@ NSCursor* MacPointerCursor(huxerui::PointerCursorKind kind) {
   huxerui::detail::MacRuntime* huxeruiApplicationRuntime;
 }
 - (void)resourceConfigurationDidChange:(NSNotification*)notification;
+
+- (void)screenParametersDidChange:(NSNotification*)notification;
 @end
 
 @interface HuxerUIAppKitMenuItem : NSMenuItem <NSMenuItemValidation> {
@@ -548,6 +550,58 @@ void SetMenuKeyEquivalent(NSMenuItem* item, Key key, KeyModifiers modifiers) {
   item.keyEquivalentModifierMask = MenuKeyModifiers(modifiers);
 }
 
+CGFloat MacPrimaryScreenHeight() noexcept {
+  NSScreen* primary = NSScreen.screens.firstObject;
+  return primary != nil ? primary.frame.size.height : 0.0;
+}
+
+Rect MacNSRectToTopLeft(NSRect rect, CGFloat primary_height) noexcept {
+  return detail::MacAppKitRectToTopLeft(
+      Rect{
+          static_cast<float>(rect.origin.x),
+          static_cast<float>(rect.origin.y),
+          static_cast<float>(rect.size.width),
+          static_cast<float>(rect.size.height),
+      },
+      static_cast<float>(primary_height));
+}
+
+NSPoint MacTopLeftToNSPoint(Point top_left, CGFloat frame_height, CGFloat primary_height) noexcept {
+  const Point origin = detail::MacTopLeftOriginToAppKitOrigin(
+      top_left, static_cast<float>(frame_height), static_cast<float>(primary_height));
+  return NSMakePoint(static_cast<CGFloat>(origin.x), static_cast<CGFloat>(origin.y));
+}
+
+DisplayInfo MacDisplayInfoForScreen(NSScreen* screen, CGFloat primary_height, bool is_primary) {
+  NSNumber* screen_number = screen.deviceDescription[@"NSScreenNumber"];
+  std::string id = screen_number != nil ? std::to_string(screen_number.unsignedIntValue) : "display";
+  NSString* localized_name = screen.localizedName;
+  const char* utf8_name = localized_name != nil ? localized_name.UTF8String : nullptr;
+  std::string name = (utf8_name != nullptr && utf8_name[0] != '\0') ? std::string(utf8_name) : id;
+  const float scale = screen.backingScaleFactor > 0.0 ? static_cast<float>(screen.backingScaleFactor) : 1.0F;
+  return DisplayInfo{
+      .id = std::move(id),
+      .name = std::move(name),
+      .bounds = MacNSRectToTopLeft(screen.frame, primary_height),
+      .work_area = MacNSRectToTopLeft(screen.visibleFrame, primary_height),
+      .scale_factor = scale,
+      .is_primary = is_primary,
+  };
+}
+
+std::vector<DisplayInfo> QueryMacDisplays() {
+  @autoreleasepool {
+    NSArray<NSScreen*>* screens = NSScreen.screens;
+    std::vector<DisplayInfo> displays;
+    displays.reserve(screens.count);
+    const CGFloat primary_height = MacPrimaryScreenHeight();
+    for (NSUInteger index = 0; index < screens.count; ++index) {
+      displays.push_back(MacDisplayInfoForScreen(screens[index], primary_height, index == 0));
+    }
+    return displays;
+  }
+}
+
 } // namespace
 
 GestureSettings MacGestureDefaults() noexcept {
@@ -601,8 +655,16 @@ public:
         .always_on_top = true,
         .non_activating = true,
         .pointer_pass_through = true,
+        .resize_control = true,
+        .position_control = true,
     };
   }
+
+  std::vector<DisplayInfo> QueryDisplays() const override {
+    return QueryMacDisplays();
+  }
+
+  void RefreshDisplays();
 
   std::unique_ptr<UiWindow> CreateUiWindow(ViewFactory content, const WindowOptions& options) override;
 
@@ -648,6 +710,10 @@ public:
     [NSNotificationCenter.defaultCenter addObserver:delegate_
                                            selector:@selector(resourceConfigurationDidChange:)
                                                name:NSCurrentLocaleDidChangeNotification
+                                             object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:delegate_
+                                           selector:@selector(screenParametersDidChange:)
+                                               name:NSApplicationDidChangeScreenParametersNotification
                                              object:nil];
   }
 
@@ -936,9 +1002,9 @@ public:
       }
       if (options.always_on_top) window_.level = NSFloatingWindowLevel;
       window_.ignoresMouseEvents = options.pointer_pass_through;
-      if (options.minimum_size.has_value()) {
-        window_.contentMinSize = NSMakeSize(options.minimum_size->width, options.minimum_size->height);
-      }
+      minimum_size_ = options.minimum_size;
+      maximum_size_ = options.maximum_size;
+      ApplyContentSizeLimits();
       window_.title = [NSString stringWithUTF8String:options.title.c_str()];
       window_.acceptsMouseMovedEvents = YES;
       window_.delegate = delegate_;
@@ -968,7 +1034,15 @@ public:
                                              selector:@selector(resourceConfigurationDidChange:)
                                                  name:NSCurrentLocaleDidChangeNotification
                                                object:nil];
-      [window_ center];
+      if (options.initial_position.has_value()) {
+        const NSPoint origin = MacTopLeftToNSPoint(
+            *options.initial_position, window_.frame.size.height, MacPrimaryScreenHeight());
+        [window_ setFrameOrigin:origin];
+      } else if (options.center_on_open) {
+        CenterWindowOnScreen(NSScreen.screens.firstObject);
+      } else {
+        [window_ center];
+      }
       if (activatable_) [window_ makeFirstResponder:view_];
       UiWindow::UpdateResourceConfiguration(Configuration());
       RefreshSystemTheme();
@@ -977,6 +1051,9 @@ public:
           static_cast<float>(view_.bounds.size.width),
           static_cast<float>(view_.bounds.size.height),
       });
+      SyncWindowMaximizedMinimized();
+      SyncWindowPosition();
+      SyncWindowDisplay();
       RequestFrameAt(Now());
     }
   }
@@ -1134,6 +1211,72 @@ public:
     [window_ toggleFullScreen:nil];
   }
 
+  bool SetWindowTitle(std::string_view title) override {
+    if (window_ == nil) return false;
+    NSString* value = [[NSString alloc] initWithBytes:title.data() length:title.size() encoding:NSUTF8StringEncoding];
+    if (value == nil) return false;
+    window_.title = value;
+    return true;
+  }
+
+  bool SetWindowClientSize(Size size) override {
+    if (window_ == nil || [window_ isZoomed] || window_.miniaturized ||
+        (window_.styleMask & NSWindowStyleMaskFullScreen) != 0) {
+      return false;
+    }
+    const NSRect current_frame = window_.frame;
+    NSRect target_frame = [window_ frameRectForContentRect:NSMakeRect(0.0, 0.0, size.width, size.height)];
+    target_frame.origin.x = current_frame.origin.x;
+    target_frame.origin.y = NSMaxY(current_frame) - target_frame.size.height;
+    [window_ setFrame:target_frame display:YES];
+    return true;
+  }
+
+  bool SetWindowMinimumSize(std::optional<Size> size) override {
+    if (window_ == nil) return false;
+    minimum_size_ = size;
+    ApplyContentSizeLimits();
+    EnforceCurrentSizeLimits();
+    return true;
+  }
+
+  bool SetWindowMaximumSize(std::optional<Size> size) override {
+    if (window_ == nil) return false;
+    maximum_size_ = size;
+    ApplyContentSizeLimits();
+    EnforceCurrentSizeLimits();
+    return true;
+  }
+
+  bool SetWindowResizable(bool resizable) override {
+    if (window_ == nil) return false;
+    if (resizable) {
+      window_.styleMask |= NSWindowStyleMaskResizable;
+    } else {
+      window_.styleMask &= ~NSWindowStyleMaskResizable;
+    }
+    return true;
+  }
+
+  bool SetWindowPosition(Point position) override {
+    if (window_ == nil || [window_ isZoomed] || window_.miniaturized ||
+        (window_.styleMask & NSWindowStyleMaskFullScreen) != 0) {
+      return false;
+    }
+    const NSPoint origin = MacTopLeftToNSPoint(position, window_.frame.size.height, MacPrimaryScreenHeight());
+    [window_ setFrameOrigin:origin];
+    return true;
+  }
+
+  bool CenterWindow() override {
+    if (window_ == nil || [window_ isZoomed] || window_.miniaturized ||
+        (window_.styleMask & NSWindowStyleMaskFullScreen) != 0) {
+      return false;
+    }
+    NSScreen* screen = window_.screen != nil ? window_.screen : NSScreen.mainScreen;
+    return CenterWindowOnScreen(screen);
+  }
+
   void FullscreenTransitionStarted() {
     if (!fullscreen_transition_) pending_fullscreen_.reset();
     fullscreen_transition_ = true;
@@ -1191,6 +1334,7 @@ public:
   void NoteWindowMoved() noexcept {
     drag_region_window_moved_ = true;
     ClearDragRegionDoubleClickState();
+    SyncWindowPosition();
   }
 
   void HandleTitleBarDoubleClick() {
@@ -1274,7 +1418,33 @@ public:
     if (view_ != nil) {
       UpdateWindowMetrics({static_cast<float>(view_.bounds.size.width), static_cast<float>(view_.bounds.size.height)});
     }
+    SyncWindowMaximizedMinimized();
+    SyncWindowPosition();
     InvalidateTextInputGeometry();
+  }
+
+  void SyncWindowMaximizedMinimized() {
+    if (!IsInitialized() || window_ == nil) return;
+    const bool fullscreen = (window_.styleMask & NSWindowStyleMaskFullScreen) != 0;
+    UpdateWindowMaximized(!fullscreen && [window_ isZoomed]);
+    UpdateWindowMinimized(window_.miniaturized);
+  }
+
+  void SyncWindowPosition() {
+    if (!IsInitialized() || window_ == nil) return;
+    const Rect outer = MacNSRectToTopLeft(window_.frame, MacPrimaryScreenHeight());
+    UpdateWindowPosition({outer.x, outer.y});
+  }
+
+  void SyncWindowDisplay() {
+    if (!IsInitialized() || window_ == nil) return;
+    NSScreen* screen = window_.screen;
+    if (screen != nil) {
+      UpdateWindowDisplay(
+          MacDisplayInfoForScreen(screen, MacPrimaryScreenHeight(), screen == NSScreen.screens.firstObject));
+    } else {
+      UpdateWindowDisplay(std::nullopt);
+    }
   }
 
   void CommitFrameAndInvalidate() {
@@ -1583,11 +1753,55 @@ private:
     return invalidated;
   }
 
+  void ApplyContentSizeLimits() {
+    if (window_ == nil) return;
+    const auto [resolved_min, resolved_max] = ResolveMacContentSizeLimits(minimum_size_, maximum_size_);
+    window_.contentMinSize = NSMakeSize(resolved_min.width, resolved_min.height);
+    window_.contentMaxSize = NSMakeSize(resolved_max.width, resolved_max.height);
+  }
+
+  void EnforceCurrentSizeLimits() {
+    if (window_ == nil || view_ == nil || [window_ isZoomed] || window_.miniaturized ||
+        (window_.styleMask & NSWindowStyleMaskFullScreen) != 0) {
+      return;
+    }
+    const Size current{
+        static_cast<float>(view_.bounds.size.width),
+        static_cast<float>(view_.bounds.size.height),
+    };
+    Size target = current;
+    if (maximum_size_.has_value()) {
+      target.width = std::min(target.width, maximum_size_->width);
+      target.height = std::min(target.height, maximum_size_->height);
+    }
+    if (minimum_size_.has_value()) {
+      target.width = std::max(target.width, minimum_size_->width);
+      target.height = std::max(target.height, minimum_size_->height);
+    }
+    if (std::abs(target.width - current.width) > 0.5F || std::abs(target.height - current.height) > 0.5F) {
+      HUXERUI_DISCARD(SetWindowClientSize(target));
+    }
+  }
+
+  bool CenterWindowOnScreen(NSScreen* screen) {
+    if (window_ == nil || screen == nil) return false;
+    const NSRect work = screen.visibleFrame;
+    const NSRect frame = window_.frame;
+    const Point origin = MacCenteredOriginInWorkArea(
+        {static_cast<float>(work.origin.x), static_cast<float>(work.origin.y),
+         static_cast<float>(work.size.width), static_cast<float>(work.size.height)},
+        {static_cast<float>(frame.size.width), static_cast<float>(frame.size.height)});
+    [window_ setFrameOrigin:NSMakePoint(static_cast<CGFloat>(origin.x), static_cast<CGFloat>(origin.y))];
+    return true;
+  }
+
   AppKitRenderer renderer_;
   bool custom_chrome_ = false;
   bool borderless_ = false;
   bool activatable_ = true;
   float custom_title_bar_height_ = 0.0F;
+  std::optional<Size> minimum_size_;
+  std::optional<Size> maximum_size_;
   __strong NSWindow* window_ = nil;
   __strong HuxerUIView* view_ = nil;
   __strong HuxerUIWindowDelegate* delegate_ = nil;
@@ -1609,6 +1823,20 @@ std::unique_ptr<UiWindow> MacRuntime::CreateUiWindow(ViewFactory content, const 
   auto window = std::make_unique<MacUiWindow>();
   window->Initialize(*this, std::move(content), options);
   return window;
+}
+
+void MacRuntime::RefreshDisplays() {
+  if (!IsInitialized() || stopped_) return;
+  Runtime::UpdateDisplays(QueryDisplays());
+  for (NSWindow* window in NSApplication.sharedApplication.windows) {
+    id<NSWindowDelegate> delegate = window.delegate;
+    if (![(id)delegate isKindOfClass:HuxerUIWindowDelegate.class]) continue;
+    auto* ui = ((HuxerUIWindowDelegate*)delegate)->huxeruiWindow;
+    if (ui == nullptr || !ui->IsInitialized()) continue;
+    ExecutionGuard guard(InternalAccess::WindowExecution(*ui));
+    ui->SyncWindowDisplay();
+    ui->SyncWindowPosition();
+  }
 }
 
 void MacRuntime::UpdateWindows() {
@@ -2613,6 +2841,10 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
   if (huxeruiApplicationRuntime != nullptr) huxeruiApplicationRuntime->UpdateResourceConfiguration();
 }
 
+- (void)screenParametersDidChange:(NSNotification*)notification {
+  if (huxeruiApplicationRuntime != nullptr) huxeruiApplicationRuntime->RefreshDisplays();
+}
+
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)sender {
   return NO;
 }
@@ -2671,6 +2903,7 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
   if (huxeruiWindow != nullptr && huxeruiWindow->IsInitialized()) {
     huxeruiWindow->UpdateResourceConfiguration();
     huxeruiWindow->WindowGeometryChanged();
+    huxeruiWindow->SyncWindowDisplay();
   }
 }
 
@@ -2728,13 +2961,19 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
 - (void)windowDidMiniaturize:(NSNotification*)notification {
   huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
       huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
-  if (huxeruiWindow != nullptr && huxeruiWindow->IsInitialized()) huxeruiWindow->UpdateWindowLifecycleState();
+  if (huxeruiWindow != nullptr && huxeruiWindow->IsInitialized()) {
+    huxeruiWindow->UpdateWindowLifecycleState();
+    huxeruiWindow->SyncWindowMaximizedMinimized();
+  }
 }
 
 - (void)windowDidDeminiaturize:(NSNotification*)notification {
   huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
       huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
-  if (huxeruiWindow != nullptr && huxeruiWindow->IsInitialized()) huxeruiWindow->UpdateWindowLifecycleState();
+  if (huxeruiWindow != nullptr && huxeruiWindow->IsInitialized()) {
+    huxeruiWindow->UpdateWindowLifecycleState();
+    huxeruiWindow->SyncWindowMaximizedMinimized();
+  }
 }
 
 @end

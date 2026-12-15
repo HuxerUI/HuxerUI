@@ -485,6 +485,10 @@ public:
 
   WindowCapabilities WindowSupport() const;
 
+  std::vector<DisplayInfo> Displays() const;
+
+  void UpdateDisplays(std::vector<DisplayInfo> displays);
+
   WindowHandle OpenWindow(ViewFactory content, WindowOptions options) const;
 
   OffscreenSession CreateOffscreenSession(ViewFactory content, Size viewport,
@@ -511,6 +515,7 @@ private:
   Runtime* runtime_;
   std::optional<ApplicationActivation> startup_activation_;
   std::shared_ptr<StateCell<ApplicationLifecycleState>> lifecycle_state_;
+  std::shared_ptr<StateCell<std::vector<DisplayInfo>>> displays_;
   std::shared_ptr<PermissionController> permissions_;
   std::shared_ptr<ExternalOpenController> external_open_;
   std::shared_ptr<LocalNotificationService> local_notifications_;

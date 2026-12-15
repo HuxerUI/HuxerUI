@@ -920,6 +920,12 @@ public:
     if (command == WindowCommand::Close) huxerui::UiWindow::CloseWindow();
   }
 
+  using huxerui::UiWindow::UpdateFullscreen;
+  using huxerui::UiWindow::UpdateWindowMaximized;
+  using huxerui::UiWindow::UpdateWindowMinimized;
+  using huxerui::UiWindow::UpdateWindowPosition;
+  using huxerui::UiWindow::UpdateWindowDisplay;
+
   bool SetWindowAlwaysOnTop(bool enabled) override {
     always_on_top_requests.push_back(enabled);
     return true;
@@ -927,6 +933,50 @@ public:
 
   bool SetWindowPointerPassThrough(bool enabled) override {
     pass_through_requests.push_back(enabled);
+    return true;
+  }
+
+  bool SetWindowTitle(std::string_view title) override {
+    if (!allow_title_change) return false;
+    title_requests.emplace_back(title);
+    return true;
+  }
+
+  bool SetWindowClientSize(Size size) override {
+    if (!allow_resize_control) return false;
+    client_size_requests.push_back(size);
+    SetWindowMetrics({.viewport = size});
+    return true;
+  }
+
+  bool SetWindowMinimumSize(std::optional<Size> size) override {
+    if (!allow_resize_control) return false;
+    minimum_size_requests.push_back(size);
+    return true;
+  }
+
+  bool SetWindowMaximumSize(std::optional<Size> size) override {
+    if (!allow_resize_control) return false;
+    maximum_size_requests.push_back(size);
+    return true;
+  }
+
+  bool SetWindowResizable(bool resizable) override {
+    if (!allow_resize_control) return false;
+    resizable_requests.push_back(resizable);
+    return true;
+  }
+
+  bool SetWindowPosition(Point position) override {
+    if (!allow_position_control) return false;
+    position_requests.push_back(position);
+    UpdateWindowPosition(position);
+    return true;
+  }
+
+  bool CenterWindow() override {
+    if (!allow_position_control) return false;
+    ++center_requests;
     return true;
   }
 
@@ -941,6 +991,16 @@ public:
 
   std::vector<bool> always_on_top_requests;
   std::vector<bool> pass_through_requests;
+  std::vector<std::string> title_requests;
+  std::vector<Size> client_size_requests;
+  std::vector<std::optional<Size>> minimum_size_requests;
+  std::vector<std::optional<Size>> maximum_size_requests;
+  std::vector<bool> resizable_requests;
+  std::vector<Point> position_requests;
+  int center_requests = 0;
+  bool allow_title_change = true;
+  bool allow_resize_control = true;
+  bool allow_position_control = true;
   std::function<Result<Bitmap, SnapshotError>(const RenderFrame&, Size, float)> capture_client_frame;
   bool uses_system_menu_bar = false;
 
@@ -951,11 +1011,14 @@ private:
 class OwnedWindowPlatform final : public TestPlatform {
 public:
   using TestPlatform::TestPlatform;
+  using huxerui::Runtime::UpdateDisplays;
   ~OwnedWindowPlatform() override { huxerui::Runtime::Retire(); }
 
   bool SupportsMultipleWindows() const noexcept override { return true; }
 
   WindowCapabilities QueryWindowSupport() const noexcept override { return window_support; }
+
+  std::vector<DisplayInfo> QueryDisplays() const override { return displays; }
 
   std::unique_ptr<huxerui::UiWindow> CreateUiWindow(ViewFactory content, const WindowOptions& options) override {
     ++creations;
@@ -968,6 +1031,7 @@ public:
   int creations = 0;
   int destroyed = 0;
   WindowCapabilities window_support;
+  std::vector<DisplayInfo> displays;
   std::function<void()> before_create;
   std::vector<OwnedTestWindow*> windows;
 };
@@ -2206,6 +2270,322 @@ TEST_CASE("Hosts without top-level creation keep externally owned attachments in
   { UiWindow window(runtime, attachment); }
   platform.RunPlatformModuleTasks();
   REQUIRE(platform.application_quit_requests == 0);
+}
+
+TEST_CASE("WindowOptions validates maximum size, initial position, centering, and title") {
+  OwnedWindowPlatform platform;
+  Application application(EmptyOwnedWindow, {.show_debug_overlay = false});
+  RuntimeLifetime runtime(application, platform);
+  const auto app = UseApplication();
+
+  REQUIRE_THROWS_AS(app.OpenWindow(EmptyOwnedWindow, {.maximum_size = Size{0.0F, 600.0F}}), std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      app.OpenWindow(EmptyOwnedWindow, {.maximum_size = Size{800.0F, std::numeric_limits<float>::infinity()}}),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      app.OpenWindow(EmptyOwnedWindow, {.minimum_size = Size{500.0F, 300.0F}, .maximum_size = Size{400.0F, 600.0F}}),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      app.OpenWindow(EmptyOwnedWindow, {.initial_position = Point{std::numeric_limits<float>::quiet_NaN(), 10.0F}}),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      app.OpenWindow(EmptyOwnedWindow, {.initial_position = Point{100.0F, 100.0F}, .center_on_open = true}),
+      std::invalid_argument);
+  REQUIRE_THROWS_AS(app.OpenWindow(EmptyOwnedWindow, {.title = std::string("bad\0title", 9)}), std::invalid_argument);
+  REQUIRE_THROWS_AS(app.OpenWindow(EmptyOwnedWindow, {.title = "\xFF\xFE"}), std::invalid_argument);
+  REQUIRE(platform.creations == 0);
+
+  const auto centered = app.OpenWindow(EmptyOwnedWindow, {
+      .title = "Centered",
+      .initial_size = {640.0F, 480.0F},
+      .minimum_size = Size{320.0F, 240.0F},
+      .maximum_size = Size{1024.0F, 768.0F},
+      .center_on_open = true,
+  });
+  const auto positioned = app.OpenWindow(EmptyOwnedWindow, {
+      .title = "Positioned",
+      .initial_size = {640.0F, 480.0F},
+      .initial_position = Point{120.0F, 80.0F},
+  });
+  REQUIRE(centered.IsOpen());
+  REQUIRE(positioned.IsOpen());
+  REQUIRE(platform.creations == 2);
+
+  REQUIRE((detail::ResolveInitialWindowSize(WindowOptions{
+               .initial_size = {1200.0F, 900.0F},
+               .minimum_size = Size{320.0F, 240.0F},
+               .maximum_size = Size{800.0F, 600.0F},
+           }) == Size{800.0F, 600.0F}));
+  REQUIRE((detail::ResolveInitialWindowSize(WindowOptions{
+               .initial_size = {200.0F, 150.0F},
+               .minimum_size = Size{320.0F, 240.0F},
+               .maximum_size = Size{800.0F, 600.0F},
+           }) == Size{320.0F, 240.0F}));
+  REQUIRE((detail::ResolveInitialWindowSize(WindowOptions{
+               .initial_size = {500.0F, 400.0F},
+               .minimum_size = Size{320.0F, 240.0F},
+               .maximum_size = Size{800.0F, 600.0F},
+           }) == Size{500.0F, 400.0F}));
+}
+
+TEST_CASE("Window runtime properties and geometry control are reactive and validated") {
+  OwnedWindowPlatform platform;
+  platform.window_support.resize_control = true;
+  platform.window_support.position_control = true;
+  Application application(EmptyOwnedWindow, {.show_debug_overlay = false});
+  RuntimeLifetime runtime(application, platform);
+  const auto app = UseApplication();
+
+  int builds = 0;
+  std::string observed_title;
+  Size observed_size{};
+  bool observed_maximized = false;
+  bool observed_minimized = false;
+  std::optional<Point> observed_position;
+  std::optional<DisplayInfo> observed_display;
+
+  const auto window = app.OpenWindow([&] {
+    ++builds;
+    const auto current = UseWindow();
+    observed_title = current.Title();
+    observed_size = current.ClientSize();
+    observed_maximized = current.IsMaximized();
+    observed_minimized = current.IsMinimized();
+    observed_position = current.Position();
+    observed_display = current.CurrentDisplay();
+    return Spacer();
+  }, {.title = "Initial Title", .initial_size = {640.0F, 480.0F}});
+
+  auto* host = platform.windows.front();
+  host->Frame();
+  REQUIRE(builds == 1);
+  REQUIRE(observed_title == "Initial Title");
+  REQUIRE((observed_size == Size{640.0F, 480.0F}));
+  REQUIRE_FALSE(observed_maximized);
+  REQUIRE_FALSE(observed_minimized);
+  REQUIRE_FALSE(observed_position.has_value());
+  REQUIRE_FALSE(observed_display.has_value());
+
+  REQUIRE(window.SetTitle("Updated Title"));
+  host->Frame();
+  REQUIRE(builds == 2);
+  REQUIRE(observed_title == "Updated Title");
+  REQUIRE(host->title_requests == std::vector<std::string>{"Updated Title"});
+  REQUIRE_THROWS_AS(window.SetTitle(std::string("a\0b", 3)), std::invalid_argument);
+  REQUIRE_THROWS_AS(window.SetTitle("\xC3\x28"), std::invalid_argument);
+
+  host->allow_title_change = false;
+  REQUIRE_FALSE(window.SetTitle("Rejected Title"));
+  REQUIRE(window.Title() == "Updated Title");
+
+  REQUIRE(window.SetClientSize({900.0F, 620.0F}));
+  host->Frame();
+  REQUIRE(builds == 3);
+  REQUIRE((observed_size == Size{900.0F, 620.0F}));
+  REQUIRE_THROWS_AS(window.SetClientSize({0.0F, 100.0F}), std::invalid_argument);
+  REQUIRE_THROWS_AS(window.SetClientSize({100.0F, std::numeric_limits<float>::quiet_NaN()}), std::invalid_argument);
+
+  REQUIRE(window.SetMinimumSize(Size{400.0F, 300.0F}));
+  REQUIRE(window.SetMaximumSize(Size{300.0F, 200.0F}));
+  REQUIRE(window.SetMinimumSize(std::nullopt));
+  REQUIRE(window.SetMaximumSize(std::nullopt));
+  REQUIRE(window.SetResizable(false));
+  REQUIRE(window.SetResizable(true));
+  REQUIRE_THROWS_AS(window.SetMinimumSize(Size{-1.0F, 100.0F}), std::invalid_argument);
+  REQUIRE_THROWS_AS(window.SetMaximumSize(Size{100.0F, 0.0F}), std::invalid_argument);
+  REQUIRE(host->minimum_size_requests.size() == 2);
+  REQUIRE(host->maximum_size_requests.size() == 2);
+  REQUIRE(host->resizable_requests == std::vector<bool>{false, true});
+
+  host->allow_resize_control = false;
+  REQUIRE_FALSE(window.SetClientSize({700.0F, 500.0F}));
+  REQUIRE_FALSE(window.SetMinimumSize(Size{300.0F, 200.0F}));
+  REQUIRE_FALSE(window.SetMaximumSize(Size{900.0F, 700.0F}));
+  REQUIRE_FALSE(window.SetResizable(false));
+  REQUIRE((window.ClientSize() == Size{900.0F, 620.0F}));
+  host->allow_resize_control = true;
+
+  REQUIRE(window.SetPosition({120.0F, 80.0F}));
+  host->Frame();
+  REQUIRE(builds == 4);
+  REQUIRE(observed_position == Point{120.0F, 80.0F});
+  REQUIRE_THROWS_AS(window.SetPosition({std::numeric_limits<float>::infinity(), 0.0F}), std::invalid_argument);
+  REQUIRE(window.Center());
+  REQUIRE(host->center_requests == 1);
+
+  host->allow_position_control = false;
+  REQUIRE_FALSE(window.SetPosition({20.0F, 30.0F}));
+  REQUIRE_FALSE(window.Center());
+  REQUIRE(window.Position() == Point{120.0F, 80.0F});
+  host->allow_position_control = true;
+
+  host->UpdateWindowMaximized(true);
+  host->Frame();
+  REQUIRE(builds == 5);
+  REQUIRE(observed_maximized);
+  REQUIRE_FALSE(window.SetClientSize({500.0F, 400.0F}));
+  REQUIRE_FALSE(window.SetPosition({10.0F, 20.0F}));
+  REQUIRE_FALSE(window.Center());
+
+  host->UpdateWindowMaximized(false);
+  host->UpdateFullscreen(true);
+  host->Frame();
+  REQUIRE_FALSE(window.SetClientSize({500.0F, 400.0F}));
+  REQUIRE_FALSE(window.SetPosition({10.0F, 20.0F}));
+  REQUIRE_FALSE(window.Center());
+
+  host->UpdateFullscreen(false);
+  host->UpdateWindowMinimized(true);
+  host->Frame();
+  REQUIRE(observed_minimized);
+
+  window.Close();
+  REQUIRE_FALSE(window.IsOpen());
+  REQUIRE_FALSE(window.SetTitle("After Close"));
+  REQUIRE_FALSE(window.SetClientSize({400.0F, 300.0F}));
+  REQUIRE_FALSE(window.SetMinimumSize(Size{200.0F, 200.0F}));
+  REQUIRE_FALSE(window.SetMaximumSize(Size{800.0F, 600.0F}));
+  REQUIRE_FALSE(window.SetResizable(false));
+  REQUIRE_FALSE(window.SetPosition({0.0F, 0.0F}));
+  REQUIRE_FALSE(window.Center());
+  REQUIRE_FALSE(window.IsMaximized());
+  REQUIRE_FALSE(window.IsMinimized());
+  REQUIRE_FALSE(window.Position().has_value());
+  REQUIRE_FALSE(window.CurrentDisplay().has_value());
+}
+
+TEST_CASE("SetResizable reconciles custom window chrome maximize control") {
+  OwnedWindowPlatform platform;
+  Application application(EmptyOwnedWindow, {.show_debug_overlay = false});
+  RuntimeLifetime runtime(application, platform);
+  const auto window = UseApplication().OpenWindow(
+      WindowCommandsApp,
+      {
+          .chrome_mode = WindowChromeMode::Custom,
+          .caption_labels = {"Minimize", "ToggleMaximize", "Close"},
+      });
+  auto* host = platform.windows.front();
+  host->SetWindowMetrics({
+      .viewport = {300.0F, 100.0F},
+      .title_bar = WindowTitleBarMetrics{.height = 32.0F, .right_inset = 138.0F},
+  });
+
+  const auto maximize_enabled = [&] {
+    const FrameCommit& commit = host->BuildFrame();
+    REQUIRE(commit.semantic_frame != nullptr);
+    const SemanticNode* node = FindSemanticNode(*commit.semantic_frame, "ToggleMaximize");
+    REQUIRE(node != nullptr);
+    return node->enabled;
+  };
+  REQUIRE(maximize_enabled());
+
+  host->allow_resize_control = false;
+  REQUIRE_FALSE(window.SetResizable(false));
+  REQUIRE(maximize_enabled());
+
+  host->allow_resize_control = true;
+  REQUIRE(window.SetResizable(false));
+  REQUIRE_FALSE(maximize_enabled());
+
+  REQUIRE(window.SetResizable(true));
+  REQUIRE(maximize_enabled());
+}
+
+TEST_CASE("Multiple windows maintain isolated title, geometry, and display state") {
+  OwnedWindowPlatform platform;
+  const DisplayInfo primary{
+      .id = "display-0",
+      .name = "Primary Monitor",
+      .bounds = {0.0F, 0.0F, 1920.0F, 1080.0F},
+      .work_area = {0.0F, 0.0F, 1920.0F, 1040.0F},
+      .scale_factor = 2.0F,
+      .is_primary = true,
+  };
+  const DisplayInfo secondary{
+      .id = "display-1",
+      .name = "Secondary Monitor",
+      .bounds = {1920.0F, 0.0F, 1920.0F, 1080.0F},
+      .work_area = {1920.0F, 0.0F, 1920.0F, 1080.0F},
+      .scale_factor = 1.0F,
+      .is_primary = false,
+  };
+  platform.displays = {primary, secondary};
+
+  Application application(EmptyOwnedWindow, {.show_debug_overlay = false});
+  RuntimeLifetime runtime(application, platform);
+  const auto app = UseApplication();
+
+  const auto first = app.OpenWindow(EmptyOwnedWindow, {.title = "First", .initial_size = {400.0F, 300.0F}});
+  const auto second = app.OpenWindow(EmptyOwnedWindow, {.title = "Second", .initial_size = {800.0F, 600.0F}});
+  auto* first_host = platform.windows[0];
+  auto* second_host = platform.windows[1];
+  first_host->UpdateWindowDisplay(primary);
+  second_host->UpdateWindowDisplay(secondary);
+
+  REQUIRE(first.SetTitle("First Updated"));
+  REQUIRE(first.SetClientSize({500.0F, 350.0F}));
+  REQUIRE(first.SetPosition({40.0F, 50.0F}));
+  REQUIRE(second.SetPosition({2000.0F, 100.0F}));
+
+  REQUIRE(first.Title() == "First Updated");
+  REQUIRE(second.Title() == "Second");
+  REQUIRE((first.ClientSize() == Size{500.0F, 350.0F}));
+  REQUIRE((second.ClientSize() == Size{800.0F, 600.0F}));
+  REQUIRE(first.Position() == Point{40.0F, 50.0F});
+  REQUIRE(second.Position() == Point{2000.0F, 100.0F});
+  REQUIRE(first.CurrentDisplay() == primary);
+  REQUIRE(second.CurrentDisplay() == secondary);
+}
+
+TEST_CASE("Application displays and window current display notify observers reactively") {
+  OwnedWindowPlatform platform;
+  const DisplayInfo primary{
+      .id = "display-0",
+      .name = "Primary Monitor",
+      .bounds = {0.0F, 0.0F, 1920.0F, 1080.0F},
+      .work_area = {0.0F, 0.0F, 1920.0F, 1040.0F},
+      .scale_factor = 2.0F,
+      .is_primary = true,
+  };
+  const DisplayInfo secondary{
+      .id = "display-1",
+      .name = "Secondary Monitor",
+      .bounds = {1920.0F, 0.0F, 1920.0F, 1080.0F},
+      .work_area = {1920.0F, 0.0F, 1920.0F, 1080.0F},
+      .scale_factor = 1.0F,
+      .is_primary = false,
+  };
+  platform.displays = {primary};
+
+  Application application(EmptyOwnedWindow, {.show_debug_overlay = false});
+  RuntimeLifetime runtime(application, platform);
+  const auto app = UseApplication();
+
+  int builds = 0;
+  std::vector<DisplayInfo> observed_displays;
+  std::optional<DisplayInfo> observed_current;
+  const auto window = app.OpenWindow([&] {
+    ++builds;
+    observed_displays = UseApplication().Displays();
+    observed_current = UseWindow().CurrentDisplay();
+    return Spacer();
+  });
+
+  auto* host = platform.windows.front();
+  host->Frame();
+  REQUIRE(builds == 1);
+  REQUIRE(observed_displays == std::vector<DisplayInfo>{primary});
+  REQUIRE_FALSE(observed_current.has_value());
+
+  platform.UpdateDisplays({primary, secondary});
+  host->Frame();
+  REQUIRE(builds == 2);
+  REQUIRE(observed_displays == std::vector<DisplayInfo>{primary, secondary});
+
+  host->UpdateWindowDisplay(secondary);
+  host->Frame();
+  REQUIRE(builds == 3);
+  REQUIRE(observed_current == secondary);
 }
 
 } // namespace huxerui::test

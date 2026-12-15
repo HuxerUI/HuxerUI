@@ -1161,6 +1161,13 @@ public:
     if (platform_ready_ && IsInitialized()) RequestWebFullscreen(session_id_, fullscreen);
   }
 
+  bool SetWindowTitle(std::string_view title) override {
+    const val document = val::global("document");
+    if (document.isUndefined() || document.isNull()) return false;
+    document.set("title", std::string(title));
+    return true;
+  }
+
   using UiWindow::UpdateFullscreen;
 
   ThemeBrightness QuerySystemThemeBrightness() const override {

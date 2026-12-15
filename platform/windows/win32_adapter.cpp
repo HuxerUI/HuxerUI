@@ -1,5 +1,11 @@
 #include <windows.h>
 #include <windowsx.h>
+#ifdef IsMaximized
+#undef IsMaximized
+#endif
+#ifdef IsMinimized
+#undef IsMinimized
+#endif
 #if !defined(HUXERUI_WINDOWS_7_COMPAT)
 #include <directmanipulation.h>
 #endif
@@ -731,6 +737,11 @@ double FileTimeSeconds(const FILETIME& time) noexcept {
 class Win32Api {
 public:
   Win32Api() {
+    shcore_ = LoadLibraryW(L"shcore.dll");
+    if (shcore_ != nullptr) {
+      get_dpi_for_monitor_ =
+          reinterpret_cast<GetDpiForMonitorFunction>(GetProcAddress(shcore_, "GetDpiForMonitor"));
+    }
 #if defined(HUXERUI_WINDOWS_7_COMPAT)
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
     if (user32 == nullptr) {
@@ -747,6 +758,15 @@ public:
         reinterpret_cast<GetSystemMetricsForDpiFunction>(GetProcAddress(user32, "GetSystemMetricsForDpi"));
 #endif
   }
+
+  ~Win32Api() {
+    if (shcore_ != nullptr) {
+      FreeLibrary(shcore_);
+    }
+  }
+
+  Win32Api(const Win32Api&) = delete;
+  Win32Api& operator=(const Win32Api&) = delete;
 
   void ConfigureProcessDpiAwareness() const noexcept {
 #if defined(HUXERUI_WINDOWS_7_COMPAT)
@@ -783,6 +803,18 @@ public:
 #endif
   }
 
+  UINT MonitorDpi(HMONITOR monitor) const noexcept {
+    if (monitor != nullptr && get_dpi_for_monitor_ != nullptr) {
+      UINT dpi_x = 0;
+      UINT dpi_y = 0;
+      constexpr int effective_dpi = 0; // MDT_EFFECTIVE_DPI
+      if (SUCCEEDED(get_dpi_for_monitor_(monitor, effective_dpi, &dpi_x, &dpi_y)) && dpi_x > 0) {
+        return dpi_x;
+      }
+    }
+    return SystemDpi();
+  }
+
   BOOL AdjustWindowRectForDpi(RECT* rect, DWORD style, BOOL menu, DWORD extended_style, UINT dpi) const noexcept {
 #if defined(HUXERUI_WINDOWS_7_COMPAT)
     if (adjust_window_rect_for_dpi_ != nullptr) {
@@ -807,6 +839,9 @@ public:
   }
 
 private:
+  using GetDpiForMonitorFunction = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+  HMODULE shcore_ = nullptr;
+  GetDpiForMonitorFunction get_dpi_for_monitor_ = nullptr;
 #if defined(HUXERUI_WINDOWS_7_COMPAT)
   using SetProcessDpiAwarenessContextFunction = BOOL(WINAPI*)(HANDLE);
   using GetDpiForSystemFunction = UINT(WINAPI*)();
@@ -831,6 +866,42 @@ private:
   GetSystemMetricsForDpiFunction get_system_metrics_for_dpi_ = nullptr;
 #endif
 };
+
+std::vector<Win32DisplayMapping> QueryWin32DisplayMappings(const Win32Api& api) {
+  struct Context {
+    const Win32Api* api = nullptr;
+    std::vector<Win32PhysicalMonitor> monitors;
+  } context{&api, {}};
+  EnumDisplayMonitors(
+      nullptr, nullptr,
+      [](HMONITOR monitor, HDC, LPRECT, LPARAM parameter) -> BOOL {
+        auto& state = *reinterpret_cast<Context*>(parameter);
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof(info);
+        if (!GetMonitorInfoW(monitor, &info)) {
+          return TRUE;
+        }
+        std::string id = WideToUtf8(info.szDevice);
+        std::string name = id;
+        DISPLAY_DEVICEW device{};
+        device.cb = sizeof(device);
+        if (EnumDisplayDevicesW(info.szDevice, 0, &device, 0) && device.DeviceString[0] != L'\0') {
+          name = WideToUtf8(device.DeviceString);
+        }
+        const UINT dpi = state.api->MonitorDpi(monitor);
+        state.monitors.push_back(Win32PhysicalMonitor{
+            .id = std::move(id),
+            .name = std::move(name),
+            .bounds = info.rcMonitor,
+            .work_area = info.rcWork,
+            .scale_factor = static_cast<float>(std::max(dpi, 1U)) / kDipsPerInch,
+            .is_primary = (info.dwFlags & MONITORINFOF_PRIMARY) != 0,
+        });
+        return TRUE;
+      },
+      reinterpret_cast<LPARAM>(&context));
+  return BuildWin32DisplayLayout(context.monitors);
+}
 Key TranslateKey(WPARAM virtual_key, LPARAM key_data) {
   if (virtual_key >= 'A' && virtual_key <= 'Z') {
     return static_cast<Key>(static_cast<int>(Key::A) + static_cast<int>(virtual_key - 'A'));
@@ -1442,6 +1513,8 @@ Task<IoResult<ClipboardItem>> ReadWin32ClipboardItem(HWND window, const Clipboar
 
 } // namespace
 
+class WindowsUiWindow;
+
 /// Owns process services and a hidden facilities HWND independently of visible WindowsUiWindow attachments.
 /// Native facilities are prepared before shared startup and remain alive until Runtime::Retire completes.
 class WindowsRuntime final : public huxerui::Runtime, public PlatformResources, public PlatformClipboard {
@@ -1451,6 +1524,7 @@ public:
       : Runtime(dispatcher.Bind()), dispatcher_(dispatcher), on_window_ready_(std::move(on_window_ready)),
         notifications_(std::move(notifications)) {
     win32_api_.ConfigureProcessDpiAwareness();
+    display_mappings_ = QueryWin32DisplayMappings(win32_api_);
     window_class_ = Win32ApplicationWindowClassName();
     WNDCLASSW window_class{};
     window_class.lpfnWndProc = WindowProcedure;
@@ -1492,8 +1566,35 @@ public:
         .always_on_top = true,
         .non_activating = true,
         .pointer_pass_through = true,
+        .resize_control = true,
+        .position_control = true,
     };
   }
+
+  const std::vector<Win32DisplayMapping>& DisplayMappings() const noexcept {
+    return display_mappings_;
+  }
+
+  std::vector<DisplayInfo> QueryDisplays() const override {
+    std::vector<DisplayInfo> displays;
+    displays.reserve(display_mappings_.size());
+    for (const Win32DisplayMapping& mapping : display_mappings_) {
+      displays.push_back(mapping.logical);
+    }
+    return displays;
+  }
+
+  void RegisterUiWindow(WindowsUiWindow* window) {
+    if (window != nullptr && std::find(live_windows_.begin(), live_windows_.end(), window) == live_windows_.end()) {
+      live_windows_.push_back(window);
+    }
+  }
+
+  void UnregisterUiWindow(WindowsUiWindow* window) noexcept {
+    std::erase(live_windows_, window);
+  }
+
+  void RefreshDisplays();
 
   std::unique_ptr<UiWindow> CreateUiWindow(ViewFactory content, const WindowOptions& options) override;
 
@@ -1717,6 +1818,10 @@ private:
       }
       if (message == WM_SETTINGCHANGE && runtime->IsInitialized()) {
         runtime->UpdateResourceConfiguration(runtime->Configuration());
+        runtime->RefreshDisplays();
+      }
+      if (message == WM_DISPLAYCHANGE && runtime->IsInitialized()) {
+        runtime->RefreshDisplays();
       }
     }
     return DefWindowProcW(window, message, w_param, l_param);
@@ -1731,6 +1836,8 @@ private:
   std::vector<FileReference> clipboard_references_;
   std::wstring window_class_;
   Win32Api win32_api_;
+  std::vector<Win32DisplayMapping> display_mappings_;
+  std::vector<WindowsUiWindow*> live_windows_;
   std::shared_ptr<Win32SystemTrayTransport> system_tray_;
   std::shared_ptr<LocalNotificationTransport> notifications_;
 };
@@ -1744,6 +1851,8 @@ public:
   }
 
   ~WindowsUiWindow() override { Retire(); Cleanup(); }
+
+  using UiWindow::IsInitialized;
 
   void Initialize(Runtime& application, ViewFactory content, const WindowOptions& options) {
     renderer_.Initialize(options.transparent_background);
@@ -1763,6 +1872,12 @@ public:
     UpdateSystemThemeBrightness(QuerySystemThemeBrightness());
     UiWindow::UpdateResourceConfiguration(Configuration());
     UpdateRuntimeViewport();
+    UpdateWindowMaximized(!windowed_placement_.has_value() && IsZoomed(window_) != FALSE);
+    UpdateWindowMinimized(IsIconic(window_) != FALSE);
+    SyncWindowPosition();
+    SyncWindowDisplay(true);
+    static_cast<WindowsRuntime&>(application).RegisterUiWindow(this);
+    registered_runtime_ = &static_cast<WindowsRuntime&>(application);
     RequestFrameAt(Now());
   }
 
@@ -1940,6 +2055,140 @@ public:
     if (window_ != nullptr) PostMessageW(window_, kFullscreenMessage, fullscreen, 0);
   }
 
+  bool SetWindowTitle(std::string_view title) override {
+    if (window_ == nullptr) return false;
+    return SetWindowTextW(window_, Utf8ToWide(title).c_str()) != FALSE;
+  }
+
+  bool SetWindowClientSize(Size size) override {
+    if (window_ == nullptr || IsZoomed(window_) || IsIconic(window_) || windowed_placement_.has_value()) {
+      return false;
+    }
+    const float scale = DpiScale();
+    RECT frame{
+        0,
+        0,
+        std::max(1L, static_cast<LONG>(std::lround(static_cast<double>(size.width) * scale))),
+        std::max(1L, static_cast<LONG>(std::lround(static_cast<double>(size.height) * scale))),
+    };
+    if (!custom_chrome_ && !borderless_ &&
+        !win32_api_.AdjustWindowRectForDpi(&frame, static_cast<DWORD>(GetWindowLongPtrW(window_, GWL_STYLE)), FALSE,
+                                           static_cast<DWORD>(GetWindowLongPtrW(window_, GWL_EXSTYLE)),
+                                           static_cast<UINT>(std::max(dpi_, 1.0F)))) {
+      return false;
+    }
+    return SetWindowPos(window_, nullptr, 0, 0, frame.right - frame.left, frame.bottom - frame.top,
+                        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
+  }
+
+  bool SetWindowMinimumSize(std::optional<Size> size) override {
+    if (window_ == nullptr) return false;
+    minimum_size_ = size;
+    EnforceCurrentSizeLimits();
+    return true;
+  }
+
+  bool SetWindowMaximumSize(std::optional<Size> size) override {
+    if (window_ == nullptr) return false;
+    maximum_size_ = size;
+    EnforceCurrentSizeLimits();
+    return true;
+  }
+
+  bool SetWindowResizable(bool resizable) override {
+    if (window_ == nullptr) return false;
+    resizable_ = resizable;
+    constexpr LONG_PTR resize_flags = WS_THICKFRAME | WS_MAXIMIZEBOX;
+    if (windowed_placement_.has_value()) {
+      if (resizable) {
+        windowed_placement_->style |= resize_flags;
+      } else {
+        windowed_placement_->style &= ~resize_flags;
+      }
+      return true;
+    }
+    const LONG_PTR current_style = GetWindowLongPtrW(window_, GWL_STYLE);
+    const LONG_PTR updated_style = resizable ? (current_style | resize_flags) : (current_style & ~resize_flags);
+    if (updated_style != current_style) {
+      if (!SetWindowStyle(updated_style)) return false;
+      constexpr UINT frame_change = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+      if (!SetWindowPos(window_, nullptr, 0, 0, 0, 0, frame_change)) {
+        HUXERUI_DISCARD(SetWindowStyle(current_style));
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool SetWindowPosition(Point position) override {
+    if (window_ == nullptr || IsZoomed(window_) || IsIconic(window_) || windowed_placement_.has_value()) {
+      return false;
+    }
+    const auto& mappings = static_cast<WindowsRuntime&>(ApplicationRuntime()).DisplayMappings();
+    const POINT physical = Win32LogicalPointToPhysical(position, mappings);
+    return SetWindowPos(window_, nullptr, physical.x, physical.y, 0, 0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
+  }
+
+  bool CenterWindow() override {
+    if (window_ == nullptr || IsZoomed(window_) || IsIconic(window_) || windowed_placement_.has_value()) {
+      return false;
+    }
+    RECT window_rect{};
+    if (!GetWindowRect(window_, &window_rect)) return false;
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    if (!GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor)) {
+      return false;
+    }
+    const LONG width = window_rect.right - window_rect.left;
+    const LONG height = window_rect.bottom - window_rect.top;
+    const LONG x = monitor.rcWork.left + ((monitor.rcWork.right - monitor.rcWork.left) - width) / 2;
+    const LONG y = monitor.rcWork.top + ((monitor.rcWork.bottom - monitor.rcWork.top) - height) / 2;
+    return SetWindowPos(window_, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
+  }
+
+  void SyncWindowPosition() {
+    if (!IsInitialized() || window_ == nullptr || IsIconic(window_)) {
+      return;
+    }
+    RECT window_rect{};
+    if (GetWindowRect(window_, &window_rect)) {
+      const auto& mappings = static_cast<WindowsRuntime&>(ApplicationRuntime()).DisplayMappings();
+      UiWindow::UpdateWindowPosition(Win32PhysicalPointToLogical({window_rect.left, window_rect.top}, mappings));
+    }
+  }
+
+  void SyncWindowDisplay(bool force = false) {
+    if (!IsInitialized() || window_ == nullptr) {
+      return;
+    }
+    const HMONITOR monitor = MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST);
+    if (!force && monitor == current_monitor_) {
+      return;
+    }
+    current_monitor_ = monitor;
+    const auto& mappings = static_cast<WindowsRuntime&>(ApplicationRuntime()).DisplayMappings();
+    std::optional<DisplayInfo> current_display;
+    if (monitor != nullptr) {
+      MONITORINFOEXW info{};
+      info.cbSize = sizeof(info);
+      if (GetMonitorInfoW(monitor, &info)) {
+        const std::string device_id = WideToUtf8(info.szDevice);
+        for (const Win32DisplayMapping& mapping : mappings) {
+          if (mapping.logical.id == device_id) {
+            current_display = mapping.logical;
+            break;
+          }
+        }
+      }
+    }
+    if (!current_display.has_value() && !mappings.empty()) {
+      current_display = mappings.front().logical;
+    }
+    UiWindow::UpdateWindowDisplay(std::move(current_display));
+  }
+
   ResourceConfiguration Configuration() const {
     ResourceConfiguration configuration = static_cast<WindowsRuntime&>(ApplicationRuntime()).Configuration();
     configuration.display_scale =
@@ -1974,7 +2223,27 @@ private:
   }
 
   void CreateApplicationWindow(Runtime& application, ViewFactory content, const WindowOptions& options) {
-    dpi_ = static_cast<float>(win32_api_.SystemDpi());
+    const auto& display_mappings = static_cast<WindowsRuntime&>(application).DisplayMappings();
+    UINT target_dpi = win32_api_.SystemDpi();
+    std::optional<POINT> initial_physical_position;
+    std::optional<RECT> center_work_area;
+    if (options.initial_position.has_value()) {
+      const POINT physical = Win32LogicalPointToPhysical(*options.initial_position, display_mappings);
+      initial_physical_position = physical;
+      if (const HMONITOR monitor = MonitorFromPoint(physical, MONITOR_DEFAULTTONEAREST)) {
+        target_dpi = win32_api_.MonitorDpi(monitor);
+      }
+    } else if (options.center_on_open) {
+      if (const HMONITOR primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY)) {
+        MONITORINFO info{};
+        info.cbSize = sizeof(info);
+        if (GetMonitorInfoW(primary, &info)) {
+          center_work_area = info.rcWork;
+          target_dpi = win32_api_.MonitorDpi(primary);
+        }
+      }
+    }
+    dpi_ = static_cast<float>(std::max(target_dpi, 1U));
     const float scale = DpiScale();
     custom_chrome_ = options.chrome_mode == WindowChromeMode::Custom;
     borderless_ = options.chrome_mode == WindowChromeMode::None;
@@ -1983,6 +2252,7 @@ private:
     resizable_ = options.resizable;
     custom_title_bar_height_ = options.title_bar_height;
     minimum_size_ = options.minimum_size;
+    maximum_size_ = options.maximum_size;
     const Size initial_size = ResolveInitialWindowSize(options);
     RECT frame{
         0,
@@ -2002,16 +2272,28 @@ private:
       throw std::runtime_error("HuxerUI could not calculate the Windows window size");
     }
 
+    const int frame_width = frame.right - frame.left;
+    const int frame_height = frame.bottom - frame.top;
+    int create_x = CW_USEDEFAULT;
+    int create_y = CW_USEDEFAULT;
+    if (initial_physical_position.has_value()) {
+      create_x = initial_physical_position->x;
+      create_y = initial_physical_position->y;
+    } else if (center_work_area.has_value()) {
+      create_x = center_work_area->left + ((center_work_area->right - center_work_area->left) - frame_width) / 2;
+      create_y = center_work_area->top + ((center_work_area->bottom - center_work_area->top) - frame_height) / 2;
+    }
+
     const std::wstring title = Utf8ToWide(options.title);
     window_ = CreateWindowExW(
         extended_style,
         window_class_name_.c_str(),
         title.c_str(),
         style,
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
-        frame.right - frame.left,
-        frame.bottom - frame.top,
+        create_x,
+        create_y,
+        frame_width,
+        frame_height,
         nullptr,
         nullptr,
         instance_,
@@ -2081,6 +2363,10 @@ private:
   }
 
   void Cleanup() noexcept {
+    if (registered_runtime_ != nullptr) {
+      registered_runtime_->UnregisterUiWindow(this);
+      registered_runtime_ = nullptr;
+    }
     system_theme_.Stop();
 #if !defined(HUXERUI_WINDOWS_7_COMPAT)
     SetDirectManipulationPolling(false);
@@ -2150,6 +2436,31 @@ private:
         .viewport = viewport,
         .title_bar = QueryTitleBarMetrics(viewport),
     });
+  }
+
+  void EnforceCurrentSizeLimits() {
+    if (window_ == nullptr || IsZoomed(window_) || IsIconic(window_) || windowed_placement_.has_value()) {
+      return;
+    }
+    RECT client{};
+    if (!GetClientRect(window_, &client)) return;
+    const float scale = DpiScale();
+    Size current{
+        static_cast<float>(client.right - client.left) / scale,
+        static_cast<float>(client.bottom - client.top) / scale,
+    };
+    Size target = current;
+    if (maximum_size_.has_value()) {
+      target.width = std::min(target.width, maximum_size_->width);
+      target.height = std::min(target.height, maximum_size_->height);
+    }
+    if (minimum_size_.has_value()) {
+      target.width = std::max(target.width, minimum_size_->width);
+      target.height = std::max(target.height, minimum_size_->height);
+    }
+    if (std::abs(target.width - current.width) > 0.5F || std::abs(target.height - current.height) > 0.5F) {
+      HUXERUI_DISCARD(SetWindowClientSize(target));
+    }
   }
 
   void FlushDeferredFrame() {
@@ -2632,6 +2943,7 @@ private:
     }
     UpdateRuntimeViewport();
     UpdateFullscreen(windowed_placement_.has_value());
+    UpdateWindowMaximized(!windowed_placement_.has_value() && IsZoomed(window_) != FALSE);
   }
 
   bool SendKey(KeyEventType type, WPARAM virtual_key, LPARAM key_data) {
@@ -2696,7 +3008,7 @@ private:
       break;
     case WM_GETMINMAXINFO: {
       const LRESULT result = DefWindowProcW(window, message, w_param, l_param);
-      if (!minimum_size_.has_value() || windowed_placement_) {
+      if ((!minimum_size_.has_value() && !maximum_size_.has_value()) || windowed_placement_) {
         return result;
       }
       const UINT dpi = std::max(1U, win32_api_.WindowDpi(window));
@@ -2708,10 +3020,16 @@ private:
           frame_extent = {frame.right - frame.left, frame.bottom - frame.top};
         }
       }
+      const float scale = static_cast<float>(dpi) / kDipsPerInch;
       auto* limits = reinterpret_cast<MINMAXINFO*>(l_param);
-      limits->ptMinTrackSize = ResolveWin32MinimumTrackSize(
-          *minimum_size_, static_cast<float>(dpi) / kDipsPerInch, frame_extent, limits->ptMinTrackSize
-      );
+      if (minimum_size_.has_value()) {
+        limits->ptMinTrackSize =
+            ResolveWin32MinimumTrackSize(*minimum_size_, scale, frame_extent, limits->ptMinTrackSize);
+      }
+      if (maximum_size_.has_value()) {
+        limits->ptMaxTrackSize = ResolveWin32MaximumTrackSize(
+            *maximum_size_, scale, frame_extent, limits->ptMinTrackSize, limits->ptMaxTrackSize);
+      }
       return result;
     }
     case WM_NCHITTEST:
@@ -2791,6 +3109,8 @@ private:
       if (platform_views_) {
         platform_views_->Resize();
       }
+      UpdateWindowMinimized(w_param == SIZE_MINIMIZED);
+      UpdateWindowMaximized(w_param == SIZE_MAXIMIZED && !windowed_placement_.has_value());
       if (w_param == SIZE_MINIMIZED) {
         UpdateApplicationLifecycleState(ApplicationLifecycleState::Background);
         return 0;
@@ -2799,7 +3119,15 @@ private:
           GetActiveWindow() == window ? ApplicationLifecycleState::Active : ApplicationLifecycleState::Inactive
       );
       UpdateRuntimeViewport();
+      SyncWindowPosition();
+      SyncWindowDisplay();
       RequestFrameAt(Now());
+      return 0;
+    case WM_MOVE:
+      if (IsInitialized()) {
+        SyncWindowPosition();
+        SyncWindowDisplay();
+      }
       return 0;
     case WM_DPICHANGED: {
       capture_revision_ = 0;
@@ -2807,6 +3135,7 @@ private:
       accessibility_.SetDpiScale(DpiScale());
       text_input_.SetDpiScale(DpiScale());
       renderer_.DpiChanged(window_, dpi_);
+      static_cast<WindowsRuntime&>(ApplicationRuntime()).RefreshDisplays();
       const auto* suggested = reinterpret_cast<const RECT*>(l_param);
       SetWindowPos(
           window,
@@ -3039,6 +3368,8 @@ private:
 
   HINSTANCE instance_ = nullptr;
   HWND window_ = nullptr;
+  WindowsRuntime* registered_runtime_ = nullptr;
+  HMONITOR current_monitor_ = nullptr;
   float dpi_ = kDipsPerInch;
   std::optional<WindowedPlacement> windowed_placement_;
   bool custom_chrome_ = false;
@@ -3048,6 +3379,7 @@ private:
   bool resizable_ = true;
   float custom_title_bar_height_ = 0.0F;
   std::optional<Size> minimum_size_;
+  std::optional<Size> maximum_size_;
   bool first_nc_calc_ = true;
   bool render_message_posted_ = false;
   bool timer_armed_ = false;
@@ -3079,6 +3411,20 @@ private:
   bool direct_manipulation_timer_armed_ = false;
 #endif
 };
+
+void WindowsRuntime::RefreshDisplays() {
+  display_mappings_ = QueryWin32DisplayMappings(win32_api_);
+  if (!IsInitialized()) return;
+  Runtime::UpdateDisplays(QueryDisplays());
+  const std::vector<WindowsUiWindow*> windows = live_windows_;
+  for (WindowsUiWindow* window : windows) {
+    if (window != nullptr && window->IsInitialized()) {
+      ExecutionGuard guard(InternalAccess::WindowExecution(*window));
+      window->SyncWindowDisplay(true);
+      window->SyncWindowPosition();
+    }
+  }
+}
 
 std::unique_ptr<UiWindow> WindowsRuntime::CreateUiWindow(ViewFactory content, const WindowOptions& options) {
   if (!ui_class_registered_) {

@@ -628,6 +628,12 @@ protected:
   /// Hosts without top-level window creation use the empty capabilities returned by the default implementation.
   virtual WindowCapabilities QueryWindowSupport() const noexcept;
 
+  /// Queries the currently connected displays on the application thread during initialization.
+  virtual std::vector<DisplayInfo> QueryDisplays() const;
+
+  /// Publishes updated display geometry on the application thread (for example on monitor hot-plug or DPI changes).
+  void UpdateDisplays(std::vector<DisplayInfo> displays);
+
   /// Creates an initialized, hidden window belonging to this Runtime without starting another event loop.
   /// Shared admission and configuration checks precede this call. Failure must release partial native facilities.
   virtual std::unique_ptr<UiWindow> CreateUiWindow(ViewFactory content, const WindowOptions& options);
@@ -745,6 +751,10 @@ public:
   /// Reports optional desktop window behaviors available on the original application's thread.
   /// A disconnected application or a host without top-level window creation returns all flags false.
   WindowCapabilities WindowSupport() const;
+
+  /// Reads the currently known displays on the application thread.
+  /// Reading during composition subscribes the current scope to display hot-plug and scale changes.
+  std::vector<DisplayInfo> Displays() const;
 
   /// Creates and presents an independently composed window sharing this application's services and State.
   /// The retained factory executes later in the new window's root scope, with a fresh root Environment.
@@ -1073,6 +1083,28 @@ public:
   /// Enabling releases this window's pointer capture. The default implementation returns false.
   virtual bool SetWindowPointerPassThrough(bool) { return false; }
 
+  /// Applies a platform window title on the application thread.
+  /// @return Whether the host accepted the requested title. The default implementation returns false.
+  virtual bool SetWindowTitle(std::string_view) { return false; }
+
+  /// Applies a new logical client-content size on the application thread.
+  virtual bool SetWindowClientSize(Size) { return false; }
+
+  /// Applies or clears the minimum logical client-content size constraint on the application thread.
+  virtual bool SetWindowMinimumSize(std::optional<Size>) { return false; }
+
+  /// Applies or clears the maximum logical client-content size constraint on the application thread.
+  virtual bool SetWindowMaximumSize(std::optional<Size>) { return false; }
+
+  /// Changes whether the user can interactively resize this window on the application thread.
+  virtual bool SetWindowResizable(bool) { return false; }
+
+  /// Moves this window's outer-frame top-left corner in logical desktop coordinates on the application thread.
+  virtual bool SetWindowPosition(Point) { return false; }
+
+  /// Centers this window inside its current display work area on the application thread.
+  virtual bool CenterWindow() { return false; }
+
   /// Updates native system-bar foreground contrast on the application thread.
   /// The first SystemBarContentBrightness argument describes the status bar; the second describes the navigation bar.
   /// The UI paints backgrounds separately. Hosts without these system bars may ignore the request.
@@ -1237,6 +1269,18 @@ protected:
 
   /// Publishes the actual fullscreen state after the host confirms a change.
   void UpdateFullscreen(bool fullscreen);
+
+  /// Publishes the host-confirmed maximized state on the application thread.
+  void UpdateWindowMaximized(bool maximized);
+
+  /// Publishes the host-confirmed minimized state on the application thread.
+  void UpdateWindowMinimized(bool minimized);
+
+  /// Publishes the host-confirmed outer-frame top-left position in logical desktop coordinates.
+  void UpdateWindowPosition(std::optional<Point> position);
+
+  /// Publishes the display currently hosting this window on the application thread.
+  void UpdateWindowDisplay(std::optional<DisplayInfo> display);
 
   /// Applies the desktop F11 default after an unhandled key event on a host that opts into this behavior.
   bool HandleFullscreenShortcut(const KeyEvent& event);

@@ -6,7 +6,9 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_set>
+#include <utility>
 
 #include <huxerui/app.h>
 #include <huxerui/event.h>
@@ -90,6 +92,40 @@ ResolveLinuxApplicationLifecycleState(bool mapped, bool active, bool minimized) 
     return ApplicationLifecycleState::Background;
   }
   return active ? ApplicationLifecycleState::Active : ApplicationLifecycleState::Inactive;
+}
+
+inline DisplayInfo ResolveLinuxDisplayInfo(std::string_view connector, std::string_view description,
+                                           std::string_view model, Rect geometry, double scale, int scale_factor,
+                                           std::uint32_t index, bool is_primary) {
+  std::string id = !connector.empty() ? std::string(connector) : ("display-" + std::to_string(index));
+  std::string name = !description.empty() ? std::string(description)
+                                          : (!model.empty() ? std::string(model) : id);
+  const float resolved_scale = (std::isfinite(scale) && scale > 0.0)
+      ? static_cast<float>(scale) : static_cast<float>(std::max(1, scale_factor));
+  const Rect bounds{
+      geometry.x,
+      geometry.y,
+      std::max(0.0F, geometry.width),
+      std::max(0.0F, geometry.height),
+  };
+  return DisplayInfo{
+      .id = std::move(id),
+      .name = std::move(name),
+      .bounds = bounds,
+      .work_area = bounds,
+      .scale_factor = resolved_scale,
+      .is_primary = is_primary,
+  };
+}
+
+inline std::pair<int, int> ResolveLinuxWindowPixelSize(Size size) noexcept {
+  return {std::max(1, static_cast<int>(std::lround(size.width))),
+          std::max(1, static_cast<int>(std::lround(size.height)))};
+}
+
+inline std::pair<int, int> ResolveLinuxMinimumPixelSize(Size size) noexcept {
+  return {std::max(1, static_cast<int>(std::ceil(size.width))),
+          std::max(1, static_cast<int>(std::ceil(size.height)))};
 }
 
 struct LinuxKeyPressResult {

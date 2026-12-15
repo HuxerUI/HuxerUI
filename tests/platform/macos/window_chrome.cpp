@@ -107,4 +107,40 @@ TEST_CASE("MacTitleBarDoubleClickTriggerRequiresCustomChromeAndStationaryFirstCl
   REQUIRE_FALSE(ShouldHandleMacTitleBarDoubleClick(true, 2, false, false));
 }
 
+TEST_CASE("MacDisplayAndWindowCoordinateConversionRoundTripsAcrossDisplays") {
+  constexpr float primary_height = 900.0F;
+  // Primary display: AppKit (0, 0, 1440, 900) -> top-left (0, 0, 1440, 900).
+  REQUIRE((detail::MacAppKitRectToTopLeft({0.0F, 0.0F, 1440.0F, 900.0F}, primary_height) ==
+           Rect{0.0F, 0.0F, 1440.0F, 900.0F}));
+  // Visible work area with 25pt menu bar at top and 55pt dock at bottom.
+  REQUIRE((detail::MacAppKitRectToTopLeft({0.0F, 55.0F, 1440.0F, 820.0F}, primary_height) ==
+           Rect{0.0F, 25.0F, 1440.0F, 820.0F}));
+  // Secondary display stacked above primary: AppKit y = 900..1980 -> top-left y = -1080..0.
+  REQUIRE((detail::MacAppKitRectToTopLeft({0.0F, 900.0F, 1920.0F, 1080.0F}, primary_height) ==
+           Rect{0.0F, -1080.0F, 1920.0F, 1080.0F}));
+
+  // Outer window frame 600x400 positioned at top-left (100, 120) -> AppKit origin (100, 900 - 120 - 400 = 380).
+  const Point appkit_origin = detail::MacTopLeftOriginToAppKitOrigin({100.0F, 120.0F}, 400.0F, primary_height);
+  REQUIRE((appkit_origin == Point{100.0F, 380.0F}));
+  const Rect round_trip =
+      detail::MacAppKitRectToTopLeft({appkit_origin.x, appkit_origin.y, 600.0F, 400.0F}, primary_height);
+  REQUIRE((round_trip == Rect{100.0F, 120.0F, 600.0F, 400.0F}));
+
+  // Centering a 600x400 window inside visibleFrame (0, 55, 1440, 820) yields AppKit origin (420, 265).
+  REQUIRE((detail::MacCenteredOriginInWorkArea({0.0F, 55.0F, 1440.0F, 820.0F}, {600.0F, 400.0F}) ==
+           Point{420.0F, 265.0F}));
+}
+
+TEST_CASE("MacContentSizeLimitsEnforceMinimumPrecedenceOverMaximum") {
+  const auto [unconstrained_min, unconstrained_max] = detail::ResolveMacContentSizeLimits(std::nullopt, std::nullopt);
+  REQUIRE((unconstrained_min == Size{0.0F, 0.0F}));
+  REQUIRE(unconstrained_max.width > 1e30F);
+  REQUIRE(unconstrained_max.height > 1e30F);
+
+  const auto [clamped_min, clamped_max] =
+      detail::ResolveMacContentSizeLimits(Size{600.0F, 500.0F}, Size{400.0F, 700.0F});
+  REQUIRE((clamped_min == Size{600.0F, 500.0F}));
+  REQUIRE((clamped_max == Size{600.0F, 700.0F}));
+}
+
 } // namespace huxerui::test

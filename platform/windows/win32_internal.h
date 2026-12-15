@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -137,6 +138,210 @@ inline POINT ResolveWin32MinimumTrackSize(
   return {
       resolve_dimension(minimum_client_size.width, frame_extent.cx, native_minimum.x),
       resolve_dimension(minimum_client_size.height, frame_extent.cy, native_minimum.y),
+  };
+}
+
+inline POINT ResolveWin32MaximumTrackSize(Size maximum_client_size, float scale, SIZE frame_extent,
+                                          POINT minimum_track, POINT native_maximum) noexcept {
+  const auto resolve_dimension = [scale](float logical_size, LONG frame_size, LONG min_size, LONG native_size) {
+    if (!std::isfinite(logical_size) || !std::isfinite(scale) || logical_size <= 0.0F || scale <= 0.0F) {
+      return native_size;
+    }
+    const double pixels = std::ceil(static_cast<double>(logical_size) * scale) + std::max(0L, frame_size);
+    LONG requested = static_cast<LONG>(std::clamp(pixels, 1.0, static_cast<double>(std::numeric_limits<LONG>::max())));
+    if (native_size > 0) {
+      requested = std::min(native_size, requested);
+    }
+    return std::max(min_size, requested);
+  };
+  return {
+      resolve_dimension(maximum_client_size.width, frame_extent.cx, minimum_track.x, native_maximum.x),
+      resolve_dimension(maximum_client_size.height, frame_extent.cy, minimum_track.y, native_maximum.y),
+  };
+}
+
+struct Win32PhysicalMonitor {
+  std::string id;
+  std::string name;
+  RECT bounds{};
+  RECT work_area{};
+  float scale_factor = 1.0F;
+  bool is_primary = false;
+};
+
+struct Win32DisplayMapping {
+  Win32PhysicalMonitor physical;
+  DisplayInfo logical;
+};
+
+inline std::vector<Win32DisplayMapping> BuildWin32DisplayLayout(std::span<const Win32PhysicalMonitor> monitors) {
+  std::vector<Win32DisplayMapping> layout;
+  layout.reserve(monitors.size());
+  if (monitors.empty()) {
+    return layout;
+  }
+
+  std::size_t primary_index = 0;
+  for (std::size_t i = 0; i < monitors.size(); ++i) {
+    if (monitors[i].is_primary) {
+      primary_index = i;
+      break;
+    }
+  }
+
+  for (const Win32PhysicalMonitor& monitor : monitors) {
+    const float scale = (std::isfinite(monitor.scale_factor) && monitor.scale_factor > 0.0F)
+        ? monitor.scale_factor : 1.0F;
+    Win32DisplayMapping entry;
+    entry.physical = monitor;
+    entry.physical.scale_factor = scale;
+    entry.logical.id = monitor.id;
+    entry.logical.name = monitor.name;
+    entry.logical.scale_factor = scale;
+    entry.logical.is_primary = monitor.is_primary;
+    entry.logical.bounds.width = static_cast<float>(std::max(0L, monitor.bounds.right - monitor.bounds.left)) / scale;
+    entry.logical.bounds.height = static_cast<float>(std::max(0L, monitor.bounds.bottom - monitor.bounds.top)) / scale;
+    layout.push_back(std::move(entry));
+  }
+
+  std::vector<bool> placed(layout.size(), false);
+  const auto finalize_work_area = [&](std::size_t index) {
+    auto& entry = layout[index];
+    const float scale = entry.logical.scale_factor;
+    entry.logical.work_area = {
+        entry.logical.bounds.x + static_cast<float>(entry.physical.work_area.left - entry.physical.bounds.left) / scale,
+        entry.logical.bounds.y + static_cast<float>(entry.physical.work_area.top - entry.physical.bounds.top) / scale,
+        static_cast<float>(std::max(0L, entry.physical.work_area.right - entry.physical.work_area.left)) / scale,
+        static_cast<float>(std::max(0L, entry.physical.work_area.bottom - entry.physical.work_area.top)) / scale,
+    };
+  };
+
+  {
+    auto& primary = layout[primary_index];
+    primary.logical.bounds.x = static_cast<float>(primary.physical.bounds.left) / primary.logical.scale_factor;
+    primary.logical.bounds.y = static_cast<float>(primary.physical.bounds.top) / primary.logical.scale_factor;
+    finalize_work_area(primary_index);
+    placed[primary_index] = true;
+  }
+
+  std::vector<std::size_t> queue{primary_index};
+  for (std::size_t head = 0; head < queue.size(); ++head) {
+    const auto& anchor = layout[queue[head]];
+    const RECT& ab = anchor.physical.bounds;
+    const float anchor_scale = anchor.logical.scale_factor;
+
+    for (std::size_t i = 0; i < layout.size(); ++i) {
+      if (placed[i]) continue;
+      auto& candidate = layout[i];
+      const RECT& cb = candidate.physical.bounds;
+      const float candidate_scale = candidate.logical.scale_factor;
+
+      const bool vertical_overlap = std::min(ab.bottom, cb.bottom) > std::max(ab.top, cb.top);
+      const bool horizontal_overlap = std::min(ab.right, cb.right) > std::max(ab.left, cb.left);
+      if (vertical_overlap && (cb.left == ab.right || cb.right == ab.left)) {
+        candidate.logical.bounds.x = cb.left == ab.right
+            ? anchor.logical.bounds.x + anchor.logical.bounds.width
+            : anchor.logical.bounds.x - candidate.logical.bounds.width;
+        const LONG shared_y = std::max(ab.top, cb.top);
+        const float shared_logical_y =
+            anchor.logical.bounds.y + static_cast<float>(shared_y - ab.top) / anchor_scale;
+        candidate.logical.bounds.y =
+            shared_logical_y - static_cast<float>(shared_y - cb.top) / candidate_scale;
+        finalize_work_area(i);
+        placed[i] = true;
+        queue.push_back(i);
+      } else if (horizontal_overlap && (cb.top == ab.bottom || cb.bottom == ab.top)) {
+        candidate.logical.bounds.y = cb.top == ab.bottom
+            ? anchor.logical.bounds.y + anchor.logical.bounds.height
+            : anchor.logical.bounds.y - candidate.logical.bounds.height;
+        const LONG shared_x = std::max(ab.left, cb.left);
+        const float shared_logical_x =
+            anchor.logical.bounds.x + static_cast<float>(shared_x - ab.left) / anchor_scale;
+        candidate.logical.bounds.x =
+            shared_logical_x - static_cast<float>(shared_x - cb.left) / candidate_scale;
+        finalize_work_area(i);
+        placed[i] = true;
+        queue.push_back(i);
+      }
+    }
+  }
+
+  const auto& primary = layout[primary_index];
+  for (std::size_t i = 0; i < layout.size(); ++i) {
+    if (placed[i]) continue;
+    auto& candidate = layout[i];
+    candidate.logical.bounds.x =
+        primary.logical.bounds.x +
+        static_cast<float>(candidate.physical.bounds.left - primary.physical.bounds.left) / primary.logical.scale_factor;
+    candidate.logical.bounds.y =
+        primary.logical.bounds.y +
+        static_cast<float>(candidate.physical.bounds.top - primary.physical.bounds.top) / primary.logical.scale_factor;
+    finalize_work_area(i);
+    placed[i] = true;
+  }
+
+  return layout;
+}
+
+inline Point Win32PhysicalPointToLogical(POINT physical, std::span<const Win32DisplayMapping> layout) noexcept {
+  if (layout.empty()) {
+    return {static_cast<float>(physical.x), static_cast<float>(physical.y)};
+  }
+  const Win32DisplayMapping* best = &layout.front();
+  double best_distance = std::numeric_limits<double>::infinity();
+  for (const Win32DisplayMapping& entry : layout) {
+    const RECT& b = entry.physical.bounds;
+    if (physical.x >= b.left && physical.x < b.right && physical.y >= b.top && physical.y < b.bottom) {
+      best = &entry;
+      break;
+    }
+    const double dx = physical.x < b.left ? static_cast<double>(b.left - physical.x)
+        : (physical.x >= b.right ? static_cast<double>(physical.x - b.right + 1) : 0.0);
+    const double dy = physical.y < b.top ? static_cast<double>(b.top - physical.y)
+        : (physical.y >= b.bottom ? static_cast<double>(physical.y - b.bottom + 1) : 0.0);
+    const double distance = dx * dx + dy * dy;
+    if (distance < best_distance) {
+      best_distance = distance;
+      best = &entry;
+    }
+  }
+  return {
+      best->logical.bounds.x +
+          static_cast<float>(physical.x - best->physical.bounds.left) / best->logical.scale_factor,
+      best->logical.bounds.y +
+          static_cast<float>(physical.y - best->physical.bounds.top) / best->logical.scale_factor,
+  };
+}
+
+inline POINT Win32LogicalPointToPhysical(Point logical, std::span<const Win32DisplayMapping> layout) noexcept {
+  if (layout.empty()) {
+    return {static_cast<LONG>(std::lround(logical.x)), static_cast<LONG>(std::lround(logical.y))};
+  }
+  const Win32DisplayMapping* best = &layout.front();
+  double best_distance = std::numeric_limits<double>::infinity();
+  for (const Win32DisplayMapping& entry : layout) {
+    const Rect& b = entry.logical.bounds;
+    if (logical.x >= b.x && logical.x < b.x + b.width && logical.y >= b.y && logical.y < b.y + b.height) {
+      best = &entry;
+      break;
+    }
+    const double dx = logical.x < b.x ? static_cast<double>(b.x - logical.x)
+        : (logical.x >= b.x + b.width ? static_cast<double>(logical.x - (b.x + b.width)) : 0.0);
+    const double dy = logical.y < b.y ? static_cast<double>(b.y - logical.y)
+        : (logical.y >= b.y + b.height ? static_cast<double>(logical.y - (b.y + b.height)) : 0.0);
+    const double distance = dx * dx + dy * dy;
+    if (distance < best_distance) {
+      best_distance = distance;
+      best = &entry;
+    }
+  }
+  return {
+      best->physical.bounds.left +
+          static_cast<LONG>(std::lround(static_cast<double>(logical.x - best->logical.bounds.x) *
+                                        best->logical.scale_factor)),
+      best->physical.bounds.top +
+          static_cast<LONG>(std::lround(static_cast<double>(logical.y - best->logical.bounds.y) *
+                                        best->logical.scale_factor)),
   };
 }
 

@@ -20,8 +20,10 @@
 #include <vector>
 
 #include <huxerui/system.h>
+#include <huxerui/windows/platform_registry.h>
 
 #include "win32_application_internal.h"
+#include "win32_application_runner.h"
 #include "application/application_internal.h"
 
 #if !defined(HUXERUI_WINDOWS_7_COMPAT)
@@ -416,6 +418,106 @@ TEST_CASE("Win32ExternalOpenReportsCapabilitiesAndRejectsMissingFiles") {
     REQUIRE(result.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
     REQUIRE_FALSE(result.get());
   }
+}
+
+struct Win32GeometrySmokeState {
+  bool verified = false;
+  WindowCapabilities capabilities{};
+  std::vector<DisplayInfo> displays;
+  std::optional<DisplayInfo> current_display;
+  std::wstring native_title;
+  bool title_set = false;
+  bool size_set = false;
+  bool min_set = false;
+  bool max_set = false;
+  bool resizable_cleared = false;
+  bool resizable_restored = false;
+  bool position_set = false;
+  bool centered = false;
+  Size size_after_resize{};
+  std::optional<Point> position_after_move;
+};
+
+Win32GeometrySmokeState* active_win32_geometry_smoke = nullptr;
+
+View Win32GeometrySmokeApp() {
+  const auto app = UseApplication();
+  const auto window = UseWindow();
+  const auto tasks = UseApplicationTaskScope();
+  Lifecycle([app, window, tasks] {
+    tasks.Post([app, window] {
+      if (Win32GeometrySmokeState* state = active_win32_geometry_smoke) {
+        state->capabilities = app.WindowSupport();
+        state->displays = app.Displays();
+        const HWND hwnd = windows::GetPlatformWindow(window);
+        if (hwnd != nullptr) {
+          state->current_display = window.CurrentDisplay();
+          state->title_set = window.SetTitle("Win32 Updated");
+          wchar_t buffer[128]{};
+          const int length = GetWindowTextW(hwnd, buffer, static_cast<int>(std::size(buffer)));
+          if (length > 0) {
+            state->native_title.assign(buffer, static_cast<std::size_t>(length));
+          }
+          state->size_set = window.SetClientSize({560.0F, 380.0F});
+          state->size_after_resize = window.ClientSize();
+          state->min_set = window.SetMinimumSize(Size{360.0F, 260.0F});
+          state->max_set = window.SetMaximumSize(Size{960.0F, 720.0F});
+          state->resizable_cleared = window.SetResizable(false);
+          state->resizable_restored = window.SetResizable(true);
+          state->position_set = window.SetPosition({120.0F, 100.0F});
+          state->position_after_move = window.Position();
+          state->centered = window.Center();
+          state->verified = true;
+        }
+      }
+      app.Quit();
+    });
+    return [] {};
+  });
+  return Spacer();
+}
+
+TEST_CASE("Win32RuntimeSupportsWindowGeometryAndDisplays") {
+  Win32GeometrySmokeState state;
+  active_win32_geometry_smoke = &state;
+  const Application application(
+      Win32GeometrySmokeApp,
+      AppOptions{
+          .window =
+              {
+                  .title = "Win32 Initial",
+                  .initial_size = {480.0F, 320.0F},
+                  .minimum_size = Size{320.0F, 240.0F},
+                  .maximum_size = Size{1024.0F, 768.0F},
+                  .center_on_open = true,
+              },
+          .show_debug_overlay = false,
+      });
+
+  const int exit_code = detail::RunWin32PlatformApplication(application);
+  active_win32_geometry_smoke = nullptr;
+
+  REQUIRE(exit_code == 0);
+  REQUIRE(state.verified);
+  REQUIRE(state.capabilities.resize_control);
+  REQUIRE(state.capabilities.position_control);
+  REQUIRE_FALSE(state.displays.empty());
+  REQUIRE(state.current_display.has_value());
+  REQUIRE(state.current_display->scale_factor > 0.0F);
+  REQUIRE(state.title_set);
+  REQUIRE(state.native_title == L"Win32 Updated");
+  REQUIRE(state.size_set);
+  REQUIRE(state.size_after_resize.width == Catch::Approx(560.0F).margin(2.0F));
+  REQUIRE(state.size_after_resize.height == Catch::Approx(380.0F).margin(2.0F));
+  REQUIRE(state.min_set);
+  REQUIRE(state.max_set);
+  REQUIRE(state.resizable_cleared);
+  REQUIRE(state.resizable_restored);
+  REQUIRE(state.position_set);
+  REQUIRE(state.position_after_move.has_value());
+  REQUIRE(state.position_after_move->x == Catch::Approx(120.0F).margin(2.0F));
+  REQUIRE(state.position_after_move->y == Catch::Approx(100.0F).margin(2.0F));
+  REQUIRE(state.centered);
 }
 
 } // namespace huxerui::test

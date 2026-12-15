@@ -105,6 +105,7 @@ export namespace huxerui {
     using huxerui::DialogOptions;
     using huxerui::DialogStyle;
     using huxerui::DirectoryCopySummary;
+    using huxerui::DisplayInfo;
     using huxerui::Divider;
     using huxerui::DividerStyle;
     using huxerui::DockEvents;

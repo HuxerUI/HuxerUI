@@ -869,6 +869,39 @@ GdkClipboard* LinuxSystemClipboard() {
   return display ? gdk_display_get_clipboard(display) : nullptr;
 }
 
+DisplayInfo LinuxDisplayInfoForMonitor(GdkMonitor* monitor, guint index, bool is_primary) {
+  GdkRectangle geometry{};
+  gdk_monitor_get_geometry(monitor, &geometry);
+  const char* connector = gdk_monitor_get_connector(monitor);
+  const char* description = gdk_monitor_get_description(monitor);
+  const char* model = gdk_monitor_get_model(monitor);
+  return ResolveLinuxDisplayInfo(
+      connector != nullptr ? std::string_view(connector) : std::string_view{},
+      description != nullptr ? std::string_view(description) : std::string_view{},
+      model != nullptr ? std::string_view(model) : std::string_view{},
+      {static_cast<float>(geometry.x), static_cast<float>(geometry.y),
+       static_cast<float>(geometry.width), static_cast<float>(geometry.height)},
+      gdk_monitor_get_scale(monitor), gdk_monitor_get_scale_factor(monitor), index, is_primary);
+}
+
+std::vector<DisplayInfo> QueryLinuxDisplays() {
+  std::vector<DisplayInfo> displays;
+  GdkDisplay* display = gdk_display_get_default();
+  if (display == nullptr) return displays;
+  GListModel* monitors = gdk_display_get_monitors(display);
+  if (monitors == nullptr) return displays;
+  const guint count = g_list_model_get_n_items(monitors);
+  displays.reserve(count);
+  for (guint index = 0; index < count; ++index) {
+    auto* monitor = GDK_MONITOR(g_list_model_get_item(monitors, index));
+    if (monitor != nullptr) {
+      displays.push_back(LinuxDisplayInfoForMonitor(monitor, index, index == 0));
+      g_object_unref(monitor);
+    }
+  }
+  return displays;
+}
+
 } // namespace
 
 /// Owns application services and observes GTK toplevel state on the retained main-context dispatcher.
@@ -899,8 +932,16 @@ public:
     return {
         .transparent_background = gdk_display_is_rgba(display) && gdk_display_is_composited(display),
         .pointer_pass_through = gdk_display_supports_input_shapes(display) != FALSE,
+        .resize_control = true,
+        .position_control = false,
     };
   }
+
+  std::vector<DisplayInfo> QueryDisplays() const override {
+    return QueryLinuxDisplays();
+  }
+
+  void RefreshDisplays();
 
   std::unique_ptr<UiWindow> CreateUiWindow(ViewFactory content, const WindowOptions& options) override;
 
@@ -935,6 +976,12 @@ public:
     InitializeApplication(application);
     windows_ = gtk_window_get_toplevels();
     g_signal_connect(windows_, "items-changed", G_CALLBACK(WindowsChanged), this);
+    if (GdkDisplay* display = gdk_display_get_default()) {
+      monitors_ = gdk_display_get_monitors(display);
+      if (monitors_ != nullptr) {
+        g_signal_connect(monitors_, "items-changed", G_CALLBACK(MonitorsChanged), this);
+      }
+    }
     ObserveWindows();
   }
 
@@ -1164,6 +1211,10 @@ private:
     static_cast<LinuxRuntime*>(data)->ObserveWindows();
   }
 
+  static void MonitorsChanged(GListModel*, guint, guint, guint, gpointer data) {
+    static_cast<LinuxRuntime*>(data)->RefreshDisplays();
+  }
+
   /// Adds native surface-state observation when a GTK window is realized.
   /// @param data Original LinuxRuntime supplied when registering the GTK signal.
   static void WindowRealized(GtkWidget*, gpointer data) {
@@ -1215,6 +1266,8 @@ private:
   void StopObservingLifecycle() {
     if (windows_) g_signal_handlers_disconnect_by_data(windows_, this);
     windows_ = nullptr;
+    if (monitors_) g_signal_handlers_disconnect_by_data(monitors_, this);
+    monitors_ = nullptr;
     ClearWindowObservers();
   }
 
@@ -1226,6 +1279,7 @@ private:
   GdkDisplay* transparent_window_display_ = nullptr;
   GtkCssProvider* transparent_window_style_ = nullptr;
   GListModel* windows_ = nullptr;
+  GListModel* monitors_ = nullptr;
   std::vector<GObject*> observed_windows_;
   bool stopped_ = false;
   bool clipboard_read_active_ = false;
@@ -1238,6 +1292,8 @@ public:
   explicit LinuxUiWindow(std::shared_ptr<LinuxUiThreadDispatcher> dispatcher)
       : ui_dispatcher_(std::move(dispatcher)) {}
   ~LinuxUiWindow() override { Retire(); Cleanup(); }
+
+  using UiWindow::IsInitialized;
 
   ResourceConfiguration Configuration() const {
     auto configuration = static_cast<LinuxRuntime&>(ApplicationRuntime()).Configuration();
@@ -1276,6 +1332,8 @@ public:
       }
     });
     UpdateRuntimeViewport(initial_size);
+    UpdateWindowMaximized(!gtk_window_is_fullscreen(window_) && gtk_window_is_maximized(window_));
+    UpdateWindowMinimized(minimized_);
     gtk_widget_grab_focus(input_area_);
     RequestFrameAt(Now());
   }
@@ -1411,6 +1469,66 @@ public:
     }
   }
 
+  bool SetWindowTitle(std::string_view title) override {
+    if (window_ == nullptr) return false;
+    gtk_window_set_title(window_, std::string(title).c_str());
+    return true;
+  }
+
+  bool SetWindowClientSize(Size size) override {
+    if (window_ == nullptr || gtk_window_is_maximized(window_) || gtk_window_is_fullscreen(window_) || minimized_) {
+      return false;
+    }
+    const auto [width, height] = ResolveLinuxWindowPixelSize(size);
+    gtk_window_set_default_size(window_, width, height);
+    return true;
+  }
+
+  bool SetWindowMinimumSize(std::optional<Size> size) override {
+    if (window_ == nullptr || drawing_area_ == nullptr) return false;
+    if (size.has_value()) {
+      const auto [width, height] = ResolveLinuxMinimumPixelSize(*size);
+      gtk_widget_set_size_request(GTK_WIDGET(drawing_area_), width, height);
+    } else {
+      gtk_widget_set_size_request(GTK_WIDGET(drawing_area_), -1, -1);
+    }
+    return true;
+  }
+
+  bool SetWindowResizable(bool resizable) override {
+    if (window_ == nullptr) return false;
+    gtk_window_set_resizable(window_, resizable);
+    return true;
+  }
+
+  void SyncWindowDisplay() {
+    if (!IsInitialized() || window_ == nullptr) return;
+    GdkSurface* surface = gtk_native_get_surface(GTK_NATIVE(window_));
+    GdkDisplay* display = gtk_widget_get_display(GTK_WIDGET(window_));
+    GdkMonitor* monitor =
+        (surface != nullptr && display != nullptr) ? gdk_display_get_monitor_at_surface(display, surface) : nullptr;
+    if (monitor == nullptr) {
+      UpdateWindowDisplay(std::nullopt);
+      return;
+    }
+    guint matched_index = 0;
+    if (GListModel* monitors = gdk_display_get_monitors(display)) {
+      const guint count = g_list_model_get_n_items(monitors);
+      for (guint index = 0; index < count; ++index) {
+        auto* candidate = GDK_MONITOR(g_list_model_get_item(monitors, index));
+        if (candidate != nullptr) {
+          const bool match = candidate == monitor;
+          g_object_unref(candidate);
+          if (match) {
+            matched_index = index;
+            break;
+          }
+        }
+      }
+    }
+    UpdateWindowDisplay(LinuxDisplayInfoForMonitor(monitor, matched_index, matched_index == 0));
+  }
+
   bool DispatchWindowRequest(WindowCommand command) noexcept {
     try {
       return IsInitialized() && UiWindow::HandleWindowRequest(command);
@@ -1427,6 +1545,7 @@ private:
     borderless_ = options.chrome_mode == WindowChromeMode::None;
     custom_title_bar_height_ = options.title_bar_height;
     window_ = GTK_WINDOW(gtk_window_new());
+    g_object_set_data(G_OBJECT(window_), "huxerui-ui-window", this);
     gtk_window_set_title(window_, options.title.c_str());
     gtk_window_set_default_size(
         window_,
@@ -1690,6 +1809,8 @@ private:
       minimized_ = (gdk_toplevel_get_state(toplevel_) & GDK_TOPLEVEL_STATE_MINIMIZED) != 0;
       g_signal_connect(toplevel_, "notify::state", G_CALLBACK(ToplevelStateChanged), this);
       g_signal_connect_after(surface, "layout", G_CALLBACK(ToplevelLayoutChanged), this);
+      g_signal_connect(surface, "enter-monitor", G_CALLBACK(SurfaceMonitorChanged), this);
+      g_signal_connect(surface, "leave-monitor", G_CALLBACK(SurfaceMonitorChanged), this);
     }
   }
 
@@ -1846,6 +1967,7 @@ private:
     if (drawing_area_ != nullptr) reinterpret_cast<HuxerUICanvas*>(drawing_area_)->data = nullptr;
     renderer_.Discard();
     if (window_ != nullptr) {
+      g_object_set_data(G_OBJECT(window_), "huxerui-ui-window", nullptr);
       gtk_window_destroy(window_);
       window_ = nullptr;
       drawing_area_ = nullptr;
@@ -1930,6 +2052,7 @@ private:
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
     self.CancelPointer();
     self.key_tracker_.Reset();
+    if (self.window_ != nullptr) g_object_set_data(G_OBJECT(self.window_), "huxerui-ui-window", nullptr);
     if (self.IsInitialized()) self.CloseWindow();
     self.toplevel_ = nullptr;
     self.window_ = nullptr;
@@ -1943,6 +2066,11 @@ private:
     self.AttachToplevelState();
     if (self.pointer_pass_through_ && self.toplevel_) self.UpdatePointerInputRegion(GDK_SURFACE(self.toplevel_));
     self.UpdateLifecycleState();
+    if (self.IsInitialized()) {
+      self.UpdateWindowMaximized(!gtk_window_is_fullscreen(self.window_) && gtk_window_is_maximized(self.window_));
+      self.UpdateWindowMinimized(self.minimized_);
+      self.SyncWindowDisplay();
+    }
   }
 
   static void WindowUnmapped(GtkWidget*, gpointer data) {
@@ -1976,6 +2104,12 @@ private:
     if (self.pointer_pass_through_) self.UpdatePointerInputRegion(surface);
   }
 
+  static void SurfaceMonitorChanged(GdkSurface*, GdkMonitor*, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.SyncWindowDisplay();
+  }
+
   static void ToplevelStateChanged(GObject*, GParamSpec*, gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
@@ -1990,6 +2124,9 @@ private:
     }
     self.minimized_ = minimized;
     if (minimized) self.pointer_inside_ = false;
+    if (self.IsInitialized()) {
+      self.UpdateWindowMinimized(minimized);
+    }
     self.UpdateLifecycleState();
     self.UpdateRuntimeViewport();
   }
@@ -1997,7 +2134,11 @@ private:
   static void WindowResizeStateChanged(GObject*, GParamSpec*, gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
-    if (self.IsInitialized()) self.UpdateFullscreen(gtk_window_is_fullscreen(self.window_));
+    if (self.IsInitialized()) {
+      const bool fullscreen = gtk_window_is_fullscreen(self.window_) != FALSE;
+      self.UpdateFullscreen(fullscreen);
+      self.UpdateWindowMaximized(!fullscreen && gtk_window_is_maximized(self.window_) != FALSE);
+    }
     self.UpdateRuntimeViewport();
   }
 
@@ -2009,6 +2150,7 @@ private:
       self.host_draw_pending_ = true;
       self.UiWindow::UpdateResourceConfiguration(self.Configuration());
       self.UpdateRuntimeViewport();
+      self.SyncWindowDisplay();
       self.RequestFrameAt(self.Now());
     }
   }
@@ -2560,6 +2702,25 @@ private:
   PointerDeviceKind transform_device_kind_ = PointerDeviceKind::Trackpad;
   LinuxKeyTracker key_tracker_;
 };
+
+void LinuxRuntime::RefreshDisplays() {
+  if (!IsInitialized()) return;
+  Runtime::UpdateDisplays(QueryDisplays());
+  GListModel* toplevels = gtk_window_get_toplevels();
+  if (toplevels == nullptr) return;
+  const guint count = g_list_model_get_n_items(toplevels);
+  for (guint index = 0; index < count; ++index) {
+    auto* window = GTK_WINDOW(g_list_model_get_item(toplevels, index));
+    if (window != nullptr) {
+      if (auto* ui = static_cast<LinuxUiWindow*>(g_object_get_data(G_OBJECT(window), "huxerui-ui-window"));
+          ui != nullptr && ui->IsInitialized()) {
+        ExecutionGuard guard(InternalAccess::WindowExecution(*ui));
+        ui->SyncWindowDisplay();
+      }
+      g_object_unref(window);
+    }
+  }
+}
 
 std::unique_ptr<UiWindow> LinuxRuntime::CreateUiWindow(ViewFactory content, const WindowOptions& options) {
   auto window = std::make_unique<LinuxUiWindow>(dispatcher_);

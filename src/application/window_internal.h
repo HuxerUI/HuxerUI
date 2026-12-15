@@ -57,13 +57,16 @@ void ValidateWindowOptions(const WindowOptions& options);
 void ValidateWindowSupport(const WindowOptions& options, const WindowCapabilities& support);
 
 inline Size ResolveInitialWindowSize(const WindowOptions& options) noexcept {
-  if (!options.minimum_size.has_value()) {
-    return options.initial_size;
+  Size resolved = options.initial_size;
+  if (options.maximum_size.has_value()) {
+    resolved.width = std::min(resolved.width, options.maximum_size->width);
+    resolved.height = std::min(resolved.height, options.maximum_size->height);
   }
-  return {
-      std::max(options.initial_size.width, options.minimum_size->width),
-      std::max(options.initial_size.height, options.minimum_size->height),
-  };
+  if (options.minimum_size.has_value()) {
+    resolved.width = std::max(resolved.width, options.minimum_size->width);
+    resolved.height = std::max(resolved.height, options.minimum_size->height);
+  }
+  return resolved;
 }
 
 struct WindowState {
@@ -106,6 +109,44 @@ public:
   bool IsOpen() const;
 
   bool IsFullscreen() const;
+
+  std::string Title() const;
+
+  bool SetTitle(std::string title);
+
+  void UpdateTitle(std::string title);
+
+  bool IsMaximized() const;
+
+  void UpdateMaximized(bool maximized);
+
+  bool IsMinimized() const;
+
+  void UpdateMinimized(bool minimized);
+
+  Size ClientSize() const;
+
+  void UpdateClientSize(Size size);
+
+  bool SetClientSize(Size size);
+
+  bool SetMinimumSize(std::optional<Size> size);
+
+  bool SetMaximumSize(std::optional<Size> size);
+
+  bool SetResizable(bool resizable);
+
+  std::optional<Point> Position() const;
+
+  void UpdatePosition(std::optional<Point> position);
+
+  bool SetPosition(Point position);
+
+  bool Center();
+
+  std::optional<DisplayInfo> CurrentDisplay() const;
+
+  void UpdateDisplay(std::optional<DisplayInfo> display);
 
   void Open();
 
@@ -191,6 +232,12 @@ private:
   UiWindow* ui_window_ = nullptr;
   State<bool> open_{false};
   State<bool> fullscreen_{false};
+  State<std::string> title_{std::string{}};
+  State<bool> maximized_{false};
+  State<bool> minimized_{false};
+  State<Size> client_size_{Size{}};
+  State<std::optional<Point>> position_{std::optional<Point>{}};
+  State<std::optional<DisplayInfo>> current_display_{std::optional<DisplayInfo>{}};
   State<std::optional<Rect>> keyboard_bounds_{std::optional<Rect>{}};
   bool handling_minimize_request_ = false;
   bool handling_close_request_ = false;

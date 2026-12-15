@@ -144,4 +144,36 @@ TEST_CASE("LinuxKeyTrackingBalancesInputMethodFilteringAndRepeat") {
   REQUIRE(keys.Press(39, false) == (detail::LinuxKeyPressResult{true, false}));
 }
 
+TEST_CASE("LinuxDisplayInfoNormalizesIdentifiersNamesAndFractionalScale") {
+  const DisplayInfo primary = detail::ResolveLinuxDisplayInfo(
+      "DP-1", "Dell U2723QE", "U2723QE", {0.0F, 0.0F, 2560.0F, 1440.0F}, 1.5, 2, 0, true);
+  REQUIRE(primary.id == "DP-1");
+  REQUIRE(primary.name == "Dell U2723QE");
+  REQUIRE((primary.bounds == Rect{0.0F, 0.0F, 2560.0F, 1440.0F}));
+  REQUIRE((primary.work_area == primary.bounds));
+  REQUIRE(primary.scale_factor == 1.5F);
+  REQUIRE(primary.is_primary);
+
+  const DisplayInfo model_fallback = detail::ResolveLinuxDisplayInfo(
+      "HDMI-1", "", "LG UltraFine", {2560.0F, 0.0F, 1920.0F, 1080.0F}, 0.0, 2, 1, false);
+  REQUIRE(model_fallback.id == "HDMI-1");
+  REQUIRE(model_fallback.name == "LG UltraFine");
+  REQUIRE(model_fallback.scale_factor == 2.0F);
+  REQUIRE_FALSE(model_fallback.is_primary);
+
+  const DisplayInfo index_fallback = detail::ResolveLinuxDisplayInfo(
+      "", "", "", {0.0F, 0.0F, -10.0F, 800.0F}, std::numeric_limits<double>::quiet_NaN(), 0, 2, false);
+  REQUIRE(index_fallback.id == "display-2");
+  REQUIRE(index_fallback.name == "display-2");
+  REQUIRE((index_fallback.bounds == Rect{0.0F, 0.0F, 0.0F, 800.0F}));
+  REQUIRE(index_fallback.scale_factor == 1.0F);
+}
+
+TEST_CASE("LinuxWindowPixelSizeClampsRoundingAndCeilingToAtLeastOnePixel") {
+  REQUIRE((detail::ResolveLinuxWindowPixelSize({800.4F, 600.6F}) == std::pair{800, 601}));
+  REQUIRE((detail::ResolveLinuxWindowPixelSize({0.1F, 0.2F}) == std::pair{1, 1}));
+  REQUIRE((detail::ResolveLinuxMinimumPixelSize({320.1F, 240.0F}) == std::pair{321, 240}));
+  REQUIRE((detail::ResolveLinuxMinimumPixelSize({0.1F, 0.0F}) == std::pair{1, 1}));
+}
+
 } // namespace huxerui::test

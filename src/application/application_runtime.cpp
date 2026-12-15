@@ -398,6 +398,17 @@ WindowCapabilities Runtime::QueryWindowSupport() const noexcept {
   return {};
 }
 
+std::vector<DisplayInfo> Runtime::QueryDisplays() const {
+  return {};
+}
+
+void Runtime::UpdateDisplays(std::vector<DisplayInfo> displays) {
+  if (!state_) return;
+  state_->RequireThread();
+  if (state_->phase == ApplicationRuntimeState::Phase::Stopped || !state_->application_service) return;
+  state_->application_service->UpdateDisplays(std::move(displays));
+}
+
 std::unique_ptr<UiWindow> Runtime::CreateUiWindow(ViewFactory, const WindowOptions&) {
   throw std::runtime_error("HuxerUI host does not support creating top-level windows");
 }
