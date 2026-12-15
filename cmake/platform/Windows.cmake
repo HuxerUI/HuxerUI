@@ -4,7 +4,7 @@ if (HUXERUI_WINDOWS_7_COMPAT)
             WINVER=0x0601
             _WIN32_WINNT=0x0601
     )
-    if (MSVC AND MSVC_VERSION GREATER_EQUAL 1940)
+    if (MSVC AND MSVC_VERSION GREATER_EQUAL 1940 AND NOT HUXERUI_WINDOWS_7_THUNKS_OBJECT)
         message(WARNING
                 "HUXERUI_WINDOWS_7_COMPAT=ON with MSVC ${MSVC_VERSION} (v14.40+): "
                 "MSVC v14.40+ CRT/STL statically imports Windows 8+ APIs (CreateFile2, WaitOnAddress, "

@@ -195,6 +195,8 @@ if (TARGET huxerui_cli AND NOT HUXERUI_ENABLE_PROFILING
                     "-DCLI_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
                     "-DPLATFORM_ID=${HUXERUI_INSTALLED_CONSUMER_PLATFORM}"
                     "-DHOST_GENERATOR=${CMAKE_GENERATOR}"
+                    "-DSHARED_INCLUDED=$<BOOL:${HUXERUI_BUILD_SHARED}>"
+                    "-DSTATIC_CRT=$<BOOL:${HUXERUI_SDK_STATIC_CRT}>"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/installed_consumer.cmake"
     )
     # This test performs a fresh source build in addition to relocated SDK consumer checks.
@@ -257,6 +259,9 @@ if (TARGET huxerui_cli AND HUXERUI_SDK_PACKAGE_FILE_NAME AND NOT HUXERUI_ENABLE_
                     "-DHOST_ARCHITECTURE=${HUXERUI_SDK_HOST_ARCHITECTURE}"
                     "-DPLATFORM_ARTIFACTS_INCLUDED=$<BOOL:${HUXERUI_INTERNAL_SDK_ARTIFACT_ROOT}>"
                     "-DWINDOWS_DEBUG_INCLUDED=$<BOOL:${HUXERUI_INTERNAL_PACKAGE_WINDOWS_DEBUG}>"
+                    "-DSHARED_INCLUDED=$<BOOL:${HUXERUI_BUILD_SHARED}>"
+                    "-DWINDOWS_7_COMPAT=$<BOOL:${HUXERUI_WINDOWS_7_COMPAT}>"
+                    "-DWIN7_THUNKS_INCLUDED=$<BOOL:${HUXERUI_SDK_WIN7_THUNKS_INSTALLED}>"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/sdk_archive.cmake"
     )
     set_tests_properties(HuxerUISdkArchiveTests PROPERTIES

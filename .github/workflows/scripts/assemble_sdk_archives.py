@@ -18,6 +18,7 @@ import zipfile
 
 EXPECTED_HOST_TARGETS: tuple[tuple[str, str, str], ...] = (
     ("windows", "x86_64", "zip"),
+    ("windows-win7", "x86_64", "zip"),
     ("macos", "arm64", "tar.gz"),
     ("macos", "x86_64", "tar.gz"),
     ("linux", "x86_64", "tar.gz"),
@@ -160,10 +161,12 @@ def merge_zip_archive(
     top_dir: str,
     trees: list[tuple[Path, str]],
 ) -> None:
-    platform_prefix = f"{top_dir}/share/huxerui/platform/"
+    # Only reject overlaps with assembled cross-platform trees so host-owned files under
+    # share/huxerui/platform/ (such as windows-win7/YY_Thunks_for_Win7.obj) are preserved.
+    managed_prefixes = tuple(f"{top_dir}/{rel_prefix}/" for _, rel_prefix in trees)
     with zipfile.ZipFile(input_archive, "r") as reader:
         for name in reader.namelist():
-            if name.startswith(platform_prefix):
+            if name.startswith(managed_prefixes):
                 raise RuntimeError(f"Host archive already contains platform artifacts: {name}")
 
     shutil.copy2(input_archive, output_archive)
@@ -250,6 +253,11 @@ def validate_assembled_archive(
             ])
 
         ios_dir = sdk_root / "share/huxerui/platform/ios"
+        if host_platform == "windows-win7":
+            required.extend([
+                sdk_root / "share/huxerui/sdk-variant.txt",
+                sdk_root / "share/huxerui/platform/windows-win7/YY_Thunks_for_Win7.obj",
+            ])
         if host_platform == "macos":
             required.extend([
                 ios_dir / "HuxerUI.xcframework/Info.plist",

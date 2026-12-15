@@ -8,6 +8,7 @@ param(
     [switch]$Uninstall,
     [switch]$Update,
     [switch]$Check,
+    [switch]$Win7,
     [string]$Sdk
 )
 
@@ -61,6 +62,25 @@ function Test-HuxerUISdk([string]$Root) {
         (Test-Path -LiteralPath (Join-Path $Root "include/huxerui/huxerui.h") -PathType Leaf) -and
         (Test-Path -LiteralPath (Join-Path $Root "lib/cmake/HuxerUI/HuxerUIConfig.cmake") -PathType Leaf) -and
         (Test-Path -LiteralPath (Join-Path $Root "share/huxerui/resources/huxerui/resources.bin") -PathType Leaf)
+}
+
+# Preserve the installed SDK variant (windows vs windows-win7) across updates and version switches unless -Win7 overrides it.
+function Get-SdkPackagePlatform([string]$Root) {
+    $VariantPath = Join-Path $Root "share/huxerui/sdk-variant.txt"
+    if (Test-Path -LiteralPath $VariantPath -PathType Leaf) {
+        $Variant = (Get-Content -LiteralPath $VariantPath -TotalCount 1).Trim()
+        if ($Variant -match '^windows-win7-') {
+            return "windows-win7"
+        }
+    }
+    return "windows"
+}
+
+function Format-SdkVersionLabel([string]$Root, [string]$SdkVersion) {
+    if ((Get-SdkPackagePlatform $Root) -eq "windows-win7") {
+        return "$SdkVersion (win7)"
+    }
+    return $SdkVersion
 }
 
 function Get-SdkVersion([string]$Root) {
@@ -201,8 +221,11 @@ if ($Update -and (-not $Prefix -or $Uninstall)) {
 if ($Sdk -and (-not $Prefix -or $Update -or $Uninstall -or $Archive)) {
     Fail "SDK management requires the current SDK prefix"
 }
-if ($Uninstall -and ($Version -or $Archive)) {
-    Fail "-Uninstall cannot be combined with -Version or -Archive"
+if ($Uninstall -and ($Version -or $Archive -or $Win7)) {
+    Fail "-Uninstall cannot be combined with -Version, -Archive, or -Win7"
+}
+if ($Win7 -and $Archive) {
+    Fail "-Win7 cannot be combined with -Archive"
 }
 if ($Version -and $Archive) {
     Fail "-Version and -Archive cannot be combined"
@@ -238,7 +261,8 @@ if ($Sdk) {
         Write-Host "Installed HuxerUI SDKs (* default):"
         if (Test-HuxerUISdk $OriginalPrefix) {
             $Marker = if ($OriginalPrefix -eq $DefaultPrefix) { "*" } else { " " }
-            Write-Host ("{0} {1,-10} {2}" -f $Marker, (Get-SdkVersion $OriginalPrefix), $OriginalPrefix)
+            $VersionLabel = Format-SdkVersionLabel $OriginalPrefix (Get-SdkVersion $OriginalPrefix)
+            Write-Host ("{0} {1,-17} {2}" -f $Marker, $VersionLabel, $OriginalPrefix)
         }
         if (Test-Path -LiteralPath $VersionsDirectory -PathType Container) {
             Get-ChildItem -LiteralPath $VersionsDirectory -Directory | Where-Object {
@@ -246,7 +270,8 @@ if ($Sdk) {
                 -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and (Test-HuxerUISdk $_.FullName)
             } | ForEach-Object {
                 $Marker = if ($_.FullName -eq $DefaultPrefix) { "*" } else { " " }
-                Write-Host ("{0} {1,-10} {2}" -f $Marker, $_.Name, $_.FullName)
+                $VersionLabel = Format-SdkVersionLabel $_.FullName $_.Name
+                Write-Host ("{0} {1,-17} {2}" -f $Marker, $VersionLabel, $_.FullName)
             }
         }
         exit 0
@@ -283,6 +308,8 @@ if ($Architecture -notin @("amd64", "x64", "x86_64")) {
 }
 
 $HostArchitecture = "x86_64"
+$PackagePlatform = if ($Win7) { "windows-win7" } else { "windows" }
+$CurrentPackagePlatform = "windows"
 
 if ($Update) {
     if (-not (Test-HuxerUISdk $Prefix)) {
@@ -292,11 +319,20 @@ if ($Update) {
         Fail "refusing to update a source checkout"
     }
     $CurrentVersion = Get-SdkVersion $Prefix
+    $CurrentPackagePlatform = Get-SdkPackagePlatform $Prefix
+    if (-not $Win7) {
+        $PackagePlatform = $CurrentPackagePlatform
+    }
+} elseif ($Sdk) {
+    $CurrentPackagePlatform = Get-SdkPackagePlatform $CurrentPrefix
+    if (-not $Win7) {
+        $PackagePlatform = $CurrentPackagePlatform
+    }
 }
 
 $LocalSdkDir = $null
 $InPlaceInstall = $false
-if (-not $Uninstall -and -not $Update -and -not $Sdk -and -not $Archive -and -not $ExplicitVersion -and $PSScriptRoot) {
+if (-not $Uninstall -and -not $Update -and -not $Sdk -and -not $Archive -and -not $ExplicitVersion -and -not $Win7 -and $PSScriptRoot) {
     $CandidateDir = Normalize-DirectoryPath $PSScriptRoot
     if ((Test-HuxerUISdk $CandidateDir) -and -not (Test-Path -LiteralPath (Join-Path $CandidateDir "CMakeLists.txt"))) {
         $LocalSdkDir = $CandidateDir
@@ -365,7 +401,7 @@ if ($LocalSdkDir) {
             Fail "invalid version: $Version"
         }
 
-        $ArchiveName = "huxerui-sdk-$Version-windows-$HostArchitecture.zip"
+        $ArchiveName = "huxerui-sdk-$Version-$PackagePlatform-$HostArchitecture.zip"
         $ArchiveSource = "$RepositoryUrl/releases/download/$ReleaseTag/$ArchiveName"
         $ArchiveDisplay = $ArchiveSource
     } else {
@@ -377,24 +413,26 @@ if ($LocalSdkDir) {
         $ArchiveDisplay = $Archive
     }
 
-    if ($ArchiveName -notmatch "^huxerui-sdk-.+-windows-x86_64\.zip$") {
+    if ($ArchiveName -notmatch "^huxerui-sdk-.+-(windows(?:-win7)?)-x86_64\.zip$") {
         Fail "archive does not match this host: $ArchiveName"
     }
+    $PackagePlatform = $Matches[1]
     if ((Test-Path -LiteralPath $Prefix) -and -not (Test-HuxerUISdk $Prefix)) {
         Fail "installation prefix exists but is not a HuxerUI SDK: $Prefix"
     }
 
     if ($Update) {
-        if ($ArchiveName -notmatch '^huxerui-sdk-([0-9]+\.[0-9]+\.[0-9]+)-windows-x86_64\.zip$') {
+        if ($ArchiveName -notmatch '^huxerui-sdk-([0-9]+\.[0-9]+\.[0-9]+)-(windows(?:-win7)?)-x86_64\.zip$') {
             Fail "expected a major.minor.patch release version"
         }
         $Version = $Matches[1]
-        Write-Host "Update HuxerUI SDK`n  SDK: $Prefix`n  Current: $CurrentVersion`n  Target: $Version`n  Package: windows-x86_64"
-        if ([version]$CurrentVersion -eq [version]$Version) {
+        $PackagePlatform = $Matches[2]
+        Write-Host "Update HuxerUI SDK`n  SDK: $Prefix`n  Current: $CurrentVersion ($CurrentPackagePlatform-$HostArchitecture)`n  Target: $Version ($PackagePlatform-$HostArchitecture)`n  Package: $PackagePlatform-$HostArchitecture"
+        if ([version]$CurrentVersion -eq [version]$Version -and $CurrentPackagePlatform -eq $PackagePlatform) {
             Write-Host "HuxerUI SDK is already at the requested version."
             exit 0
         }
-        if (-not $ExplicitVersion -and -not $Archive -and [version]$CurrentVersion -gt [version]$Version) {
+        if (-not $ExplicitVersion -and -not $Archive -and $CurrentPackagePlatform -eq $PackagePlatform -and [version]$CurrentVersion -gt [version]$Version) {
             Write-Host "The installed SDK is newer; use --version to explicitly downgrade."
             exit 0
         }

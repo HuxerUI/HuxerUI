@@ -18,8 +18,13 @@ endif ()
 if (PROJECT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR
         AND HUXERUI_BUILD_CLI
         AND (WIN32 OR (APPLE AND NOT IOS) OR (UNIX AND NOT APPLE AND NOT EMSCRIPTEN)))
+    if (WIN32 AND HUXERUI_WINDOWS_7_COMPAT)
+        set(HUXERUI_SDK_PACKAGE_PLATFORM "windows-win7")
+    else ()
+        set(HUXERUI_SDK_PACKAGE_PLATFORM "${HUXERUI_SDK_HOST_PLATFORM}")
+    endif ()
     set(HUXERUI_SDK_PACKAGE_FILE_NAME
-            "huxerui-sdk-${PROJECT_VERSION}-${HUXERUI_SDK_HOST_PLATFORM}-${HUXERUI_SDK_HOST_ARCHITECTURE}"
+            "huxerui-sdk-${PROJECT_VERSION}-${HUXERUI_SDK_PACKAGE_PLATFORM}-${HUXERUI_SDK_HOST_ARCHITECTURE}"
     )
     if (WIN32)
         set(HUXERUI_SDK_PACKAGE_GENERATOR "ZIP")
@@ -27,6 +32,48 @@ if (PROJECT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR
     else ()
         set(HUXERUI_SDK_PACKAGE_GENERATOR "TGZ")
         set(HUXERUI_SDK_PACKAGE_EXTENSION "tar.gz")
+    endif ()
+endif ()
+
+set(HUXERUI_SDK_WINDOWS_7_COMPAT OFF)
+set(HUXERUI_SDK_STATIC_CRT OFF)
+set(HUXERUI_SDK_WIN7_THUNKS_INSTALLED OFF)
+if (WIN32 AND HUXERUI_WINDOWS_7_COMPAT)
+    set(HUXERUI_SDK_WINDOWS_7_COMPAT ON)
+    if (MSVC AND CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "^MultiThreaded(Debug)?(\\$<.*)?$")
+        set(HUXERUI_SDK_STATIC_CRT ON)
+    endif ()
+    # Variant marker lets install.ps1 and `huxerui doctor` distinguish windows-win7 from the default Windows 10+ SDK.
+    set(HUXERUI_SDK_VARIANT_FILE "${CMAKE_CURRENT_BINARY_DIR}/sdk-variant.txt")
+    file(WRITE "${HUXERUI_SDK_VARIANT_FILE}" "windows-win7-${HUXERUI_SDK_HOST_ARCHITECTURE}\n")
+    install(FILES "${HUXERUI_SDK_VARIANT_FILE}"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/huxerui"
+    )
+    if (HUXERUI_WINDOWS_7_THUNKS_OBJECT)
+        # Bundle YY-Thunks so apps built with MSVC 14.40+ static CRT resolve Win8+ STL/CRT imports on Windows 7.
+        file(TO_CMAKE_PATH "${HUXERUI_WINDOWS_7_THUNKS_OBJECT}" _HUXERUI_WIN7_THUNKS_OBJECT)
+        if (NOT EXISTS "${_HUXERUI_WIN7_THUNKS_OBJECT}")
+            message(FATAL_ERROR
+                    "HuxerUI Windows 7 thunks object does not exist: ${_HUXERUI_WIN7_THUNKS_OBJECT}"
+            )
+        endif ()
+        set(HUXERUI_SDK_WIN7_THUNKS_INSTALLED ON)
+        install(FILES "${_HUXERUI_WIN7_THUNKS_OBJECT}"
+                DESTINATION "${CMAKE_INSTALL_DATADIR}/huxerui/platform/windows-win7"
+                RENAME "YY_Thunks_for_Win7.obj"
+        )
+        if (HUXERUI_WINDOWS_7_THUNKS_LICENSE)
+            file(TO_CMAKE_PATH "${HUXERUI_WINDOWS_7_THUNKS_LICENSE}" _HUXERUI_WIN7_THUNKS_LICENSE)
+            if (NOT EXISTS "${_HUXERUI_WIN7_THUNKS_LICENSE}")
+                message(FATAL_ERROR
+                        "HuxerUI Windows 7 thunks license does not exist: ${_HUXERUI_WIN7_THUNKS_LICENSE}"
+                )
+            endif ()
+            install(FILES "${_HUXERUI_WIN7_THUNKS_LICENSE}"
+                    DESTINATION "${CMAKE_INSTALL_DATADIR}/huxerui/platform/windows-win7"
+                    RENAME "YY-Thunks-LICENSE"
+            )
+        endif ()
     endif ()
 endif ()
 

@@ -57,6 +57,15 @@ function(_huxerui_configure_common_target target_name framework_target)
     target_compile_features(${target_name} PRIVATE cxx_std_20)
     set_target_properties(${target_name} PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(${target_name} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+    if (WIN32 AND MSVC AND HUXERUI_SDK_STATIC_CRT AND NOT CMAKE_MSVC_RUNTIME_LIBRARY)
+        # Match the Win7 SDK's static CRT unless the caller explicitly configures CMAKE_MSVC_RUNTIME_LIBRARY or the target.
+        get_target_property(_huxerui_target_runtime ${target_name} MSVC_RUNTIME_LIBRARY)
+        if (NOT _huxerui_target_runtime OR _huxerui_target_runtime MATCHES "-NOTFOUND$")
+            set_target_properties(${target_name} PROPERTIES
+                    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+            )
+        endif ()
+    endif ()
     _huxerui_configure_optimization(${target_name})
     target_link_libraries(${target_name} PRIVATE ${framework_target})
     huxerui_enable_codegen(${target_name})

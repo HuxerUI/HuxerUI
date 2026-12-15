@@ -65,7 +65,21 @@ foreach (INSTALLED_CMAKE_FILE IN LISTS INSTALLED_CMAKE_FILES)
     endif ()
 endforeach ()
 
-foreach (CONSUMER_LINKAGE IN ITEMS shared static default both)
+if (NOT DEFINED SHARED_INCLUDED)
+    set(SHARED_INCLUDED ON)
+endif ()
+set(CONSUMER_LINKAGES static default)
+if (SHARED_INCLUDED)
+    set(CONSUMER_LINKAGES shared static default both)
+endif ()
+set(CONSUMER_COMMON_CONFIGURE_ARGUMENTS)
+if (STATIC_CRT)
+    list(APPEND CONSUMER_COMMON_CONFIGURE_ARGUMENTS
+            "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>"
+    )
+endif ()
+
+foreach (CONSUMER_LINKAGE IN LISTS CONSUMER_LINKAGES)
     report_stage("Configure ${CONSUMER_LINKAGE} consumer")
     set(CONSUMER_SOURCE "${TEST_ROOT}/consumer-${CONSUMER_LINKAGE}")
     set(CONSUMER_BUILD "${TEST_ROOT}/consumer-${CONSUMER_LINKAGE}-build")
@@ -73,7 +87,7 @@ foreach (CONSUMER_LINKAGE IN ITEMS shared static default both)
     file(WRITE "${CONSUMER_SOURCE}/main.cpp"
             "#include <huxerui/huxerui.h>\nint main() { huxerui::Bytes bytes{std::byte{1}}; huxerui::View view; return view ? static_cast<int>(bytes.size()) : 0; }\n")
     set(CONSUMER_COMPONENT)
-    set(CONSUMER_CONFIGURE_ARGUMENTS)
+    set(CONSUMER_CONFIGURE_ARGUMENTS ${CONSUMER_COMMON_CONFIGURE_ARGUMENTS})
     if (CONSUMER_LINKAGE STREQUAL "shared")
         set(CONSUMER_COMPONENT " COMPONENTS shared")
         set(CONSUMER_TARGET huxerui)
@@ -143,10 +157,14 @@ endforeach ()
 
 file(GLOB_RECURSE TESTING_TARGET_EXPORTS "${SDK_ROOT}/*/cmake/HuxerUI/HuxerUITestingTargets.cmake")
 if (TESTING_TARGET_EXPORTS)
-    foreach (TESTING_LINKAGE IN ITEMS default shared static)
+    set(TESTING_LINKAGES default static)
+    if (SHARED_INCLUDED)
+        set(TESTING_LINKAGES default shared static)
+    endif ()
+    foreach (TESTING_LINKAGE IN LISTS TESTING_LINKAGES)
         report_stage("Configure ${TESTING_LINKAGE} testing consumer")
         set(TESTING_BUILD "${TEST_ROOT}/testing-${TESTING_LINKAGE}")
-        set(TESTING_CONFIGURE_ARGUMENTS)
+        set(TESTING_CONFIGURE_ARGUMENTS ${CONSUMER_COMMON_CONFIGURE_ARGUMENTS})
         if (NOT TESTING_LINKAGE STREQUAL "default")
             list(APPEND TESTING_CONFIGURE_ARGUMENTS
                     "-DHUXERUI_TEST_LINK_FORM=${TESTING_LINKAGE}" -DHUXERUI_TEST_PRELOAD_CORE=ON)
@@ -179,16 +197,18 @@ if (TESTING_TARGET_EXPORTS)
             message(FATAL_ERROR "Testing consumer execution failed:\n${TESTING_OUTPUT}${TESTING_ERROR}")
         endif ()
     endforeach ()
-    report_stage("Reject conflicting testing linkage")
-    execute_process(
-            COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIRECTORY}/tests/cmake/testing_consumer"
-                    -B "${TEST_ROOT}/testing-conflict" -G "${HOST_GENERATOR}"
-                    "-DCMAKE_PREFIX_PATH=${SDK_ROOT}" -DHUXERUI_TEST_LINK_FORM=shared
-                    -DHUXERUI_TEST_CONFLICT_LINK_FORM=static
-            RESULT_VARIABLE TESTING_RESULT OUTPUT_VARIABLE TESTING_OUTPUT ERROR_VARIABLE TESTING_ERROR
-    )
-    if (TESTING_RESULT EQUAL 0 OR NOT TESTING_ERROR MATCHES "HuxerUI testing is already bound")
-        message(FATAL_ERROR "Testing consumer did not reject conflicting core forms:\n${TESTING_OUTPUT}${TESTING_ERROR}")
+    if (SHARED_INCLUDED)
+        report_stage("Reject conflicting testing linkage")
+        execute_process(
+                COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_DIRECTORY}/tests/cmake/testing_consumer"
+                        -B "${TEST_ROOT}/testing-conflict" -G "${HOST_GENERATOR}"
+                        "-DCMAKE_PREFIX_PATH=${SDK_ROOT}" -DHUXERUI_TEST_LINK_FORM=shared
+                        -DHUXERUI_TEST_CONFLICT_LINK_FORM=static
+                RESULT_VARIABLE TESTING_RESULT OUTPUT_VARIABLE TESTING_OUTPUT ERROR_VARIABLE TESTING_ERROR
+        )
+        if (TESTING_RESULT EQUAL 0 OR NOT TESTING_ERROR MATCHES "HuxerUI testing is already bound")
+            message(FATAL_ERROR "Testing consumer did not reject conflicting core forms:\n${TESTING_OUTPUT}${TESTING_ERROR}")
+        endif ()
     endif ()
 endif ()
 

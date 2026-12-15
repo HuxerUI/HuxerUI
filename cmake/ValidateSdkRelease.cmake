@@ -32,6 +32,7 @@ endif ()
 if (DEFINED ASSET_DIRECTORY AND NOT ASSET_DIRECTORY STREQUAL "")
     set(EXPECTED_ARCHIVES
             "huxerui-sdk-${RELEASE_VERSION}-windows-x86_64.zip"
+            "huxerui-sdk-${RELEASE_VERSION}-windows-win7-x86_64.zip"
             "huxerui-sdk-${RELEASE_VERSION}-macos-arm64.tar.gz"
             "huxerui-sdk-${RELEASE_VERSION}-macos-x86_64.tar.gz"
             "huxerui-sdk-${RELEASE_VERSION}-linux-x86_64.tar.gz"

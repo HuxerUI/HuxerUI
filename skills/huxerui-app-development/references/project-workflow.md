@@ -37,7 +37,7 @@ Before editing an existing app, inspect root/nested `CMakeLists.txt`, `HuxerUI_D
 find_package(HuxerUI CONFIG REQUIRED)
 ```
 
-- Exported targets: `HuxerUI::huxerui` (shared) and `HuxerUI::huxerui_static` (static). Android uses shared; Web and iOS use static; desktop may expose both. Use `huxerui_add_app` for apps, `huxerui_add_library` or `add_library()` + `huxerui_configure_library` for libraries, and `huxerui_add_resources` for resource roots.
+- Exported targets: `HuxerUI::huxerui` (shared) and `HuxerUI::huxerui_static` (static). Android, Web, and iOS use static; desktop may expose both. The Windows 7 compatibility SDK (`windows-win7-x86_64`, `install.ps1 -Win7`) ships static `/MT` libraries with bundled YY-Thunks, aliases `HuxerUI::huxerui` to `HuxerUI::huxerui_static`, and `huxerui_add_app`/`huxerui_add_library` configure `/MT` automatically unless overridden. Use `huxerui_add_app` for apps, `huxerui_add_library` or `add_library()` + `huxerui_configure_library` for libraries, and `huxerui_add_resources` for resource roots.
 - macOS SDK ships iOS slices in `share/huxerui/platform/ios/HuxerUI.xcframework`; consume via the CMake target, never by linking the archive directly.
 - Manual targets: call `huxerui_enable_codegen(target)` after adding all marked sources. Never include SDK-private paths or hand-link binaries.
 
@@ -73,7 +73,7 @@ Run `huxerui package <platform-list>` (Release default) and inspect `dist/<platf
 - Outputs: Windows setup `.exe` (x64; auto-restores pinned WiX, needs `Microsoft.NETCore.App` 6.0+), macOS `.dmg` (ad-hoc signed after relocation), Linux `.AppImage` (needs `appimagetool`, `patchelf`, binutils on `PATH`), Android/iOS/Web retain platform build outputs. None of these tools are needed for ordinary `build`/`run`.
 - Replace native icons in place: `platform/windows/app.ico`, `platform/macos/AppIcon.icns`, `platform/linux/package/<target>.svg`, `platform/android/app/src/main/res`, iOS `AppIcon.appiconset`, `platform/web`.
 - Desktop package files come only from CMake `install()` rules matching the target's `HUXERUI_APPLICATION_INSTALL_COMPONENT` property. Register runtime-loaded libraries with `huxerui_add_runtime_dependencies(app_target TARGETS ... FILES ... SEARCH_DIRECTORIES ...)`. Use platform-conditional `install()` for app data; never copy output dirs wholesale.
-- Runtime boundaries: Windows bundles Release VC++ CRT DLLs (Debug CRT or missing redistributables fail packaging); Linux keeps system GTK and base runtimes external; macOS keeps Apple system libraries external.
+- Runtime boundaries: Windows bundles Release VC++ CRT DLLs on the default Windows 10+ SDK (Debug CRT or missing redistributables fail packaging); the Windows 7 compatibility SDK packages static `/MT` executables with a Windows 7 system DLL allowlist and rejects dynamic VC++ or UCRT dependencies; Linux keeps system GTK and base runtimes external; macOS keeps Apple system libraries external.
 - Windows custom installer (`platform/windows/package`): localize via `package/resources/strings/default.properties`, use Windows-only `<huxerui/windows/installer.h>` (`InstallerStatus`, `ChooseDestinationAsync()` from `TaskScope`, `InstallerInstallOptions`). Keep Start menu in MSI, optional shortcuts as MSI Features, no taskbar pinning, and let Burn own elevation/apply/rollback/repair/uninstall. Do not use the installer API in the main app executable.
 
 ## Diagnose by phase

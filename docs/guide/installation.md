@@ -10,7 +10,17 @@ Run in PowerShell:
 irm https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.ps1 | iex
 ```
 
-The installer uses `%LOCALAPPDATA%\HuxerUI` by default, sets the user `HUXERUI_HOME` environment variable, and adds `%HUXERUI_HOME%\bin` to the user `PATH`. Windows release archives target x86_64 hosts.
+The installer uses `%LOCALAPPDATA%\HuxerUI` by default, sets the user `HUXERUI_HOME` environment variable, and adds `%HUXERUI_HOME%\bin` to the user `PATH`. Windows release archives target x86_64 hosts and default to Windows 10+.
+
+### Windows 7 compatibility SDK
+
+To build applications that also run on Windows 7 SP1 (with Platform Update), install the dedicated Windows 7 compatibility SDK (`huxerui-sdk-<version>-windows-win7-x86_64.zip`). It ships static CRT (`/MT` in Release, `/MTd` in Debug) libraries built with `HUXERUI_WINDOWS_7_COMPAT=ON` and bundles YY-Thunks so apps built with modern MSVC toolchains link cleanly without Windows 8+ imports or external VC++ runtime DLLs:
+
+```powershell
+& ([scriptblock]::Create((irm https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.ps1))) -Win7
+```
+
+You can also download `huxerui-sdk-<version>-windows-win7-x86_64.zip` from GitHub Releases and install it with `-Archive` or its bundled `install.cmd`. Installing into a separate `-Prefix` (for example `D:\Environment\HuxerUI-Win7`) lets both Windows 10+ and Windows 7 SDKs coexist, and `huxerui sdk update` / `huxerui sdk list` preserves and labels the installed Windows 7 variant.
 
 ## macOS, Linux, and Android
 
@@ -34,7 +44,7 @@ Each release SDK archive bundles its platform installer (`install.ps1` and `inst
 
 **Windows**
 
-Extract `huxerui-sdk-<version>-windows-x86_64.zip`, then double-click `install.cmd` or run in Command Prompt / PowerShell:
+Extract `huxerui-sdk-<version>-windows-x86_64.zip` (or `huxerui-sdk-<version>-windows-win7-x86_64.zip` for Windows 7 compatibility), then double-click `install.cmd` or run in Command Prompt / PowerShell:
 
 ```powershell
 .\install.cmd
@@ -60,6 +70,7 @@ Download the standalone installer before passing release-selection flags. Omitti
 ```powershell
 Invoke-WebRequest https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.ps1 -OutFile install.ps1
 .\install.ps1 -Version 0.7.1 -Prefix D:\Environment\HuxerUI -Yes
+.\install.ps1 -Win7 -Prefix D:\Environment\HuxerUI-Win7 -Yes
 .\install.ps1 -Archive .\huxerui-sdk-0.7.1-windows-x86_64.zip -Yes
 ```
 

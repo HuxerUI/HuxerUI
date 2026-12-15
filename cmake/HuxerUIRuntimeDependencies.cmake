@@ -217,7 +217,17 @@ function(_huxerui_generate_runtime_installs)
         list(REMOVE_DUPLICATES SEARCH_DIRECTORIES)
         set(script "include([==[${CMAKE_CURRENT_FUNCTION_LIST_DIR}/HuxerUIRuntimeDependencies.cmake]==])\n")
         if (WIN32 AND HUXERUI_WINDOWS_7_COMPAT)
-            string(APPEND script "message(FATAL_ERROR \"HuxerUI runtime packaging requires the default Windows 10 platform; Windows 7 redistribution is not configured\")\n")
+            # Only static-CRT (/MT) Win7 targets can be packaged safely; dynamic CRT on Win7 would require Win7-compatible
+            # VC++ and UCRT redistribution rather than the host toolchain's Windows 10+ runtime DLLs.
+            get_target_property(target_msvc_runtime ${target_name} MSVC_RUNTIME_LIBRARY)
+            if (NOT target_msvc_runtime)
+                set(target_msvc_runtime "${CMAKE_MSVC_RUNTIME_LIBRARY}")
+            endif ()
+            if (HUXERUI_SDK_STATIC_CRT OR target_msvc_runtime MATCHES "^MultiThreaded(\\$<.*)?$")
+                string(APPEND script "set(runtime_windows_7_static TRUE)\n")
+            else ()
+                string(APPEND script "message(FATAL_ERROR \"HuxerUI runtime packaging requires the default Windows 10 platform or static CRT (/MT) for Windows 7; Windows 7 redistribution is not configured for dynamic CRT\")\n")
+            endif ()
         elseif (runtime_platform STREQUAL "linux+elf" AND NOT HUXERUI_LINUX_SYSTEM_PACKAGE)
             string(APPEND script "set(runtime_appimage TRUE)\n")
         endif ()
@@ -534,6 +544,9 @@ function(_huxerui_runtime_windows_crt mode output)
             if (name MATCHES "^(ucrtbased|msvcp[0-9]+(_[0-9]+)?d.*|vcruntime[0-9]+d.*|vcruntime[0-9]+_[0-9]+d|msvcr[0-9]+d|concrt[0-9]+d|vcomp[0-9]+d|mfc[0-9]+u?d)\\.dll$")
                 message(FATAL_ERROR "HuxerUI cannot package the Debug VC++ runtime ${name}, required by ${file}")
             endif ()
+            if (runtime_windows_7_static AND (name MATCHES "${crt_regex}" OR name MATCHES "^(ucrtbase|api-ms-win-crt-.*|api-ms-win-core-synch-l1-2-0)\\.dll$"))
+                message(FATAL_ERROR "HuxerUI Windows 7 static packaging cannot bundle dynamic VC++ or UCRT runtime ${name}, required by ${file}")
+            endif ()
             if (NOT name MATCHES "${crt_regex}")
                 continue()
             endif ()
@@ -679,16 +692,31 @@ function(_huxerui_deploy_runtime source_executable content_directory executable)
     if (runtime_platform STREQUAL "windows+pe")
         set(library_directory "${content_directory}")
         set(crt_regex "^(msvcp[0-9]+.*|msvcr[0-9]+.*|vcruntime[0-9]+.*|concrt[0-9]+.*|vcomp[0-9]+.*|mfc[0-9]+.*|ucrtbased)\\.dll$")
-        set(windows_system_libraries
-                advapi32 avrt bcrypt bcryptprimitives cabinet cfgmgr32 clbcatq combase comctl32 comdlg32
-                crypt32 cryptbase cryptsp d2d1 d3d9 d3d11 d3d12 dcomp dhcpcsvc dnsapi dsound dwmapi dwrite dxgi
-                faultrep gdi32 gdi32full hid imm32 iphlpapi kernel32 kernelbase mf mfplat mfreadwrite mfuuid
-                mpr msacm32 msimg32 msvcrt mswsock ncrypt netapi32 ntdll normaliz ole32 oleacc oleaut32
-                opengl32 powrprof propsys psapi rasapi32 rpcrt4 secur32 setupapi shcore shell32 shlwapi
-                sspicli user32 userenv usp10 uxtheme uiautomationcore ucrtbase version wer win32u windowsapp
-                windowscodecs winhttp wininet winmm winspool wintrust wldap32 ws2_32 wsock32 wtsapi32)
-        string(JOIN "|" windows_system_names ${windows_system_libraries})
-        set(system_excludes "^(api-ms-|ext-ms-)" "^(${windows_system_names})\\.dll$")
+        if (runtime_windows_7_static)
+            # Exclude Win8+/Win10+ system DLLs (dcomp, d3d12, shcore, combase, win32u, windowsapp, ucrtbase, api-ms-*)
+            # because clean Windows 7 SP1 systems do not ship them.
+            set(windows_system_libraries
+                    advapi32 avrt bcrypt cabinet cfgmgr32 clbcatq comctl32 comdlg32
+                    crypt32 cryptbase cryptsp d2d1 d3d9 d3d11 dhcpcsvc dnsapi dsound dwmapi dwrite dxgi
+                    faultrep gdi32 hid imm32 iphlpapi kernel32 kernelbase mf mfplat mfreadwrite mfuuid
+                    mpr msacm32 msimg32 msvcrt mswsock ncrypt netapi32 ntdll normaliz ole32 oleacc oleaut32
+                    opengl32 powrprof propsys psapi rasapi32 rpcrt4 secur32 setupapi shell32 shlwapi
+                    sspicli user32 userenv usp10 uxtheme uiautomationcore version wer
+                    windowscodecs winhttp wininet winmm winspool wintrust wldap32 ws2_32 wsock32 wtsapi32)
+            string(JOIN "|" windows_system_names ${windows_system_libraries})
+            set(system_excludes "^(${windows_system_names})\\.dll$")
+        else ()
+            set(windows_system_libraries
+                    advapi32 avrt bcrypt bcryptprimitives cabinet cfgmgr32 clbcatq combase comctl32 comdlg32
+                    crypt32 cryptbase cryptsp d2d1 d3d9 d3d11 d3d12 dcomp dhcpcsvc dnsapi dsound dwmapi dwrite dxgi
+                    faultrep gdi32 gdi32full hid imm32 iphlpapi kernel32 kernelbase mf mfplat mfreadwrite mfuuid
+                    mpr msacm32 msimg32 msvcrt mswsock ncrypt netapi32 ntdll normaliz ole32 oleacc oleaut32
+                    opengl32 powrprof propsys psapi rasapi32 rpcrt4 secur32 setupapi shcore shell32 shlwapi
+                    sspicli user32 userenv usp10 uxtheme uiautomationcore ucrtbase version wer win32u windowsapp
+                    windowscodecs winhttp wininet winmm winspool wintrust wldap32 ws2_32 wsock32 wtsapi32)
+            string(JOIN "|" windows_system_names ${windows_system_libraries})
+            set(system_excludes "^(api-ms-|ext-ms-)" "^(${windows_system_names})\\.dll$")
+        endif ()
     elseif (runtime_platform STREQUAL "macos+macho")
         find_program(lipo lipo REQUIRED)
         find_program(install_name_tool install_name_tool REQUIRED)

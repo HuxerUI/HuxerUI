@@ -64,6 +64,19 @@ if (HOST_PLATFORM STREQUAL "windows")
 else ()
     set(INSTALLER_REQUIRED_PATHS "install.sh")
 endif ()
+if (NOT DEFINED SHARED_INCLUDED)
+    set(SHARED_INCLUDED ON)
+endif ()
+set(OPTIONAL_TARGET_PATHS)
+if (SHARED_INCLUDED)
+    list(APPEND OPTIONAL_TARGET_PATHS "${INSTALL_LIBDIR}/cmake/HuxerUI/HuxerUISharedTargets.cmake")
+endif ()
+if (WINDOWS_7_COMPAT)
+    list(APPEND OPTIONAL_TARGET_PATHS "share/huxerui/sdk-variant.txt")
+    if (WIN7_THUNKS_INCLUDED)
+        list(APPEND OPTIONAL_TARGET_PATHS "share/huxerui/platform/windows-win7/YY_Thunks_for_Win7.obj")
+    endif ()
+endif ()
 foreach (required_path IN ITEMS
         "LICENSE"
         ${INSTALLER_REQUIRED_PATHS}
@@ -71,7 +84,7 @@ foreach (required_path IN ITEMS
         "include/huxerui/data.h"
         "include/huxerui/huxerui.h"
         "${INSTALL_LIBDIR}/cmake/HuxerUI/HuxerUIConfig.cmake"
-        "${INSTALL_LIBDIR}/cmake/HuxerUI/HuxerUISharedTargets.cmake"
+        ${OPTIONAL_TARGET_PATHS}
         "${INSTALL_LIBDIR}/cmake/HuxerUI/HuxerUIStaticTargets.cmake"
         "${INSTALL_LIBDIR}/cmake/HuxerUI/HuxerUIApp.cmake"
         "${INSTALL_LIBDIR}/cmake/HuxerUI/HuxerUICodegen.cmake"
@@ -120,18 +133,25 @@ if (EXISTS "${SDK_ROOT}/${INSTALL_LIBDIR}/cmake/HuxerUI/HuxerUITestingTargets.cm
 endif ()
 
 if (HOST_PLATFORM STREQUAL "windows" AND WINDOWS_DEBUG_INCLUDED)
-    foreach (required_path IN ITEMS
-            "bin/huxerui.dll"
-            "bin/huxerui_debug.dll"
-            "${INSTALL_LIBDIR}/huxerui.lib"
-            "${INSTALL_LIBDIR}/huxerui_debug.lib"
+    set(WINDOWS_DEBUG_REQUIRED_PATHS
             "${INSTALL_LIBDIR}/huxerui_static.lib"
             "${INSTALL_LIBDIR}/huxerui_static_debug.lib"
-            "${INSTALL_LIBDIR}/cmake/HuxerUI/HuxerUISharedTargets-release.cmake"
-            "${INSTALL_LIBDIR}/cmake/HuxerUI/HuxerUISharedTargets-debug.cmake"
             "${INSTALL_LIBDIR}/cmake/HuxerUI/HuxerUIStaticTargets-release.cmake"
             "${INSTALL_LIBDIR}/cmake/HuxerUI/HuxerUIStaticTargets-debug.cmake"
     )
+    if (SHARED_INCLUDED)
+        list(APPEND WINDOWS_DEBUG_REQUIRED_PATHS
+                "bin/huxerui.dll"
+                "bin/huxerui_debug.dll"
+                "${INSTALL_LIBDIR}/huxerui.lib"
+                "${INSTALL_LIBDIR}/huxerui_debug.lib"
+                "${INSTALL_LIBDIR}/cmake/HuxerUI/HuxerUISharedTargets-release.cmake"
+                "${INSTALL_LIBDIR}/cmake/HuxerUI/HuxerUISharedTargets-debug.cmake"
+        )
+    elseif (EXISTS "${SDK_ROOT}/bin/huxerui.dll")
+        message(FATAL_ERROR "Static-only Windows SDK archive unexpectedly contains bin/huxerui.dll")
+    endif ()
+    foreach (required_path IN LISTS WINDOWS_DEBUG_REQUIRED_PATHS)
         if (NOT EXISTS "${SDK_ROOT}/${required_path}")
             message(FATAL_ERROR "Windows SDK archive is missing ${required_path}")
         endif ()

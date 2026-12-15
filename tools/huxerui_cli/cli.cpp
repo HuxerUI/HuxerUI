@@ -301,6 +301,19 @@ std::vector<EnvironmentDiagnostic> EngineChecks(BuildSystem build_system, const 
   } else {
     auto status = EnvironmentDiagnosticStatus::Ready;
     std::string detail = sdk.home.string();
+    const std::filesystem::path variant_file = sdk.home / "share/huxerui/sdk-variant.txt";
+    if (std::filesystem::is_regular_file(variant_file)) {
+      std::ifstream variant_stream(variant_file);
+      std::string variant;
+      if (std::getline(variant_stream, variant)) {
+        while (!variant.empty() && (variant.back() == '\r' || variant.back() == '\n' || variant.back() == ' ')) {
+          variant.pop_back();
+        }
+        if (!variant.empty()) {
+          detail += " [" + variant + "]";
+        }
+      }
+    }
     try {
       static_cast<void>(ResolveBuildHome(sdk.home, explicit_sdk ? std::optional(sdk.home) : std::nullopt, {}));
     } catch (const std::runtime_error& error) {

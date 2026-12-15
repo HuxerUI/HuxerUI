@@ -51,7 +51,7 @@ def populate_platform_artifacts(root: Path, emscripten_version: str) -> None:
         target.write_bytes(b"artifact")
 
 
-def render_config_cmake(emscripten_version: str) -> str:
+def render_config_cmake(emscripten_version: str, win7: bool = False) -> str:
     template = (SOURCE / "cmake/HuxerUIConfig.cmake.in").read_text(encoding="utf-8")
     package_init = "\n".join([
         'get_filename_component(PACKAGE_PREFIX_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../" ABSOLUTE)',
@@ -68,8 +68,11 @@ def render_config_cmake(emscripten_version: str) -> str:
         template.replace("@PACKAGE_INIT@", package_init)
         .replace("@CMAKE_INSTALL_DATADIR@", "share")
         .replace("@CMAKE_INSTALL_INCLUDEDIR@", "include")
-        .replace("@HUXERUI_BUILD_SHARED@", "ON")
+        .replace("@HUXERUI_BUILD_SHARED@", "OFF" if win7 else "ON")
         .replace("@HUXERUI_BUILD_STATIC@", "ON")
+        .replace("@HUXERUI_SDK_WINDOWS_7_COMPAT@", "ON" if win7 else "OFF")
+        .replace("@HUXERUI_SDK_STATIC_CRT@", "ON" if win7 else "OFF")
+        .replace("@HUXERUI_SDK_WIN7_THUNKS_INSTALLED@", "ON" if win7 else "OFF")
         .replace("@CMAKE_SIZEOF_VOID_P@", "8")
         .replace("@HUXERUI_WEB_EMSCRIPTEN_VERSION@", emscripten_version)
     )
@@ -87,8 +90,9 @@ def build_host_archive(
     top = f"huxerui-sdk-{version}-{host}-{arch}"
     archive_path = output_dir / f"{top}.{extension}"
 
+    win7 = host == "windows-win7"
     cmake_files = {
-        "lib/cmake/HuxerUI/HuxerUIConfig.cmake": render_config_cmake(emscripten_version).encode("utf-8"),
+        "lib/cmake/HuxerUI/HuxerUIConfig.cmake": render_config_cmake(emscripten_version, win7=win7).encode("utf-8"),
         "lib/cmake/HuxerUI/HuxerUIApp.cmake": (SOURCE / "cmake/HuxerUIApp.cmake").read_bytes(),
         "lib/cmake/HuxerUI/HuxerUICodegen.cmake": (SOURCE / "cmake/HuxerUICodegen.cmake").read_bytes(),
         "lib/cmake/HuxerUI/HuxerUILibraries.cmake": (SOURCE / "cmake/HuxerUILibraries.cmake").read_bytes(),
@@ -112,6 +116,9 @@ def build_host_archive(
     }
     if include_testing_export:
         cmake_files["lib/cmake/HuxerUI/HuxerUITestingTargets.cmake"] = b"# testing targets\n"
+    if win7:
+        cmake_files["share/huxerui/sdk-variant.txt"] = f"windows-win7-{arch}\n".encode("utf-8")
+        cmake_files["share/huxerui/platform/windows-win7/YY_Thunks_for_Win7.obj"] = b"COFF"
 
     if extension == "zip":
         with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -195,6 +202,23 @@ class AssembleSdkArchivesTests(unittest.TestCase):
             names = set(zf.namelist())
             self.assertIn(
                 f"huxerui-sdk-{self.version}-windows-x86_64/share/huxerui/platform/android/HuxerUI.aar",
+                names,
+            )
+            self.assertFalse(any("/platform/ios/" in name for name in names))
+
+        win7_archive = self.output_dir / f"huxerui-sdk-{self.version}-windows-win7-x86_64.zip"
+        with zipfile.ZipFile(win7_archive, "r") as zf:
+            names = set(zf.namelist())
+            self.assertIn(
+                f"huxerui-sdk-{self.version}-windows-win7-x86_64/share/huxerui/platform/android/HuxerUI.aar",
+                names,
+            )
+            self.assertIn(
+                f"huxerui-sdk-{self.version}-windows-win7-x86_64/share/huxerui/platform/windows-win7/YY_Thunks_for_Win7.obj",
+                names,
+            )
+            self.assertIn(
+                f"huxerui-sdk-{self.version}-windows-win7-x86_64/share/huxerui/sdk-variant.txt",
                 names,
             )
             self.assertFalse(any("/platform/ios/" in name for name in names))

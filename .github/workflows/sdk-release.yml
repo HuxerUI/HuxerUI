@@ -410,6 +410,222 @@ jobs:
           sccache --show-stats
           sccache --stop-server
 
+  build-windows-win7:
+    name: Build Windows 7 compat x86_64 SDK
+    needs:
+      - validate
+    runs-on: windows-2022
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.RELEASE_REF }}
+      - name: Install sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+      - name: Configure compiler cache
+        shell: pwsh
+        run: |
+          $cacheDir = Join-Path $env:USERPROFILE ".cache\sccache"
+          New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
+          @(
+            "CMAKE_C_COMPILER_LAUNCHER=sccache"
+            "CMAKE_CXX_COMPILER_LAUNCHER=sccache"
+            "SCCACHE_DIR=$cacheDir"
+            "SCCACHE_CACHE_SIZE=2G"
+          ) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Cache compiler output
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/sccache
+          key: sdk-release-sccache-windows-win7-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            sdk-release-sccache-windows-win7-${{ runner.arch }}-
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Download YY-Thunks
+        shell: pwsh
+        run: |
+          $expectedSha256 = "4dc68ec8784e0afed7284e4393aec672873608161c3a5ae52faf618875d95b81"
+          $archivePath = Join-Path $env:RUNNER_TEMP "YY-Thunks-Objs.zip"
+          $extractRoot = Join-Path $env:RUNNER_TEMP "yy-thunks"
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/Chuyu-Team/YY-Thunks/releases/download/v1.2.3/YY-Thunks-Objs.zip" -OutFile $archivePath
+          $actualSha256 = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+              throw "YY-Thunks SHA256 mismatch: expected $expectedSha256, got $actualSha256"
+          }
+          if (Test-Path -LiteralPath $extractRoot) {
+              Remove-Item -LiteralPath $extractRoot -Recurse -Force
+          }
+          Expand-Archive -LiteralPath $archivePath -DestinationPath $extractRoot -Force
+          $thunksObject = Join-Path $extractRoot "objs\x64\YY_Thunks_for_Win7.obj"
+          $thunksLicense = Join-Path $extractRoot "LICENSE"
+          if (-not (Test-Path -LiteralPath $thunksObject -PathType Leaf)) {
+              throw "YY-Thunks object is missing: $thunksObject"
+          }
+          if (-not (Test-Path -LiteralPath $thunksLicense -PathType Leaf)) {
+              throw "YY-Thunks license is missing: $thunksLicense"
+          }
+          @(
+            "HUXERUI_WIN7_THUNKS_OBJECT=$thunksObject"
+            "HUXERUI_WIN7_THUNKS_LICENSE=$thunksLicense"
+          ) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Build Windows host tools
+        shell: pwsh
+        run: .\scripts\build_tools.ps1 -Platform windows -Architecture x86_64
+      - name: Configure
+        shell: pwsh
+        run: >-
+          cmake
+          -S .
+          -B build
+          -G "Ninja Multi-Config"
+          -DCMAKE_POLICY_DEFAULT_CMP0141=NEW
+          '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>'
+          '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>'
+          -DHUXERUI_WINDOWS_7_COMPAT=ON
+          "-DHUXERUI_WINDOWS_7_THUNKS_OBJECT=$env:HUXERUI_WIN7_THUNKS_OBJECT"
+          "-DHUXERUI_WINDOWS_7_THUNKS_LICENSE=$env:HUXERUI_WIN7_THUNKS_LICENSE"
+          -DHUXERUI_BUILD_SHARED=OFF
+          -DHUXERUI_BUILD_STATIC=ON
+          -DHUXERUI_BUILD_CLI=ON
+          -DHUXERUI_BUILD_EXAMPLES=OFF
+          -DHUXERUI_BUILD_TESTS=ON
+          -DHUXERUI_INTERNAL_PACKAGE_WINDOWS_DEBUG=ON
+          -DHUXERUI_ENABLE_PROFILING=OFF
+          -DHUXERUI_OPTIMIZATION=default
+          -DHUXERUI_ENABLE_LTO=OFF
+      - name: Build Windows Debug libraries
+        run: >-
+          cmake
+          --build build
+          --config Debug
+          --target huxerui_static huxerui_testing
+          --parallel 4
+      - name: Build
+        id: test-build
+        run: cmake --build build --config Release --parallel 4
+      - name: Test common contracts and tools
+        run: ctest --test-dir build -C Release --parallel 4 --output-on-failure -LE platform --no-tests=error --output-junit "${{ github.workspace }}/build/common-tests.xml"
+      - name: Test portable platform contracts
+        if: ${{ !cancelled() && steps.test-build.outcome == 'success' }}
+        run: ctest --test-dir build -C Release --parallel 4 --output-on-failure -L portable --no-tests=error --output-junit "${{ github.workspace }}/build/portable-tests.xml"
+      - name: Test native platform integration
+        if: ${{ !cancelled() && steps.test-build.outcome == 'success' }}
+        run: ctest --test-dir build -C Release --parallel 4 --output-on-failure -L native --no-tests=error --output-junit "${{ github.workspace }}/build/native-tests.xml"
+      - name: Package
+        run: >-
+          cpack
+          --config build/CPackConfig.cmake
+          -C Release
+          -G ZIP
+          -B release-assets
+      - name: Test packaged Windows 7 SDK installer and imports
+        shell: pwsh
+        env:
+          SDK_ARCHIVE: ${{ github.workspace }}\release-assets\huxerui-sdk-${{ needs.validate.outputs.version }}-windows-win7-x86_64.zip
+          SDK_PREFIX: ${{ runner.temp }}\HuxerUI Win7 SDK
+          CONSUMER_ROOT: ${{ runner.temp }}\huxerui-win7-consumer
+        run: |
+          $oldHome = [Environment]::GetEnvironmentVariable("HUXERUI_HOME", "User")
+          $oldPath = [Environment]::GetEnvironmentVariable("Path", "User")
+          $installer = Join-Path $env:GITHUB_WORKSPACE "install.ps1"
+          $cli = Join-Path $env:SDK_PREFIX "bin\huxerui.exe"
+          try {
+              & pwsh -NoProfile -File $installer -Archive $env:SDK_ARCHIVE -Prefix $env:SDK_PREFIX -Yes
+              if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $cli -PathType Leaf)) {
+                  throw "Windows 7 SDK installation failed"
+              }
+              $versionOutput = & $cli --version
+              if ($LASTEXITCODE -ne 0 -or $versionOutput -notmatch '^huxerui [0-9]+\.[0-9]+\.[0-9]+$') {
+                  throw "Installed Windows 7 SDK CLI did not run"
+              }
+              Push-Location $env:RUNNER_TEMP
+              try {
+                  $doctorOutput = (& $cli doctor) -join "`n"
+                  $doctorExitCode = $LASTEXITCODE
+              } finally {
+                  Pop-Location
+              }
+              if ($doctorExitCode -ne 0 -or $doctorOutput -notmatch '\[windows-win7-x86_64\]') {
+                  throw "Installed Windows 7 SDK doctor did not report windows-win7-x86_64:`n$doctorOutput"
+              }
+              $consumerSrc = Join-Path $env:CONSUMER_ROOT "src"
+              $consumerBuild = Join-Path $env:CONSUMER_ROOT "build"
+              New-Item -ItemType Directory -Path $consumerSrc -Force | Out-Null
+              @'
+          cmake_minimum_required(VERSION 3.20)
+          project(win7_smoke LANGUAGES CXX)
+          find_package(HuxerUI CONFIG REQUIRED)
+          huxerui_add_app(win7_smoke SOURCES main.cpp)
+          '@ | Set-Content -LiteralPath (Join-Path $consumerSrc "CMakeLists.txt") -Encoding utf8
+              @'
+          #include <chrono>
+          #include <filesystem>
+          #include <mutex>
+          #include <huxerui/huxerui.h>
+          using namespace huxerui;
+          View App() {
+            static std::mutex lock;
+            std::lock_guard<std::mutex> guard(lock);
+            const auto now = std::chrono::system_clock::now();
+            (void)std::filesystem::exists("nonexistent");
+            if (now.time_since_epoch().count() == -1) {
+              (void)File("a").CopyTo(File("b"));
+            }
+            return Text("Windows 7");
+          }
+          const Application application{App, {.window = {.title = "Windows 7"}}};
+          int main() { return RunApplication(); }
+          '@ | Set-Content -LiteralPath (Join-Path $consumerSrc "main.cpp") -Encoding utf8
+              & cmake -S $consumerSrc -B $consumerBuild -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:SDK_PREFIX"
+              if ($LASTEXITCODE -ne 0) { throw "Windows 7 consumer configure failed" }
+              & cmake --build $consumerBuild --parallel 4
+              if ($LASTEXITCODE -ne 0) { throw "Windows 7 consumer build failed" }
+              $exePath = Join-Path $consumerBuild "win7_smoke.exe"
+              $imports = (& dumpbin /nologo /imports $exePath) -join "`n"
+              if ($LASTEXITCODE -ne 0) { throw "dumpbin /imports failed on $exePath" }
+              $forbidden = @(
+                'CopyFile2', 'CreateFile2', 'GetSystemTimePreciseAsFileTime',
+                'WaitOnAddress', 'WakeByAddressAll', 'SetProcessDpiAwarenessContext',
+                'GetDpiForSystem', 'GetDpiForWindow', 'DCompositionCreateDevice',
+                'RoInitialize', 'dcomp\.dll', 'msvcp140', 'vcruntime140',
+                'api-ms-win-core-synch-l1-2-0\.dll'
+              )
+              foreach ($pattern in $forbidden) {
+                  if ($imports -match "(?i)\b$pattern") {
+                      throw "Windows 7 consumer executable imports forbidden Windows 8+/10+ or dynamic CRT dependency matching '$pattern':`n$imports"
+                  }
+              }
+              & pwsh -NoProfile -File $installer -Uninstall -Prefix $env:SDK_PREFIX -Yes
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $env:SDK_PREFIX)) {
+                  throw "Windows 7 SDK uninstall failed"
+              }
+          } finally {
+              [Environment]::SetEnvironmentVariable("HUXERUI_HOME", $oldHome, "User")
+              [Environment]::SetEnvironmentVariable("Path", $oldPath, "User")
+              foreach ($dir in @($env:SDK_PREFIX, $env:CONSUMER_ROOT)) {
+                  if ($dir -and (Test-Path -LiteralPath $dir)) {
+                      Remove-Item -LiteralPath $dir -Recurse -Force
+                  }
+              }
+          }
+      - name: Upload SDK archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-windows-win7-x86_64
+          path: |
+            release-assets/huxerui-sdk-${{ needs.validate.outputs.version }}-windows-win7-x86_64.zip
+            release-assets/huxerui-sdk-${{ needs.validate.outputs.version }}-windows-win7-x86_64.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Flush compiler cache
+        if: always()
+        shell: pwsh
+        run: |
+          sccache --show-stats
+          sccache --stop-server
+
   build-macos:
     name: Build macOS ${{ matrix.architecture }} SDK
     needs:
@@ -775,6 +991,7 @@ jobs:
       - web-artifacts
       - ios-artifacts
       - build-windows
+      - build-windows-win7
       - build-macos
       - build-linux
       - build-android-host
