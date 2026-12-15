@@ -117,11 +117,14 @@ Official plugins for Visual Studio Code and CLion live in [IDE-Plugins](https://
 |---|---|
 | [Lib-Charts](https://github.com/HuxerUI/Lib-Charts) | Displays interactive charts with tooltips, selection, and animated data updates. |
 | [Lib-CodeEditor](https://github.com/HuxerUI/Lib-CodeEditor) | Provides a code editor with syntax highlighting, completion, and search. |
+| [Lib-ColorPicker](https://github.com/HuxerUI/Lib-ColorPicker) | Provides color-space conversions, WCAG contrast utilities, and controlled color picker and palette components. |
 | [Lib-CSS](https://github.com/HuxerUI/Lib-CSS) | Applies CSS declarations to HuxerUI views with `.With(Css("..."))`. |
 | [Lib-DataTable](https://github.com/HuxerUI/Lib-DataTable) | Displays virtualized tables with resizable columns and application-controlled sorting, selection, and editing. |
+| [Lib-Formula](https://github.com/HuxerUI/Lib-Formula) | Parses TeX/LaTeX mathematical expressions and renders native vector formulas with OpenType MATH metrics. |
 | [Lib-Icons](https://github.com/HuxerUI/Lib-Icons) | Provides out-of-the-box Lucide vector icons with link-time dead-stripping and theme integration. |
 | [Lib-Interaction](https://github.com/HuxerUI/Lib-Interaction) | Provides interactive animation widgets including pressables, hover lifts, pulses, and press ripples. |
 | [Lib-Markdown](https://github.com/HuxerUI/Lib-Markdown) | Parses CommonMark with GFM extensions and renders themed Markdown views. |
+| [Lib-NodeEditor](https://github.com/HuxerUI/Lib-NodeEditor) | Provides an infinite-canvas controlled node graph editor with routed edges, ports, selection, and minimap. |
 | [Lib-Office](https://github.com/HuxerUI/Lib-Office) | Parses, streams, exports, and displays OOXML documents (DOCX, XLSX, PPTX) with interactive views. |
 | [Lib-PDF](https://github.com/HuxerUI/Lib-PDF) | Displays PDF pages and supports asynchronous rendering, text extraction, and search. |
 | [Lib-RichEditor](https://github.com/HuxerUI/Lib-RichEditor) | Edits structured rich-text documents with Markdown and JSON import and export. |
@@ -159,9 +162,11 @@ Official plugins for Visual Studio Code and CLion live in [IDE-Plugins](https://
 |---|---|
 | [Lib-Archive](https://github.com/HuxerUI/Lib-Archive) | Reads and writes ZIP, TAR, tar.gz, and tar.zst archives with streaming gzip and Zstandard compression. |
 | [Lib-Git](https://github.com/HuxerUI/Lib-Git) | Provides a coroutine-friendly Git library for HuxerUI applications. |
+| [Lib-InAppPurchase](https://github.com/HuxerUI/Lib-InAppPurchase) | Manages store in-app purchases and subscriptions with pluggable store providers (see [Lib-InAppPurchase-Providers](https://github.com/HuxerUI/Lib-InAppPurchase-Providers) for additional Android stores). |
 | [Lib-Print](https://github.com/HuxerUI/Lib-Print) | Prints PDFs, images, and application-generated documents across platforms. |
 | [Lib-SecureStorage](https://github.com/HuxerUI/Lib-SecureStorage) | Stores credentials securely with platform keychains and biometric authentication. |
 | [Lib-SQLite](https://github.com/HuxerUI/Lib-SQLite) | Maps C++ records to SQLite with typed queries, transactions, and schema migrations. |
+| [Lib-WebAuth](https://github.com/HuxerUI/Lib-WebAuth) | Runs system-trusted browser OAuth 2.0 (RFC 8252) and PKCE (RFC 7636) authentication flows across platforms. |
 
 ### System, Connectivity, and Hardware
 
@@ -175,10 +180,12 @@ Official plugins for Visual Studio Code and CLion live in [IDE-Plugins](https://
 | [Lib-LocalNetwork](https://github.com/HuxerUI/Lib-LocalNetwork) | Provides LAN connectivity with bidirectional streams, service discovery, Wi-Fi hotspot access, and secure device pairing. |
 | [Lib-Location](https://github.com/HuxerUI/Lib-Location) | Provides location services with capability queries, one-shot fixes, and lifecycle-aware continuous updates. |
 | [Lib-NFC](https://github.com/HuxerUI/Lib-NFC) | Provides cross-platform NFC capabilities for HuxerUI applications. |
+| [Lib-Push](https://github.com/HuxerUI/Lib-Push) | Manages remote push notification registration, message delivery, and notification tap routing across platforms. |
 | [Lib-Sensors](https://github.com/HuxerUI/Lib-Sensors) | Exposes cross-platform accelerometer and gyroscope sensor data. |
 | [Lib-SystemCalendar](https://github.com/HuxerUI/Lib-SystemCalendar) | Accesses native system calendars through Apple EventKit and Android CalendarContract. |
 | [Lib-SystemContacts](https://github.com/HuxerUI/Lib-SystemContacts) | Accesses native OS contacts and provides a privacy-friendly contact picker. |
 | [Lib-SystemShare](https://github.com/HuxerUI/Lib-SystemShare) | Presents native system share sheets across platforms. |
+| [Lib-SystemStatus](https://github.com/HuxerUI/Lib-SystemStatus) | Monitors OS network connectivity and battery/power state, and manages RAII keep-awake locks. |
 | [Lib-WebSocket](https://github.com/HuxerUI/Lib-WebSocket) | Provides a cross-platform WebSocket client for real-time bidirectional messaging. |
 
 ## Documentation

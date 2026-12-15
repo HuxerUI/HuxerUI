@@ -117,11 +117,14 @@ Visual Studio Code 与 CLion 的官方插件维护在 [IDE-Plugins](https://gith
 |---|---|
 | [Lib-Charts](https://github.com/HuxerUI/Lib-Charts) | 展示交互式图表，支持提示框、选中状态与数据动画更新 |
 | [Lib-CodeEditor](https://github.com/HuxerUI/Lib-CodeEditor) | 提供支持语法高亮、代码补全与搜索的代码编辑器 |
+| [Lib-ColorPicker](https://github.com/HuxerUI/Lib-ColorPicker) | 提供色彩空间转换、WCAG 对比度工具以及受控取色器与调色板组件 |
 | [Lib-CSS](https://github.com/HuxerUI/Lib-CSS) | 通过 `.With(Css("..."))` 为 HuxerUI 视图应用 CSS 声明 |
 | [Lib-DataTable](https://github.com/HuxerUI/Lib-DataTable) | 提供虚拟化数据表格，支持列宽调整以及受控排序、选择与编辑 |
+| [Lib-Formula](https://github.com/HuxerUI/Lib-Formula) | 解析 TeX/LaTeX 数学表达式并基于 OpenType MATH 度量进行原生矢量公式排版与渲染 |
 | [Lib-Icons](https://github.com/HuxerUI/Lib-Icons) | 开箱即用的 Lucide 矢量图标库，支持链接期按需裁剪与主题集成 |
 | [Lib-Interaction](https://github.com/HuxerUI/Lib-Interaction) | 提供按压反馈、悬停抬升、脉冲与波纹等交互动效组件 |
 | [Lib-Markdown](https://github.com/HuxerUI/Lib-Markdown) | 解析 CommonMark 与 GFM 扩展语法并渲染主题化 Markdown 视图 |
+| [Lib-NodeEditor](https://github.com/HuxerUI/Lib-NodeEditor) | 提供无限画布受控节点图编辑器，支持连线路由、端口锚点、框选与小地图 |
 | [Lib-Office](https://github.com/HuxerUI/Lib-Office) | 支持 OOXML 文档（DOCX、XLSX、PPTX）的解析、流式读取、导出与交互式展示 |
 | [Lib-PDF](https://github.com/HuxerUI/Lib-PDF) | 展示 PDF 页面，支持异步渲染、文本提取与全文搜索 |
 | [Lib-RichEditor](https://github.com/HuxerUI/Lib-RichEditor) | 编辑结构化富文本文档，支持 Markdown 与 JSON 导入导出 |
@@ -159,9 +162,11 @@ Visual Studio Code 与 CLion 的官方插件维护在 [IDE-Plugins](https://gith
 |---|---|
 | [Lib-Archive](https://github.com/HuxerUI/Lib-Archive) | 读写 ZIP、TAR、tar.gz 与 tar.zst 归档，并支持流式 gzip 与 Zstandard 压缩 |
 | [Lib-Git](https://github.com/HuxerUI/Lib-Git) | 为 HuxerUI 应用提供协程友好的 Git 操作库 |
+| [Lib-InAppPurchase](https://github.com/HuxerUI/Lib-InAppPurchase) | 管理应用内购买与订阅并支持可扩展商店提供方（更多 Android 商店适配器见 [Lib-InAppPurchase-Providers](https://github.com/HuxerUI/Lib-InAppPurchase-Providers)） |
 | [Lib-Print](https://github.com/HuxerUI/Lib-Print) | 跨平台打印 PDF、图片与应用生成的文档 |
 | [Lib-SecureStorage](https://github.com/HuxerUI/Lib-SecureStorage) | 基于平台钥匙串与生物识别认证实现凭据安全存储 |
 | [Lib-SQLite](https://github.com/HuxerUI/Lib-SQLite) | 将 C++ 记录映射到 SQLite，支持强类型查询、事务与数据库迁移 |
+| [Lib-WebAuth](https://github.com/HuxerUI/Lib-WebAuth) | 提供跨平台系统浏览器 OAuth 2.0（RFC 8252）与 PKCE（RFC 7636）认证流程 |
 
 ### 系统、连接与硬件
 
@@ -175,10 +180,12 @@ Visual Studio Code 与 CLion 的官方插件维护在 [IDE-Plugins](https://gith
 | [Lib-LocalNetwork](https://github.com/HuxerUI/Lib-LocalNetwork) | 提供局域网双向流通信、服务发现、Wi-Fi 热点接入与安全设备配对能力 |
 | [Lib-Location](https://github.com/HuxerUI/Lib-Location) | 提供跨平台定位服务，支持能力查询、单次定位与感知生命周期的持续定位 |
 | [Lib-NFC](https://github.com/HuxerUI/Lib-NFC) | 为 HuxerUI 应用提供跨平台 NFC 能力 |
+| [Lib-Push](https://github.com/HuxerUI/Lib-Push) | 管理跨平台远程推送令牌注册、消息送达与通知点击路由 |
 | [Lib-Sensors](https://github.com/HuxerUI/Lib-Sensors) | 暴露跨平台加速度计与陀螺仪传感器数据 |
 | [Lib-SystemCalendar](https://github.com/HuxerUI/Lib-SystemCalendar) | 通过 Apple EventKit 与 Android CalendarContract 访问原生系统日历 |
 | [Lib-SystemContacts](https://github.com/HuxerUI/Lib-SystemContacts) | 访问系统通讯录并提供隐私友好的联系人选择器 |
 | [Lib-SystemShare](https://github.com/HuxerUI/Lib-SystemShare) | 调用各平台原生的系统分享面板 |
+| [Lib-SystemStatus](https://github.com/HuxerUI/Lib-SystemStatus) | 监听系统网络连接与电池/省电状态，并管理 RAII 常亮防休眠锁 |
 | [Lib-WebSocket](https://github.com/HuxerUI/Lib-WebSocket) | 提供跨平台 WebSocket 客户端，支持实时双向消息通信 |
 
 ## 文档

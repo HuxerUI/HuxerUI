@@ -117,11 +117,14 @@ Visual Studio Code と CLion 向けの公式プラグインは [IDE-Plugins](htt
 |---|---|
 | [Lib-Charts](https://github.com/HuxerUI/Lib-Charts) | ツールチップ、選択、アニメーション付きデータ更新を備えたインタラクティブなチャートを表示します |
 | [Lib-CodeEditor](https://github.com/HuxerUI/Lib-CodeEditor) | シンタックスハイライト、補完、検索を備えたコードエディターを提供します |
+| [Lib-ColorPicker](https://github.com/HuxerUI/Lib-ColorPicker) | 色空間変換、WCAG コントラスト計算、制御型カラーピッカーおよびパレットコンポーネントを提供します |
 | [Lib-CSS](https://github.com/HuxerUI/Lib-CSS) | `.With(Css("..."))` で HuxerUI ビューに CSS 宣言を適用します |
 | [Lib-DataTable](https://github.com/HuxerUI/Lib-DataTable) | 列幅調整やアプリケーション制御のソート・選択・編集を備えた仮想化テーブルを表示します |
+| [Lib-Formula](https://github.com/HuxerUI/Lib-Formula) | TeX/LaTeX 数式を解析し、OpenType MATH メトリクスを用いてネイティブベクター数式を描画します |
 | [Lib-Icons](https://github.com/HuxerUI/Lib-Icons) | リンク時デッドストリッピングとテーマ統合を備えた Lucide ベクターアイコン集を提供します |
 | [Lib-Interaction](https://github.com/HuxerUI/Lib-Interaction) | 押下エフェクト、ホバーリフト、パルス、リップルなどのインタラクションウィジェットを提供します |
 | [Lib-Markdown](https://github.com/HuxerUI/Lib-Markdown) | GFM 拡張を含む CommonMark を解析し、テーマ対応の Markdown ビューを描画します |
+| [Lib-NodeEditor](https://github.com/HuxerUI/Lib-NodeEditor) | ルーティングエッジ、ポート、範囲選択、ミニマップを備えた無限キャンバス型ノードグラフエディターを提供します |
 | [Lib-Office](https://github.com/HuxerUI/Lib-Office) | OOXML ドキュメント（DOCX、XLSX、PPTX）の解析、ストリーミング、構造化出力、対話的表示を行います |
 | [Lib-PDF](https://github.com/HuxerUI/Lib-PDF) | PDF ページ表示に加え、非同期レンダリング、テキスト抽出、検索をサポートします |
 | [Lib-RichEditor](https://github.com/HuxerUI/Lib-RichEditor) | Markdown / JSON のインポート・エクスポートに対応した構造化リッチテキストエディターです |
@@ -159,9 +162,11 @@ Visual Studio Code と CLion 向けの公式プラグインは [IDE-Plugins](htt
 |---|---|
 | [Lib-Archive](https://github.com/HuxerUI/Lib-Archive) | ZIP、TAR、tar.gz、tar.zst の読み書きと、ストリーミング gzip / Zstandard 圧縮を行います |
 | [Lib-Git](https://github.com/HuxerUI/Lib-Git) | HuxerUI アプリケーション向けのコルーチン対応 Git ライブラリを提供します |
+| [Lib-InAppPurchase](https://github.com/HuxerUI/Lib-InAppPurchase) | アプリ内課金とサブスクリプションを拡張可能なストアプロバイダーで管理します（追加 Android ストア向けは [Lib-InAppPurchase-Providers](https://github.com/HuxerUI/Lib-InAppPurchase-Providers)） |
 | [Lib-Print](https://github.com/HuxerUI/Lib-Print) | PDF、画像、アプリ生成ドキュメントのクロスプラットフォーム印刷を行います |
 | [Lib-SecureStorage](https://github.com/HuxerUI/Lib-SecureStorage) | プラットフォームのキーチェーンと生体認証を用いて認証情報を安全に保存します |
 | [Lib-SQLite](https://github.com/HuxerUI/Lib-SQLite) | 型安全なクエリ、トランザクション、スキーママイグレーションを備えた SQLite マッピングを提供します |
+| [Lib-WebAuth](https://github.com/HuxerUI/Lib-WebAuth) | クロスプラットフォームのシステムブラウザー OAuth 2.0（RFC 8252）および PKCE（RFC 7636）認証フローを実行します |
 
 ### システム・接続・ハードウェア
 
@@ -175,10 +180,12 @@ Visual Studio Code と CLion 向けの公式プラグインは [IDE-Plugins](htt
 | [Lib-LocalNetwork](https://github.com/HuxerUI/Lib-LocalNetwork) | 双方向ストリーム、サービス探索、Wi-Fi ホットスポット、安全なペアリングを備えた LAN 接続を提供します |
 | [Lib-Location](https://github.com/HuxerUI/Lib-Location) | 機能照会、単発測位、ライフサイクル連動の継続測位を備えた位置情報サービスを提供します |
 | [Lib-NFC](https://github.com/HuxerUI/Lib-NFC) | HuxerUI アプリケーション向けのクロスプラットフォーム NFC 機能を提供します |
+| [Lib-Push](https://github.com/HuxerUI/Lib-Push) | クロスプラットフォームのリモートプッシュ通知登録、メッセージ受信、通知タップルーティングを管理します |
 | [Lib-Sensors](https://github.com/HuxerUI/Lib-Sensors) | クロスプラットフォームの加速度センサーおよびジャイロセンサーデータを提供します |
 | [Lib-SystemCalendar](https://github.com/HuxerUI/Lib-SystemCalendar) | Apple EventKit および Android CalendarContract を通じてシステムカレンダーにアクセスします |
 | [Lib-SystemContacts](https://github.com/HuxerUI/Lib-SystemContacts) | OS の連絡先アクセスとプライバシーに配慮した連絡先ピッカーを提供します |
 | [Lib-SystemShare](https://github.com/HuxerUI/Lib-SystemShare) | 各プラットフォームのネイティブ共有シートを表示します |
+| [Lib-SystemStatus](https://github.com/HuxerUI/Lib-SystemStatus) | OS のネットワーク接続・バッテリー/省電力状態を監視し、RAII スリープ抑止ロックを管理します |
 | [Lib-WebSocket](https://github.com/HuxerUI/Lib-WebSocket) | リアルタイム双方向通信のためのクロスプラットフォーム WebSocket クライアントを提供します |
 
 ## ドキュメント
