@@ -552,7 +552,9 @@ public:
       placeholder_layout_.reset();
       validation_layout_.reset();
     } else if (paragraph_layout_options_changed) {
-      text_layout_.reset();
+      if (configuration_.multiline) {
+        text_layout_.reset();
+      }
       placeholder_layout_.reset();
     }
     if (text_layout_options_changed) {
@@ -627,7 +629,9 @@ public:
     const float next_layout_width = ResolveLayoutWidth(ui_window, constraints);
     if (next_layout_width != text_layout_width_) {
       text_layout_width_ = next_layout_width;
-      text_layout_.reset();
+      if (configuration_.multiline) {
+        text_layout_.reset();
+      }
       label_layout_.reset();
       floating_label_layout_.reset();
       placeholder_layout_.reset();
@@ -651,8 +655,7 @@ public:
     const float content_width = std::max(editor_content_width, validation_size.width);
     const float full_editor_height = std::max({text_size.height, label_size.height, placeholder_size.height});
     if (node.scroll_state) {
-      const Rect caret = text_layout_->CaretRect(editing_.value.selection.active, editing_.value.selection.affinity);
-      node.scroll_state->content_width = text_size.width + (configuration_.multiline ? 0.0F : caret.width);
+      node.scroll_state->content_width = configuration_.multiline ? text_size.width : SingleLineContentWidth();
       node.scroll_state->content_height = full_editor_height + ValidationAreaHeight();
     }
     float editor_height = full_editor_height;
@@ -682,6 +685,9 @@ public:
     const Rect content = EditorContentRect(node);
     if (node.scroll_state) {
       node.scroll_state->viewport_override = content;
+      if (!configuration_.multiline && text_layout_) {
+        node.scroll_state->content_width = SingleLineContentWidth();
+      }
     }
     UpdateScrollOffset(node, content);
     const bool changed = node.scroll_state && (node.scroll_state->offset_x != previous_horizontal_offset ||
@@ -729,32 +735,36 @@ public:
     const float placeholder_opacity = HasVisualLabel() ? label_progress : 1.0F;
     if (editing_.value.text.empty() && !placeholder_.empty() && placeholder_layout_ && placeholder_opacity > 0.0F) {
       const Size size = placeholder_layout_->Measure();
-      const Point placeholder_origin = TextOrigin(node, size);
+      const float placeholder_y = TextVerticalOrigin(node, size);
       placeholder_style.foreground.alpha *= placeholder_opacity;
       context.DrawText(
           {
               content.x,
-              placeholder_origin.y,
+              placeholder_y,
               content.width,
               size.height,
           },
           placeholder_,
           std::move(placeholder_style),
-          text_layout_options_,
-          {placeholder_origin.x - content.x, 0.0F}
+          text_layout_options_
       );
     } else if (!editing_.value.text.empty()) {
       const Size size = text_layout_->Measure();
+      const TextLayoutOptions draw_options =
+          configuration_.multiline ? text_layout_options_ : SingleLineTextLayoutOptions();
+      const float draw_width = configuration_.multiline
+                                   ? content.width
+                                   : (content.width > 0.0F ? std::max(content.width, size.width) : 0.0F);
       context.DrawText(
           {
               content.x,
               origin.y,
-              content.width,
+              draw_width,
               size.height,
           },
           laid_out_text_,
           std::move(text_style),
-          text_layout_options_,
+          draw_options,
           {origin.x - content.x, 0.0F}
       );
     }
@@ -1446,19 +1456,28 @@ private:
     }
 #endif
     if (!text_layout_) {
+      // Single-line text lays out unbounded from physical x = 0 so alignment never introduces negative coordinates
+      // that conflict with horizontal scrolling; TextOrigin applies non-overflow alignment and scroll offsets.
+      const float layout_width =
+          configuration_.multiline ? text_layout_width_ : std::numeric_limits<float>::infinity();
+      const TextLayoutOptions layout_options =
+          configuration_.multiline ? text_layout_options_ : SingleLineTextLayoutOptions();
       PreparedTextLayout prepared = PrepareTextFieldLayout(
           ui_window,
           editing_.value.text,
           style_.text_style,
-          text_layout_width_,
+          layout_width,
           configuration_.secure,
-          text_layout_options_
+          layout_options
       );
       text_layout_ = std::move(prepared.text_layout);
       laid_out_text_ = std::move(prepared.display_text);
     }
     if (!text_layout_) {
       throw std::logic_error("HuxerUI platform does not provide editable text layout");
+    }
+    if (!configuration_.multiline && node_ && node_->scroll_state) {
+      node_->scroll_state->content_width = SingleLineContentWidth();
     }
     if (!HasVisualLabel()) {
       label_layout_.reset();
@@ -2077,7 +2096,9 @@ private:
   TextPosition LineBoundary(bool end) const {
     const TextSelection selection = editing_.value.selection;
     const Rect caret = text_layout_->CaretRect(selection.active, selection.affinity);
-    const float layout_width = std::isfinite(text_layout_width_) ? text_layout_width_ : text_layout_->Measure().width;
+    const float layout_width = configuration_.multiline && std::isfinite(text_layout_width_)
+                                   ? text_layout_width_
+                                   : text_layout_->Measure().width;
     const float x = end ? layout_width + 1.0F : -1.0F;
     return text_layout_->HitTest({x, caret.y + caret.height * 0.5F});
   }
@@ -2167,7 +2188,47 @@ private:
     return detail::IsValidTextEditingValue(probe);
   }
 
-  Point TextOrigin(const detail::MountedNode& node, Size size) const {
+  TextDirection ResolveSingleLineDirection() const {
+    return detail::ResolveParagraphDirection(
+        configuration_.secure ? std::string_view{} : std::string_view{editing_.value.text},
+        text_layout_options_.shaping.direction
+    );
+  }
+
+  TextLayoutOptions SingleLineTextLayoutOptions() const {
+    TextLayoutOptions options = text_layout_options_;
+    const TextDirection direction = ResolveSingleLineDirection();
+    const bool rtl = direction == TextDirection::RightToLeft;
+    options.shaping.direction = direction;
+    options.align = rtl ? TextAlign::Trailing : TextAlign::Leading;
+    options.wrap = TextWrap::NoWrap;
+    return options;
+  }
+
+  float SingleLineContentWidth() const {
+    if (!text_layout_) {
+      return 0.0F;
+    }
+    const Rect caret = text_layout_->CaretRect(editing_.value.selection.active, editing_.value.selection.affinity);
+    return text_layout_->Measure().width + caret.width;
+  }
+
+  float SingleLineAlignmentOffset(Rect content, Size text_size) const {
+    if (!text_layout_ || content.width <= 0.0F || SingleLineContentWidth() > content.width) {
+      return 0.0F;
+    }
+    const float remaining = std::max(0.0F, content.width - text_size.width);
+    if (text_layout_options_.align == TextAlign::Center) {
+      return remaining * 0.5F;
+    }
+    const bool rtl = ResolveSingleLineDirection() == TextDirection::RightToLeft;
+    const bool right_aligned =
+        (text_layout_options_.align == TextAlign::Leading && rtl) ||
+        (text_layout_options_.align == TextAlign::Trailing && !rtl);
+    return right_aligned ? remaining : 0.0F;
+  }
+
+  float TextVerticalOrigin(const detail::MountedNode& node, Size size) const {
     const Rect content = EditorContentRect(node);
     const Rect frame = EditorFrame(node);
     const float remaining_height = std::max(0.0F, content.height - size.height);
@@ -2186,6 +2247,13 @@ private:
       }
       y += (std::max(y, floating_y) - y) * std::clamp(label_progress_.Value(), 0.0F, 1.0F);
     }
+    return y;
+  }
+
+  Point TextOrigin(const detail::MountedNode& node) const {
+    const Rect content = EditorContentRect(node);
+    const Size size = text_layout_ ? text_layout_->Measure() : Size{};
+    const float y = TextVerticalOrigin(node, size);
     if (configuration_.multiline) {
       return {
           content.x,
@@ -2193,13 +2261,9 @@ private:
       };
     }
     return {
-        content.x - ResolveHorizontalScrollOffset(node, content),
+        content.x + SingleLineAlignmentOffset(content, size) - ResolveHorizontalScrollOffset(node, content),
         y,
     };
-  }
-
-  Point TextOrigin(const detail::MountedNode& node) const {
-    return TextOrigin(node, text_layout_ ? text_layout_->Measure() : Size{});
   }
 
   float ResolveHorizontalScrollOffset(const detail::MountedNode& node, Rect content) const {
@@ -2207,7 +2271,7 @@ private:
       return 0.0F;
     }
     const Rect caret = text_layout_->CaretRect(editing_.value.selection.active, editing_.value.selection.affinity);
-    const float maximum = std::max(0.0F, node.scroll_state->content_width - content.width);
+    const float maximum = std::max(0.0F, SingleLineContentWidth() - content.width);
     float scroll_offset = std::clamp(node.scroll_state->offset_x, 0.0F, maximum);
     if (caret_reveal_pending_) {
       if (caret.x < scroll_offset) {

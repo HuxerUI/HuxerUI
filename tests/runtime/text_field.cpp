@@ -19,16 +19,100 @@ int second_action_submissions = 0;
 
 class RecordingTextLayoutPlatform final : public TestPlatform {
 public:
+  struct Request {
+    float max_width = 0.0F;
+    TextLayoutOptions options;
+  };
+
   std::unique_ptr<detail::TextLayoutBackend> CreatePlatformTextLayout(
       const huxerui::AttributedText& text, const TextStyle& style,
       float max_width, const TextLayoutOptions& options) override {
-    if (text.PlainText() == "Centered value that overflows the editor" && options.align == TextAlign::Center) {
-      centered_layout_width = max_width;
+    if (text.PlainText() == "Centered value that overflows the editor") {
+      centered_request = Request{max_width, options};
     }
     return TestPlatform::CreatePlatformTextLayout(text, style, max_width, options);
   }
 
-  float centered_layout_width = std::numeric_limits<float>::infinity();
+  std::optional<Request> centered_request;
+};
+
+class AlignedTextLayoutPlatform final : public TestPlatform {
+public:
+  struct Request {
+    std::string text;
+    float max_width = 0.0F;
+    TextLayoutOptions options;
+  };
+
+  class ShiftedTextLayout final : public detail::TextLayoutBackend {
+  public:
+    ShiftedTextLayout(std::unique_ptr<detail::TextLayoutBackend> inner, float horizontal_offset)
+        : inner_(std::move(inner)), horizontal_offset_(horizontal_offset) {}
+
+    Size Measure() const override {
+      return inner_->Measure();
+    }
+
+    std::vector<TextLineMetrics> LineMetrics() const override {
+      std::vector<TextLineMetrics> lines = inner_->LineMetrics();
+      for (TextLineMetrics& line : lines) {
+        line.bounds.x += horizontal_offset_;
+      }
+      return lines;
+    }
+
+    TextPosition HitTest(Point point) const override {
+      return inner_->HitTest({point.x - horizontal_offset_, point.y});
+    }
+
+    Rect CaretRect(TextOffset offset, TextAffinity affinity) const override {
+      Rect rect = inner_->CaretRect(offset, affinity);
+      rect.x += horizontal_offset_;
+      return rect;
+    }
+
+    std::vector<Rect> RangeRects(TextRange range) const override {
+      std::vector<Rect> rects = inner_->RangeRects(range);
+      for (Rect& rect : rects) {
+        rect.x += horizontal_offset_;
+      }
+      return rects;
+    }
+
+    TextOffset PreviousCaretOffset(TextOffset offset) const override {
+      return inner_->PreviousCaretOffset(offset);
+    }
+
+    TextOffset NextCaretOffset(TextOffset offset) const override {
+      return inner_->NextCaretOffset(offset);
+    }
+
+  private:
+    std::unique_ptr<detail::TextLayoutBackend> inner_;
+    float horizontal_offset_ = 0.0F;
+  };
+
+  std::unique_ptr<detail::TextLayoutBackend> CreatePlatformTextLayout(
+      const huxerui::AttributedText& text, const TextStyle& style,
+      float max_width, const TextLayoutOptions& options) override {
+    requests.push_back({text.PlainText(), max_width, options});
+    auto inner = TestPlatform::CreatePlatformTextLayout(text, style, max_width, options);
+    float horizontal_offset = 0.0F;
+    if (options.wrap == TextWrap::NoWrap && std::isfinite(max_width)) {
+      const float remaining = max_width - inner->Measure().width;
+      const TextDirection direction =
+          detail::ResolveParagraphDirection(text.PlainText(), options.shaping.direction);
+      if (options.align == TextAlign::Center) {
+        horizontal_offset = remaining * 0.5F;
+      } else if ((options.align == TextAlign::Leading && direction == TextDirection::RightToLeft) ||
+                 (options.align == TextAlign::Trailing && direction != TextDirection::RightToLeft)) {
+        horizontal_offset = remaining;
+      }
+    }
+    return std::make_unique<ShiftedTextLayout>(std::move(inner), horizontal_offset);
+  }
+
+  std::vector<Request> requests;
 };
 
 class ShapingTextLayoutPlatform final : public TestPlatform {
@@ -501,11 +585,15 @@ TEST_CASE("TextFieldUsesOneInheritedOrExplicitShapingContractForEveryTextPath") 
   };
 
   const TextShapingOptions inherited{.locale = "zh-Hant-TW"};
+  const TextShapingOptions inherited_single_line{
+      .direction = TextDirection::LeftToRight,
+      .locale = "zh-Hant-TW",
+  };
   const TextShapingOptions explicit_shaping{
       .direction = TextDirection::RightToLeft,
       .locale = "fa-IR",
   };
-  require_request("inherited value", inherited);
+  require_request("inherited value", inherited_single_line);
   require_request("inherited label", inherited);
   require_request("inherited placeholder", inherited);
   require_request("inherited validation", inherited);
@@ -518,7 +606,7 @@ TEST_CASE("TextFieldUsesOneInheritedOrExplicitShapingContractForEveryTextPath") 
     REQUIRE(command != nullptr);
     REQUIRE(command->options.shaping == shaping);
   };
-  require_paint(scene, "inherited value", inherited);
+  require_paint(scene, "inherited value", inherited_single_line);
   require_paint(scene, "inherited label", inherited);
   require_paint(scene, "inherited validation", inherited);
   require_paint(scene, "inherited painted placeholder", inherited);
@@ -529,12 +617,16 @@ TEST_CASE("TextFieldUsesOneInheritedOrExplicitShapingContractForEveryTextPath") 
   text_field_shaping_locale = true;
   const FlattenedScene& updated_scene = runtime.BuildFrame();
   const TextShapingOptions updated_inherited{.locale = "de-DE"};
-  require_request("inherited value", updated_inherited);
+  const TextShapingOptions updated_inherited_single_line{
+      .direction = TextDirection::LeftToRight,
+      .locale = "de-DE",
+  };
+  require_request("inherited value", updated_inherited_single_line);
   require_request("inherited label", updated_inherited);
   require_request("inherited placeholder", updated_inherited);
   require_request("inherited validation", updated_inherited);
   require_request("inherited painted placeholder", updated_inherited);
-  require_paint(updated_scene, "inherited value", updated_inherited);
+  require_paint(updated_scene, "inherited value", updated_inherited_single_line);
   require_paint(updated_scene, "inherited label", updated_inherited);
   require_paint(updated_scene, "inherited validation", updated_inherited);
   require_paint(updated_scene, "inherited painted placeholder", updated_inherited);
@@ -579,18 +671,22 @@ TEST_CASE("TextFieldDefaultsSingleLineToCenterAndMultilineToTop") {
   REQUIRE(multiline->options.wrap == TextWrap::Word);
 }
 
-TEST_CASE("TextFieldUsesTheBoundedEditorWidthForAlignedSingleLineGeometry") {
+TEST_CASE("TextFieldUsesUnboundedLogicalLayoutForAlignedSingleLineGeometry") {
   RecordingTextLayoutPlatform platform;
   UiWindow runtime{CenterAlignedTextFieldApp, platform};
   runtime.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
   const FlattenedScene& scene = runtime.BuildFrame();
   const DrawTextCommand* text = FindText(scene, "Centered value that overflows the editor");
 
-  REQUIRE(std::isfinite(platform.centered_layout_width));
-  REQUIRE(platform.centered_layout_width > 0.0F);
-  REQUIRE(platform.centered_layout_width < 200.0F);
+  REQUIRE(platform.centered_request.has_value());
+  REQUIRE_FALSE(std::isfinite(platform.centered_request->max_width));
+  REQUIRE(platform.centered_request->options.shaping.direction == TextDirection::LeftToRight);
+  REQUIRE(platform.centered_request->options.align == TextAlign::Leading);
+  REQUIRE(platform.centered_request->options.wrap == TextWrap::NoWrap);
   REQUIRE(text != nullptr);
-  REQUIRE(text->rect.width == Catch::Approx(platform.centered_layout_width));
+  REQUIRE(text->options.shaping.direction == TextDirection::LeftToRight);
+  REQUIRE(text->options.align == TextAlign::Leading);
+  REQUIRE(text->rect.width >= 400.0F);
   REQUIRE(text->paragraph_offset.x < 0.0F);
 }
 
@@ -1517,6 +1613,364 @@ TEST_CASE("TestTextFieldPresentationMovementUpdatesImeGeometryWithoutLayout") {
 
   runtime.BuildFrame();
   REQUIRE(text_input.updated_states.size() == 1);
+}
+
+namespace {
+
+TextAlign aligned_single_line_align = TextAlign::Leading;
+std::string aligned_single_line_initial_text;
+float aligned_single_line_width = 120.0F;
+State<TextEditingValue> aligned_single_line_value;
+
+View AlignedSingleLineFieldApp() {
+  auto value = UseState(TextEditingValue::FromText(aligned_single_line_initial_text));
+  aligned_single_line_value = value;
+  auto style = TextFieldStyle::Default();
+  style.padding = {};
+  ThemeDefinition theme;
+  theme.Set(style);
+  return Theme(
+      std::move(theme),
+      TextField(value)
+          .Placeholder("Hint")
+          .Align(aligned_single_line_align)
+          .OnChanged([value](const TextEditingValue& next) mutable { value = next; })
+          .With(huxerui::Frame{aligned_single_line_width, 40.0F})
+  );
+}
+
+} // namespace
+
+TEST_CASE("TestSingleLineTextFieldAlignmentNonOverflowGeometryAndPlaceholder") {
+  for (const TextAlign align : {TextAlign::Leading, TextAlign::Center, TextAlign::Trailing}) {
+    CAPTURE(align);
+    aligned_single_line_align = align;
+    aligned_single_line_initial_text = "abcd";
+    aligned_single_line_width = 120.0F;
+    aligned_single_line_value = {};
+    AlignedTextLayoutPlatform platform;
+    UiWindow runtime{AlignedSingleLineFieldApp, platform};
+    runtime.SetWindowMetrics({.viewport = {120.0F, 40.0F}});
+    const FlattenedScene& scene = runtime.BuildFrame();
+
+    const detail::MountedNode* field = FindMountedKind(*runtime.RootNode(), detail::NodeKind::TextField);
+    REQUIRE(field != nullptr);
+    REQUIRE(field->scroll_state != nullptr);
+    REQUIRE(field->scroll_state->offset_x == 0.0F);
+
+    const float expected_origin_x =
+        align == TextAlign::Leading ? 0.0F : (align == TextAlign::Center ? 40.0F : 80.0F);
+    const DrawTextCommand* drawn = FindText(scene, "abcd");
+    REQUIRE(drawn != nullptr);
+    REQUIRE(drawn->options.align == TextAlign::Leading);
+    REQUIRE(drawn->rect.width == Catch::Approx(120.0F));
+    REQUIRE(drawn->paragraph_offset.x == Catch::Approx(expected_origin_x));
+
+    // Focus by clicking the third character ("c") and verify hit-testing matches visual alignment.
+    TextFieldPointer(runtime, PointerEventType::Down, expected_origin_x + 21.0F, 20.0F);
+    TextFieldPointer(runtime, PointerEventType::Up, expected_origin_x + 21.0F, 20.0F);
+    REQUIRE(aligned_single_line_value.Get().selection == TextSelection{2, 2});
+
+    // Verify IME geometry, selection highlight, and composition underline share the exact same origin.
+    aligned_single_line_value = TextEditingValue{"abcd", {1, 3}, std::nullopt};
+    const FlattenedScene& selected_scene = runtime.BuildFrame();
+    const TextInputGeometry selection_geometry = runtime.QueryTextInputGeometry(1, {1, 3});
+    REQUIRE(selection_geometry.result_code == TextInputResultCode::Ok);
+    REQUIRE(selection_geometry.caret.x == Catch::Approx(expected_origin_x + 30.0F));
+    REQUIRE(selection_geometry.range_rects.size() == 1);
+    REQUIRE(selection_geometry.range_rects.front().x == Catch::Approx(expected_origin_x + 10.0F));
+    REQUIRE(selection_geometry.range_rects.front().width == Catch::Approx(20.0F));
+
+    const TextFieldStyle default_style = TextFieldStyle::Default();
+    const DrawRectCommand* selection_rect = FindTextFieldIndicator(selected_scene, default_style.selection, 20.0F, 20.0F);
+    REQUIRE(selection_rect != nullptr);
+    REQUIRE(selection_rect->rect.x == Catch::Approx(expected_origin_x + 10.0F));
+
+    TextInputCommand begin;
+    begin.kind = TextInputCommandKind::BeginComposition;
+    begin.target = TextRange{1, 3};
+    TextInputCommand update;
+    update.kind = TextInputCommandKind::UpdateComposition;
+    update.text = "xy";
+    update.selection_after = TextSelection{3, 3};
+    REQUIRE(runtime.HandleTextInputCommands({1, {begin, update}}).result_code == TextInputResultCode::Ok);
+    const FlattenedScene& composing_scene = runtime.BuildFrame();
+    const DrawRectCommand* underline = FindTextFieldIndicator(composing_scene, default_style.composition, 20.0F, 1.0F);
+    REQUIRE(underline != nullptr);
+    REQUIRE(underline->rect.x == Catch::Approx(expected_origin_x + 10.0F));
+
+    // Clearing text preserves placeholder alignment without double-offsetting paragraph_offset.
+    TextInputCommand cancel;
+    cancel.kind = TextInputCommandKind::CancelComposition;
+    REQUIRE(runtime.HandleTextInputCommands({1, {cancel}}).result_code == TextInputResultCode::Ok);
+    aligned_single_line_value = TextEditingValue::FromText("");
+    const FlattenedScene& empty_scene = runtime.BuildFrame();
+    const DrawTextCommand* placeholder = FindText(empty_scene, "Hint");
+    REQUIRE(placeholder != nullptr);
+    REQUIRE(placeholder->options.align == align);
+    REQUIRE(placeholder->paragraph_offset.x == Catch::Approx(0.0F));
+  }
+}
+
+TEST_CASE("TestSingleLineTextFieldAlignedOverflowScrollingCaretAndHitTest") {
+  for (const TextAlign align : {TextAlign::Leading, TextAlign::Center, TextAlign::Trailing}) {
+    CAPTURE(align);
+    const std::string initial_url = "https://example.com/subscription/long-token";
+    aligned_single_line_align = align;
+    aligned_single_line_initial_text = initial_url;
+    aligned_single_line_width = 120.0F;
+    aligned_single_line_value = {};
+    AlignedTextLayoutPlatform platform;
+    UiWindow runtime{AlignedSingleLineFieldApp, platform};
+    runtime.SetWindowMetrics({.viewport = {120.0F, 40.0F}});
+    const FlattenedScene& initial_scene = runtime.BuildFrame();
+
+    const detail::MountedNode* field = FindMountedKind(*runtime.RootNode(), detail::NodeKind::TextField);
+    REQUIRE(field != nullptr);
+    REQUIRE(field->scroll_state != nullptr);
+    const Rect viewport = detail::ScrollViewport(*field);
+    REQUIRE(viewport.width == Catch::Approx(120.0F));
+    const float expected_max_offset = static_cast<float>(initial_url.size()) * 10.0F + 1.0F - viewport.width;
+    REQUIRE(field->scroll_state->offset_x == Catch::Approx(expected_max_offset));
+
+    const DrawTextCommand* drawn = FindText(initial_scene, initial_url);
+    REQUIRE(drawn != nullptr);
+    REQUIRE(drawn->options.align == TextAlign::Leading);
+    REQUIRE(drawn->rect.width == Catch::Approx(static_cast<float>(initial_url.size()) * 10.0F));
+    REQUIRE(drawn->paragraph_offset.x == Catch::Approx(-expected_max_offset));
+
+    // Click inside the scrolled viewport and verify hit-testing resolves the character at (offset_x + click_x).
+    TextFieldPointer(runtime, PointerEventType::Down, 51.0F, 20.0F);
+    TextFieldPointer(runtime, PointerEventType::Up, 51.0F, 20.0F);
+    const TextOffset expected_clicked_offset =
+        static_cast<TextOffset>(std::floor((expected_max_offset + 51.0F + 5.0F) / 10.0F));
+    REQUIRE(aligned_single_line_value.Get().selection == TextSelection{expected_clicked_offset, expected_clicked_offset});
+
+    // Home jumps to the start and resets horizontal scroll to 0 with caret at the leading edge.
+    runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::Home});
+    runtime.BuildFrame();
+    REQUIRE(aligned_single_line_value.Get().selection == TextSelection{0, 0});
+    REQUIRE(field->scroll_state->offset_x == Catch::Approx(0.0F));
+    const TextInputGeometry home_geometry = runtime.QueryTextInputGeometry(1, {0, 0});
+    REQUIRE(home_geometry.result_code == TextInputResultCode::Ok);
+    REQUIRE(home_geometry.caret.x == Catch::Approx(viewport.x));
+
+    // Clicking while scrolled to start hits the beginning characters accurately.
+    TextFieldPointer(runtime, PointerEventType::Down, 31.0F, 20.0F);
+    TextFieldPointer(runtime, PointerEventType::Up, 31.0F, 20.0F);
+    REQUIRE(aligned_single_line_value.Get().selection == TextSelection{3, 3});
+
+    // End jumps to the end and scrolls to reveal the trailing caret inside the viewport.
+    runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::End});
+    runtime.BuildFrame();
+    REQUIRE(field->scroll_state->offset_x == Catch::Approx(expected_max_offset));
+    const TextInputGeometry end_geometry =
+        runtime.QueryTextInputGeometry(1, aligned_single_line_value.Get().selection.Range());
+    REQUIRE(end_geometry.caret.x >= viewport.x);
+    REQUIRE(end_geometry.caret.x + end_geometry.caret.width <= viewport.x + viewport.width);
+
+    // Typing additional characters advances scroll offset and keeps the caret visible.
+    runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::Unknown, .text = "!"});
+    runtime.BuildFrame();
+    const float grown_max_offset = expected_max_offset + 10.0F;
+    REQUIRE(field->scroll_state->offset_x == Catch::Approx(grown_max_offset));
+    const TextInputGeometry typed_geometry =
+        runtime.QueryTextInputGeometry(1, aligned_single_line_value.Get().selection.Range());
+    REQUIRE(typed_geometry.caret.x >= viewport.x);
+    REQUIRE(typed_geometry.caret.x + typed_geometry.caret.width <= viewport.x + viewport.width);
+
+    // Moving caret left past the leading edge scrolls left smoothly.
+    for (int step = 0; step < 15; ++step) {
+      runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::ArrowLeft});
+      runtime.BuildFrame();
+      const TextInputGeometry step_geometry =
+          runtime.QueryTextInputGeometry(1, aligned_single_line_value.Get().selection.Range());
+      REQUIRE(step_geometry.caret.x >= viewport.x);
+      REQUIRE(step_geometry.caret.x + step_geometry.caret.width <= viewport.x + viewport.width);
+    }
+    REQUIRE(field->scroll_state->offset_x < grown_max_offset);
+
+    // Touch horizontal swipe reveals earlier text without losing scrollability.
+    const float before_touch_offset = field->scroll_state->offset_x;
+    runtime.HandlePointerEvent({PointerEventType::Down, 750, {20.0F, 20.0F}, PointerDeviceKind::Touch});
+    runtime.HandlePointerEvent({PointerEventType::Move, 750, {80.0F, 20.0F}, PointerDeviceKind::Touch});
+    runtime.HandlePointerEvent({PointerEventType::Up, 750, {80.0F, 20.0F}, PointerDeviceKind::Touch});
+    runtime.BuildFrame();
+    const float after_touch_offset = field->scroll_state->offset_x;
+    REQUIRE(after_touch_offset < before_touch_offset);
+
+    // Wheel/trackpad horizontal scroll updates offset_x cleanly.
+    const Point consumed = runtime.HandleScrollInput({
+        .position = {60.0F, 20.0F},
+        .delta_x = -40.0F,
+    });
+    REQUIRE(consumed.x != 0.0F);
+    runtime.BuildFrame();
+    const float after_wheel_offset = field->scroll_state->offset_x;
+    REQUIRE(after_wheel_offset < after_touch_offset);
+
+    // Clicking after manual scrolling hits the character at (after_wheel_offset + click_x).
+    TextFieldPointer(runtime, PointerEventType::Down, 41.0F, 20.0F);
+    const TextOffset expected_manual_offset =
+        static_cast<TextOffset>(std::floor((after_wheel_offset + 41.0F + 5.0F) / 10.0F));
+    REQUIRE(aligned_single_line_value.Get().selection == TextSelection{expected_manual_offset, expected_manual_offset});
+
+    // Mouse drag-selection past the left edge scrolls further left and extends selection.
+    TextFieldPointer(runtime, PointerEventType::Move, -30.0F, 20.0F);
+    TextFieldPointer(runtime, PointerEventType::Up, -30.0F, 20.0F);
+    runtime.BuildFrame();
+    REQUIRE(field->scroll_state->offset_x < after_wheel_offset);
+    REQUIRE(aligned_single_line_value.Get().selection.active < expected_manual_offset);
+  }
+}
+
+TEST_CASE("TestSingleLineTextFieldAlignedOverflowTransitionAndReset") {
+  for (const TextAlign align : {TextAlign::Center, TextAlign::Trailing}) {
+    CAPTURE(align);
+    aligned_single_line_align = align;
+    aligned_single_line_initial_text = "ab";
+    aligned_single_line_width = 100.0F;
+    aligned_single_line_value = {};
+    AlignedTextLayoutPlatform platform;
+    UiWindow runtime{AlignedSingleLineFieldApp, platform};
+    runtime.SetWindowMetrics({.viewport = {100.0F, 40.0F}});
+    const FlattenedScene& short_scene = runtime.BuildFrame();
+
+    const detail::MountedNode* field = FindMountedKind(*runtime.RootNode(), detail::NodeKind::TextField);
+    REQUIRE(field != nullptr);
+    REQUIRE(field->scroll_state != nullptr);
+    const float short_origin_x = align == TextAlign::Center ? 40.0F : 80.0F;
+    REQUIRE(field->scroll_state->offset_x == 0.0F);
+    const DrawTextCommand* short_draw = FindText(short_scene, "ab");
+    REQUIRE(short_draw != nullptr);
+    REQUIRE(short_draw->paragraph_offset.x == Catch::Approx(short_origin_x));
+
+    // Focus at the end and type across the overflow threshold (100px width -> 150px text).
+    TextFieldPointer(runtime, PointerEventType::Down, 99.0F, 20.0F);
+    TextFieldPointer(runtime, PointerEventType::Up, 99.0F, 20.0F);
+    runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::Unknown, .text = "cdefghijklmno"});
+    const FlattenedScene& overflow_scene = runtime.BuildFrame();
+    REQUIRE(field->scroll_state->offset_x == Catch::Approx(51.0F));
+    const DrawTextCommand* overflow_draw = FindText(overflow_scene, "abcdefghijklmno");
+    REQUIRE(overflow_draw != nullptr);
+    REQUIRE(overflow_draw->paragraph_offset.x == Catch::Approx(-51.0F));
+
+    // Delete characters back below viewport width and verify scroll resets to 0 and alignment restores.
+    for (int count = 0; count < 13; ++count) {
+      runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::Backspace});
+    }
+    const FlattenedScene& restored_scene = runtime.BuildFrame();
+    REQUIRE(aligned_single_line_value.Get().text == "ab");
+    REQUIRE(field->scroll_state->offset_x == Catch::Approx(0.0F));
+    const DrawTextCommand* restored_draw = FindText(restored_scene, "ab");
+    REQUIRE(restored_draw != nullptr);
+    REQUIRE(restored_draw->paragraph_offset.x == Catch::Approx(short_origin_x));
+
+    // Hit-testing after reset lands on exact aligned characters.
+    platform.AdvanceTime(1.0);
+    TextFieldPointer(runtime, PointerEventType::Down, short_origin_x + 11.0F, 20.0F);
+    TextFieldPointer(runtime, PointerEventType::Up, short_origin_x + 11.0F, 20.0F);
+    REQUIRE(aligned_single_line_value.Get().selection == TextSelection{1, 1});
+  }
+}
+
+TEST_CASE("TestSingleLineTextFieldRtlAlignmentAndMultilinePreservation") {
+  for (const TextAlign align : {TextAlign::Leading, TextAlign::Center, TextAlign::Trailing}) {
+    CAPTURE(align);
+    aligned_single_line_align = align;
+    aligned_single_line_initial_text = "\xD7\x90\xD7\x91";
+    aligned_single_line_width = 100.0F;
+    aligned_single_line_value = {};
+    AlignedTextLayoutPlatform platform;
+    UiWindow runtime{AlignedSingleLineFieldApp, platform};
+    runtime.SetWindowMetrics({.viewport = {100.0F, 40.0F}});
+    const FlattenedScene& scene = runtime.BuildFrame();
+
+    const DrawTextCommand* drawn = FindText(scene, "\xD7\x90\xD7\x91");
+    REQUIRE(drawn != nullptr);
+    // Physical-left layout for RTL uses RightToLeft direction + TextAlign::Trailing.
+    REQUIRE(drawn->options.shaping.direction == TextDirection::RightToLeft);
+    REQUIRE(drawn->options.align == TextAlign::Trailing);
+    // Hebrew text width in TestPlatform is 20px (2 code points). In RTL, Leading aligns right and Trailing aligns left.
+    const float expected_origin_x =
+        align == TextAlign::Leading ? 80.0F : (align == TextAlign::Center ? 40.0F : 0.0F);
+    REQUIRE(drawn->paragraph_offset.x == Catch::Approx(expected_origin_x));
+  }
+
+  // Multiline TextField keeps bounded layout width and delegates paragraph alignment directly.
+  AlignedTextLayoutPlatform multiline_platform;
+  UiWindow multiline_runtime{
+      []() -> View {
+        auto style = TextFieldStyle::Default();
+        style.padding = {};
+        ThemeDefinition theme;
+        theme.Set(style);
+        return Theme(
+            std::move(theme),
+            TextField(TextEditingValue::FromText("multiline"))
+                .LineLimits(TextFieldLineLimits::MultiLine(2))
+                .Align(TextAlign::Trailing)
+                .With(huxerui::Frame{140.0F, 80.0F})
+        );
+      },
+      multiline_platform
+  };
+  multiline_runtime.SetWindowMetrics({.viewport = {140.0F, 80.0F}});
+  const FlattenedScene& multiline_scene = multiline_runtime.BuildFrame();
+  const DrawTextCommand* multiline_draw = FindText(multiline_scene, "multiline");
+  REQUIRE(multiline_draw != nullptr);
+  REQUIRE(multiline_draw->options.align == TextAlign::Trailing);
+  REQUIRE(multiline_draw->options.wrap == TextWrap::Word);
+  REQUIRE(multiline_draw->rect.width == Catch::Approx(140.0F));
+  REQUIRE(multiline_draw->paragraph_offset.x == Catch::Approx(0.0F));
+  const auto multiline_request = std::find_if(
+      multiline_platform.requests.rbegin(),
+      multiline_platform.requests.rend(),
+      [](const AlignedTextLayoutPlatform::Request& request) { return request.text == "multiline"; }
+  );
+  REQUIRE(multiline_request != multiline_platform.requests.rend());
+  REQUIRE(multiline_request->max_width == Catch::Approx(140.0F));
+  REQUIRE(multiline_request->options.align == TextAlign::Trailing);
+}
+
+TEST_CASE("TestSecureSingleLineTextFieldDirectionDoesNotInspectSecretText") {
+  constexpr std::string_view masked_two_bullets = "\xE2\x80\xA2\xE2\x80\xA2";
+  static TextDirection secure_direction = TextDirection::Auto;
+  for (const TextDirection requested : {TextDirection::Auto, TextDirection::RightToLeft}) {
+    CAPTURE(requested);
+    secure_direction = requested;
+    AlignedTextLayoutPlatform platform;
+    UiWindow runtime{
+        []() -> View {
+          auto style = TextFieldStyle::Default();
+          style.padding = {};
+          ThemeDefinition theme;
+          theme.Set(style);
+          return Theme(
+              std::move(theme),
+              TextField(TextEditingValue::FromText("\xD7\x90\xD7\x91"))
+                  .Secure(true)
+                  .Shaping({.direction = secure_direction})
+                  .Align(TextAlign::Leading)
+                  .With(huxerui::Frame{100.0F, 40.0F})
+          );
+        },
+        platform
+    };
+    runtime.SetWindowMetrics({.viewport = {100.0F, 40.0F}});
+    const FlattenedScene& scene = runtime.BuildFrame();
+    const DrawTextCommand* drawn = FindText(scene, masked_two_bullets);
+    REQUIRE(drawn != nullptr);
+    if (requested == TextDirection::Auto) {
+      REQUIRE(drawn->options.shaping.direction == TextDirection::LeftToRight);
+      REQUIRE(drawn->options.align == TextAlign::Leading);
+      REQUIRE(drawn->paragraph_offset.x == Catch::Approx(0.0F));
+    } else {
+      REQUIRE(drawn->options.shaping.direction == TextDirection::RightToLeft);
+      REQUIRE(drawn->options.align == TextAlign::Trailing);
+      REQUIRE(drawn->paragraph_offset.x == Catch::Approx(80.0F));
+    }
+  }
 }
 
 } // namespace huxerui::test
