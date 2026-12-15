@@ -706,6 +706,182 @@ CreateAndroidLocalNotificationTransport(JavaVM* virtual_machine, JNIEnv* environ
 
 namespace {
 
+class AndroidExternalOpenTransport final : public ExternalOpenTransport {
+public:
+  AndroidExternalOpenTransport(JavaVM* virtual_machine, JNIEnv* environment, jobject view)
+      : virtual_machine_(virtual_machine) {
+    if (virtual_machine_ == nullptr || environment == nullptr || view == nullptr) {
+      throw std::invalid_argument("HuxerUI Android external-open transport requires a live JNI view");
+    }
+    view_ = environment->NewGlobalRef(view);
+    jclass local_class = environment->GetObjectClass(view_);
+    if (view_ == nullptr || local_class == nullptr || environment->ExceptionCheck()) {
+      ClearJavaException(environment);
+      Release(environment);
+      throw std::runtime_error("HuxerUI could not retain the Android external-open host");
+    }
+    view_class_ = static_cast<jclass>(environment->NewGlobalRef(local_class));
+    environment->DeleteLocalRef(local_class);
+    presentation_identity_ =
+        environment->GetMethodID(view_class_, "presentationIdentity", "(Lorg/huxerui/HuxerUIView;)J");
+    open_uri_ =
+        environment->GetMethodID(view_class_, "openExternalUri", "(Ljava/lang/String;Lorg/huxerui/HuxerUIView;)Z");
+    open_file_ = environment->GetMethodID(
+        view_class_, "openExternalFile",
+        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lorg/huxerui/HuxerUIView;)Z");
+    if (view_class_ == nullptr || presentation_identity_ == nullptr || open_uri_ == nullptr || open_file_ == nullptr ||
+        environment->ExceptionCheck()) {
+      ClearJavaException(environment);
+      Release(environment);
+      throw std::runtime_error("HuxerUI Android external-open methods do not match the platform backend");
+    }
+  }
+
+  ~AndroidExternalOpenTransport() override {
+    JniEnvironment attached(virtual_machine_);
+    Release(attached.Get());
+  }
+
+  ExternalOpenCapabilities Capabilities() const noexcept override {
+    return {
+        .can_open_uri = true,
+        .can_open_file = true,
+        .can_reveal_in_file_manager = false,
+    };
+  }
+
+  std::uint64_t PresentationIdentity() const override {
+    return ReadPresentationIdentity(virtual_machine_, view_, presentation_identity_);
+  }
+
+  std::function<void()> OpenUri(Uri uri, ExternalOpenCompletion completion) override {
+    JniEnvironment attached(virtual_machine_);
+    JNIEnv* environment = attached.Get();
+    if (environment == nullptr || view_ == nullptr) {
+      completion(false);
+      return {};
+    }
+    const android::LocalRef<jstring> java_uri = android::Utf8ToJavaString(environment, uri.ToString());
+    if (!java_uri || environment->ExceptionCheck()) {
+      ClearJavaException(environment);
+      completion(false);
+      return {};
+    }
+    const jboolean ok =
+        environment->CallBooleanMethod(view_, open_uri_, java_uri.Get(), CurrentAndroidPresentationView());
+    if (environment->ExceptionCheck()) {
+      ClearJavaException(environment);
+      completion(false);
+      return {};
+    }
+    completion(ok == JNI_TRUE);
+    return {};
+  }
+
+  std::function<void()> OpenFile(File file, ExternalOpenCompletion completion) override {
+    return CallOpenFile(file.Path(), std::nullopt, std::nullopt, std::move(completion));
+  }
+
+  std::function<void()> OpenFileReference(FileReference file, ExternalOpenCompletion completion) override {
+    if (file.Type() != FileType::File) {
+      completion(false);
+      return {};
+    }
+    if (const std::optional<File> local = file.AsFile()) {
+      return CallOpenFile(local->Path(), std::nullopt, file.ContentType(), std::move(completion));
+    }
+    try {
+      const AndroidFileReferenceProjection projected = ProjectAndroidFileReference(file);
+      return CallOpenFile(std::nullopt, projected.uri, file.ContentType(), std::move(completion));
+    } catch (const std::invalid_argument&) {
+      completion(false);
+      return {};
+    }
+  }
+
+  std::function<void()> RevealFile(File, ExternalOpenCompletion completion) override {
+    completion(false);
+    return {};
+  }
+
+private:
+  std::function<void()> CallOpenFile(std::optional<std::string> local_path, std::optional<std::string> content_uri,
+                                     std::optional<std::string> mime_type, ExternalOpenCompletion completion) {
+    JniEnvironment attached(virtual_machine_);
+    JNIEnv* environment = attached.Get();
+    if (environment == nullptr || view_ == nullptr) {
+      completion(false);
+      return {};
+    }
+    android::LocalRef<jstring> java_path(environment, nullptr);
+    if (local_path) {
+      java_path = android::Utf8ToJavaString(environment, *local_path);
+      if (!java_path || environment->ExceptionCheck()) {
+        ClearJavaException(environment);
+        completion(false);
+        return {};
+      }
+    }
+    android::LocalRef<jstring> java_uri(environment, nullptr);
+    if (content_uri) {
+      java_uri = android::Utf8ToJavaString(environment, *content_uri);
+      if (!java_uri || environment->ExceptionCheck()) {
+        ClearJavaException(environment);
+        completion(false);
+        return {};
+      }
+    }
+    android::LocalRef<jstring> java_mime(environment, nullptr);
+    if (mime_type) {
+      java_mime = android::Utf8ToJavaString(environment, *mime_type);
+      if (!java_mime || environment->ExceptionCheck()) {
+        ClearJavaException(environment);
+        completion(false);
+        return {};
+      }
+    }
+    const jboolean ok = environment->CallBooleanMethod(
+        view_, open_file_, java_path.Get(), java_uri.Get(), java_mime.Get(), CurrentAndroidPresentationView());
+    if (environment->ExceptionCheck()) {
+      ClearJavaException(environment);
+      completion(false);
+      return {};
+    }
+    completion(ok == JNI_TRUE);
+    return {};
+  }
+
+  void Release(JNIEnv* environment) noexcept {
+    if (environment == nullptr) {
+      return;
+    }
+    if (view_class_ != nullptr) {
+      environment->DeleteGlobalRef(view_class_);
+      view_class_ = nullptr;
+    }
+    if (view_ != nullptr) {
+      environment->DeleteGlobalRef(view_);
+      view_ = nullptr;
+    }
+  }
+
+  JavaVM* virtual_machine_ = nullptr;
+  jobject view_ = nullptr;
+  jclass view_class_ = nullptr;
+  jmethodID presentation_identity_ = nullptr;
+  jmethodID open_uri_ = nullptr;
+  jmethodID open_file_ = nullptr;
+};
+
+} // namespace
+
+std::shared_ptr<ExternalOpenTransport>
+CreateAndroidExternalOpenTransport(JavaVM* virtual_machine, JNIEnv* environment, jobject view) {
+  return std::make_shared<AndroidExternalOpenTransport>(virtual_machine, environment, view);
+}
+
+namespace {
+
 constexpr auto no_earliest_start = std::numeric_limits<std::int64_t>::min();
 
 PlatformPayload EncodeSystemTask(const SystemTaskRequest& request) {

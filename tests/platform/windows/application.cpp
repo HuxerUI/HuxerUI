@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <optional>
 #include <span>
@@ -393,5 +394,28 @@ TEST_CASE("Win32NotificationTemplateChecksSizeAfterAddingActivationData") {
   REQUIRE_THROWS_AS(detail::BuildWin32NotificationXml(notification, provider), std::invalid_argument);
 }
 #endif
+
+TEST_CASE("Win32ExternalOpenReportsCapabilitiesAndRejectsMissingFiles") {
+  const std::shared_ptr<detail::ExternalOpenTransport> transport = detail::CreateWin32ExternalOpenTransport();
+  REQUIRE(transport != nullptr);
+  REQUIRE(transport->Capabilities() ==
+          ExternalOpenCapabilities{.can_open_uri = true, .can_open_file = true, .can_reveal_in_file_manager = true});
+
+  const File missing("C:/huxerui_nonexistent_path_for_external_open_test_12345.txt");
+  {
+    auto promise = std::make_shared<std::promise<bool>>();
+    std::future<bool> result = promise->get_future();
+    transport->OpenFile(missing, [promise](bool ok) { promise->set_value(ok); });
+    REQUIRE(result.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    REQUIRE_FALSE(result.get());
+  }
+  {
+    auto promise = std::make_shared<std::promise<bool>>();
+    std::future<bool> result = promise->get_future();
+    transport->RevealFile(missing, [promise](bool ok) { promise->set_value(ok); });
+    REQUIRE(result.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    REQUIRE_FALSE(result.get());
+  }
+}
 
 } // namespace huxerui::test

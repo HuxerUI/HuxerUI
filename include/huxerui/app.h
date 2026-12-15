@@ -96,6 +96,7 @@ enum class WindowCommand;
 
 namespace detail {
 
+class ExternalOpenTransport;
 class ExternalTextureFrameRequester;
 class ApplicationTimerQueue;
 class FilePickerTransport;
@@ -185,6 +186,7 @@ enum class ApplicationLifecycleState {
 
 namespace detail {
 class ApplicationService;
+class ExternalOpenController;
 class FileAccessStore;
 class FileDropReceiver;
 class GlobalShortcutService;
@@ -634,6 +636,10 @@ protected:
   /// @return Directory values without performing application I/O, or std::nullopt if unsupported.
   virtual std::optional<AppDirectories> CreateAppDirectories();
 
+  /// Creates the platform external-opening capability during initialization.
+  /// @return An application-owned transport, or null if the platform cannot open external URIs or files.
+  virtual std::shared_ptr<detail::ExternalOpenTransport> CreateExternalOpenTransport();
+
   /// Creates optional application-owned storage for restorable file references.
   virtual std::shared_ptr<detail::FileAccessStore> CreateFileAccessStore(const AppDirectories& directories);
 
@@ -870,6 +876,45 @@ public:
   /// becomes active.
   Task<bool> OpenPermissionSettingsAsync(
       Permission permission, PermissionSettingsTarget target = PermissionSettingsTarget::Application) const;
+
+  /// Reports external-opening capabilities available on the currently connected host.
+  /// A disconnected application or unsupported host returns all flags false.
+  ExternalOpenCapabilities ExternalOpenSupport() const;
+
+  /// Asks the operating system or browser to open an external URI with its default handler.
+  /// @param uri Validated external URI (for example `https://...`, `mailto:...`, or a custom app scheme).
+  /// @return A lazy Task resolving true when the host accepted the launch request, or false if refused, blocked, or
+  /// unsupported. Non-external or unsafe schemes (`file`, `content`, `javascript`, `data`, `vbscript`, `blob`, `about`)
+  /// are rejected by returning false; use `OpenFileAsync()` for local files.
+  /// @code{.cpp}
+  /// auto application = UseApplication();
+  /// auto tasks = UseTaskScope();
+  /// return Text(paragraph).On<TextEvents::LinkActivated>([application, tasks](const TextLinkActivation& link) {
+  ///   tasks.Launch([application, uri = link.target]() -> Task<void> {
+  ///     co_await application.OpenUriAsync(uri);
+  ///   });
+  /// });
+  /// @endcode
+  Task<bool> OpenUriAsync(Uri uri) const;
+
+  /// Asks the operating system to open an existing local file or directory with its default handler.
+  /// @param file Existing local file or directory path; applications must not pass untrusted executables.
+  /// @return A lazy Task resolving true when the host accepted the open/preview request, or false otherwise.
+  Task<bool> OpenFileAsync(File file) const;
+
+  /// Asks the operating system to open a granted `FileReference` with its default handler.
+  /// Retains the reference's access capability until the open request finishes.
+  /// @throws std::logic_error If `file` was moved from or called from the wrong thread.
+  Task<bool> OpenFileAsync(FileReference file) const;
+
+  /// Opens the system file manager showing and highlighting an existing local file or directory.
+  /// @return A lazy Task resolving true when accepted, or false if missing, failed, or unsupported on the host.
+  Task<bool> RevealInFileManagerAsync(File file) const;
+
+  /// Opens the system file manager showing and highlighting a local-path-backed `FileReference`.
+  /// References without a local path (such as Android document URIs or Web handles) resolve to false.
+  /// @throws std::logic_error If `file` was moved from or called from the wrong thread.
+  Task<bool> RevealInFileManagerAsync(FileReference file) const;
 
   /// Requests orderly whole-application termination through Runtime.
   void Quit() const;

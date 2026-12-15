@@ -525,6 +525,8 @@ public:
 
   ScrollPhysics ScrollDefaults() const noexcept override;
 
+  std::shared_ptr<huxerui::detail::ExternalOpenTransport> CreateExternalOpenTransport() override;
+
   std::shared_ptr<huxerui::detail::GlobalShortcutTransport> CreateGlobalShortcutTransport() override;
 
   std::shared_ptr<huxerui::detail::SystemTrayTransport> CreateSystemTrayTransport() override;
@@ -554,6 +556,7 @@ public:
   int application_quit_requests = 0;
   std::optional<GestureSettings> gesture_defaults;
   std::optional<ScrollPhysics> scroll_defaults;
+  std::shared_ptr<huxerui::detail::ExternalOpenTransport> external_open_transport;
   std::shared_ptr<huxerui::detail::GlobalShortcutTransport> global_shortcut_transport;
   std::shared_ptr<TestSystemTrayTransport> system_tray_transport;
   std::shared_ptr<TestPermissionTransport> permission_transport;

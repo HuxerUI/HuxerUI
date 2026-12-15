@@ -11,6 +11,7 @@
 
 namespace huxerui::detail {
 
+class ExternalOpenTransport;
 class LocalNotificationTransport;
 class PermissionTransport;
 
@@ -61,6 +62,9 @@ Task<IoResult<std::vector<FileReference>>> ReadAndroidClipboardFiles(JavaVM* vm,
 /// @param environment JNI environment used to acquire the host's global reference and method IDs.
 /// @param view Java HuxerUIApplication service host providing permission methods.
 /// @return A transport retaining the Java application host until it is released.
+std::shared_ptr<ExternalOpenTransport>
+CreateAndroidExternalOpenTransport(JavaVM* virtual_machine, JNIEnv* environment, jobject view);
+
 std::shared_ptr<PermissionTransport>
 CreateAndroidPermissionTransport(JavaVM* virtual_machine, JNIEnv* environment, jobject view);
 

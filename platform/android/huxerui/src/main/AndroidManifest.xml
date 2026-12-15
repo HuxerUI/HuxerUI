@@ -6,5 +6,10 @@
             android:authorities="${applicationId}.huxerui.clipboard"
             android:exported="false"
             android:grantUriPermissions="true" />
+        <provider
+            android:name="org.huxerui.HuxerUIApplication$ExternalFileProvider"
+            android:authorities="${applicationId}.huxerui.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

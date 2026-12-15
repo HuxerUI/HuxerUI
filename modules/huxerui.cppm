@@ -152,6 +152,7 @@ export namespace huxerui {
     using huxerui::EnvironmentValue;
     using huxerui::Event;
     using huxerui::EventEmitter;
+    using huxerui::ExternalOpenCapabilities;
     using huxerui::ExternalTexture;
     using huxerui::FadeTransition;
     using huxerui::File;

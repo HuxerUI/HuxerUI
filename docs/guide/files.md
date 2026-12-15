@@ -33,6 +33,22 @@ if (activation_uri.has_value() && activation_uri->Scheme() == "huxerui") {
 
 `Uri` keeps its validated ASCII form without normalization (percent-encode UTF-8 bytes; raw IRIs are rejected). Convert lexically between local `file:` URIs and `File` via the `File(Uri)` constructor and `File::ToUri()` (POSIX accepts local authorities; Windows also maps non-empty authorities and `localhost` non-drive paths to UNC shares; queries, fragments, user-info, ports, encoded separators, and incompatible forms are rejected). Use `FileReference::AsFile()` before `File::ToUri()` when a reference is path-backed; never synthesize paths from display names, Android content URIs, or browser handles.
 
+## Opening external URIs, files, and folders
+
+Use `ApplicationHandle::ExternalOpenSupport()` to inspect host capabilities (`can_open_uri`, `can_open_file`, `can_reveal_in_file_manager`), and call `OpenUriAsync(Uri)`, `OpenFileAsync(File | FileReference)`, or `RevealInFileManagerAsync(File | FileReference)` from an event handler or `TaskScope`:
+
+```cpp
+auto application = UseApplication();
+auto tasks = UseTaskScope();
+return Text(paragraph).On<TextEvents::LinkActivated>([application, tasks](const TextLinkActivation& link) {
+  tasks.Launch([application, uri = link.target]() -> Task<void> {
+    co_await application.OpenUriAsync(uri);
+  });
+});
+```
+
+`OpenUriAsync()` rejects non-external or unsafe schemes (`file`, `content`, `javascript`, `data`, `vbscript`, `blob`, `about`) by returning `false`; always use `OpenFileAsync()` for local files or `FileReference` grants (applications must not pass untrusted executables). `RevealInFileManagerAsync()` highlights a file or folder in the system file manager (Windows Explorer, macOS Finder, Linux file manager via GTK 4 `GtkFileLauncher`) and returns `false` on mobile and Web. On Android, `OpenFileAsync()` exposes local `File` entries through a built-in read-only `ContentProvider` and forwards `FileReference` `content://` grants directly; on iOS, `OpenFileAsync()` opens a `UIDocumentInteractionController` document preview.
+
 ## Reading, writing, and errors
 
 `ReadBytes()` and `ReadString()` read whole files (`ReadString()` strips one leading UTF-8 BOM and keeps line endings); async writes take ownership of their buffers across suspension. `IoResult<T>` holds either a value or an `IoError`—check `Succeeded()`, access members with `->`, or move out move-only results via `std::move(result).Value()` (convenience mutations like `WriteString()` and `Delete()` return `bool`).

@@ -15,12 +15,15 @@
 
 namespace huxerui::detail {
 
+class ExternalOpenTransport;
 class GlobalShortcutTransport;
 class LocalNotificationTransport;
 class PermissionTransport;
 struct ResolvedLocalNotification;
 
 GestureSettings MacGestureDefaults() noexcept;
+
+std::shared_ptr<ExternalOpenTransport> CreateMacExternalOpenTransport();
 
 std::shared_ptr<GlobalShortcutTransport> CreateMacGlobalShortcutTransport();
 

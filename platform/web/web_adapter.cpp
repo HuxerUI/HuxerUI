@@ -1037,6 +1037,8 @@ public:
 
   std::shared_ptr<HttpTransport> CreateHttpTransport() override { return CreateWebHttpTransport(); }
 
+  std::shared_ptr<ExternalOpenTransport> CreateExternalOpenTransport() override { return CreateWebExternalOpenTransport(); }
+
   std::shared_ptr<PermissionTransport> CreatePermissionTransport() override { return CreateWebPermissionTransport(); }
 
   std::optional<AppDirectories> CreateAppDirectories() override { return CreateWebAppDirectories(); }

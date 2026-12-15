@@ -2,6 +2,7 @@ package org.huxerui;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
@@ -10,6 +11,7 @@ import android.content.ContentProvider;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
 import android.content.res.Configuration;
@@ -964,6 +966,73 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
         }
     }
 
+    /** Serves short-lived read-only content URIs for local files opened with external Android apps. */
+    public static final class ExternalFileProvider extends ContentProvider {
+        private static final int MAX_ENTRIES = 16;
+        private static final LinkedHashMap<Uri, ClipboardProvider.Entry> entries = new LinkedHashMap<>();
+
+        private static synchronized Uri publish(String authority, File source) throws ErrnoException, IOException {
+            ClipboardProvider.Entry entry = new ClipboardProvider.Entry(source);
+            Uri uri = new Uri.Builder()
+                    .scheme(ContentResolver.SCHEME_CONTENT)
+                    .authority(authority)
+                    .appendPath(UUID.randomUUID().toString())
+                    .appendPath(source.getName())
+                    .build();
+            entries.put(uri, entry);
+            while (entries.size() > MAX_ENTRIES) {
+                Map.Entry<Uri, ClipboardProvider.Entry> oldest = entries.entrySet().iterator().next();
+                entries.remove(oldest.getKey());
+                oldest.getValue().close();
+            }
+            return uri;
+        }
+
+        private static synchronized ClipboardProvider.Entry lookup(Uri uri) {
+            return entries.get(uri);
+        }
+
+        @Override public boolean onCreate() { return true; }
+
+        @Override public String getType(Uri uri) {
+            ClipboardProvider.Entry entry = lookup(uri);
+            return entry == null ? null : entry.type;
+        }
+
+        @Override public Cursor query(Uri uri, String[] projection, String selection, String[] arguments, String sort) {
+            String[] columns = projection == null
+                    ? new String[] {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE} : projection;
+            MatrixCursor cursor = new MatrixCursor(columns, 1);
+            ClipboardProvider.Entry entry = lookup(uri);
+            if (entry != null) {
+                Object[] row = new Object[columns.length];
+                for (int index = 0; index < columns.length; ++index) {
+                    if (OpenableColumns.DISPLAY_NAME.equals(columns[index])) row[index] = entry.name;
+                    if (OpenableColumns.SIZE.equals(columns[index])) row[index] = entry.size;
+                }
+                cursor.addRow(row);
+            }
+            return cursor;
+        }
+
+        @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+            if (!"r".equals(mode)) throw new SecurityException("HuxerUI external file access is read-only");
+            ClipboardProvider.Entry entry = lookup(uri);
+            if (entry == null) throw new FileNotFoundException("HuxerUI external file entry expired");
+            return entry.open();
+        }
+
+        @Override public Uri insert(Uri uri, ContentValues values) {
+            throw new UnsupportedOperationException();
+        }
+        @Override public int delete(Uri uri, String selection, String[] arguments) {
+            throw new UnsupportedOperationException();
+        }
+        @Override public int update(Uri uri, ContentValues values, String selection, String[] arguments) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
     private String developmentRevision() {
         if ((context.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
             return null;
@@ -1053,6 +1122,85 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
      */
     boolean openPermissionSettings(int permissionKind, int target, HuxerUIView source) {
         return permission.openSettings(permissionKind, target, presentationLauncher(source));
+    }
+
+    private Activity resolveLaunchActivity(HuxerUIView source) {
+        if (source != null) {
+            Context candidate = source.getContext();
+            while (candidate instanceof ContextWrapper) {
+                if (candidate instanceof Activity) {
+                    Activity activity = (Activity) candidate;
+                    return activity.isFinishing() ? null : activity;
+                }
+                candidate = ((ContextWrapper) candidate).getBaseContext();
+            }
+            return null;
+        }
+        Activity owner = presentationOwner.get();
+        return owner != null && !owner.isFinishing() ? owner : null;
+    }
+
+    private boolean startExternalIntent(Intent intent, HuxerUIView source) {
+        Activity activity = resolveLaunchActivity(source);
+        Context host = activity != null ? activity : context;
+        if (activity == null) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+        try {
+            host.startActivity(intent);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException | IllegalArgumentException ignored) {
+            return false;
+        }
+    }
+
+    boolean openExternalUri(String uriText, HuxerUIView source) {
+        if (uriText == null || uriText.isEmpty()) {
+            return false;
+        }
+        Uri parsed = Uri.parse(uriText);
+        if (parsed == null || parsed.getScheme() == null) {
+            return false;
+        }
+        Intent intent = new Intent(Intent.ACTION_VIEW, parsed);
+        return startExternalIntent(intent, source);
+    }
+
+    boolean openExternalFile(String localPath, String contentUriText, String mimeType, HuxerUIView source) {
+        Uri targetUri;
+        String resolvedMime = mimeType;
+        if (localPath != null && !localPath.isEmpty()) {
+            File file = new File(localPath);
+            if (!file.isFile()) {
+                return false;
+            }
+            try {
+                String authority = context.getPackageName() + ".huxerui.files";
+                targetUri = ExternalFileProvider.publish(authority, file);
+            } catch (ErrnoException | IOException | RuntimeException ignored) {
+                return false;
+            }
+            if (resolvedMime == null || resolvedMime.isEmpty()) {
+                resolvedMime = ExternalFileProvider.lookup(targetUri).type;
+            }
+        } else if (contentUriText != null && !contentUriText.isEmpty()) {
+            targetUri = Uri.parse(contentUriText);
+            if (targetUri == null || !ContentResolver.SCHEME_CONTENT.equals(targetUri.getScheme())) {
+                return false;
+            }
+            if (resolvedMime == null || resolvedMime.isEmpty()) {
+                resolvedMime = context.getContentResolver().getType(targetUri);
+            }
+        } else {
+            return false;
+        }
+        if (resolvedMime == null || resolvedMime.isEmpty()) {
+            resolvedMime = "*/*";
+        }
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(targetUri, resolvedMime);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return startExternalIntent(intent, source);
     }
 
     /**

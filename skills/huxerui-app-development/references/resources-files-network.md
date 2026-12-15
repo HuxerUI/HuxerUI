@@ -23,6 +23,7 @@ Layout: `resources/images/` (`logo.png`, `logo@2x.png`, `mark.svg`), `resources/
 - `Uri` (`<huxerui/data.h>`): immutable RFC 3986 URI (throwing ctor for trusted input, `Uri::Parse()` for external text; `Scheme()`, `Path()`, optional `Authority()`/`Query()`/`Fragment()`, lexical equality, no raw IRIs).
 - `File`: sync/async stat, read, write, append, list, create, delete, copy, move. Byte reads return `IoResult<Bytes>` (`Result<Bytes, IoError>`; check `.Succeeded()` before `.Value()` or `.Error()`); sync writes borrow a span; async writes take `Bytes` by value. `File(Uri)` / `File::ToUri()` convert local `file:` URIs only.
 - `UseApplication().Directories()` returns captured `AppDirectories` (data, cache, temp, optional executable; no I/O, usable outside composition and after Runtime destruction; throws `std::logic_error` if unsupported). `ApplicationHandle::CurrentDirectory()` queries live process cwd (not a storage root).
+- External opening (`ApplicationHandle::ExternalOpenSupport()`, `OpenUriAsync(Uri)`, `OpenFileAsync(File | FileReference)`, `RevealInFileManagerAsync(File | FileReference)`): returns `Task<bool>`; `OpenUriAsync` blocks `file`/`content`/`javascript`/`data`/`vbscript`/`blob`/`about` schemes by returning `false` (use `OpenFileAsync` for local files or `FileReference`); `RevealInFileManagerAsync` is desktop-only (Windows/macOS/Linux); on Web only `OpenUriAsync` is supported (requires user gesture for popups).
 
 ### Streams
 

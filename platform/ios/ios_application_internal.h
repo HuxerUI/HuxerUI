@@ -13,8 +13,11 @@
 
 namespace huxerui::detail {
 
+class ExternalOpenTransport;
 class LocalNotificationTransport;
 class PermissionTransport;
+
+std::shared_ptr<ExternalOpenTransport> CreateIosExternalOpenTransport();
 
 std::shared_ptr<LocalNotificationTransport> CreateIosLocalNotificationTransport();
 

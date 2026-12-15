@@ -873,6 +873,8 @@ GdkClipboard* LinuxSystemClipboard() {
 
 /// Owns application services and observes GTK toplevel state on the retained main-context dispatcher.
 /// Native facilities are prepared before shared startup and remain alive until Runtime::Retire completes.
+std::shared_ptr<ExternalOpenTransport> CreateLinuxExternalOpenTransport();
+
 class LinuxRuntime final : public Runtime, public PlatformClipboard, public PlatformResources {
 public:
   explicit LinuxRuntime(std::shared_ptr<LinuxUiThreadDispatcher> dispatcher)
@@ -969,6 +971,10 @@ public:
 
   std::shared_ptr<HttpTransport> CreateHttpTransport() override {
     return CreateLinuxHttpTransport();
+  }
+
+  std::shared_ptr<ExternalOpenTransport> CreateExternalOpenTransport() override {
+    return CreateLinuxExternalOpenTransport();
   }
 
   std::shared_ptr<GlobalShortcutTransport> CreateGlobalShortcutTransport() override {
@@ -2559,6 +2565,147 @@ std::unique_ptr<UiWindow> LinuxRuntime::CreateUiWindow(ViewFactory content, cons
   auto window = std::make_unique<LinuxUiWindow>(dispatcher_);
   window->Initialize(*this, std::move(content), options);
   return window;
+}
+
+namespace {
+
+GtkWindow* ActiveLinuxPresenterWindow() noexcept {
+  if (const std::shared_ptr<ExecutionContext> context = CurrentExecutionContext()) {
+    if (const std::shared_ptr<UiExecutionState> ui = context->ui.lock()) {
+      if (auto* linux_window = dynamic_cast<LinuxUiWindow*>(ui->ui_window)) {
+        if (GtkWindow* window = linux_window->Window()) {
+          return window;
+        }
+      }
+    }
+  }
+  GListModel* windows = gtk_window_get_toplevels();
+  if (!windows) {
+    return nullptr;
+  }
+  GtkWindow* fallback = nullptr;
+  const guint count = g_list_model_get_n_items(windows);
+  for (guint index = 0; index < count; ++index) {
+    auto* candidate = GTK_WINDOW(g_list_model_get_item(windows, index));
+    if (candidate) {
+      const bool mapped = gtk_widget_get_mapped(GTK_WIDGET(candidate)) != FALSE;
+      const bool active = gtk_window_is_active(candidate) != FALSE;
+      if (mapped && active) {
+        g_object_unref(candidate);
+        return candidate;
+      }
+      if (mapped && fallback == nullptr) {
+        fallback = candidate;
+      }
+      g_object_unref(candidate);
+    }
+  }
+  return fallback;
+}
+
+struct LinuxExternalOpenCall {
+  ExternalOpenCompletion completion;
+};
+
+void FinishLinuxUriLaunch(GObject* source, GAsyncResult* result, gpointer user_data) {
+  std::unique_ptr<LinuxExternalOpenCall> call(static_cast<LinuxExternalOpenCall*>(user_data));
+  GError* error = nullptr;
+  const gboolean ok = gtk_uri_launcher_launch_finish(GTK_URI_LAUNCHER(source), result, &error);
+  if (error != nullptr) {
+    g_error_free(error);
+  }
+  call->completion(ok != FALSE);
+}
+
+void FinishLinuxFileLaunch(GObject* source, GAsyncResult* result, gpointer user_data) {
+  std::unique_ptr<LinuxExternalOpenCall> call(static_cast<LinuxExternalOpenCall*>(user_data));
+  GError* error = nullptr;
+  const gboolean ok = gtk_file_launcher_launch_finish(GTK_FILE_LAUNCHER(source), result, &error);
+  if (error != nullptr) {
+    g_error_free(error);
+  }
+  call->completion(ok != FALSE);
+}
+
+void FinishLinuxRevealLaunch(GObject* source, GAsyncResult* result, gpointer user_data) {
+  std::unique_ptr<LinuxExternalOpenCall> call(static_cast<LinuxExternalOpenCall*>(user_data));
+  GError* error = nullptr;
+  const gboolean ok = gtk_file_launcher_open_containing_folder_finish(GTK_FILE_LAUNCHER(source), result, &error);
+  if (error != nullptr) {
+    g_error_free(error);
+  }
+  call->completion(ok != FALSE);
+}
+
+std::function<void()> MakeGObjectCancellation(GCancellable* cancellable) {
+  g_object_ref(cancellable);
+  auto shared = std::shared_ptr<GCancellable>(cancellable, [](GCancellable* handle) { g_object_unref(handle); });
+  return [shared = std::move(shared)] { g_cancellable_cancel(shared.get()); };
+}
+
+class LinuxExternalOpenTransport final : public ExternalOpenTransport {
+public:
+  ExternalOpenCapabilities Capabilities() const noexcept override {
+    return {
+        .can_open_uri = true,
+        .can_open_file = true,
+        .can_reveal_in_file_manager = true,
+    };
+  }
+
+  std::function<void()> OpenUri(Uri uri, ExternalOpenCompletion completion) override {
+    GtkUriLauncher* launcher = gtk_uri_launcher_new(uri.ToString().c_str());
+    GCancellable* cancellable = g_cancellable_new();
+    auto cancel = MakeGObjectCancellation(cancellable);
+    auto* call = new LinuxExternalOpenCall{std::move(completion)};
+    gtk_uri_launcher_launch(launcher, ActiveLinuxPresenterWindow(), cancellable, FinishLinuxUriLaunch, call);
+    g_object_unref(cancellable);
+    g_object_unref(launcher);
+    return cancel;
+  }
+
+  std::function<void()> OpenFile(File file, ExternalOpenCompletion completion) override {
+    std::error_code error;
+    if (!std::filesystem::exists(std::filesystem::path(file.Path()), error) || error) {
+      completion(false);
+      return {};
+    }
+    GFile* gfile = g_file_new_for_path(file.Path().c_str());
+    GtkFileLauncher* launcher = gtk_file_launcher_new(gfile);
+    g_object_unref(gfile);
+    GCancellable* cancellable = g_cancellable_new();
+    auto cancel = MakeGObjectCancellation(cancellable);
+    auto* call = new LinuxExternalOpenCall{std::move(completion)};
+    gtk_file_launcher_launch(launcher, ActiveLinuxPresenterWindow(), cancellable, FinishLinuxFileLaunch, call);
+    g_object_unref(cancellable);
+    g_object_unref(launcher);
+    return cancel;
+  }
+
+  std::function<void()> RevealFile(File file, ExternalOpenCompletion completion) override {
+    std::error_code error;
+    if (!std::filesystem::exists(std::filesystem::path(file.Path()), error) || error) {
+      completion(false);
+      return {};
+    }
+    GFile* gfile = g_file_new_for_path(file.Path().c_str());
+    GtkFileLauncher* launcher = gtk_file_launcher_new(gfile);
+    g_object_unref(gfile);
+    GCancellable* cancellable = g_cancellable_new();
+    auto cancel = MakeGObjectCancellation(cancellable);
+    auto* call = new LinuxExternalOpenCall{std::move(completion)};
+    gtk_file_launcher_open_containing_folder(
+        launcher, ActiveLinuxPresenterWindow(), cancellable, FinishLinuxRevealLaunch, call);
+    g_object_unref(cancellable);
+    g_object_unref(launcher);
+    return cancel;
+  }
+};
+
+} // namespace
+
+std::shared_ptr<ExternalOpenTransport> CreateLinuxExternalOpenTransport() {
+  return std::make_shared<LinuxExternalOpenTransport>();
 }
 
 int RunPlatformApplication(const Application& application) {

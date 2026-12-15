@@ -359,6 +359,66 @@ public:
   }
 };
 
+EM_JS(bool, OpenWebExternalUri, (const char* uri_ptr, bool use_anchor), {
+  const url = UTF8ToString(uri_ptr);
+  try {
+    if (use_anchor) {
+      if (typeof document === 'undefined' || !document.body) return false;
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.rel = 'noopener noreferrer';
+      anchor.style.display = 'none';
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      return true;
+    }
+    if (typeof window === 'undefined' || typeof window.open !== 'function') return false;
+    const opened = window.open(url, '_blank');
+    if (!opened) return false;
+    try { opened.opener = null; } catch (_) {}
+    return true;
+  } catch (_) {
+    return false;
+  }
+});
+
+bool UseAnchorForWebUriScheme(std::string_view scheme) noexcept {
+  std::string lower;
+  lower.reserve(scheme.size());
+  for (const char ch : scheme) {
+    lower.push_back(static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch));
+  }
+  return lower == "mailto" || lower == "tel" || lower == "sms";
+}
+
+class WebExternalOpenTransport final : public ExternalOpenTransport {
+public:
+  ExternalOpenCapabilities Capabilities() const noexcept override {
+    return {
+        .can_open_uri = true,
+        .can_open_file = false,
+        .can_reveal_in_file_manager = false,
+    };
+  }
+
+  std::function<void()> OpenUri(Uri uri, ExternalOpenCompletion completion) override {
+    const bool use_anchor = UseAnchorForWebUriScheme(uri.Scheme());
+    completion(OpenWebExternalUri(uri.ToString().c_str(), use_anchor));
+    return {};
+  }
+
+  std::function<void()> OpenFile(File, ExternalOpenCompletion completion) override {
+    completion(false);
+    return {};
+  }
+
+  std::function<void()> RevealFile(File, ExternalOpenCompletion completion) override {
+    completion(false);
+    return {};
+  }
+};
+
 } // namespace
 
 Task<bool> WriteWebClipboardAsync(const ClipboardItem& item) {
@@ -386,6 +446,10 @@ Task<IoResult<ClipboardItem>> ReadWebClipboardAsync(const ClipboardReadOptions& 
   const val operation = val::take_ownership(BeginWebClipboardRead(formats.as_handle(), clipboard_max_text_bytes,
       clipboard_max_image_bytes, clipboard_max_custom_bytes));
   return AwaitClipboardResult(operation, DecodeWebClipboard);
+}
+
+std::shared_ptr<ExternalOpenTransport> CreateWebExternalOpenTransport() {
+  return std::make_shared<WebExternalOpenTransport>();
 }
 
 std::shared_ptr<PermissionTransport> CreateWebPermissionTransport() {

@@ -934,4 +934,73 @@ std::shared_ptr<SystemTaskTransport> CreateMacSystemTaskTransport() {
   return std::make_shared<MacSystemTasks>();
 }
 
+namespace {
+
+class MacExternalOpenTransport final : public ExternalOpenTransport {
+public:
+  ExternalOpenCapabilities Capabilities() const noexcept override {
+    return {
+        .can_open_uri = true,
+        .can_open_file = true,
+        .can_reveal_in_file_manager = true,
+    };
+  }
+
+  std::function<void()> OpenUri(Uri uri, ExternalOpenCompletion completion) override {
+    @autoreleasepool {
+      NSString* text = MakeString(uri.ToString());
+      NSURL* url = text == nil ? nil : [NSURL URLWithString:text];
+      if (url == nil) {
+        completion(false);
+        return {};
+      }
+      auto shared_completion = std::make_shared<ExternalOpenCompletion>(std::move(completion));
+      [NSWorkspace.sharedWorkspace openURL:url
+                             configuration:[NSWorkspaceOpenConfiguration configuration]
+                         completionHandler:^(NSRunningApplication*, NSError* error) {
+                           Complete(shared_completion, error == nil);
+                         }];
+      return {};
+    }
+  }
+
+  std::function<void()> OpenFile(File file, ExternalOpenCompletion completion) override {
+    @autoreleasepool {
+      NSString* path = MakeString(file.Path());
+      if (path == nil || ![NSFileManager.defaultManager fileExistsAtPath:path]) {
+        completion(false);
+        return {};
+      }
+      NSURL* url = [NSURL fileURLWithPath:path];
+      auto shared_completion = std::make_shared<ExternalOpenCompletion>(std::move(completion));
+      [NSWorkspace.sharedWorkspace openURL:url
+                             configuration:[NSWorkspaceOpenConfiguration configuration]
+                         completionHandler:^(NSRunningApplication*, NSError* error) {
+                           Complete(shared_completion, error == nil);
+                         }];
+      return {};
+    }
+  }
+
+  std::function<void()> RevealFile(File file, ExternalOpenCompletion completion) override {
+    @autoreleasepool {
+      NSString* path = MakeString(file.Path());
+      if (path == nil || ![NSFileManager.defaultManager fileExistsAtPath:path]) {
+        completion(false);
+        return {};
+      }
+      NSURL* url = [NSURL fileURLWithPath:path];
+      [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[url]];
+      completion(true);
+      return {};
+    }
+  }
+};
+
+} // namespace
+
+std::shared_ptr<ExternalOpenTransport> CreateMacExternalOpenTransport() {
+  return std::make_shared<MacExternalOpenTransport>();
+}
+
 } // namespace huxerui::detail

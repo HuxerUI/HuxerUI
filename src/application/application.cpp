@@ -76,6 +76,26 @@ void ValidatePermissionSettingsTarget(PermissionSettingsTarget target) {
   throw std::invalid_argument("HuxerUI permission settings target is invalid");
 }
 
+bool IsBlockedExternalUriScheme(std::string_view scheme) noexcept {
+  std::string lower;
+  lower.reserve(scheme.size());
+  for (const char ch : scheme) {
+    lower.push_back(static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch));
+  }
+  return lower == "file" || lower == "content" || lower == "javascript" || lower == "data" || lower == "vbscript" ||
+         lower == "blob" || lower == "about";
+}
+
+void ValidateFileReferenceForExternalOpen(const FileReference& file) {
+  if (!FileReferenceBackend::Of(file)) {
+    throw std::logic_error("HuxerUI file reference was moved from");
+  }
+}
+
+Task<bool> CompletedBoolTask(bool value) {
+  co_return value;
+}
+
 void InvokeCancellation(std::function<void()> cancellation) noexcept {
   if (!cancellation) {
     return;
@@ -431,16 +451,352 @@ void PermissionController::Disconnect() noexcept {
   impl_->Disconnect();
 }
 
+struct ExternalOpenController::Impl final : public std::enable_shared_from_this<Impl> {
+  class Operation final : public std::enable_shared_from_this<Operation> {
+  public:
+    using Starter = std::function<std::function<void()>(ExternalOpenTransport&, ExternalOpenCompletion)>;
+
+    explicit Operation(Starter starter) : starter_(std::move(starter)) {}
+
+    void Suspend(TaskContinuation continuation) {
+      std::scoped_lock lock(mutex_);
+      continuation_ = std::move(continuation);
+    }
+
+    void Start(const std::shared_ptr<ExternalOpenTransport>& transport, const std::weak_ptr<Impl>& controller) {
+      if (!transport) {
+        Fail();
+        return;
+      }
+      controller_ = controller;
+      std::weak_ptr<Operation> weak = shared_from_this();
+      std::function<void()> cancellation = starter_(*transport, [weak, controller](bool result) {
+        if (const std::shared_ptr<Impl> owner = controller.lock()) {
+          owner->Post([weak, controller, result]() {
+            const std::shared_ptr<Operation> operation = weak.lock();
+            const std::shared_ptr<Impl> active_controller = controller.lock();
+            if (!operation || !active_controller) {
+              return;
+            }
+            operation->Complete(result);
+            active_controller->Finish(operation);
+          });
+        }
+      });
+
+      bool cancel_started_operation = false;
+      {
+        std::scoped_lock lock(mutex_);
+        if (canceled_) {
+          cancel_started_operation = static_cast<bool>(cancellation);
+        } else if (!result_.has_value()) {
+          cancellation_ = std::move(cancellation);
+        }
+      }
+      if (cancel_started_operation) {
+        InvokeCancellation(std::move(cancellation));
+        if (const std::shared_ptr<Impl> owner = controller.lock()) {
+          owner->Finish(shared_from_this());
+        }
+      }
+    }
+
+    void Fail() noexcept {
+      Complete(false);
+    }
+
+    std::function<void()> Detach() noexcept {
+      std::scoped_lock lock(mutex_);
+      canceled_ = true;
+      continuation_ = {};
+      return std::move(cancellation_);
+    }
+
+    void Cancel() noexcept {
+      if (const std::shared_ptr<Impl> controller = controller_.lock()) {
+        controller->Cancel(shared_from_this());
+      } else {
+        Detach();
+      }
+    }
+
+    bool TakeResult() {
+      std::scoped_lock lock(mutex_);
+      if (!result_.has_value()) {
+        throw std::logic_error("HuxerUI external-open operation resumed without a result");
+      }
+      return *result_;
+    }
+
+  private:
+    void Complete(bool result) noexcept {
+      TaskContinuation continuation;
+      {
+        std::scoped_lock lock(mutex_);
+        if (canceled_ || result_.has_value()) {
+          return;
+        }
+        result_ = result;
+        cancellation_ = {};
+        continuation = std::exchange(continuation_, {});
+      }
+      continuation.Resume();
+    }
+
+    std::mutex mutex_;
+    Starter starter_;
+    std::weak_ptr<Impl> controller_;
+    TaskContinuation continuation_;
+    std::function<void()> cancellation_;
+    std::optional<bool> result_;
+    bool canceled_ = false;
+  };
+
+  Impl(std::shared_ptr<ExternalOpenTransport> transport, UiThreadDispatcher dispatch_to_ui_thread)
+      : transport(std::move(transport)), dispatch_to_ui_thread(std::move(dispatch_to_ui_thread)) {
+    if (this->transport && !this->dispatch_to_ui_thread) {
+      throw std::logic_error("HuxerUI external-open transport requires a UiThreadDispatcher");
+    }
+  }
+
+  ~Impl() {
+    Disconnect();
+  }
+
+  void Submit(const std::shared_ptr<Operation>& operation) {
+    if (!connected || !transport) {
+      operation->Fail();
+      return;
+    }
+    queued.push_back(operation);
+    StartNext();
+  }
+
+  void Cancel(const std::shared_ptr<Operation>& operation) noexcept {
+    std::function<void()> cancellation = operation->Detach();
+    if (active == operation) {
+      if (!cancellation) {
+        return;
+      }
+      active.reset();
+      InvokeCancellation(std::move(cancellation));
+      StartNext();
+      return;
+    }
+    const auto found = std::find(queued.begin(), queued.end(), operation);
+    if (found != queued.end()) {
+      queued.erase(found);
+      return;
+    }
+    InvokeCancellation(std::move(cancellation));
+  }
+
+  void Finish(const std::shared_ptr<Operation>& operation) {
+    if (active != operation) {
+      return;
+    }
+    active.reset();
+    StartNext();
+  }
+
+  void Post(std::function<void()> operation) noexcept {
+    try {
+      dispatch_to_ui_thread(std::move(operation));
+    } catch (...) {
+      std::terminate();
+    }
+  }
+
+  void Disconnect() noexcept {
+    if (!connected) {
+      return;
+    }
+    connected = false;
+    if (active) {
+      InvokeCancellation(active->Detach());
+      active.reset();
+    }
+    for (const std::shared_ptr<Operation>& operation : queued) {
+      operation->Detach();
+    }
+    queued.clear();
+    transport.reset();
+  }
+
+  void StartNext() {
+    while (connected && !active && !queued.empty()) {
+      active = std::move(queued.front());
+      queued.pop_front();
+      try {
+        active->Start(transport, weak_from_this());
+      } catch (...) {
+        active->Fail();
+        active.reset();
+      }
+    }
+  }
+
+  std::shared_ptr<ExecutionContext> application_source = CurrentApplicationRuntime()->execution;
+  std::shared_ptr<ExternalOpenTransport> transport;
+  UiThreadDispatcher dispatch_to_ui_thread;
+  std::deque<std::shared_ptr<Operation>> queued;
+  std::shared_ptr<Operation> active;
+  bool connected = true;
+};
+
+namespace {
+
+class ExternalOpenAwaiter final {
+public:
+  using Operation = ExternalOpenController::Impl::Operation;
+
+  ExternalOpenAwaiter(std::shared_ptr<ExternalOpenController::Impl> controller, Operation::Starter starter)
+      : controller_(std::move(controller)), operation_(std::make_shared<Operation>(std::move(starter))) {}
+  ~ExternalOpenAwaiter() {
+    if (operation_) {
+      operation_->Cancel();
+    }
+  }
+
+  void Suspend(TaskContinuation continuation) {
+    operation_->Suspend(std::move(continuation));
+    controller_->Submit(operation_);
+  }
+
+  bool TakeResult() {
+    const bool result = operation_->TakeResult();
+    operation_.reset();
+    return result;
+  }
+
+private:
+  std::shared_ptr<ExternalOpenController::Impl> controller_;
+  std::shared_ptr<Operation> operation_;
+};
+
+Task<bool> AwaitExternalOpenOperation(std::shared_ptr<ExternalOpenController::Impl> controller,
+                                      ExternalOpenController::Impl::Operation::Starter starter) {
+  ValidateApplicationCall(controller->application_source);
+  co_return co_await TaskAwaiter<ExternalOpenAwaiter>(std::move(controller), std::move(starter));
+}
+
+Task<bool> RunExternalOpenOperation(std::shared_ptr<ExternalOpenController::Impl> controller,
+                                    ExternalOpenController::Impl::Operation::Starter starter) {
+  auto source = CapturePresentationContext(controller->application_source);
+  const std::uint64_t identity = controller->transport ? controller->transport->PresentationIdentity() : 0;
+  return AwaitExternalOpenOperation(
+      std::move(controller),
+      [starter = std::move(starter), identity, source = std::move(source)](
+          ExternalOpenTransport& transport, ExternalOpenCompletion completion) {
+        if (!IsPresentationSourceAvailable(source)) {
+          completion(false);
+          return std::function<void()>{};
+        }
+        ExecutionGuard guard(source);
+        if (identity != transport.PresentationIdentity()) {
+          completion(false);
+          return std::function<void()>{};
+        }
+        return starter(transport, std::move(completion));
+      });
+}
+
+} // namespace
+
+ExternalOpenController::ExternalOpenController(std::shared_ptr<ExternalOpenTransport> transport,
+                                               UiThreadDispatcher dispatch_to_ui_thread)
+    : impl_(std::make_shared<Impl>(std::move(transport), std::move(dispatch_to_ui_thread))) {}
+
+ExternalOpenController::~ExternalOpenController() {
+  Disconnect();
+}
+
+ExternalOpenCapabilities ExternalOpenController::Capabilities() const {
+  ValidateApplicationCall(impl_->application_source);
+  return impl_->connected && impl_->transport ? impl_->transport->Capabilities() : ExternalOpenCapabilities{};
+}
+
+Task<bool> ExternalOpenController::OpenUri(Uri uri) const {
+  ValidateApplicationCall(impl_->application_source);
+  if (IsBlockedExternalUriScheme(uri.Scheme())) {
+    return CompletedBoolTask(false);
+  }
+  return RunExternalOpenOperation(
+      impl_, [uri = std::move(uri)](ExternalOpenTransport& transport, ExternalOpenCompletion completion) mutable {
+        if (!transport.Capabilities().can_open_uri) {
+          completion(false);
+          return std::function<void()>{};
+        }
+        return transport.OpenUri(std::move(uri), std::move(completion));
+      });
+}
+
+Task<bool> ExternalOpenController::OpenFile(File file) const {
+  ValidateApplicationCall(impl_->application_source);
+  return RunExternalOpenOperation(
+      impl_, [file = std::move(file)](ExternalOpenTransport& transport, ExternalOpenCompletion completion) mutable {
+        if (!transport.Capabilities().can_open_file) {
+          completion(false);
+          return std::function<void()>{};
+        }
+        return transport.OpenFile(std::move(file), std::move(completion));
+      });
+}
+
+Task<bool> ExternalOpenController::OpenFile(FileReference file) const {
+  ValidateApplicationCall(impl_->application_source);
+  ValidateFileReferenceForExternalOpen(file);
+  return RunExternalOpenOperation(
+      impl_, [file = std::move(file)](ExternalOpenTransport& transport, ExternalOpenCompletion completion) mutable {
+        if (!transport.Capabilities().can_open_file) {
+          completion(false);
+          return std::function<void()>{};
+        }
+        return transport.OpenFileReference(std::move(file), std::move(completion));
+      });
+}
+
+Task<bool> ExternalOpenController::RevealFile(File file) const {
+  ValidateApplicationCall(impl_->application_source);
+  return RunExternalOpenOperation(
+      impl_, [file = std::move(file)](ExternalOpenTransport& transport, ExternalOpenCompletion completion) mutable {
+        if (!transport.Capabilities().can_reveal_in_file_manager) {
+          completion(false);
+          return std::function<void()>{};
+        }
+        return transport.RevealFile(std::move(file), std::move(completion));
+      });
+}
+
+Task<bool> ExternalOpenController::RevealFile(FileReference file) const {
+  ValidateApplicationCall(impl_->application_source);
+  ValidateFileReferenceForExternalOpen(file);
+  return RunExternalOpenOperation(
+      impl_, [file = std::move(file)](ExternalOpenTransport& transport, ExternalOpenCompletion completion) mutable {
+        if (!transport.Capabilities().can_reveal_in_file_manager) {
+          completion(false);
+          return std::function<void()>{};
+        }
+        return transport.RevealFileReference(std::move(file), std::move(completion));
+      });
+}
+
+void ExternalOpenController::Disconnect() noexcept {
+  impl_->Disconnect();
+}
+
 ApplicationService::ApplicationService(Runtime& runtime, std::optional<ApplicationActivation> startup_activation, ApplicationLifecycleState initial_lifecycle,
                                        std::shared_ptr<PermissionController> permissions,
+                                       std::shared_ptr<ExternalOpenController> external_open,
                                        std::shared_ptr<LocalNotificationService> local_notifications,
                                        std::shared_ptr<SystemTrayService> system_tray,
                                        std::shared_ptr<GlobalShortcutService> global_shortcuts,
                                        PlatformClipboard* platform_clipboard, std::optional<AppDirectories> directories)
     : runtime_(&runtime), startup_activation_(std::move(startup_activation)),
       lifecycle_state_(std::make_shared<StateCell<ApplicationLifecycleState>>(initial_lifecycle)),
-      permissions_(std::move(permissions)), local_notifications_(std::move(local_notifications)),
-      system_tray_(std::move(system_tray)), global_shortcuts_(std::move(global_shortcuts)),
+      permissions_(std::move(permissions)), external_open_(std::move(external_open)),
+      local_notifications_(std::move(local_notifications)), system_tray_(std::move(system_tray)),
+      global_shortcuts_(std::move(global_shortcuts)),
       clipboard_(new huxerui::Clipboard(platform_clipboard)),
       directories_(std::move(directories)) {
   if (startup_activation_) {
@@ -449,6 +805,9 @@ ApplicationService::ApplicationService(Runtime& runtime, std::optional<Applicati
   ValidateApplicationLifecycleState(initial_lifecycle);
   if (!permissions_) {
     throw std::invalid_argument("HuxerUI application permission controller must not be empty");
+  }
+  if (!external_open_) {
+    throw std::invalid_argument("HuxerUI application external-open controller must not be empty");
   }
   if (!local_notifications_) {
     throw std::invalid_argument("HuxerUI application local notification service must not be empty");
@@ -557,6 +916,30 @@ Task<bool> ApplicationService::OpenPermissionSettings(Permission permission, Per
   return permissions_->OpenSettings(permission, target);
 }
 
+ExternalOpenCapabilities ApplicationService::ExternalOpenSupport() const {
+  return external_open_->Capabilities();
+}
+
+Task<bool> ApplicationService::OpenUri(Uri uri) const {
+  return external_open_->OpenUri(std::move(uri));
+}
+
+Task<bool> ApplicationService::OpenFile(File file) const {
+  return external_open_->OpenFile(std::move(file));
+}
+
+Task<bool> ApplicationService::OpenFile(FileReference file) const {
+  return external_open_->OpenFile(std::move(file));
+}
+
+Task<bool> ApplicationService::RevealInFileManager(File file) const {
+  return external_open_->RevealFile(std::move(file));
+}
+
+Task<bool> ApplicationService::RevealInFileManager(FileReference file) const {
+  return external_open_->RevealFile(std::move(file));
+}
+
 bool ApplicationService::SupportsMultipleWindows() const {
   if (!runtime_) return false;
   runtime_->state_->RequireThread();
@@ -643,6 +1026,7 @@ void ApplicationService::DispatchPending() {
 void ApplicationService::Disconnect() noexcept {
   clipboard_->Disconnect();
   permissions_->Disconnect();
+  external_open_->Disconnect();
   local_notifications_->Disconnect();
   system_tray_->Disconnect();
   global_shortcuts_->Disconnect();
@@ -713,6 +1097,30 @@ Task<PermissionStatus> ApplicationHandle::RequestPermissionAsync(Permission perm
 Task<bool> ApplicationHandle::OpenPermissionSettingsAsync(
     Permission permission, PermissionSettingsTarget target) const {
   return service_->OpenPermissionSettings(permission, target);
+}
+
+ExternalOpenCapabilities ApplicationHandle::ExternalOpenSupport() const {
+  return service_->ExternalOpenSupport();
+}
+
+Task<bool> ApplicationHandle::OpenUriAsync(Uri uri) const {
+  return service_->OpenUri(std::move(uri));
+}
+
+Task<bool> ApplicationHandle::OpenFileAsync(File file) const {
+  return service_->OpenFile(std::move(file));
+}
+
+Task<bool> ApplicationHandle::OpenFileAsync(FileReference file) const {
+  return service_->OpenFile(std::move(file));
+}
+
+Task<bool> ApplicationHandle::RevealInFileManagerAsync(File file) const {
+  return service_->RevealInFileManager(std::move(file));
+}
+
+Task<bool> ApplicationHandle::RevealInFileManagerAsync(FileReference file) const {
+  return service_->RevealInFileManager(std::move(file));
 }
 
 bool ApplicationHandle::SupportsMultipleWindows() const {

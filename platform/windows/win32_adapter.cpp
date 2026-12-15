@@ -1559,6 +1559,10 @@ public:
     return std::make_shared<ProcessLocalSystemTasks>();
   }
 
+  std::shared_ptr<ExternalOpenTransport> CreateExternalOpenTransport() override {
+    return CreateWin32ExternalOpenTransport();
+  }
+
   std::shared_ptr<GlobalShortcutTransport> CreateGlobalShortcutTransport() override {
     return CreateWin32GlobalShortcutTransport();
   }

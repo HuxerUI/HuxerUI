@@ -746,6 +746,10 @@ public:
     return CreateMacPermissionTransport();
   }
 
+  std::shared_ptr<ExternalOpenTransport> CreateExternalOpenTransport() override {
+    return CreateMacExternalOpenTransport();
+  }
+
   std::shared_ptr<GlobalShortcutTransport> CreateGlobalShortcutTransport() override {
     return CreateMacGlobalShortcutTransport();
   }

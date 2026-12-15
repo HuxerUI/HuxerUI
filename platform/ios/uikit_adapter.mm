@@ -695,6 +695,10 @@ public:
     return CreateIosHttpTransport();
   }
 
+  std::shared_ptr<ExternalOpenTransport> CreateExternalOpenTransport() override {
+    return CreateIosExternalOpenTransport();
+  }
+
   std::shared_ptr<LocalNotificationTransport> CreateLocalNotificationTransport() override {
     return CreateIosLocalNotificationTransport();
   }

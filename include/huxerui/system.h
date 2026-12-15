@@ -86,6 +86,20 @@ enum class PermissionSettingsTarget {
   System,
 };
 
+/// Reports which external-opening operations are supported by the currently connected host.
+///
+/// These flags describe host capability, not whether a specific URI scheme, file path, or handler will succeed.
+struct ExternalOpenCapabilities {
+  /// Whether the host can ask the OS or browser to open external URIs such as `https://` or `mailto:`.
+  bool can_open_uri = false;
+  /// Whether the host can ask the OS to open a local `File` or `FileReference` with a default viewer or app.
+  bool can_open_file = false;
+  /// Whether the host can reveal and highlight a local file or folder in the system file manager.
+  bool can_reveal_in_file_manager = false;
+
+  bool operator==(const ExternalOpenCapabilities&) const = default;
+};
+
 class ApplicationHandle;
 class Environment;
 

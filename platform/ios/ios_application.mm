@@ -1197,3 +1197,202 @@ std::shared_ptr<SystemTaskTransport> CreateIosSystemTaskTransport() {
 }
 
 } // namespace huxerui::detail
+
+@interface HuxerUIIosDocumentPresenter : NSObject <UIDocumentInteractionControllerDelegate>
+- (instancetype)initWithUrl:(NSURL*)url
+                  presenter:(UIViewController*)presenter
+                  reference:(std::optional<huxerui::FileReference>)reference
+                   onFinish:(std::function<void()>)onFinish;
+- (BOOL)present;
+@end
+
+@implementation HuxerUIIosDocumentPresenter {
+  UIDocumentInteractionController* controller_;
+  __weak UIViewController* presenter_;
+  std::optional<huxerui::FileReference> retained_reference_;
+  std::function<void()> on_finish_;
+}
+
+- (instancetype)initWithUrl:(NSURL*)url
+                  presenter:(UIViewController*)presenter
+                  reference:(std::optional<huxerui::FileReference>)reference
+                   onFinish:(std::function<void()>)onFinish {
+  self = [super init];
+  if (self != nil) {
+    controller_ = [UIDocumentInteractionController interactionControllerWithURL:url];
+    controller_.delegate = self;
+    presenter_ = presenter;
+    retained_reference_ = std::move(reference);
+    on_finish_ = std::move(onFinish);
+  }
+  return self;
+}
+
+- (BOOL)present {
+  if (controller_ == nil || presenter_ == nil) {
+    return NO;
+  }
+  if ([controller_ presentPreviewAnimated:YES]) {
+    return YES;
+  }
+  UIView* view = presenter_.view;
+  if (view == nil) {
+    return NO;
+  }
+  const CGRect anchor = CGRectMake(view.bounds.size.width * 0.5, view.bounds.size.height * 0.5, 1.0, 1.0);
+  return [controller_ presentOpenInMenuFromRect:anchor inView:view animated:YES];
+}
+
+- (void)finish {
+  controller_.delegate = nil;
+  controller_ = nil;
+  retained_reference_.reset();
+  auto callback = std::move(on_finish_);
+  on_finish_ = {};
+  if (callback) {
+    callback();
+  }
+}
+
+- (UIViewController*)documentInteractionControllerViewControllerForPreview:(UIDocumentInteractionController*)controller {
+  HUXERUI_UNUSED(controller);
+  return presenter_;
+}
+
+- (void)documentInteractionControllerDidEndPreview:(UIDocumentInteractionController*)controller {
+  HUXERUI_UNUSED(controller);
+  [self finish];
+}
+
+- (void)documentInteractionControllerDidDismissOpenInMenu:(UIDocumentInteractionController*)controller {
+  HUXERUI_UNUSED(controller);
+  [self finish];
+}
+
+@end
+
+namespace huxerui::detail {
+
+namespace {
+
+UIViewController* ActiveIosViewController() noexcept {
+  UIWindow* key_window = nil;
+  for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:UIWindowScene.class]) {
+      continue;
+    }
+    UIWindowScene* window_scene = static_cast<UIWindowScene*>(scene);
+    for (UIWindow* window in window_scene.windows) {
+      if (window.isKeyWindow) {
+        key_window = window;
+        break;
+      }
+      if (key_window == nil && !window.isHidden) {
+        key_window = window;
+      }
+    }
+    if (key_window != nil && key_window.isKeyWindow) {
+      break;
+    }
+  }
+  UIViewController* controller = key_window.rootViewController;
+  while (controller.presentedViewController != nil) {
+    controller = controller.presentedViewController;
+  }
+  return controller;
+}
+
+class IosExternalOpenTransport final : public ExternalOpenTransport,
+                                       public std::enable_shared_from_this<IosExternalOpenTransport> {
+public:
+  ExternalOpenCapabilities Capabilities() const noexcept override {
+    return {
+        .can_open_uri = true,
+        .can_open_file = true,
+        .can_reveal_in_file_manager = false,
+    };
+  }
+
+  std::function<void()> OpenUri(Uri uri, ExternalOpenCompletion completion) override {
+    @autoreleasepool {
+      NSString* text = MakeString(uri.ToString());
+      NSURL* url = text == nil ? nil : [NSURL URLWithString:text];
+      if (url == nil) {
+        completion(false);
+        return {};
+      }
+      auto shared_completion = std::make_shared<ExternalOpenCompletion>(std::move(completion));
+      [UIApplication.sharedApplication openURL:url
+                                       options:@{}
+                             completionHandler:^(BOOL opened) {
+                               (*shared_completion)(opened == YES);
+                             }];
+      return {};
+    }
+  }
+
+  std::function<void()> OpenFile(File file, ExternalOpenCompletion completion) override {
+    return PresentDocument(file, std::nullopt, std::move(completion));
+  }
+
+  std::function<void()> OpenFileReference(FileReference file, ExternalOpenCompletion completion) override {
+    const std::optional<File> local = file.AsFile();
+    if (!local) {
+      completion(false);
+      return {};
+    }
+    return PresentDocument(*local, std::move(file), std::move(completion));
+  }
+
+  std::function<void()> RevealFile(File, ExternalOpenCompletion completion) override {
+    completion(false);
+    return {};
+  }
+
+private:
+  std::function<void()> PresentDocument(const File& file, std::optional<FileReference> reference,
+                                        ExternalOpenCompletion completion) {
+    @autoreleasepool {
+      NSString* path = MakeString(file.Path());
+      BOOL is_directory = NO;
+      if (path == nil || ![NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&is_directory] ||
+          is_directory) {
+        completion(false);
+        return {};
+      }
+      UIViewController* presenter = ActiveIosViewController();
+      if (presenter == nil) {
+        completion(false);
+        return {};
+      }
+      NSURL* url = [NSURL fileURLWithPath:path];
+      std::weak_ptr<IosExternalOpenTransport> weak = weak_from_this();
+      HuxerUIIosDocumentPresenter* document_presenter = [[HuxerUIIosDocumentPresenter alloc]
+          initWithUrl:url
+            presenter:presenter
+            reference:std::move(reference)
+             onFinish:[weak] {
+               if (auto owner = weak.lock()) {
+                 owner->active_presenter_ = nil;
+               }
+             }];
+      if ([document_presenter present]) {
+        active_presenter_ = document_presenter;
+        completion(true);
+      } else {
+        completion(false);
+      }
+      return {};
+    }
+  }
+
+  HuxerUIIosDocumentPresenter* active_presenter_ = nil;
+};
+
+} // namespace
+
+std::shared_ptr<ExternalOpenTransport> CreateIosExternalOpenTransport() {
+  return std::make_shared<IosExternalOpenTransport>();
+}
+
+} // namespace huxerui::detail

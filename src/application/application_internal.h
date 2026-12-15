@@ -283,6 +283,73 @@ private:
   std::shared_ptr<Impl> impl_;
 };
 
+using ExternalOpenCompletion = std::function<void(bool)>;
+
+class ExternalOpenTransport {
+public:
+  virtual ~ExternalOpenTransport() = default;
+
+  virtual ExternalOpenCapabilities Capabilities() const noexcept = 0;
+
+  /// Reads the current platform presentation endpoint generation for queued external-open requests.
+  virtual std::uint64_t PresentationIdentity() const { return 0; }
+
+  virtual std::function<void()> OpenUri(Uri uri, ExternalOpenCompletion completion) = 0;
+
+  virtual std::function<void()> OpenFile(File file, ExternalOpenCompletion completion) = 0;
+
+  virtual std::function<void()> OpenFileReference(FileReference file, ExternalOpenCompletion completion) {
+    if (const std::optional<File> local = file.AsFile()) {
+      return OpenFile(*local, [retained = std::move(file), completion = std::move(completion)](bool ok) mutable {
+        completion(ok);
+      });
+    }
+    completion(false);
+    return {};
+  }
+
+  virtual std::function<void()> RevealFile(File file, ExternalOpenCompletion completion) = 0;
+
+  virtual std::function<void()> RevealFileReference(FileReference file, ExternalOpenCompletion completion) {
+    if (const std::optional<File> local = file.AsFile()) {
+      return RevealFile(*local, [retained = std::move(file), completion = std::move(completion)](bool ok) mutable {
+        completion(ok);
+      });
+    }
+    completion(false);
+    return {};
+  }
+};
+
+class ExternalOpenController final {
+public:
+  struct Impl;
+
+  ExternalOpenController(std::shared_ptr<ExternalOpenTransport> transport, UiThreadDispatcher dispatch_to_ui_thread);
+  ~ExternalOpenController();
+  ExternalOpenController(const ExternalOpenController&) = delete;
+  ExternalOpenController& operator=(const ExternalOpenController&) = delete;
+  ExternalOpenController(ExternalOpenController&&) = delete;
+  ExternalOpenController& operator=(ExternalOpenController&&) = delete;
+
+  ExternalOpenCapabilities Capabilities() const;
+
+  Task<bool> OpenUri(Uri uri) const;
+
+  Task<bool> OpenFile(File file) const;
+
+  Task<bool> OpenFile(FileReference file) const;
+
+  Task<bool> RevealFile(File file) const;
+
+  Task<bool> RevealFile(FileReference file) const;
+
+  void Disconnect() noexcept;
+
+private:
+  std::shared_ptr<Impl> impl_;
+};
+
 struct ResolvedLocalNotification {
   std::string identifier;
   std::string title;
@@ -367,6 +434,7 @@ class ApplicationService final : public std::enable_shared_from_this<Application
 public:
   ApplicationService(Runtime& runtime, std::optional<ApplicationActivation> startup_activation, ApplicationLifecycleState initial_lifecycle,
                      std::shared_ptr<PermissionController> permissions,
+                     std::shared_ptr<ExternalOpenController> external_open,
                      std::shared_ptr<LocalNotificationService> local_notifications,
                      std::shared_ptr<SystemTrayService> system_tray,
                      std::shared_ptr<GlobalShortcutService> global_shortcuts, PlatformClipboard* platform_clipboard,
@@ -388,6 +456,18 @@ public:
   Task<PermissionStatus> RequestPermission(Permission permission) const;
 
   Task<bool> OpenPermissionSettings(Permission permission, PermissionSettingsTarget target) const;
+
+  ExternalOpenCapabilities ExternalOpenSupport() const;
+
+  Task<bool> OpenUri(Uri uri) const;
+
+  Task<bool> OpenFile(File file) const;
+
+  Task<bool> OpenFile(FileReference file) const;
+
+  Task<bool> RevealInFileManager(File file) const;
+
+  Task<bool> RevealInFileManager(FileReference file) const;
 
   const std::shared_ptr<LocalNotificationService>& LocalNotifications() const noexcept;
 
@@ -432,6 +512,7 @@ private:
   std::optional<ApplicationActivation> startup_activation_;
   std::shared_ptr<StateCell<ApplicationLifecycleState>> lifecycle_state_;
   std::shared_ptr<PermissionController> permissions_;
+  std::shared_ptr<ExternalOpenController> external_open_;
   std::shared_ptr<LocalNotificationService> local_notifications_;
   std::shared_ptr<SystemTrayService> system_tray_;
   std::shared_ptr<GlobalShortcutService> global_shortcuts_;

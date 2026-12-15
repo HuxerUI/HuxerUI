@@ -5,6 +5,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <chrono>
 #include <deque>
@@ -19,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 #include <type_traits>
@@ -1374,6 +1376,136 @@ std::shared_ptr<PermissionTransport> CreateWin32PermissionTransport() {
 #else
   return std::make_shared<Win32PermissionTransport>();
 #endif
+}
+
+namespace {
+
+std::optional<std::wstring> ToWin32NativePath(std::string_view utf8_path) {
+  auto wide = StrictUtf8ToWide(utf8_path);
+  if (!wide || wide->empty()) {
+    return std::nullopt;
+  }
+  std::replace(wide->begin(), wide->end(), L'/', L'\\');
+  return wide;
+}
+
+class ScopedStaApartment final {
+public:
+  ScopedStaApartment() noexcept {
+    const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    initialized_ = SUCCEEDED(hr);
+  }
+  ~ScopedStaApartment() {
+    if (initialized_) {
+      CoUninitialize();
+    }
+  }
+  ScopedStaApartment(const ScopedStaApartment&) = delete;
+  ScopedStaApartment& operator=(const ScopedStaApartment&) = delete;
+
+private:
+  bool initialized_ = false;
+};
+
+bool Win32ShellOpen(const std::wstring& target) noexcept {
+  ScopedStaApartment com;
+  SHELLEXECUTEINFOW info{};
+  info.cbSize = sizeof(info);
+  info.fMask = SEE_MASK_FLAG_NO_UI;
+  info.lpVerb = L"open";
+  info.lpFile = target.c_str();
+  info.nShow = SW_SHOWNORMAL;
+  return ShellExecuteExW(&info) == TRUE;
+}
+
+bool Win32RevealPath(const std::wstring& target) noexcept {
+  ScopedStaApartment com;
+  PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(target.c_str());
+  if (pidl == nullptr) {
+    return false;
+  }
+  const HRESULT hr = SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+  ILFree(pidl);
+  return SUCCEEDED(hr);
+}
+
+class Win32ExternalOpenTransport final : public ExternalOpenTransport {
+public:
+  ExternalOpenCapabilities Capabilities() const noexcept override {
+    return {
+        .can_open_uri = true,
+        .can_open_file = true,
+        .can_reveal_in_file_manager = true,
+    };
+  }
+
+  std::function<void()> OpenUri(Uri uri, ExternalOpenCompletion completion) override {
+    auto wide = StrictUtf8ToWide(uri.ToString());
+    if (!wide || wide->empty()) {
+      completion(false);
+      return {};
+    }
+    LaunchOnWorker([target = std::move(*wide)] { return Win32ShellOpen(target); }, std::move(completion));
+    return {};
+  }
+
+  std::function<void()> OpenFile(File file, ExternalOpenCompletion completion) override {
+    auto wide = ToWin32NativePath(file.Path());
+    if (!wide) {
+      completion(false);
+      return {};
+    }
+    LaunchOnWorker(
+        [target = std::move(*wide)] {
+          if (GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            return false;
+          }
+          return Win32ShellOpen(target);
+        },
+        std::move(completion));
+    return {};
+  }
+
+  std::function<void()> RevealFile(File file, ExternalOpenCompletion completion) override {
+    auto wide = ToWin32NativePath(file.Path());
+    if (!wide) {
+      completion(false);
+      return {};
+    }
+    LaunchOnWorker(
+        [target = std::move(*wide)] {
+          if (GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            return false;
+          }
+          return Win32RevealPath(target);
+        },
+        std::move(completion));
+    return {};
+  }
+
+private:
+  template <class Work>
+  static void LaunchOnWorker(Work&& work, ExternalOpenCompletion completion) {
+    try {
+      std::thread([work = std::forward<Work>(work), completion = std::move(completion)]() mutable {
+        bool ok = false;
+        try {
+          ok = work();
+        } catch (...) {
+          ok = false;
+        }
+        completion(ok);
+      }).detach();
+    } catch (...) {
+      completion(false);
+    }
+  }
+};
+
+} // namespace
+
+std::shared_ptr<ExternalOpenTransport> CreateWin32ExternalOpenTransport() {
+  return std::make_shared<Win32ExternalOpenTransport>();
 }
 
 } // namespace huxerui::detail

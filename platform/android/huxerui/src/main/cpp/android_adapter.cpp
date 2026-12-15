@@ -860,6 +860,10 @@ private:
     return CreateAndroidLocalNotificationTransport(virtual_machine_, Environment(), host_);
   }
 
+  std::shared_ptr<ExternalOpenTransport> CreateExternalOpenTransport() override {
+    return CreateAndroidExternalOpenTransport(virtual_machine_, Environment(), host_);
+  }
+
   std::shared_ptr<PermissionTransport> CreatePermissionTransport() override {
     return CreateAndroidPermissionTransport(virtual_machine_, Environment(), host_);
   }
