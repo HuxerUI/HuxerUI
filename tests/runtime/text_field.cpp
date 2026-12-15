@@ -585,11 +585,15 @@ TEST_CASE("TextFieldUsesOneInheritedOrExplicitShapingContractForEveryTextPath") 
   };
 
   const TextShapingOptions inherited{.locale = "zh-Hant-TW"};
+  const TextShapingOptions inherited_single_line{
+      .direction = TextDirection::LeftToRight,
+      .locale = "zh-Hant-TW",
+  };
   const TextShapingOptions explicit_shaping{
       .direction = TextDirection::RightToLeft,
       .locale = "fa-IR",
   };
-  require_request("inherited value", inherited);
+  require_request("inherited value", inherited_single_line);
   require_request("inherited label", inherited);
   require_request("inherited placeholder", inherited);
   require_request("inherited validation", inherited);
@@ -602,7 +606,7 @@ TEST_CASE("TextFieldUsesOneInheritedOrExplicitShapingContractForEveryTextPath") 
     REQUIRE(command != nullptr);
     REQUIRE(command->options.shaping == shaping);
   };
-  require_paint(scene, "inherited value", inherited);
+  require_paint(scene, "inherited value", inherited_single_line);
   require_paint(scene, "inherited label", inherited);
   require_paint(scene, "inherited validation", inherited);
   require_paint(scene, "inherited painted placeholder", inherited);
@@ -613,12 +617,16 @@ TEST_CASE("TextFieldUsesOneInheritedOrExplicitShapingContractForEveryTextPath") 
   text_field_shaping_locale = true;
   const FlattenedScene& updated_scene = runtime.BuildFrame();
   const TextShapingOptions updated_inherited{.locale = "de-DE"};
-  require_request("inherited value", updated_inherited);
+  const TextShapingOptions updated_inherited_single_line{
+      .direction = TextDirection::LeftToRight,
+      .locale = "de-DE",
+  };
+  require_request("inherited value", updated_inherited_single_line);
   require_request("inherited label", updated_inherited);
   require_request("inherited placeholder", updated_inherited);
   require_request("inherited validation", updated_inherited);
   require_request("inherited painted placeholder", updated_inherited);
-  require_paint(updated_scene, "inherited value", updated_inherited);
+  require_paint(updated_scene, "inherited value", updated_inherited_single_line);
   require_paint(updated_scene, "inherited label", updated_inherited);
   require_paint(updated_scene, "inherited validation", updated_inherited);
   require_paint(updated_scene, "inherited painted placeholder", updated_inherited);
@@ -672,9 +680,11 @@ TEST_CASE("TextFieldUsesUnboundedLogicalLayoutForAlignedSingleLineGeometry") {
 
   REQUIRE(platform.centered_request.has_value());
   REQUIRE_FALSE(std::isfinite(platform.centered_request->max_width));
+  REQUIRE(platform.centered_request->options.shaping.direction == TextDirection::LeftToRight);
   REQUIRE(platform.centered_request->options.align == TextAlign::Leading);
   REQUIRE(platform.centered_request->options.wrap == TextWrap::NoWrap);
   REQUIRE(text != nullptr);
+  REQUIRE(text->options.shaping.direction == TextDirection::LeftToRight);
   REQUIRE(text->options.align == TextAlign::Leading);
   REQUIRE(text->rect.width >= 400.0F);
   REQUIRE(text->paragraph_offset.x < 0.0F);
@@ -1921,6 +1931,46 @@ TEST_CASE("TestSingleLineTextFieldRtlAlignmentAndMultilinePreservation") {
   REQUIRE(multiline_request != multiline_platform.requests.rend());
   REQUIRE(multiline_request->max_width == Catch::Approx(140.0F));
   REQUIRE(multiline_request->options.align == TextAlign::Trailing);
+}
+
+TEST_CASE("TestSecureSingleLineTextFieldDirectionDoesNotInspectSecretText") {
+  constexpr std::string_view masked_two_bullets = "\xE2\x80\xA2\xE2\x80\xA2";
+  static TextDirection secure_direction = TextDirection::Auto;
+  for (const TextDirection requested : {TextDirection::Auto, TextDirection::RightToLeft}) {
+    CAPTURE(requested);
+    secure_direction = requested;
+    AlignedTextLayoutPlatform platform;
+    UiWindow runtime{
+        []() -> View {
+          auto style = TextFieldStyle::Default();
+          style.padding = {};
+          ThemeDefinition theme;
+          theme.Set(style);
+          return Theme(
+              std::move(theme),
+              TextField(TextEditingValue::FromText("\xD7\x90\xD7\x91"))
+                  .Secure(true)
+                  .Shaping({.direction = secure_direction})
+                  .Align(TextAlign::Leading)
+                  .With(huxerui::Frame{100.0F, 40.0F})
+          );
+        },
+        platform
+    };
+    runtime.SetWindowMetrics({.viewport = {100.0F, 40.0F}});
+    const FlattenedScene& scene = runtime.BuildFrame();
+    const DrawTextCommand* drawn = FindText(scene, masked_two_bullets);
+    REQUIRE(drawn != nullptr);
+    if (requested == TextDirection::Auto) {
+      REQUIRE(drawn->options.shaping.direction == TextDirection::LeftToRight);
+      REQUIRE(drawn->options.align == TextAlign::Leading);
+      REQUIRE(drawn->paragraph_offset.x == Catch::Approx(0.0F));
+    } else {
+      REQUIRE(drawn->options.shaping.direction == TextDirection::RightToLeft);
+      REQUIRE(drawn->options.align == TextAlign::Trailing);
+      REQUIRE(drawn->paragraph_offset.x == Catch::Approx(80.0F));
+    }
+  }
 }
 
 } // namespace huxerui::test

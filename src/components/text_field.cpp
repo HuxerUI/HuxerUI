@@ -552,7 +552,9 @@ public:
       placeholder_layout_.reset();
       validation_layout_.reset();
     } else if (paragraph_layout_options_changed) {
-      text_layout_.reset();
+      if (configuration_.multiline) {
+        text_layout_.reset();
+      }
       placeholder_layout_.reset();
     }
     if (text_layout_options_changed) {
@@ -2187,15 +2189,17 @@ private:
   }
 
   TextDirection ResolveSingleLineDirection() const {
-    return detail::ResolveParagraphDirection(editing_.value.text, text_layout_options_.shaping.direction);
+    return detail::ResolveParagraphDirection(
+        configuration_.secure ? std::string_view{} : std::string_view{editing_.value.text},
+        text_layout_options_.shaping.direction
+    );
   }
 
   TextLayoutOptions SingleLineTextLayoutOptions() const {
     TextLayoutOptions options = text_layout_options_;
-    const bool rtl = ResolveSingleLineDirection() == TextDirection::RightToLeft;
-    if (rtl) {
-      options.shaping.direction = TextDirection::RightToLeft;
-    }
+    const TextDirection direction = ResolveSingleLineDirection();
+    const bool rtl = direction == TextDirection::RightToLeft;
+    options.shaping.direction = direction;
     options.align = rtl ? TextAlign::Trailing : TextAlign::Leading;
     options.wrap = TextWrap::NoWrap;
     return options;

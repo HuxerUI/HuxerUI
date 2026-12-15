@@ -1379,7 +1379,7 @@ TEST_CASE("LinuxRendererUnboundedSingleLinePhysicalLeftLayoutAndDraw") {
   const std::vector<Case> cases{
       {
           "https://example.com/subscription/long-token",
-          TextLayoutOptions{.shaping = {.direction = TextDirection::Auto}, .align = TextAlign::Leading, .wrap = TextWrap::NoWrap},
+          TextLayoutOptions{.shaping = {.direction = TextDirection::LeftToRight}, .align = TextAlign::Leading, .wrap = TextWrap::NoWrap},
       },
       {
           "\xD7\x90\xD7\x91\xD7\x92\xD7\x93\xD7\x94\xD7\x95\xD7\x96",
