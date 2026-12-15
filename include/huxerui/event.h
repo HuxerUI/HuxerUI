@@ -619,6 +619,14 @@ struct SliderEvents {
   struct Canceled : Event<void()> {};
 };
 
+/// Event keys emitted by SpinBox.
+struct SpinBoxEvents {
+  /// Requests a new constrained numeric value after stepping or committing edited input.
+  struct Changed : Event<void(double)> {};
+  /// Reports the final constrained proposal after Enter, focus loss, button release, key press, or semantic action.
+  struct Committed : Event<void(double)> {};
+};
+
 /// Event keys emitted by SplitLayout.
 struct SplitEvents {
   /// Requests one synchronous batch of pane configurations in current nonempty declaration order.

@@ -843,6 +843,38 @@ SliderStyle MaterialSliderStyle(const ThemeSpec& theme) {
   };
 }
 
+SpinBoxStyle MaterialSpinBoxStyle(const ThemeSpec& theme) {
+  Color disabled = theme.colors.on_surface;
+  disabled.alpha *= 0.38F;
+  Color hover_bg = theme.colors.on_surface;
+  hover_bg.alpha *= 0.08F;
+  Color press_bg = theme.colors.on_surface;
+  press_bg.alpha *= 0.12F;
+  Color divider = theme.colors.outline;
+  divider.alpha *= 0.4F;
+  return {
+      .variant = TextFieldVariant::Filled,
+      .button_placement = SpinBoxButtonPlacement::Compact,
+      .minimum_height = 44.0F,
+      .padding = EdgeInsets::Symmetric(12.0F, 8.0F),
+      .button_width = 28.0F,
+      .split_button_width = 38.0F,
+      .icon_size = 12.0F,
+      .affix_spacing = 6.0F,
+      .button_foreground = theme.colors.on_surface_variant,
+      .hovered_button_foreground = theme.colors.on_surface,
+      .pressed_button_foreground = theme.colors.primary,
+      .disabled_button_foreground = disabled,
+      .button_hover_background = hover_bg,
+      .button_press_background = press_bg,
+      .divider = divider,
+      .affix_foreground = theme.colors.on_surface_variant,
+      .disabled_affix_foreground = disabled,
+      .repeat_delay = 0.4,
+      .repeat_interval = 0.075,
+  };
+}
+
 ScrollBarStyle MaterialScrollBarStyle(const ThemeSpec& theme) {
   Color thumb = theme.colors.on_surface;
   thumb.alpha *= 0.38F;
@@ -1136,6 +1168,7 @@ ThemeDefinition MaterialDefinition(ThemeSpec theme) {
   definition.Set(MaterialRefreshBoxStyle(theme));
   definition.Set(MaterialProgressBarStyle(theme));
   definition.Set(MaterialSliderStyle(theme));
+  definition.Set(MaterialSpinBoxStyle(theme));
   definition.Set(MaterialScrollBarStyle(theme));
   definition.Set(MaterialToastStyle(theme));
   definition.Set(MaterialSnackBarStyle(theme));
@@ -1780,6 +1813,38 @@ SliderStyle DefaultSliderStyle(const ThemeSpec& theme) {
   };
 }
 
+SpinBoxStyle DefaultSpinBoxStyle(const ThemeSpec& theme) {
+  Color disabled = theme.colors.on_surface;
+  disabled.alpha *= theme.interactions.disabled_opacity;
+  Color hover_bg = theme.colors.on_surface;
+  hover_bg.alpha *= 0.06F;
+  Color press_bg = theme.colors.on_surface;
+  press_bg.alpha *= 0.12F;
+  Color divider = theme.colors.on_surface;
+  divider.alpha *= 0.24F;
+  return {
+      .variant = TextFieldVariant::Outlined,
+      .button_placement = SpinBoxButtonPlacement::Compact,
+      .minimum_height = 36.0F,
+      .padding = EdgeInsets::Symmetric(10.0F, 6.0F),
+      .button_width = 26.0F,
+      .split_button_width = 34.0F,
+      .icon_size = 12.0F,
+      .affix_spacing = 6.0F,
+      .button_foreground = theme.colors.on_surface_variant,
+      .hovered_button_foreground = theme.colors.on_surface,
+      .pressed_button_foreground = theme.colors.on_surface,
+      .disabled_button_foreground = disabled,
+      .button_hover_background = hover_bg,
+      .button_press_background = press_bg,
+      .divider = divider,
+      .affix_foreground = theme.colors.on_surface_variant,
+      .disabled_affix_foreground = disabled,
+      .repeat_delay = 0.4,
+      .repeat_interval = 0.075,
+  };
+}
+
 } // namespace detail
 
 TextStyle TextStyle::Default() {
@@ -1860,6 +1925,10 @@ ProgressBarStyle ProgressBarStyle::Default() {
 
 SliderStyle SliderStyle::Default() {
   return detail::DefaultSliderStyle(ThemeSpec::Default());
+}
+
+SpinBoxStyle SpinBoxStyle::Default() {
+  return detail::DefaultSpinBoxStyle(ThemeSpec::Default());
 }
 
 ToastStyle ToastStyle::Default() {

@@ -416,6 +416,8 @@ View SelectionDemo() {
   auto tab = UseState<std::size_t>(0);
   auto density = UseState<std::size_t>(1);
   auto value = UseState(0.35F);
+  auto font_size = UseState(16.0);
+  auto scale_percent = UseState(100.0);
   const std::vector<std::string> density_options{"Compact", "Comfortable", "Spacious"};
 
   return Column {
@@ -480,6 +482,29 @@ View SelectionDemo() {
           Slider(value).Step(0.05F).OnChanged([value](float next) { value = next; }),
           Text::Format("{}%", static_cast<int>(value * 100.0F)),
         }.With(Spacing(theme.spacing.medium), CrossAlign(CrossAxisAlignment::Center))
+    ),
+    GallerySection(
+        "Numeric stepper",
+        "SpinBox combines direct editing, step buttons, keyboard stepping, and optional affixes.",
+        Flow {
+          SpinBox(font_size)
+              .Label("Font size")
+              .Range(8.0, 72.0)
+              .Step(1.0)
+              .Decimals(0)
+              .Suffix("px")
+              .OnChanged([font_size](double next) { font_size = next; })
+              .With(Frame{.width = 160.0F}),
+          SpinBox(scale_percent)
+              .Label("Zoom")
+              .Range(25.0, 400.0)
+              .Step(5.0)
+              .Decimals(0)
+              .Suffix("%")
+              .ButtonPlacement(SpinBoxButtonPlacement::Split)
+              .OnChanged([scale_percent](double next) { scale_percent = next; })
+              .With(Frame{.width = 180.0F}),
+        }.With(Spacing(theme.spacing.medium))
     ),
   }.With(Spacing(theme.spacing.medium), CrossAlign(CrossAxisAlignment::Stretch));
 }

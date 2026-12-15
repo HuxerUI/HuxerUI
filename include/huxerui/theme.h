@@ -629,6 +629,62 @@ struct SliderStyle {
   bool operator==(const SliderStyle&) const = default;
 };
 
+/// Defines the step-button, affix, and repeat-timing presentation for SpinBox.
+///
+/// The editable field surface continues to inherit `TextFieldStyle`.
+/// @code
+/// SpinBoxStyle style = SpinBoxStyle::Default();
+/// style.button_placement = SpinBoxButtonPlacement::Split;
+/// style.split_button_width = 40.0F;
+/// ThemeDefinition theme;
+/// theme.Set(style);
+/// @endcode
+struct SpinBoxStyle {
+  /// Default TextField visual variant for the outer SpinBox surface when not overridden on the control.
+  TextFieldVariant variant = TextFieldVariant::Outlined;
+  /// Default arrangement of increment and decrement buttons when the SpinBox does not override it.
+  SpinBoxButtonPlacement button_placement = SpinBoxButtonPlacement::Compact;
+  /// Minimum height in logical pixels of the SpinBox field container; must be non-negative and finite.
+  float minimum_height = 36.0F;
+  /// Inner padding in logical pixels around the editor and affixes; each edge must be non-negative and finite.
+  EdgeInsets padding = EdgeInsets::Symmetric(10.0F, 6.0F);
+  /// Width in logical pixels of the stacked button column in `Compact` placement; must be positive and finite.
+  float button_width = 26.0F;
+  /// Width in logical pixels of each leading/trailing button in `Split` placement; must be positive and finite.
+  float split_button_width = 34.0F;
+  /// Target glyph size in logical pixels for step-button chevrons or minus/plus marks; must be positive and finite.
+  float icon_size = 12.0F;
+  /// Horizontal gap in logical pixels between prefix/suffix text and the editor; must be non-negative and finite.
+  float affix_spacing = 6.0F;
+  /// Resting icon color for enabled step buttons.
+  Color button_foreground = Color::Rgb(87, 96, 106);
+  /// Icon color while a step button is hovered.
+  Color hovered_button_foreground = Color::Rgb(31, 35, 40);
+  /// Icon color while a step button is pressed.
+  Color pressed_button_foreground = Color::Rgb(31, 35, 40);
+  /// Icon color when the control is disabled or stepping in that direction is unavailable.
+  Color disabled_button_foreground = Color::Rgb(31, 35, 40, 0.38F);
+  /// Fill color behind a hovered step button.
+  Color button_hover_background = Color::Rgb(31, 35, 40, 0.06F);
+  /// Fill color behind a pressed step button.
+  Color button_press_background = Color::Rgb(31, 35, 40, 0.12F);
+  /// Hairline separator color drawn between the editor and step buttons.
+  Color divider = Color::Rgb(87, 96, 106, 0.24F);
+  /// Text color for non-editable prefix and suffix affixes while enabled.
+  Color affix_foreground = Color::Rgb(87, 96, 106);
+  /// Text color for non-editable prefix and suffix affixes while disabled.
+  Color disabled_affix_foreground = Color::Rgb(31, 35, 40, 0.38F);
+  /// Delay in seconds before holding a step button starts auto-repeating; must be positive and finite.
+  double repeat_delay = 0.4;
+  /// Interval in seconds between consecutive auto-repeat steps while holding a button; must be positive and finite.
+  double repeat_interval = 0.075;
+
+  /// Returns the default flat light SpinBoxStyle.
+  static SpinBoxStyle Default();
+
+  bool operator==(const SpinBoxStyle&) const = default;
+};
+
 class ThemeDefinition;
 
 namespace detail {
@@ -751,6 +807,8 @@ RefreshBoxStyle DefaultRefreshBoxStyle(const ThemeSpec& theme);
 ProgressBarStyle DefaultProgressBarStyle(const ThemeSpec& theme);
 
 SliderStyle DefaultSliderStyle(const ThemeSpec& theme);
+
+SpinBoxStyle DefaultSpinBoxStyle(const ThemeSpec& theme);
 
 } // namespace detail
 

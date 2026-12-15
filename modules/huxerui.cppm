@@ -448,6 +448,10 @@ export namespace huxerui {
     using huxerui::Spacer;
     using huxerui::Spacing;
     using huxerui::SpacingScheme;
+    using huxerui::SpinBox;
+    using huxerui::SpinBoxButtonPlacement;
+    using huxerui::SpinBoxEvents;
+    using huxerui::SpinBoxStyle;
     using huxerui::SplitChange;
     using huxerui::SplitEvents;
     using huxerui::SplitLayout;

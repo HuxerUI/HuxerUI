@@ -146,6 +146,7 @@ Use `Path::Contains(point, fill_rule)` for fill-area hit testing matching the pa
 - `ComboBox` takes a controlled `TextEditingValue` and an application-supplied suggestion range.
 - `DatePicker` takes a controlled `std::chrono::year_month_day`; `TimePicker` takes controlled minutes since midnight.
 - `Slider` takes a controlled value with optional `Range` and `Step`; `ProgressCircle` and `ProgressBar` support determinate and indeterminate states.
+- `SpinBox` takes a controlled `double` with optional `Range`/`Minimum`/`Maximum`, `Step`, `PageStep`, `Decimals`, `Prefix`/`Suffix`, `ButtonPlacement` (`Compact`, `Split`, `Hidden`), `Wrap`, and `WheelStep`; it emits `OnChanged` and `OnCommitted` while keeping in-progress text drafts mounted until Enter, blur, or step actions commit (Escape reverts).
 
 ```cpp
 [[huxerui::composable]]

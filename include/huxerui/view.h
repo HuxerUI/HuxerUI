@@ -1515,6 +1515,115 @@ private:
   std::optional<float> step_;
 };
 
+/// Selects how SpinBox arranges its increment and decrement buttons.
+enum class SpinBoxButtonPlacement {
+  /// Stacks increment above decrement on the trailing side of the field.
+  Compact,
+  /// Places decrement on the leading side and increment on the trailing side.
+  Split,
+  /// Hides step buttons while keeping keyboard, semantic, and optional wheel stepping active.
+  Hidden,
+};
+
+/// Presents a controlled numeric input with step buttons, keyboard stepping, and optional affixes.
+///
+/// The application owns the authoritative double value. Finite out-of-range values are clamped to `[minimum, maximum]`
+/// for display and stepping, while non-finite inputs, inverted bounds, non-positive steps, and `decimals > 15` throw
+/// `std::invalid_argument`. Direct text edits remain in a mounted draft until confirmed with Enter, focus loss, or
+/// stepping; Escape reverts an uncommitted draft.
+/// @code
+/// return SpinBox(font_size)
+///     .Label("Font size")
+///     .Range(8.0, 72.0)
+///     .Step(1.0)
+///     .Decimals(0)
+///     .Suffix("px")
+///     .OnChanged([font_size](double value) mutable { font_size = value; });
+/// @endcode
+class SpinBox final : public detail::TypedView<SpinBox> {
+public:
+  explicit SpinBox(double value);
+  explicit SpinBox(const State<double>& value) : SpinBox(value.Get()) {}
+
+  /// Sets the field label and accessible name.
+  SpinBox Label(StringVariant value) &&;
+
+  /// Sets text shown when the draft is cleared during editing.
+  SpinBox Placeholder(StringVariant value) &&;
+
+  /// Sets the inclusive finite value range.
+  SpinBox Range(double minimum, double maximum) &&;
+
+  /// Sets the inclusive finite lower bound.
+  SpinBox Minimum(double minimum) &&;
+
+  /// Sets the inclusive finite upper bound.
+  SpinBox Maximum(double maximum) &&;
+
+  /// Sets the positive finite increment applied by step buttons, arrow keys, and wheel stepping.
+  SpinBox Step(double step) &&;
+
+  /// Sets the positive finite increment applied by PageUp and PageDown; defaults to ten times Step.
+  SpinBox PageStep(double step) &&;
+
+  /// Fixes the displayed fractional digit count (0 through 15) and rounds committed/stepped values to that precision.
+  SpinBox Decimals(unsigned int digits) &&;
+
+  /// Sets non-editable text displayed before the numeric value inside the field.
+  SpinBox Prefix(StringVariant value) &&;
+
+  /// Sets non-editable text displayed after the numeric value inside the field.
+  SpinBox Suffix(StringVariant value) &&;
+
+  /// Selects a TextField visual variant for the outer field surface.
+  SpinBox Variant(TextFieldVariant value) &&;
+
+  /// Sets horizontal alignment of the numeric text inside the input viewport.
+  SpinBox Align(TextAlign value) &&;
+
+  /// Overrides the themed step-button placement.
+  SpinBox ButtonPlacement(SpinBoxButtonPlacement placement) &&;
+
+  /// Wraps between minimum and maximum when stepping past a finite range boundary.
+  SpinBox Wrap(bool wrap = true) &&;
+
+  /// Enables stepping with the mouse wheel while the field holds keyboard focus.
+  SpinBox WheelStep(bool enabled = true) &&;
+
+  /// Presents application-owned validation state without filtering edits.
+  SpinBox Validation(ValidationResult value) &&;
+
+  /// Handles a requested controlled numeric value change.
+  template <class Function> SpinBox OnChanged(Function&& function) && {
+    return std::move(*this).On<SpinBoxEvents::Changed>(std::forward<Function>(function));
+  }
+
+  /// Handles the final constrained numeric proposal after committing an edit or finishing a step interaction.
+  template <class Function> SpinBox OnCommitted(Function&& function) && {
+    return std::move(*this).On<SpinBoxEvents::Committed>(std::forward<Function>(function));
+  }
+
+private:
+  void UpdateModifier();
+
+  double value_ = 0.0;
+  std::optional<double> minimum_;
+  std::optional<double> maximum_;
+  double step_ = 1.0;
+  std::optional<double> page_step_;
+  std::optional<unsigned int> decimals_;
+  StringVariant label_;
+  StringVariant placeholder_;
+  StringVariant prefix_;
+  StringVariant suffix_;
+  std::optional<TextFieldVariant> variant_;
+  TextAlign text_align_ = TextAlign::Leading;
+  std::optional<SpinBoxButtonPlacement> button_placement_;
+  bool wrap_ = false;
+  bool wheel_step_ = false;
+  ValidationResult validation_;
+};
+
 namespace detail {
 
 /// Source metadata emitted by hcg for an instrumented composable definition.
