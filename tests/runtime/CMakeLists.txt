@@ -11,6 +11,7 @@ huxerui_add_test_suite(huxerui_runtime_tests HuxerUIRuntimeTests
             progress_slider.cpp
             range_slider.cpp
             spin_box.cpp
+            breadcrumb.cpp
             file_picker.cpp
             file_drop.cpp
             gestures.cpp

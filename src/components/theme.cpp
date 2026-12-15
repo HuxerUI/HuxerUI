@@ -875,6 +875,41 @@ SpinBoxStyle MaterialSpinBoxStyle(const ThemeSpec& theme) {
   };
 }
 
+BreadcrumbStyle MaterialBreadcrumbStyle(const ThemeSpec& theme) {
+  Color disabled = theme.colors.on_surface;
+  disabled.alpha *= 0.38F;
+  Color hover_bg = theme.colors.primary;
+  hover_bg.alpha *= 0.08F;
+  Color press_bg = theme.colors.primary;
+  press_bg.alpha *= 0.14F;
+  Color separator = theme.colors.on_surface_variant;
+  separator.alpha *= 0.55F;
+  return {
+      .item_text_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium),
+          theme.colors.on_surface_variant,
+      },
+      .current_text_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface,
+      },
+      .hovered_foreground = theme.colors.on_surface,
+      .disabled_foreground = disabled,
+      .hover_background = hover_bg,
+      .press_background = press_bg,
+      .separator_color = separator,
+      .minimum_item_height = 32.0F,
+      .item_padding = EdgeInsets::Symmetric(10.0F, 6.0F),
+      .icon_spacing = 6.0F,
+      .icon_size = 14.0F,
+      .separator_size = 12.0F,
+      .item_spacing = 2.0F,
+      .maximum_item_width = 220.0F,
+      .item_corner_radii = CornerRadii{theme.shapes.small},
+      .indication = MaterialIndication(theme.colors.primary, theme),
+  };
+}
+
 ScrollBarStyle MaterialScrollBarStyle(const ThemeSpec& theme) {
   Color thumb = theme.colors.on_surface;
   thumb.alpha *= 0.38F;
@@ -1169,6 +1204,7 @@ ThemeDefinition MaterialDefinition(ThemeSpec theme) {
   definition.Set(MaterialProgressBarStyle(theme));
   definition.Set(MaterialSliderStyle(theme));
   definition.Set(MaterialSpinBoxStyle(theme));
+  definition.Set(MaterialBreadcrumbStyle(theme));
   definition.Set(MaterialScrollBarStyle(theme));
   definition.Set(MaterialToastStyle(theme));
   definition.Set(MaterialSnackBarStyle(theme));
@@ -1845,6 +1881,41 @@ SpinBoxStyle DefaultSpinBoxStyle(const ThemeSpec& theme) {
   };
 }
 
+BreadcrumbStyle DefaultBreadcrumbStyle(const ThemeSpec& theme) {
+  Color disabled = theme.colors.on_surface;
+  disabled.alpha *= theme.interactions.disabled_opacity;
+  Color hover_bg = theme.colors.on_surface;
+  hover_bg.alpha *= 0.06F;
+  Color press_bg = theme.colors.on_surface;
+  press_bg.alpha *= 0.11F;
+  Color separator = theme.colors.on_surface_variant;
+  separator.alpha *= 0.55F;
+  return {
+      .item_text_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium),
+          theme.colors.on_surface_variant,
+      },
+      .current_text_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface,
+      },
+      .hovered_foreground = theme.colors.on_surface,
+      .disabled_foreground = disabled,
+      .hover_background = hover_bg,
+      .press_background = press_bg,
+      .separator_color = separator,
+      .minimum_item_height = 28.0F,
+      .item_padding = EdgeInsets::Symmetric(8.0F, 4.0F),
+      .icon_spacing = 6.0F,
+      .icon_size = 14.0F,
+      .separator_size = 12.0F,
+      .item_spacing = 2.0F,
+      .maximum_item_width = 220.0F,
+      .item_corner_radii = CornerRadii{theme.shapes.extra_small},
+      .indication = std::nullopt,
+  };
+}
+
 } // namespace detail
 
 TextStyle TextStyle::Default() {
@@ -1929,6 +2000,10 @@ SliderStyle SliderStyle::Default() {
 
 SpinBoxStyle SpinBoxStyle::Default() {
   return detail::DefaultSpinBoxStyle(ThemeSpec::Default());
+}
+
+BreadcrumbStyle BreadcrumbStyle::Default() {
+  return detail::DefaultBreadcrumbStyle(ThemeSpec::Default());
 }
 
 ToastStyle ToastStyle::Default() {

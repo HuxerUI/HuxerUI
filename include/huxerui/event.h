@@ -673,6 +673,12 @@ struct TabsEvents {
   struct Changed : Event<void(std::size_t)> {};
 };
 
+/// Event keys emitted by Breadcrumb.
+struct BreadcrumbEvents {
+  /// Requests navigation to the activated breadcrumb item's zero-based index in the declared item list.
+  struct Selected : Event<void(std::size_t)> {};
+};
+
 /// Event keys emitted by Pager.
 struct PagerEvents {
   /// Requests selection of the page at the supplied zero-based index.

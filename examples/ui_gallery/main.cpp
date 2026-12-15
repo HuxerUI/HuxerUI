@@ -844,7 +844,41 @@ View GalleryStackRoot() {
 View NavigationDemo() {
   const ThemeSpec& theme = UseTheme();
   auto destination = UseState<std::size_t>(0);
+  auto trail_depth = UseState<std::size_t>(5);
+  const std::vector<BreadcrumbItem> full_trail{
+      BreadcrumbItem(ui_gallery::images::actions, "Workspace"),
+      BreadcrumbItem("Projects"),
+      BreadcrumbItem(ui_gallery::images::content, "HuxerUI"),
+      BreadcrumbItem("Components"),
+      BreadcrumbItem("Breadcrumb"),
+  };
+  const std::size_t depth = std::clamp<std::size_t>(trail_depth, 1, full_trail.size());
+  std::vector<BreadcrumbItem> active_trail(full_trail.begin(), full_trail.begin() + static_cast<std::ptrdiff_t>(depth));
+
   return Column {
+    GallerySection(
+        "Breadcrumb",
+        "Breadcrumb shows hierarchical location trails, auto-collapses intermediate segments into an overflow menu "
+        "when width or MaxVisibleItems is exceeded, and keeps the trailing current segment non-interactive.",
+        Column {
+          Breadcrumb(active_trail)
+              .Label("Workspace path")
+              .OnSelected([trail_depth](std::size_t index) { trail_depth = index + 1; }),
+          Breadcrumb(full_trail)
+              .MaxVisibleItems(3)
+              .Separator("/")
+              .Label("Collapsed path")
+              .OnSelected([trail_depth](std::size_t index) { trail_depth = index + 1; }),
+          Row {
+            Text::Format("Current depth: {} of {}", depth, full_trail.size())
+                .With(Foreground(theme.colors.on_surface_variant)),
+            Spacer(),
+            Button("Reset path")
+                .OnClick([trail_depth, full_size = full_trail.size()] { trail_depth = full_size; })
+                .With(Enabled(depth < full_trail.size())),
+          }.With(CrossAlign(CrossAxisAlignment::Center)),
+        }.With(Spacing(theme.spacing.small), CrossAlign(CrossAxisAlignment::Stretch))
+    ),
     GallerySection(
         "Destination selection",
         "NavigationBar shares NavigationItem data and controlled selection with the expanded pane on the left.",

@@ -928,6 +928,71 @@ private:
   friend struct detail::DockConfiguration;
 };
 
+/// Describes one segment in Breadcrumb.
+class BreadcrumbItem final {
+public:
+  explicit BreadcrumbItem(StringVariant label);
+  BreadcrumbItem(ImageVariant icon, StringVariant label);
+
+  /// Creates an icon-only segment while retaining a required accessible label.
+  static BreadcrumbItem IconOnly(ImageVariant icon, StringVariant semantic_label);
+
+  /// Controls whether this segment can be activated when it is not the trailing current item.
+  BreadcrumbItem Enabled(bool enabled) &&;
+
+private:
+  std::optional<ImageVariant> icon_;
+  StringVariant label_;
+  bool show_label_ = true;
+  bool enabled_ = true;
+
+  friend class Breadcrumb;
+};
+
+/// Presents a hierarchical navigation trail with optional icons, custom separators, and automatic overflow collapsing.
+///
+/// The trailing item represents the current location and is non-interactive. Preceding enabled items emit `OnSelected`
+/// with their zero-based index. When items exceed the available width or `MaxVisibleItems`, intermediate segments
+/// collapse into an overflow button whose anchored Menu activates collapsed items with their original indices. Empty
+/// item lists render cleanly with zero size.
+/// @code
+/// return Breadcrumb({"Home", "Projects", "HuxerUI", "main.cpp"})
+///     .MaxVisibleItems(4)
+///     .OnSelected([](std::size_t index) { NavigateTo(index); });
+/// @endcode
+class Breadcrumb final : public detail::TypedView<Breadcrumb> {
+public:
+  explicit Breadcrumb(std::initializer_list<StringVariant> labels) : Breadcrumb(std::vector<StringVariant>(labels)) {}
+  explicit Breadcrumb(std::vector<StringVariant> labels);
+  explicit Breadcrumb(std::vector<BreadcrumbItem> items);
+
+  /// Caps the number of visible breadcrumb items (excluding the overflow button when collapsed) to at least two.
+  Breadcrumb MaxVisibleItems(std::size_t maximum) &&;
+
+  /// Replaces the default chevron separator with text (for example, `"/"`).
+  Breadcrumb Separator(StringVariant text) &&;
+
+  /// Replaces the default chevron separator with an image or vector icon.
+  Breadcrumb SeparatorIcon(ImageVariant icon) &&;
+
+  /// Sets the accessible label exposed by the Breadcrumb navigation group.
+  Breadcrumb Label(StringVariant label) &&;
+
+  /// Handles activation of an ancestor breadcrumb item (either directly or from the overflow menu).
+  template <class Function> Breadcrumb OnSelected(Function&& function) && {
+    return std::move(*this).On<BreadcrumbEvents::Selected>(std::forward<Function>(function));
+  }
+
+private:
+  void UpdateModifier();
+
+  std::vector<BreadcrumbItem> items_;
+  std::optional<std::size_t> max_visible_items_;
+  std::optional<StringVariant> separator_text_;
+  std::optional<ImageVariant> separator_icon_;
+  std::optional<StringVariant> label_;
+};
+
 /// Presents a controlled, non-editable finite-choice field and anchored popup.
 ///
 /// The item factory creates both the selected presentation and popup choices. Apply a stable Key to each result when

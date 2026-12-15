@@ -57,6 +57,10 @@ export namespace huxerui {
     using huxerui::BottomSheetHandle;
     using huxerui::BottomSheetOptions;
     using huxerui::BottomSheetStyle;
+    using huxerui::Breadcrumb;
+    using huxerui::BreadcrumbEvents;
+    using huxerui::BreadcrumbItem;
+    using huxerui::BreadcrumbStyle;
     using huxerui::Brush;
     using huxerui::BufferReference;
     using huxerui::Button;

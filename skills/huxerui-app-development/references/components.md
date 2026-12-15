@@ -30,6 +30,7 @@ Constructors accepting `State<T>` only read the current value; bind `.OnChanged(
 | `ComboBox(value, suggestions[, text, content])` | Controlled `TextEditingValue` + app-owned suggestions; `.OnChanged`, `.OnSelected`, `.OnSubmitted`. |
 | `TreeView(roots, factory, item_info)` | Controlled expansion + optional single selection; `.OnExpandedChanged`, `.OnSelectionChanged`, `.OnActivated`. |
 | `Tabs(items, selected_index)` | Controlled index; `TabItem::Enabled` disables a tab; page content is separately owned. |
+| `Breadcrumb(items)` | Controlled trail (`BreadcrumbItem` with optional icon / `IconOnly` / `.Enabled`); `.MaxVisibleItems`, `.Separator`/`.SeparatorIcon`, `.Label`, `.OnSelected(std::size_t)` (auto-collapses into overflow menu). |
 | `Slider(value)` | Controlled `float`; `.Range`, optional `.Step`, `.OnChanged`. |
 | `RangeSlider(start, end)` | Controlled non-crossing `float` interval reusing `SliderStyle`; `.Range`, `.Step`, `.MinSeparation`, `.StartLabel`/`.EndLabel`, `.OnStarted`/`.OnChanged`/`.OnCommitted`/`.OnCanceled`. |
 | `SpinBox(value)` | Controlled `double`; `.Label`, `.Range`/`.Minimum`/`.Maximum`, `.Step`, `.PageStep`, `.Decimals`, `.Prefix`/`.Suffix`, `.ButtonPlacement` (`Compact`\|`Split`\|`Hidden`), `.Wrap`, `.WheelStep`, `.Validation`, `.OnChanged`, `.OnCommitted`. |

@@ -685,6 +685,53 @@ struct SpinBoxStyle {
   bool operator==(const SpinBoxStyle&) const = default;
 };
 
+/// Defines visual styling for Breadcrumb items, separators, and overflow trigger.
+/// @code
+/// BreadcrumbStyle style = BreadcrumbStyle::Default();
+/// style.maximum_item_width = 180.0F;
+/// ThemeDefinition theme;
+/// theme.Set(style);
+/// @endcode
+struct BreadcrumbStyle {
+  /// Text style for interactive ancestor breadcrumb items at rest.
+  TextStyle item_text_style{Font::System(14.0F), Color::Rgb(87, 96, 106)};
+  /// Text style for the non-interactive trailing current item.
+  TextStyle current_text_style{Font::System(14.0F).WithWeight(FontWeight::Medium), Color::Rgb(31, 35, 40)};
+  /// Foreground color for hovered or pressed ancestor items.
+  Color hovered_foreground = Color::Rgb(31, 35, 40);
+  /// Foreground color for disabled items.
+  Color disabled_foreground = Color::Rgb(31, 35, 40, 0.38F);
+  /// Background fill drawn behind hovered ancestor items when no indication layer overrides it.
+  Color hover_background = Color::Rgb(31, 35, 40, 0.06F);
+  /// Background fill drawn behind pressed ancestor items when no indication layer overrides it.
+  Color press_background = Color::Rgb(31, 35, 40, 0.11F);
+  /// Color applied to the default chevron, text separator, or tinted vector separator icon.
+  Color separator_color = Color::Rgb(87, 96, 106, 0.55F);
+  /// Minimum height in logical pixels of each breadcrumb item and overflow trigger; must be non-negative and finite.
+  float minimum_item_height = 28.0F;
+  /// Inner padding in logical pixels for each breadcrumb item and overflow trigger; edges must be non-negative and finite.
+  EdgeInsets item_padding = EdgeInsets::Symmetric(8.0F, 4.0F);
+  /// Horizontal gap in logical pixels between an item's icon and label; must be non-negative and finite.
+  float icon_spacing = 6.0F;
+  /// Icon side length in logical pixels for item icons; must be positive and finite.
+  float icon_size = 14.0F;
+  /// Target size in logical pixels for the default chevron or separator icon; must be positive and finite.
+  float separator_size = 12.0F;
+  /// Horizontal gap in logical pixels between items and separators; must be non-negative and finite.
+  float item_spacing = 2.0F;
+  /// Maximum width in logical pixels of a single item before its label elides; zero disables the cap.
+  float maximum_item_width = 220.0F;
+  /// Corner radii applied to interactive breadcrumb items and the overflow trigger.
+  CornerRadii item_corner_radii{4.0F};
+  /// Optional hover/press indication layer applied to interactive items and the overflow trigger.
+  std::optional<Indication> indication;
+
+  /// Returns the default flat light BreadcrumbStyle.
+  static BreadcrumbStyle Default();
+
+  bool operator==(const BreadcrumbStyle&) const = default;
+};
+
 class ThemeDefinition;
 
 namespace detail {
@@ -809,6 +856,8 @@ ProgressBarStyle DefaultProgressBarStyle(const ThemeSpec& theme);
 SliderStyle DefaultSliderStyle(const ThemeSpec& theme);
 
 SpinBoxStyle DefaultSpinBoxStyle(const ThemeSpec& theme);
+
+BreadcrumbStyle DefaultBreadcrumbStyle(const ThemeSpec& theme);
 
 } // namespace detail
 

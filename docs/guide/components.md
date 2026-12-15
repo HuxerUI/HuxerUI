@@ -147,6 +147,7 @@ Use `Path::Contains(point, fill_rule)` for fill-area hit testing matching the pa
 - `DatePicker` takes a controlled `std::chrono::year_month_day`; `TimePicker` takes controlled minutes since midnight.
 - `Slider` takes a controlled value with optional `Range` and `Step`; `RangeSlider` takes controlled `start` and `end` floats with optional `Range`, `Step`, `MinSeparation`, `StartLabel`/`EndLabel`, and the same `OnStarted`/`OnChanged`/`OnCommitted`/`OnCanceled` lifecycle while reusing `SliderStyle`; `ProgressCircle` and `ProgressBar` support determinate and indeterminate states.
 - `SpinBox` takes a controlled `double` with optional `Range`/`Minimum`/`Maximum`, `Step`, `PageStep`, `Decimals`, `Prefix`/`Suffix`, `ButtonPlacement` (`Compact`, `Split`, `Hidden`), `Wrap`, and `WheelStep`; it emits `OnChanged` and `OnCommitted` while keeping in-progress text drafts mounted until Enter, blur, or step actions commit (Escape reverts).
+- `Breadcrumb` renders a controlled hierarchical trail of `BreadcrumbItem` values (supporting icons, icon-only items with semantic labels, and per-item `Enabled`), automatically collapses intermediate ancestors into an anchored `UseMenu()` overflow trigger when bounded width or `MaxVisibleItems` is exceeded, keeps the trailing current item non-interactive, and emits `OnSelected(std::size_t)` with original zero-based indices.
 
 ```cpp
 [[huxerui::composable]]
