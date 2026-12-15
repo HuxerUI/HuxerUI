@@ -8,9 +8,13 @@ profile_end="# huxerui-sdk environment end"
 
 version=""
 prefix=""
+explicit_prefix=false
+positional_prefix=false
 profile=""
 explicit_profile=false
 archive=""
+local_sdk_dir=""
+in_place_install=false
 assume_yes=false
 uninstall=false
 update=false
@@ -26,7 +30,7 @@ published_directory=""
 usage() {
   cat <<'EOF'
 Usage:
-  install.sh [--version <version>] [--prefix <path>] [--profile <path>] [--archive <path>] [--yes]
+  install.sh [<prefix>] [--version <version>] [--prefix <path>] [--profile <path>] [--archive <path>] [--yes]
   install.sh --uninstall [--prefix <path>] [--profile <path>] [--yes]
   install.sh --update --prefix <path> [--version <version>] [--check] [--yes]
 EOF
@@ -76,8 +80,12 @@ while [ "$#" -gt 0 ]; do
     shift 2
     ;;
   --prefix)
+    if [ "$positional_prefix" = true ]; then
+      fail "--prefix cannot be combined with a positional installation path"
+    fi
     require_value "$@"
     prefix=$2
+    explicit_prefix=true
     shift 2
     ;;
   --profile)
@@ -116,8 +124,20 @@ while [ "$#" -gt 0 ]; do
     usage
     exit 0
     ;;
-  *)
+  -*)
     fail "unknown argument: $1"
+    ;;
+  *)
+    [ -n "$1" ] || fail "installation prefix must not be empty"
+    if [ "$explicit_prefix" = true ]; then
+      fail "--prefix cannot be combined with a positional installation path"
+    fi
+    if [ "$positional_prefix" = true ]; then
+      fail "unexpected positional argument: $1"
+    fi
+    prefix=$1
+    positional_prefix=true
+    shift
     ;;
   esac
 done
@@ -207,10 +227,20 @@ if [ -z "$profile" ]; then
   esac
 fi
 
-case "$prefix" in
-/*) ;;
-*) prefix="$(pwd -P)/$prefix" ;;
-esac
+if [ "$prefix" = "." ]; then
+  prefix=$(pwd -P)
+else
+  while :; do
+    case "$prefix" in
+    ./*) prefix=${prefix#./} ;;
+    *) break ;;
+    esac
+  done
+  case "$prefix" in
+  /*) ;;
+  *) prefix="$(pwd -P)/$prefix" ;;
+  esac
+fi
 case "$profile" in
 /*) ;;
 *) profile="$(pwd -P)/$profile" ;;
@@ -360,6 +390,71 @@ normalize_prefix() {
   esac
 }
 
+canonicalize_path() {
+  target_path=$1
+  while [ "$target_path" != "/" ]; do
+    case "$target_path" in
+    */) target_path=${target_path%/} ;;
+    *) break ;;
+    esac
+  done
+  suffix=""
+  while [ ! -d "$target_path" ]; do
+    parent_path=$(dirname "$target_path")
+    base_name=$(basename "$target_path")
+    [ "$parent_path" != "$target_path" ] || break
+    if [ -z "$suffix" ]; then
+      suffix=$base_name
+    else
+      suffix="$base_name/$suffix"
+    fi
+    target_path=$parent_path
+  done
+  resolved_base=$(cd "$target_path" && pwd -P)
+  if [ -n "$suffix" ]; then
+    if [ "$resolved_base" = "/" ]; then
+      printf '/%s\n' "$suffix"
+    else
+      printf '%s/%s\n' "$resolved_base" "$suffix"
+    fi
+  else
+    printf '%s\n' "$resolved_base"
+  fi
+}
+
+verify_sdk_links() {
+  link_root=$1
+  link_failures="$temporary_directory/invalid-links"
+  rm -f "$link_failures"
+  find "$link_root" -type l -exec sh -c '
+    root=$1
+    failures=$2
+    shift 2
+    for link do
+      target=$(readlink "$link") || { printf "invalid link\n" >>"$failures"; continue; }
+      case "$target" in
+      /*) printf "absolute link\n" >>"$failures"; continue ;;
+      esac
+      if [ -d "$link" ]; then
+        resolved=$(cd "$link" && pwd -P) || resolved=""
+      else
+        resolved=$(cd "$(dirname "$link")/$(dirname "$target")" && pwd -P) || resolved=""
+      fi
+      case "$resolved/" in
+      "$root/"*) ;;
+      *) printf "escaping link\n" >>"$failures" ;;
+      esac
+    done
+  ' sh "$link_root" "$link_failures" {} +
+  [ ! -f "$link_failures" ] || fail "SDK contains an unsafe symbolic link"
+}
+
+strip_macos_quarantine() {
+  if [ "$host_system" = "macos" ] && command -v xattr >/dev/null 2>&1; then
+    xattr -dr com.apple.quarantine "$1" >/dev/null 2>&1 || true
+  fi
+}
+
 profile_sdk_selection() {
   [ -f "$1" ] || return 0
   awk -v begin="$profile_begin" -v end="$profile_end" '
@@ -492,192 +587,231 @@ if [ "$host_system" = linux ]; then
   fi
 fi
 
-release_tag=""
-if [ -z "$archive" ]; then
-  if [ -z "$version" ]; then
-    latest_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$repository_url/releases/latest") ||
-      fail "failed to resolve the latest HuxerUI release"
-    release_tag=${latest_url##*/}
-    case "$release_tag" in
-    v*) version=${release_tag#v} ;;
-    *) fail "latest HuxerUI release has an invalid tag: $release_tag" ;;
-    esac
-  else
-    version=${version#v}
-    release_tag="v$version"
+script_dir=""
+case "$0" in
+*/* | *.sh)
+  if [ -f "$0" ]; then
+    script_dir=$(cd "$(dirname "$0")" 2>/dev/null && pwd -P) || script_dir=""
   fi
-  case "$version" in
-  "" | *[!0-9A-Za-z._-]*) fail "invalid version: $version" ;;
-  esac
-  archive_name="huxerui-sdk-$version-$host_system-$host_architecture.tar.gz"
-  archive_source="$repository_url/releases/download/$release_tag/$archive_name"
-  archive_display="$archive_source"
-else
-  case "$archive" in
-  /*) ;;
-  *) archive="$(pwd -P)/$archive" ;;
-  esac
-  [ -f "$archive" ] || fail "archive does not exist: $archive"
-  archive_name=$(basename "$archive")
-  archive_display="$archive"
+  ;;
+esac
+if [ "$uninstall" = false ] && [ "$update" = false ] && [ -z "$sdk_command" ] &&
+  [ -z "$archive" ] && [ "$explicit_version" = false ] &&
+  [ -n "$script_dir" ] && [ ! -f "$script_dir/CMakeLists.txt" ] && is_sdk "$script_dir"; then
+  local_sdk_dir=$script_dir
 fi
 
-case "$archive_name" in
-huxerui-sdk-*-$host_system-$host_architecture.tar.gz) ;;
-*) fail "archive does not match this host: $archive_name" ;;
-esac
+if [ -n "$local_sdk_dir" ]; then
+  [ -d "$local_sdk_dir/share/huxerui/tools/$host_system/$host_architecture" ] ||
+    fail "SDK directory does not match this host ($host_system-$host_architecture): $local_sdk_dir"
+  resolved_prefix=$(canonicalize_path "$prefix")
+  if [ "$resolved_prefix" = "$local_sdk_dir" ]; then
+    in_place_install=true
+  else
+    case "$resolved_prefix/" in
+    "$local_sdk_dir/"*) fail "installation prefix cannot be inside the source SDK directory: $prefix" ;;
+    esac
+    case "$local_sdk_dir/" in
+    "$resolved_prefix/"*) fail "installation prefix cannot contain the source SDK directory: $prefix" ;;
+    esac
+  fi
 
-if [ "$update" = true ]; then
-  version=${archive_name#huxerui-sdk-}
-  version=${version%-$host_system-$host_architecture.tar.gz}
-  validate_version "$version"
-  printf 'Update HuxerUI SDK\n  SDK: %s\n  Current: %s\n  Target: %s\n  Package: %s-%s\n' \
-    "$prefix" "$current_version" "$version" "$host_system" "$host_architecture"
-  if [ "$version" = "$current_version" ]; then
-    printf 'HuxerUI SDK is already at the requested version.\n'
+  if [ "$in_place_install" = true ]; then
+    printf 'Register HuxerUI SDK in place\n  SDK: %s\n  Profile: %s\n' "$prefix" "$profile"
+  else
+    printf 'Install HuxerUI SDK\n  Source: %s\n  SDK: %s\n  Profile: %s\n' "$local_sdk_dir" "$prefix" "$profile"
+  fi
+  confirm
+
+  temporary_directory=$(mktemp -d "${TMPDIR:-/tmp}/huxerui-sdk.XXXXXX")
+  verify_sdk_links "$local_sdk_dir"
+  if [ "$in_place_install" = true ]; then
+    normalize_prefix
+    acquire_lock
+    strip_macos_quarantine "$prefix"
+    sdk_version "$prefix" >/dev/null
+    rewrite_profile add || fail "profile contains an incomplete HuxerUI environment block: $profile"
+    printf 'HuxerUI SDK installed at %s\n' "$prefix"
+    printf 'Restart the terminal, or run: . %s && hash -r\n' "$(shell_quote "$profile")"
     exit 0
   fi
-  if [ "$explicit_version" = false ] && [ -z "$archive" ] && version_is_older "$version" "$current_version"; then
-    printf 'The installed SDK is newer; use --version to explicitly downgrade.\n'
-    exit 0
+
+  normalize_prefix
+  acquire_lock
+  staging_directory=$(mktemp -d "$(dirname "$prefix")/.huxerui-install.XXXXXX")
+  cp -R -p -P "$local_sdk_dir/." "$staging_directory/" || fail "failed to copy the HuxerUI SDK"
+  strip_macos_quarantine "$staging_directory"
+  is_sdk "$staging_directory" || fail "staged HuxerUI SDK is incomplete"
+  sdk_version "$staging_directory" >/dev/null
+else
+  release_tag=""
+  if [ -z "$archive" ]; then
+    if [ -z "$version" ]; then
+      latest_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$repository_url/releases/latest") ||
+        fail "failed to resolve the latest HuxerUI release"
+      release_tag=${latest_url##*/}
+      case "$release_tag" in
+      v*) version=${release_tag#v} ;;
+      *) fail "latest HuxerUI release has an invalid tag: $release_tag" ;;
+      esac
+    else
+      version=${version#v}
+      release_tag="v$version"
+    fi
+    case "$version" in
+    "" | *[!0-9A-Za-z._-]*) fail "invalid version: $version" ;;
+    esac
+    archive_name="huxerui-sdk-$version-$host_system-$host_architecture.tar.gz"
+    archive_source="$repository_url/releases/download/$release_tag/$archive_name"
+    archive_display="$archive_source"
+  else
+    case "$archive" in
+    /*) ;;
+    *) archive="$(pwd -P)/$archive" ;;
+    esac
+    [ -f "$archive" ] || fail "archive does not exist: $archive"
+    archive_name=$(basename "$archive")
+    archive_display="$archive"
   fi
-  if [ "$check" = true ]; then
-    printf 'HuxerUI SDK update available.\n'
-    exit 0
-  fi
-  printf 'The entire SDK will be replaced, including local modifications. Stop SDK builds and tools first.\n'
-elif [ -n "$sdk_command" ]; then
-  validate_version "$version"
-  if [ "$sdk_command" = update ]; then
-    printf 'Current HuxerUI SDK: %s\nLatest stable SDK: %s\n' "$current_version" "$version"
-    if version_is_older "$version" "$current_version"; then
-      printf 'The installed SDK is newer than the latest stable release.\n'
+
+  case "$archive_name" in
+  huxerui-sdk-*-$host_system-$host_architecture.tar.gz) ;;
+  *) fail "archive does not match this host: $archive_name" ;;
+  esac
+
+  if [ "$update" = true ]; then
+    version=${archive_name#huxerui-sdk-}
+    version=${version%-$host_system-$host_architecture.tar.gz}
+    validate_version "$version"
+    printf 'Update HuxerUI SDK\n  SDK: %s\n  Current: %s\n  Target: %s\n  Package: %s-%s\n' \
+      "$prefix" "$current_version" "$version" "$host_system" "$host_architecture"
+    if [ "$version" = "$current_version" ]; then
+      printf 'HuxerUI SDK is already at the requested version.\n'
       exit 0
     fi
-    if [ "$current_version" = "$version" ]; then
-      printf 'HuxerUI SDK is up to date.\n'
+    if [ "$explicit_version" = false ] && [ -z "$archive" ] && version_is_older "$version" "$current_version"; then
+      printf 'The installed SDK is newer; use --version to explicitly downgrade.\n'
       exit 0
     fi
     if [ "$check" = true ]; then
       printf 'HuxerUI SDK update available.\n'
       exit 0
     fi
+    printf 'The entire SDK will be replaced, including local modifications. Stop SDK builds and tools first.\n'
+  elif [ -n "$sdk_command" ]; then
+    validate_version "$version"
+    if [ "$sdk_command" = update ]; then
+      printf 'Current HuxerUI SDK: %s\nLatest stable SDK: %s\n' "$current_version" "$version"
+      if version_is_older "$version" "$current_version"; then
+        printf 'The installed SDK is newer than the latest stable release.\n'
+        exit 0
+      fi
+      if [ "$current_version" = "$version" ]; then
+        printf 'HuxerUI SDK is up to date.\n'
+        exit 0
+      fi
+      if [ "$check" = true ]; then
+        printf 'HuxerUI SDK update available.\n'
+        exit 0
+      fi
+    fi
+    if version_is_older "$version" 0.4.0; then
+      fail "SDK switching starts with HuxerUI 0.4.0"
+    fi
+
+    prefix="$versions_directory/$version"
+    if [ "$version" = "$current_version" ]; then
+      prefix=$current_prefix
+    elif [ ! -e "$prefix" ] && is_sdk "$original_prefix" &&
+      [ "$(sdk_version "$original_prefix")" = "$version" ]; then
+      prefix=$original_prefix
+    fi
+    [ ! -L "$prefix" ] || fail "SDK directory must not be a symbolic link: $prefix"
+    if [ -e "$prefix" ]; then
+      if [ "$sdk_command" = update ]; then
+        printf 'Switch to the installed HuxerUI SDK %s at %s\n' "$version" "$prefix"
+        confirm
+      fi
+      acquire_lock
+      select_sdk
+      print_selection
+      exit 0
+    fi
+    printf 'Install and select HuxerUI SDK %s at %s\n' "$version" "$prefix"
+  else
+    printf 'Install HuxerUI SDK\n  Archive: %s\n  SDK: %s\n  Profile: %s\n' "$archive_display" "$prefix" "$profile"
   fi
-  if version_is_older "$version" 0.4.0; then
-    fail "SDK switching starts with HuxerUI 0.4.0"
+  confirm
+  if [ "$update" = true ]; then
+    normalize_prefix
+    acquire_lock
+    [ "$(sdk_version "$prefix")" = "$current_version" ] || fail "SDK changed during the update check; retry"
   fi
 
-  prefix="$versions_directory/$version"
-  if [ "$version" = "$current_version" ]; then
-    prefix=$current_prefix
-  elif [ ! -e "$prefix" ] && is_sdk "$original_prefix" &&
-    [ "$(sdk_version "$original_prefix")" = "$version" ]; then
-    prefix=$original_prefix
+  temporary_directory=$(mktemp -d "${TMPDIR:-/tmp}/huxerui-sdk.XXXXXX")
+  if [ -z "$archive" ]; then
+    archive="$temporary_directory/$archive_name"
+    curl -fL --retry 3 -o "$archive" "$archive_source" || fail "failed to download $archive_source"
+    curl -fL --retry 3 -o "$archive.sha256" "$archive_source.sha256" ||
+      fail "failed to download $archive_source.sha256"
   fi
-  [ ! -L "$prefix" ] || fail "SDK directory must not be a symbolic link: $prefix"
-  if [ -e "$prefix" ]; then
-    if [ "$sdk_command" = update ]; then
-      printf 'Switch to the installed HuxerUI SDK %s at %s\n' "$version" "$prefix"
-      confirm
-    fi
+
+  checksum_path="$archive.sha256"
+  [ -f "$checksum_path" ] || fail "archive checksum does not exist: $checksum_path"
+  expected_checksum=""
+  checksum_name=""
+  checksum_extra=""
+  IFS=' ' read -r expected_checksum checksum_name checksum_extra <"$checksum_path" ||
+    fail "archive checksum is malformed: $checksum_path"
+  if [ -z "$expected_checksum" ] || [ -z "$checksum_name" ] || [ -n "$checksum_extra" ]; then
+    fail "archive checksum is malformed: $checksum_path"
+  fi
+  [ "$checksum_name" = "$archive_name" ] || fail "archive checksum names a different file: $checksum_name"
+  if command -v shasum >/dev/null 2>&1; then
+    actual_checksum=$(shasum -a 256 "$archive" | awk '{ print $1 }')
+  else
+    actual_checksum=$(sha256sum "$archive" | awk '{ print $1 }')
+  fi
+  [ "$actual_checksum" = "$expected_checksum" ] || fail "archive checksum does not match: $archive_name"
+
+  archive_root=${archive_name%.tar.gz}
+  archive_listing="$temporary_directory/archive.txt"
+  tar -tzf "$archive" >"$archive_listing" || fail "archive cannot be read: $archive_name"
+  if ! awk -v root="$archive_root/" '
+    index($0, root) != 1 { exit 1 }
+    $0 ~ /(^|\/)\.\.(\/|$)/ { exit 1 }
+  ' "$archive_listing"; then
+    fail "archive contains an invalid path"
+  fi
+
+  extract_directory="$temporary_directory/extract"
+  mkdir -p "$extract_directory"
+  tar -xzf "$archive" -C "$extract_directory" || fail "archive extraction failed"
+  extracted_sdk="$extract_directory/$archive_root"
+  extracted_sdk=$(cd "$extracted_sdk" && pwd -P) || fail "archive SDK directory is missing"
+  verify_sdk_links "$extracted_sdk"
+  is_sdk "$extracted_sdk" || fail "archive does not contain a complete HuxerUI SDK"
+  if [ "$update" = true ]; then
+    [ "$(sdk_version "$extracted_sdk")" = "$version" ] || fail "archive SDK version does not match $version"
+  elif [ -n "$sdk_command" ]; then
+    verify_sdk_selection "$extracted_sdk"
+  fi
+
+  normalize_prefix
+  if [ -z "$lock_directory" ]; then
     acquire_lock
+  fi
+  if [ -n "$sdk_command" ] && [ -e "$prefix" ]; then
     select_sdk
     print_selection
     exit 0
   fi
-  printf 'Install and select HuxerUI SDK %s at %s\n' "$version" "$prefix"
-else
-  printf 'Install HuxerUI SDK\n  Archive: %s\n  SDK: %s\n  Profile: %s\n' "$archive_display" "$prefix" "$profile"
+  staging_directory=$(mktemp -d "$(dirname "$prefix")/.huxerui-install.XXXXXX")
+  rmdir "$staging_directory"
+  mv "$extracted_sdk" "$staging_directory"
+  strip_macos_quarantine "$staging_directory"
+  is_sdk "$staging_directory" || fail "staged HuxerUI SDK is incomplete"
 fi
-confirm
-if [ "$update" = true ]; then
-  normalize_prefix
-  acquire_lock
-  [ "$(sdk_version "$prefix")" = "$current_version" ] || fail "SDK changed during the update check; retry"
-fi
-
-temporary_directory=$(mktemp -d "${TMPDIR:-/tmp}/huxerui-sdk.XXXXXX")
-if [ -z "$archive" ]; then
-  archive="$temporary_directory/$archive_name"
-  curl -fL --retry 3 -o "$archive" "$archive_source" || fail "failed to download $archive_source"
-  curl -fL --retry 3 -o "$archive.sha256" "$archive_source.sha256" ||
-    fail "failed to download $archive_source.sha256"
-fi
-
-checksum_path="$archive.sha256"
-[ -f "$checksum_path" ] || fail "archive checksum does not exist: $checksum_path"
-expected_checksum=""
-checksum_name=""
-checksum_extra=""
-IFS=' ' read -r expected_checksum checksum_name checksum_extra <"$checksum_path" ||
-  fail "archive checksum is malformed: $checksum_path"
-if [ -z "$expected_checksum" ] || [ -z "$checksum_name" ] || [ -n "$checksum_extra" ]; then
-  fail "archive checksum is malformed: $checksum_path"
-fi
-[ "$checksum_name" = "$archive_name" ] || fail "archive checksum names a different file: $checksum_name"
-if command -v shasum >/dev/null 2>&1; then
-  actual_checksum=$(shasum -a 256 "$archive" | awk '{ print $1 }')
-else
-  actual_checksum=$(sha256sum "$archive" | awk '{ print $1 }')
-fi
-[ "$actual_checksum" = "$expected_checksum" ] || fail "archive checksum does not match: $archive_name"
-
-archive_root=${archive_name%.tar.gz}
-archive_listing="$temporary_directory/archive.txt"
-tar -tzf "$archive" >"$archive_listing" || fail "archive cannot be read: $archive_name"
-if ! awk -v root="$archive_root/" '
-  index($0, root) != 1 { exit 1 }
-  $0 ~ /(^|\/)\.\.(\/|$)/ { exit 1 }
-' "$archive_listing"; then
-  fail "archive contains an invalid path"
-fi
-
-extract_directory="$temporary_directory/extract"
-mkdir -p "$extract_directory"
-tar -xzf "$archive" -C "$extract_directory" || fail "archive extraction failed"
-extracted_sdk="$extract_directory/$archive_root"
-extracted_sdk=$(cd "$extracted_sdk" && pwd -P) || fail "archive SDK directory is missing"
-find "$extracted_sdk" -type l -exec sh -c '
-  root=$1
-  failures=$2
-  shift 2
-  for link do
-    target=$(readlink "$link") || { printf "invalid link\n" >>"$failures"; continue; }
-    case "$target" in
-    /*) printf "absolute link\n" >>"$failures"; continue ;;
-    esac
-    if [ -d "$link" ]; then
-      resolved=$(cd "$link" && pwd -P) || resolved=""
-    else
-      resolved=$(cd "$(dirname "$link")/$(dirname "$target")" && pwd -P) || resolved=""
-    fi
-    case "$resolved/" in
-    "$root/"*) ;;
-    *) printf "escaping link\n" >>"$failures" ;;
-    esac
-  done
-' sh "$extracted_sdk" "$temporary_directory/invalid-links" {} +
-[ ! -f "$temporary_directory/invalid-links" ] || fail "archive contains an unsafe symbolic link"
-is_sdk "$extracted_sdk" || fail "archive does not contain a complete HuxerUI SDK"
-if [ "$update" = true ]; then
-  [ "$(sdk_version "$extracted_sdk")" = "$version" ] || fail "archive SDK version does not match $version"
-elif [ -n "$sdk_command" ]; then
-  verify_sdk_selection "$extracted_sdk"
-fi
-
-normalize_prefix
-if [ -z "$lock_directory" ]; then
-  acquire_lock
-fi
-if [ -n "$sdk_command" ] && [ -e "$prefix" ]; then
-  select_sdk
-  print_selection
-  exit 0
-fi
-staging_directory=$(mktemp -d "$(dirname "$prefix")/.huxerui-install.XXXXXX")
-rmdir "$staging_directory"
-mv "$extracted_sdk" "$staging_directory"
-is_sdk "$staging_directory" || fail "staged HuxerUI SDK is incomplete"
 
 if [ -d "$prefix" ]; then
   backup_directory=$(mktemp -d "$(dirname "$prefix")/.huxerui-backup.XXXXXX")

@@ -1,7 +1,8 @@
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
-    [string]$Version,
+    [Parameter(Position = 0)]
     [string]$Prefix,
+    [string]$Version,
     [string]$Archive,
     [switch]$Yes,
     [switch]$Uninstall,
@@ -25,6 +26,34 @@ function Get-AbsolutePath([string]$Path) {
         return [System.IO.Path]::GetFullPath($Path)
     }
     return [System.IO.Path]::GetFullPath((Join-Path (Get-Location).Path $Path))
+}
+
+function Normalize-DirectoryPath([string]$Path) {
+    $Full = Get-AbsolutePath $Path
+    $Root = [System.IO.Path]::GetPathRoot($Full)
+    if ($Full.Equals($Root, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $Full
+    }
+    return $Full.TrimEnd('\', '/')
+}
+
+function Assert-SafeSdkLinks([string]$Root) {
+    if (Test-SdkLink $Root) {
+        Fail "SDK directory must not be a link: $Root"
+    }
+    $Link = Get-ChildItem -LiteralPath $Root -Recurse -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } |
+        Select-Object -First 1
+    if ($Link) {
+        Fail "SDK contains an unsafe symbolic link: $($Link.FullName)"
+    }
+}
+
+function Unblock-SdkFiles([string]$Root) {
+    if (Get-Command Unblock-File -ErrorAction SilentlyContinue) {
+        Get-ChildItem -LiteralPath $Root -Recurse -File -Force -ErrorAction SilentlyContinue |
+            Unblock-File -ErrorAction SilentlyContinue
+    }
 }
 
 function Test-HuxerUISdk([string]$Root) {
@@ -184,7 +213,7 @@ if (-not $env:LOCALAPPDATA) {
 if (-not $Prefix) {
     $Prefix = Join-Path $env:LOCALAPPDATA "HuxerUI"
 }
-$Prefix = Get-AbsolutePath $Prefix
+$Prefix = Normalize-DirectoryPath $Prefix
 Assert-SafePrefix $Prefix
 
 if ($Sdk) {
@@ -265,123 +294,167 @@ if ($Update) {
     $CurrentVersion = Get-SdkVersion $Prefix
 }
 
-$ReleaseTag = $null
-if (-not $Archive) {
-    if (-not $Version) {
+$LocalSdkDir = $null
+$InPlaceInstall = $false
+if (-not $Uninstall -and -not $Update -and -not $Sdk -and -not $Archive -and -not $ExplicitVersion -and $PSScriptRoot) {
+    $CandidateDir = Normalize-DirectoryPath $PSScriptRoot
+    if ((Test-HuxerUISdk $CandidateDir) -and -not (Test-Path -LiteralPath (Join-Path $CandidateDir "CMakeLists.txt"))) {
+        $LocalSdkDir = $CandidateDir
+    }
+}
+
+if ($LocalSdkDir) {
+    if (-not (Test-Path -LiteralPath (Join-Path $LocalSdkDir "share/huxerui/tools/windows/$HostArchitecture") -PathType Container)) {
+        Fail "SDK directory does not match this host (windows-$HostArchitecture): $LocalSdkDir"
+    }
+    if ((Test-Path -LiteralPath $Prefix) -and -not (Test-HuxerUISdk $Prefix)) {
+        Fail "installation prefix exists but is not a HuxerUI SDK: $Prefix"
+    }
+    $NormalizedPrefix = Normalize-DirectoryPath $Prefix
+    if ($NormalizedPrefix.Equals($LocalSdkDir, [StringComparison]::OrdinalIgnoreCase)) {
+        $InPlaceInstall = $true
+    } elseif ($NormalizedPrefix.StartsWith("$LocalSdkDir\", [StringComparison]::OrdinalIgnoreCase)) {
+        Fail "installation prefix cannot be inside the source SDK directory: $Prefix"
+    } elseif ($LocalSdkDir.StartsWith("$NormalizedPrefix\", [StringComparison]::OrdinalIgnoreCase)) {
+        Fail "installation prefix cannot contain the source SDK directory: $Prefix"
+    }
+
+    if ($InPlaceInstall) {
+        Confirm-Action "Register HuxerUI SDK in place`n  SDK: $Prefix"
+        Assert-SafeSdkLinks $Prefix
+        Unblock-SdkFiles $Prefix
+        Get-SdkVersion $Prefix | Out-Null
+        $SdkLock = Lock-Sdk
         try {
-            $Response = (Invoke-WebRequest -Uri "$RepositoryUrl/releases/latest" -Method Head -UseBasicParsing).BaseResponse
-            $ReleaseUri = if ($Response -is [System.Net.HttpWebResponse]) {
-                $Response.ResponseUri
-            } else {
-                $Response.RequestMessage.RequestUri
-            }
-        } catch {
-            Fail "failed to resolve the latest HuxerUI release: $_"
+            Set-UserEnvironment $Prefix
+        } finally {
+            $SdkLock.Dispose()
+            Remove-Item -LiteralPath "$Prefix.huxerui-lock"
         }
-
-        $TagPrefix = [regex]::Escape("$RepositoryUrl/releases/tag/")
-        if (-not $ReleaseUri -or $ReleaseUri.AbsoluteUri -cnotmatch "^$TagPrefix(v[0-9A-Za-z._-]+)$") {
-            Fail "latest HuxerUI release did not redirect to a valid tag: $ReleaseUri"
-        }
-        $ReleaseTag = $Matches[1]
-        $Version = $ReleaseTag.Substring(1)
-    } else {
-        $Version = $Version.TrimStart("v")
-        $ReleaseTag = "v$Version"
+        Write-Host "HuxerUI SDK installed at $Prefix"
+        Write-Host "Restart the terminal to use the updated user environment."
+        exit 0
     }
-    if ($Version -notmatch "^[0-9A-Za-z._-]+$") {
-        Fail "invalid version: $Version"
-    }
-
-    $ArchiveName = "huxerui-sdk-$Version-windows-$HostArchitecture.zip"
-    $ArchiveSource = "$RepositoryUrl/releases/download/$ReleaseTag/$ArchiveName"
-    $ArchiveDisplay = $ArchiveSource
+    Confirm-Action "Install HuxerUI SDK`n  Source: $LocalSdkDir`n  SDK: $Prefix"
 } else {
-    $Archive = Get-AbsolutePath $Archive
-    if (-not (Test-Path -LiteralPath $Archive -PathType Leaf)) {
-        Fail "archive does not exist: $Archive"
-    }
-    $ArchiveName = Split-Path -Leaf $Archive
-    $ArchiveDisplay = $Archive
-}
+    $ReleaseTag = $null
+    if (-not $Archive) {
+        if (-not $Version) {
+            try {
+                $Response = (Invoke-WebRequest -Uri "$RepositoryUrl/releases/latest" -Method Head -UseBasicParsing).BaseResponse
+                $ReleaseUri = if ($Response -is [System.Net.HttpWebResponse]) {
+                    $Response.ResponseUri
+                } else {
+                    $Response.RequestMessage.RequestUri
+                }
+            } catch {
+                Fail "failed to resolve the latest HuxerUI release: $_"
+            }
 
-if ($ArchiveName -notmatch "^huxerui-sdk-.+-windows-x86_64\.zip$") {
-    Fail "archive does not match this host: $ArchiveName"
-}
-if ((Test-Path -LiteralPath $Prefix) -and -not (Test-HuxerUISdk $Prefix)) {
-    Fail "installation prefix exists but is not a HuxerUI SDK: $Prefix"
-}
+            $TagPrefix = [regex]::Escape("$RepositoryUrl/releases/tag/")
+            if (-not $ReleaseUri -or $ReleaseUri.AbsoluteUri -cnotmatch "^$TagPrefix(v[0-9A-Za-z._-]+)$") {
+                Fail "latest HuxerUI release did not redirect to a valid tag: $ReleaseUri"
+            }
+            $ReleaseTag = $Matches[1]
+            $Version = $ReleaseTag.Substring(1)
+        } else {
+            $Version = $Version.TrimStart("v")
+            $ReleaseTag = "v$Version"
+        }
+        if ($Version -notmatch "^[0-9A-Za-z._-]+$") {
+            Fail "invalid version: $Version"
+        }
 
-if ($Update) {
-    if ($ArchiveName -notmatch '^huxerui-sdk-([0-9]+\.[0-9]+\.[0-9]+)-windows-x86_64\.zip$') {
-        Fail "expected a major.minor.patch release version"
+        $ArchiveName = "huxerui-sdk-$Version-windows-$HostArchitecture.zip"
+        $ArchiveSource = "$RepositoryUrl/releases/download/$ReleaseTag/$ArchiveName"
+        $ArchiveDisplay = $ArchiveSource
+    } else {
+        $Archive = Get-AbsolutePath $Archive
+        if (-not (Test-Path -LiteralPath $Archive -PathType Leaf)) {
+            Fail "archive does not exist: $Archive"
+        }
+        $ArchiveName = Split-Path -Leaf $Archive
+        $ArchiveDisplay = $Archive
     }
-    $Version = $Matches[1]
-    Write-Host "Update HuxerUI SDK`n  SDK: $Prefix`n  Current: $CurrentVersion`n  Target: $Version`n  Package: windows-x86_64"
-    if ([version]$CurrentVersion -eq [version]$Version) {
-        Write-Host "HuxerUI SDK is already at the requested version."
-        exit 0
+
+    if ($ArchiveName -notmatch "^huxerui-sdk-.+-windows-x86_64\.zip$") {
+        Fail "archive does not match this host: $ArchiveName"
     }
-    if (-not $ExplicitVersion -and -not $Archive -and [version]$CurrentVersion -gt [version]$Version) {
-        Write-Host "The installed SDK is newer; use --version to explicitly downgrade."
-        exit 0
+    if ((Test-Path -LiteralPath $Prefix) -and -not (Test-HuxerUISdk $Prefix)) {
+        Fail "installation prefix exists but is not a HuxerUI SDK: $Prefix"
     }
-    if ($Check) {
-        Write-Host "HuxerUI SDK update available."
-        exit 0
-    }
-    Confirm-Action "The entire SDK will be replaced, including local modifications. Stop SDK builds and tools first."
-} elseif ($Sdk) {
-    if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
-        Fail "expected a major.minor.patch release version"
-    }
-    if ($Sdk -eq "update") {
-        Write-Host "Current HuxerUI SDK: $CurrentVersion"
-        Write-Host "Latest stable SDK: $Version"
-        if ([version]$CurrentVersion -gt [version]$Version) {
-            Write-Host "The installed SDK is newer than the latest stable release."
+
+    if ($Update) {
+        if ($ArchiveName -notmatch '^huxerui-sdk-([0-9]+\.[0-9]+\.[0-9]+)-windows-x86_64\.zip$') {
+            Fail "expected a major.minor.patch release version"
+        }
+        $Version = $Matches[1]
+        Write-Host "Update HuxerUI SDK`n  SDK: $Prefix`n  Current: $CurrentVersion`n  Target: $Version`n  Package: windows-x86_64"
+        if ([version]$CurrentVersion -eq [version]$Version) {
+            Write-Host "HuxerUI SDK is already at the requested version."
             exit 0
         }
-        if ([version]$CurrentVersion -eq [version]$Version) {
-            Write-Host "HuxerUI SDK is up to date."
+        if (-not $ExplicitVersion -and -not $Archive -and [version]$CurrentVersion -gt [version]$Version) {
+            Write-Host "The installed SDK is newer; use --version to explicitly downgrade."
             exit 0
         }
         if ($Check) {
             Write-Host "HuxerUI SDK update available."
             exit 0
         }
-    }
-    if ([version]$Version -lt [version]"0.4.0") {
-        Fail "SDK switching starts with HuxerUI 0.4.0"
-    }
-
-    $Prefix = Join-Path $VersionsDirectory $Version
-    if ($Version -eq $CurrentVersion) {
-        $Prefix = $CurrentPrefix
-    } elseif (-not (Test-Path -LiteralPath $Prefix) -and (Test-HuxerUISdk $OriginalPrefix) -and
-        (Get-SdkVersion $OriginalPrefix) -eq $Version) {
-        $Prefix = $OriginalPrefix
-    }
-    if (Test-SdkLink $Prefix) {
-        Fail "SDK directory must not be a link: $Prefix"
-    }
-    if (Test-Path -LiteralPath $Prefix) {
+        Confirm-Action "The entire SDK will be replaced, including local modifications. Stop SDK builds and tools first."
+    } elseif ($Sdk) {
+        if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
+            Fail "expected a major.minor.patch release version"
+        }
         if ($Sdk -eq "update") {
-            Confirm-Action "Switch to the installed HuxerUI SDK $Version at $Prefix"
+            Write-Host "Current HuxerUI SDK: $CurrentVersion"
+            Write-Host "Latest stable SDK: $Version"
+            if ([version]$CurrentVersion -gt [version]$Version) {
+                Write-Host "The installed SDK is newer than the latest stable release."
+                exit 0
+            }
+            if ([version]$CurrentVersion -eq [version]$Version) {
+                Write-Host "HuxerUI SDK is up to date."
+                exit 0
+            }
+            if ($Check) {
+                Write-Host "HuxerUI SDK update available."
+                exit 0
+            }
         }
-        $SdkLock = Lock-Sdk
-        try {
-            Select-Sdk
-        } finally {
-            $SdkLock.Dispose()
-            Remove-Item -LiteralPath "$Prefix.huxerui-lock"
+        if ([version]$Version -lt [version]"0.4.0") {
+            Fail "SDK switching starts with HuxerUI 0.4.0"
         }
-        Write-SdkSelection
-        exit 0
+
+        $Prefix = Join-Path $VersionsDirectory $Version
+        if ($Version -eq $CurrentVersion) {
+            $Prefix = $CurrentPrefix
+        } elseif (-not (Test-Path -LiteralPath $Prefix) -and (Test-HuxerUISdk $OriginalPrefix) -and
+            (Get-SdkVersion $OriginalPrefix) -eq $Version) {
+            $Prefix = $OriginalPrefix
+        }
+        if (Test-SdkLink $Prefix) {
+            Fail "SDK directory must not be a link: $Prefix"
+        }
+        if (Test-Path -LiteralPath $Prefix) {
+            if ($Sdk -eq "update") {
+                Confirm-Action "Switch to the installed HuxerUI SDK $Version at $Prefix"
+            }
+            $SdkLock = Lock-Sdk
+            try {
+                Select-Sdk
+            } finally {
+                $SdkLock.Dispose()
+                Remove-Item -LiteralPath "$Prefix.huxerui-lock"
+            }
+            Write-SdkSelection
+            exit 0
+        }
+        Confirm-Action "Install and select HuxerUI SDK $Version at $Prefix"
+    } else {
+        Confirm-Action "Install HuxerUI SDK`n  Archive: $ArchiveDisplay`n  SDK: $Prefix"
     }
-    Confirm-Action "Install and select HuxerUI SDK $Version at $Prefix"
-} else {
-    Confirm-Action "Install HuxerUI SDK`n  Archive: $ArchiveDisplay`n  SDK: $Prefix"
 }
 
 $TemporaryDirectory = Join-Path ([System.IO.Path]::GetTempPath()) ("huxerui-sdk-" + [guid]::NewGuid())
@@ -390,71 +463,89 @@ $BackupDirectory = $null
 $SdkLock = $null
 New-Item -ItemType Directory -Path $TemporaryDirectory | Out-Null
 try {
-    if ($Update) {
+    if ($LocalSdkDir) {
+        Assert-SafeSdkLinks $LocalSdkDir
+        $Parent = Split-Path -Parent $Prefix
+        New-Item -ItemType Directory -Path $Parent -Force | Out-Null
         $SdkLock = Lock-Sdk
-        if ((Get-SdkVersion $Prefix) -ne $CurrentVersion) {
-            Fail "SDK changed during the update check; retry"
+        $StagingDirectory = Join-Path $Parent (".huxerui-install-" + [guid]::NewGuid())
+        New-Item -ItemType Directory -Path $StagingDirectory | Out-Null
+        Get-ChildItem -LiteralPath $LocalSdkDir -Force | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination $StagingDirectory -Recurse -Force
         }
-    }
-    if (-not $Archive) {
-        $Archive = Join-Path $TemporaryDirectory $ArchiveName
-        Invoke-WebRequest -Uri $ArchiveSource -OutFile $Archive -UseBasicParsing
-        Invoke-WebRequest -Uri "$ArchiveSource.sha256" -OutFile "$Archive.sha256" -UseBasicParsing
-    }
-
-    $ChecksumPath = "$Archive.sha256"
-    if (-not (Test-Path -LiteralPath $ChecksumPath -PathType Leaf)) {
-        Fail "archive checksum does not exist: $ChecksumPath"
-    }
-    $ChecksumParts = ((Get-Content -LiteralPath $ChecksumPath -TotalCount 1).Trim() -split "\s+")
-    if ($ChecksumParts.Count -lt 2 -or $ChecksumParts[1] -ne $ArchiveName) {
-        Fail "archive checksum is malformed or names a different file: $ChecksumPath"
-    }
-    $ActualChecksum = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash
-    if (-not $ActualChecksum.Equals($ChecksumParts[0], [System.StringComparison]::OrdinalIgnoreCase)) {
-        Fail "archive checksum does not match: $ArchiveName"
-    }
-
-    $ExtractDirectory = Join-Path $TemporaryDirectory "extract"
-    $ArchiveRoot = $ArchiveName.Substring(0, $ArchiveName.Length - ".zip".Length)
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $Zip = [IO.Compression.ZipFile]::OpenRead($Archive)
-    try {
-        foreach ($Entry in $Zip.Entries) {
-            $Name = $Entry.FullName.Replace('\', '/')
-            if (-not $Name.StartsWith("$ArchiveRoot/", [StringComparison]::Ordinal) -or
-                $Name -match '(^|/)\.\.(/|$)|:' -or
-                (($Entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000) {
-                Fail "archive contains an invalid path or symbolic link"
+        Unblock-SdkFiles $StagingDirectory
+        if (-not (Test-HuxerUISdk $StagingDirectory)) {
+            Fail "staged HuxerUI SDK is incomplete"
+        }
+        Get-SdkVersion $StagingDirectory | Out-Null
+    } else {
+        if ($Update) {
+            $SdkLock = Lock-Sdk
+            if ((Get-SdkVersion $Prefix) -ne $CurrentVersion) {
+                Fail "SDK changed during the update check; retry"
             }
         }
-    } finally {
-        $Zip.Dispose()
-    }
-    Expand-Archive -LiteralPath $Archive -DestinationPath $ExtractDirectory
-    $ExtractedSdk = Join-Path $ExtractDirectory $ArchiveRoot
-    if (-not (Test-HuxerUISdk $ExtractedSdk)) {
-        Fail "archive does not contain a complete HuxerUI SDK"
-    }
-    if ($Update -and (Get-SdkVersion $ExtractedSdk) -ne $Version) {
-        Fail "archive SDK version does not match $Version"
-    }
-    if ($Sdk) {
-        Assert-SdkSelection $ExtractedSdk $Version
-    }
+        if (-not $Archive) {
+            $Archive = Join-Path $TemporaryDirectory $ArchiveName
+            Invoke-WebRequest -Uri $ArchiveSource -OutFile $Archive -UseBasicParsing
+            Invoke-WebRequest -Uri "$ArchiveSource.sha256" -OutFile "$Archive.sha256" -UseBasicParsing
+        }
 
-    $Parent = Split-Path -Parent $Prefix
-    New-Item -ItemType Directory -Path $Parent -Force | Out-Null
-    if (-not $SdkLock) {
-        $SdkLock = Lock-Sdk
+        $ChecksumPath = "$Archive.sha256"
+        if (-not (Test-Path -LiteralPath $ChecksumPath -PathType Leaf)) {
+            Fail "archive checksum does not exist: $ChecksumPath"
+        }
+        $ChecksumParts = ((Get-Content -LiteralPath $ChecksumPath -TotalCount 1).Trim() -split "\s+")
+        if ($ChecksumParts.Count -lt 2 -or $ChecksumParts[1] -ne $ArchiveName) {
+            Fail "archive checksum is malformed or names a different file: $ChecksumPath"
+        }
+        $ActualChecksum = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash
+        if (-not $ActualChecksum.Equals($ChecksumParts[0], [System.StringComparison]::OrdinalIgnoreCase)) {
+            Fail "archive checksum does not match: $ArchiveName"
+        }
+
+        $ExtractDirectory = Join-Path $TemporaryDirectory "extract"
+        $ArchiveRoot = $ArchiveName.Substring(0, $ArchiveName.Length - ".zip".Length)
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $Zip = [IO.Compression.ZipFile]::OpenRead($Archive)
+        try {
+            foreach ($Entry in $Zip.Entries) {
+                $Name = $Entry.FullName.Replace('\', '/')
+                if (-not $Name.StartsWith("$ArchiveRoot/", [StringComparison]::Ordinal) -or
+                    $Name -match '(^|/)\.\.(/|$)|:' -or
+                    (($Entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000) {
+                    Fail "archive contains an invalid path or symbolic link"
+                }
+            }
+        } finally {
+            $Zip.Dispose()
+        }
+        Expand-Archive -LiteralPath $Archive -DestinationPath $ExtractDirectory
+        $ExtractedSdk = Join-Path $ExtractDirectory $ArchiveRoot
+        if (-not (Test-HuxerUISdk $ExtractedSdk)) {
+            Fail "archive does not contain a complete HuxerUI SDK"
+        }
+        if ($Update -and (Get-SdkVersion $ExtractedSdk) -ne $Version) {
+            Fail "archive SDK version does not match $Version"
+        }
+        if ($Sdk) {
+            Assert-SdkSelection $ExtractedSdk $Version
+        }
+
+        $Parent = Split-Path -Parent $Prefix
+        New-Item -ItemType Directory -Path $Parent -Force | Out-Null
+        if (-not $SdkLock) {
+            $SdkLock = Lock-Sdk
+        }
+        if ($Sdk -and (Test-Path -LiteralPath $Prefix)) {
+            Select-Sdk
+            Write-SdkSelection
+            exit 0
+        }
+        $StagingDirectory = Join-Path $Parent (".huxerui-install-" + [guid]::NewGuid())
+        Move-Item -LiteralPath $ExtractedSdk -Destination $StagingDirectory
+        Unblock-SdkFiles $StagingDirectory
     }
-    if ($Sdk -and (Test-Path -LiteralPath $Prefix)) {
-        Select-Sdk
-        Write-SdkSelection
-        exit 0
-    }
-    $StagingDirectory = Join-Path $Parent (".huxerui-install-" + [guid]::NewGuid())
-    Move-Item -LiteralPath $ExtractedSdk -Destination $StagingDirectory
     if (Test-Path -LiteralPath $Prefix) {
         $BackupDirectory = Join-Path $Parent (".huxerui-backup-" + [guid]::NewGuid())
         Move-Item -LiteralPath $Prefix -Destination $BackupDirectory

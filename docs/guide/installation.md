@@ -28,9 +28,34 @@ On Windows or Unix, open a new terminal after installation and verify the SDK:
 huxerui doctor
 ```
 
-## Explicit version, prefix, or local archive
+## Install from a downloaded release archive
 
-Download the installer before passing flags. Omitting the version installs the latest GitHub release, and rerunning against an existing SDK prefix upgrades or replaces it after verifying the directory contains a HuxerUI SDK.
+Each release SDK archive bundles its platform installer (`install.ps1` and `install.cmd` on Windows; `install.sh` on macOS, Linux, and Android). Extract the archive and run the bundled installer with no arguments to install into the default directory, pass a destination directory to install elsewhere, or pass `.` to register the extracted directory in place.
+
+**Windows**
+
+Extract `huxerui-sdk-<version>-windows-x86_64.zip`, then double-click `install.cmd` or run in Command Prompt / PowerShell:
+
+```powershell
+.\install.cmd
+.\install.cmd D:\Environment\HuxerUI
+.\install.ps1 -Prefix D:\Environment\HuxerUI -Yes
+```
+
+**macOS, Linux, and Android**
+
+Extract `huxerui-sdk-<version>-<platform>-<arch>.tar.gz` and run:
+
+```bash
+cd huxerui-sdk-0.7.1-macos-arm64
+./install.sh
+./install.sh "$HOME/Environment/HuxerUI"
+./install.sh .
+```
+
+## Explicit version, prefix, or standalone archive
+
+Download the standalone installer before passing release-selection flags. Omitting the version installs the latest GitHub release, and rerunning against an existing SDK prefix upgrades or replaces it after verifying the directory contains a HuxerUI SDK.
 
 ```powershell
 Invoke-WebRequest https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.ps1 -OutFile install.ps1

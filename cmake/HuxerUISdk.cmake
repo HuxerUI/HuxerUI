@@ -131,6 +131,15 @@ install(FILES "${HUXERUI_PROJECT_DIR}/platform/web/web_file.js"
 
 if (TARGET huxerui_cli)
     install(TARGETS huxerui_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if (WIN32)
+        install(FILES
+                "${HUXERUI_PROJECT_DIR}/install.ps1"
+                "${HUXERUI_PROJECT_DIR}/scripts/install.cmd"
+                DESTINATION "."
+        )
+    elseif ((APPLE AND NOT IOS) OR (UNIX AND NOT APPLE AND NOT EMSCRIPTEN))
+        install(PROGRAMS "${HUXERUI_PROJECT_DIR}/install.sh" DESTINATION ".")
+    endif ()
 endif ()
 
 if (HUXERUI_INTERNAL_SDK_ARTIFACT_ROOT)

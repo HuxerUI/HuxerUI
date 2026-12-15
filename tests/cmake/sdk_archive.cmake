@@ -59,8 +59,14 @@ file(ARCHIVE_EXTRACT INPUT "${ARCHIVE_PATH}" DESTINATION "${EXTRACT_DIRECTORY}")
 set(SDK_ROOT "${EXTRACT_DIRECTORY}/${PACKAGE_FILE_NAME}")
 file(REAL_PATH "${SDK_ROOT}" SDK_ROOT)
 file(TO_NATIVE_PATH "${SDK_ROOT}" SDK_ROOT_NATIVE)
+if (HOST_PLATFORM STREQUAL "windows")
+    set(INSTALLER_REQUIRED_PATHS "install.ps1" "install.cmd")
+else ()
+    set(INSTALLER_REQUIRED_PATHS "install.sh")
+endif ()
 foreach (required_path IN ITEMS
         "LICENSE"
+        ${INSTALLER_REQUIRED_PATHS}
         "${INSTALL_BINDIR}/huxerui${CLI_SUFFIX}"
         "include/huxerui/data.h"
         "include/huxerui/huxerui.h"

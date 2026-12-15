@@ -207,4 +207,122 @@ if (NOT PROFILE_CONTENT STREQUAL "export HUXERUI_TEST_VALUE=preserved\n")
     message(FATAL_ERROR "SDK uninstall did not restore unrelated profile content")
 endif ()
 
+# Verify running the bundled installer directly from an extracted release archive without --archive or .sha256.
+set(EXTRACTED_ROOT "${TEST_ROOT}/extracted")
+file(MAKE_DIRECTORY "${EXTRACTED_ROOT}")
+file(ARCHIVE_EXTRACT INPUT "${ARCHIVE_PATH}" DESTINATION "${EXTRACTED_ROOT}")
+set(BUNDLED_SDK "${EXTRACTED_ROOT}/${PACKAGE_FILE_NAME}")
+set(BUNDLED_INSTALLER "${BUNDLED_SDK}/install.sh")
+if (NOT EXISTS "${BUNDLED_INSTALLER}")
+    message(FATAL_ERROR "Extracted SDK archive is missing bundled install.sh")
+endif ()
+
+set(BUNDLED_PREFIX "${TEST_ROOT}/Bundled Install/custom sdk")
+execute_process(
+        COMMAND "${BUNDLED_INSTALLER}"
+                "${BUNDLED_PREFIX}"
+                --profile "${PROFILE_PATH}"
+                --yes
+        WORKING_DIRECTORY "${BUNDLED_SDK}"
+        RESULT_VARIABLE BUNDLED_RESULT
+        OUTPUT_VARIABLE BUNDLED_OUTPUT
+        ERROR_VARIABLE BUNDLED_ERROR
+)
+if (NOT BUNDLED_RESULT EQUAL 0)
+    message(FATAL_ERROR "Bundled SDK installation failed:\n${BUNDLED_OUTPUT}${BUNDLED_ERROR}")
+endif ()
+if (NOT EXISTS "${BUNDLED_PREFIX}/bin/huxerui")
+    message(FATAL_ERROR "Bundled SDK installer did not copy the CLI to the target prefix")
+endif ()
+if (NOT EXISTS "${BUNDLED_SDK}/bin/huxerui")
+    message(FATAL_ERROR "Bundled SDK installer removed files from the extracted source directory")
+endif ()
+execute_process(
+        COMMAND /bin/sh "${VERIFY_SCRIPT}" "${PROFILE_PATH}" "${BUNDLED_PREFIX}"
+        RESULT_VARIABLE BUNDLED_VERIFY_RESULT
+        OUTPUT_VARIABLE BUNDLED_VERIFY_OUTPUT
+        ERROR_VARIABLE BUNDLED_VERIFY_ERROR
+)
+if (NOT BUNDLED_VERIFY_RESULT EQUAL 0 OR NOT BUNDLED_VERIFY_OUTPUT MATCHES "huxerui [0-9]+\\.[0-9]+\\.[0-9]+")
+    message(FATAL_ERROR "Bundled SDK installed environment is invalid:\n${BUNDLED_VERIFY_OUTPUT}${BUNDLED_VERIFY_ERROR}")
+endif ()
+
+# Verify zero-argument default installation into HOME when invoked from inside the extracted SDK.
+set(FAKE_HOME "${TEST_ROOT}/fake-home")
+file(MAKE_DIRECTORY "${FAKE_HOME}")
+if (HOST_PLATFORM STREQUAL "macos")
+    set(DEFAULT_HOME_PREFIX "${FAKE_HOME}/Library/Developer/HuxerUI")
+else ()
+    set(DEFAULT_HOME_PREFIX "${FAKE_HOME}/.local/share/HuxerUI")
+endif ()
+execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E env "HOME=${FAKE_HOME}" "SHELL=/bin/sh"
+                "${BUNDLED_INSTALLER}" --yes
+        WORKING_DIRECTORY "${BUNDLED_SDK}"
+        RESULT_VARIABLE DEFAULT_BUNDLED_RESULT
+        OUTPUT_VARIABLE DEFAULT_BUNDLED_OUTPUT
+        ERROR_VARIABLE DEFAULT_BUNDLED_ERROR
+)
+if (NOT DEFAULT_BUNDLED_RESULT EQUAL 0)
+    message(FATAL_ERROR "Default bundled SDK installation failed:\n${DEFAULT_BUNDLED_OUTPUT}${DEFAULT_BUNDLED_ERROR}")
+endif ()
+if (NOT EXISTS "${DEFAULT_HOME_PREFIX}/bin/huxerui")
+    message(FATAL_ERROR "Default bundled SDK installer did not publish to ${DEFAULT_HOME_PREFIX}")
+endif ()
+if (NOT EXISTS "${FAKE_HOME}/.profile")
+    message(FATAL_ERROR "Default bundled SDK installer did not create ${FAKE_HOME}/.profile")
+endif ()
+
+# Verify in-place registration from inside the extracted SDK directory using ".".
+execute_process(
+        COMMAND "${BUNDLED_INSTALLER}"
+                "."
+                --profile "${PROFILE_PATH}"
+                --yes
+        WORKING_DIRECTORY "${BUNDLED_SDK}"
+        RESULT_VARIABLE IN_PLACE_RESULT
+        OUTPUT_VARIABLE IN_PLACE_OUTPUT
+        ERROR_VARIABLE IN_PLACE_ERROR
+)
+if (NOT IN_PLACE_RESULT EQUAL 0)
+    message(FATAL_ERROR "In-place SDK registration failed:\n${IN_PLACE_OUTPUT}${IN_PLACE_ERROR}")
+endif ()
+execute_process(
+        COMMAND /bin/sh "${VERIFY_SCRIPT}" "${PROFILE_PATH}" "${BUNDLED_SDK}"
+        RESULT_VARIABLE IN_PLACE_VERIFY_RESULT
+        OUTPUT_VARIABLE IN_PLACE_VERIFY_OUTPUT
+        ERROR_VARIABLE IN_PLACE_VERIFY_ERROR
+)
+if (NOT IN_PLACE_VERIFY_RESULT EQUAL 0 OR NOT IN_PLACE_VERIFY_OUTPUT MATCHES "huxerui [0-9]+\\.[0-9]+\\.[0-9]+")
+    message(FATAL_ERROR "In-place SDK registration environment is invalid:\n${IN_PLACE_VERIFY_OUTPUT}${IN_PLACE_VERIFY_ERROR}")
+endif ()
+
+# Reject nested and conflicting prefix arguments.
+execute_process(
+        COMMAND "${BUNDLED_INSTALLER}"
+                "${BUNDLED_SDK}/nested"
+                --profile "${PROFILE_PATH}"
+                --yes
+        RESULT_VARIABLE NESTED_RESULT
+        OUTPUT_VARIABLE NESTED_OUTPUT
+        ERROR_VARIABLE NESTED_ERROR
+)
+if (NESTED_RESULT EQUAL 0 OR NOT NESTED_ERROR MATCHES "cannot be inside the source SDK directory")
+    message(FATAL_ERROR "Bundled SDK installer allowed a nested prefix:\n${NESTED_OUTPUT}${NESTED_ERROR}")
+endif ()
+
+execute_process(
+        COMMAND "${BUNDLED_INSTALLER}"
+                "${BUNDLED_PREFIX}"
+                --prefix "${BUNDLED_PREFIX}"
+                --profile "${PROFILE_PATH}"
+                --yes
+        RESULT_VARIABLE CONFLICT_RESULT
+        OUTPUT_VARIABLE CONFLICT_OUTPUT
+        ERROR_VARIABLE CONFLICT_ERROR
+)
+if (CONFLICT_RESULT EQUAL 0 OR NOT CONFLICT_ERROR MATCHES "cannot be combined with a positional installation path")
+    message(FATAL_ERROR "Installer accepted both positional prefix and --prefix:\n${CONFLICT_OUTPUT}${CONFLICT_ERROR}")
+endif ()
+
 file(REMOVE_RECURSE "${TEST_ROOT}")
