@@ -1609,6 +1609,7 @@ public:
   /// @param application Declaration retained by the application runner for this Runtime's lifetime.
   /// @param activation Initial native activation delivered after application hooks, on the application thread.
   void Start(const Application& application, ApplicationActivation activation) {
+    single_instance_ = application.options.single_instance;
     InitializeApplication(application, std::move(activation));
   }
 
@@ -1801,7 +1802,8 @@ private:
         }
         const auto* characters = static_cast<const wchar_t*>(data->lpData);
         const std::span<const wchar_t> payload(characters, data->cbData / sizeof(wchar_t));
-        std::optional<ApplicationActivation> activation = DecodeWin32ApplicationActivation(payload);
+        std::optional<ApplicationActivation> activation =
+            DecodeWin32ApplicationActivation(payload, runtime->single_instance_);
         if (!activation.has_value()) return FALSE;
         try {
           runtime->HandleApplicationActivation(std::move(*activation));
@@ -1840,6 +1842,7 @@ private:
   std::vector<WindowsUiWindow*> live_windows_;
   std::shared_ptr<Win32SystemTrayTransport> system_tray_;
   std::shared_ptr<LocalNotificationTransport> notifications_;
+  bool single_instance_ = false;
 };
 
 /// Owns one visible Win32 window, its rendering/text facilities, and the shared UiWindow state.
@@ -3456,9 +3459,30 @@ int RunWin32PlatformApplication(const Application& application, Win32WindowReady
   WindowOptions options = application.options.window;
   Win32StartupInput startup = CurrentWin32StartupInput();
   const std::wstring window_class_name = Win32ApplicationWindowClassName();
-  // Ordinary launches remain independent; only externally supplied URL and file payloads reuse an existing application.
-  if (!std::holds_alternative<LaunchActivation>(startup.activation) &&
-      TryForwardWin32ApplicationActivation(window_class_name, startup.arguments)) {
+  // Keep the single-instance lock alive past WindowsRuntime teardown so the facilities window unregisters first.
+  Win32SingleInstanceLock single_instance_lock;
+  const auto acquire_single_instance = [&](const std::vector<std::wstring>& forward_arguments, bool allow_launch) {
+    const std::wstring mutex_name = Win32SingleInstanceMutexName(window_class_name);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+    while (true) {
+      if (single_instance_lock.TryAcquire(mutex_name)) {
+        return true;
+      }
+      if (TryForwardWin32ApplicationActivation(window_class_name, forward_arguments, allow_launch)) {
+        return false;
+      }
+      if (std::chrono::steady_clock::now() >= deadline) {
+        return false;
+      }
+      Sleep(25);
+    }
+  };
+  if (application.options.single_instance && !startup.notification_server) {
+    if (!acquire_single_instance(startup.arguments, true)) {
+      return 0;
+    }
+  } else if (!application.options.single_instance && !std::holds_alternative<LaunchActivation>(startup.activation) &&
+             TryForwardWin32ApplicationActivation(window_class_name, startup.arguments)) {
     return 0;
   }
   Win32COMApartment com_apartment;
@@ -3474,7 +3498,11 @@ int RunWin32PlatformApplication(const Application& application, Win32WindowReady
                                              .data = EncodeLocalNotificationData(notification->data)};
     const std::vector<std::wstring> arguments{std::wstring(win32_notification_payload_flag),
                                               EncodeWin32NotificationActivation(resolved)};
-    if (TryForwardWin32ApplicationActivation(window_class_name, arguments)) {
+    if (application.options.single_instance) {
+      if (!acquire_single_instance(arguments, false)) {
+        return 0;
+      }
+    } else if (TryForwardWin32ApplicationActivation(window_class_name, arguments)) {
       return 0;
     }
     startup.activation = LaunchActivation{};

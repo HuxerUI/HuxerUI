@@ -5,12 +5,15 @@
 #import <QuartzCore/CADisplayLink.h>
 #import <UserNotifications/UserNotifications.h>
 #import <dispatch/dispatch.h>
+#import <mach-o/dyld.h>
 #import <mach/mach.h>
 #import <sys/resource.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <exception>
@@ -19,6 +22,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,6 +42,7 @@
 #include "macos_http_internal.h"
 #include "application/application_internal.h"
 #include "application/platform_frame_internal.h"
+#include "application/single_instance_internal.h"
 #include "resources/resource_internal.h"
 #include "runtime/gesture_internal.h"
 #include "text/text_internal.h"
@@ -636,6 +641,7 @@ public:
   }
 
   ~MacRuntime() override {
+    StopSingleInstance();
     Retire();
     menu_bar_.Clear();
     if (UNUserNotificationCenter.currentNotificationCenter.delegate == delegate_) {
@@ -778,6 +784,36 @@ public:
       }
     } catch (...) {
     }
+  }
+
+  void HandleReopen() noexcept {
+    try {
+      if (!IsInitialized()) {
+        pending_activations_.push_back(LaunchActivation{});
+      } else {
+        Runtime::HandleApplicationActivation(LaunchActivation{});
+      }
+    } catch (...) {
+    }
+  }
+
+  void AttachSingleInstance(PosixSingleInstanceHost* host) {
+    StopSingleInstance();
+    if (host == nullptr || host->ServerFd() < 0) return;
+    single_instance_ = host;
+    single_instance_source_ = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_READ, static_cast<uintptr_t>(host->ServerFd()), 0, dispatch_get_main_queue());
+    if (single_instance_source_ == nil) {
+      single_instance_ = nullptr;
+      return;
+    }
+    HuxerUIApplicationDelegate* delegate = delegate_;
+    dispatch_source_set_event_handler(single_instance_source_, ^{
+      if (delegate->huxeruiApplicationRuntime != nullptr) {
+        delegate->huxeruiApplicationRuntime->DrainSingleInstance();
+      }
+    });
+    dispatch_resume(single_instance_source_);
   }
 
   PlatformClipboard* Clipboard() noexcept override {
@@ -932,7 +968,18 @@ private:
 
   void UpdateMenuBar();
 
+  void DrainSingleInstance() noexcept;
+
+  void StopSingleInstance() noexcept {
+    if (single_instance_source_ != nil) {
+      dispatch_source_cancel(single_instance_source_);
+      single_instance_source_ = nil;
+    }
+    single_instance_ = nullptr;
+  }
+
   void OnRuntimeStopped() override {
+    StopSingleInstance();
     stopped_ = true;
     menu_bar_.Clear();
     if (termination_pending_) {
@@ -943,6 +990,8 @@ private:
   }
 
   __strong HuxerUIApplicationDelegate* delegate_ = nil;
+  __strong dispatch_source_t single_instance_source_ = nil;
+  PosixSingleInstanceHost* single_instance_ = nullptr;
   AppKitMenuBar menu_bar_;
   std::weak_ptr<ApplicationRuntimeState> menu_application_;
   std::vector<FileReference> clipboard_references_;
@@ -1987,10 +2036,124 @@ void MacRuntime::UpdateMenuBar() {
   menu_bar_.needs_update = false;
 }
 
+namespace {
+
+std::string ResolveMacExecutablePath() {
+  std::uint32_t size = 0;
+  HUXERUI_DISCARD(_NSGetExecutablePath(nullptr, &size));
+  if (size > 0) {
+    std::string path(size, '\0');
+    if (_NSGetExecutablePath(path.data(), &size) == 0) {
+      const std::size_t length = std::strlen(path.c_str());
+      path.resize(length);
+      if (!path.empty()) return path;
+    }
+  }
+  NSString* bundle_executable = NSBundle.mainBundle.executablePath;
+  const char* utf8 = bundle_executable != nil ? bundle_executable.UTF8String : nullptr;
+  return utf8 != nullptr ? std::string(utf8) : std::string{};
+}
+
+std::string ResolveMacSingleInstanceIdentity() {
+  NSString* bundle_id = NSBundle.mainBundle.bundleIdentifier;
+  const char* bundle_utf8 = bundle_id != nil ? bundle_id.UTF8String : nullptr;
+  return ResolvePosixSingleInstanceIdentity(
+      {}, bundle_utf8 != nullptr ? std::string_view(bundle_utf8) : std::string_view{}, ResolveMacExecutablePath());
+}
+
+std::vector<std::string> CurrentMacStartupArguments() {
+  std::vector<std::string> arguments;
+  NSArray<NSString*>* raw = NSProcessInfo.processInfo.arguments;
+  for (NSUInteger index = 1; index < raw.count; ++index) {
+    const char* utf8 = raw[index].UTF8String;
+    if (utf8 == nullptr || utf8[0] == '\0') continue;
+    std::string value(utf8);
+    if (value.starts_with("-psn_")) continue;
+    arguments.push_back(std::move(value));
+  }
+  return arguments;
+}
+
+std::vector<ApplicationActivation> ParseMacForwardedArguments(std::span<const std::string> arguments) {
+  if (arguments.empty()) {
+    return {LaunchActivation{}};
+  }
+  NSMutableArray<NSURL*>* urls = [NSMutableArray arrayWithCapacity:arguments.size()];
+  NSFileManager* file_manager = NSFileManager.defaultManager;
+  for (const std::string& argument : arguments) {
+    if (argument.empty()) {
+      return {LaunchActivation{}};
+    }
+    NSString* text = [[NSString alloc] initWithBytes:argument.data()
+                                              length:argument.size()
+                                            encoding:NSUTF8StringEncoding];
+    if (text == nil) {
+      return {LaunchActivation{}};
+    }
+    if (std::optional<Uri> uri = Uri::Parse(argument)) {
+      NSURL* url = [NSURL URLWithString:text];
+      if (url == nil) {
+        return {LaunchActivation{}};
+      }
+      [urls addObject:url];
+      continue;
+    }
+    BOOL is_directory = NO;
+    if (![file_manager fileExistsAtPath:text isDirectory:&is_directory] || is_directory) {
+      return {LaunchActivation{}};
+    }
+    NSURL* file_url = [NSURL fileURLWithPath:text isDirectory:NO];
+    if (file_url == nil) {
+      return {LaunchActivation{}};
+    }
+    [urls addObject:file_url];
+  }
+  if (std::optional<std::vector<ApplicationActivation>> decoded = DecodeMacApplicationActivations(urls);
+      decoded.has_value() && !decoded->empty()) {
+    return std::move(*decoded);
+  }
+  return {LaunchActivation{}};
+}
+
+} // namespace
+
+void MacRuntime::DrainSingleInstance() noexcept {
+  if (!IsInitialized() || stopped_ || single_instance_ == nullptr) return;
+  try {
+    @autoreleasepool {
+      for (const std::vector<std::string>& batch : single_instance_->DrainPendingConnections()) {
+        for (ApplicationActivation& activation : ParseMacForwardedArguments(batch)) {
+          Runtime::HandleApplicationActivation(std::move(activation));
+        }
+      }
+    }
+  } catch (...) {
+    ReportFailure(std::current_exception());
+  }
+}
+
 int RunPlatformApplication(const Application& application) {
   @autoreleasepool {
+    // Keep the single-instance host alive past MacRuntime teardown so the lock releases after shutdown.
+    std::unique_ptr<PosixSingleInstanceHost> single_instance;
+    if (application.options.single_instance) {
+      const std::string identity = ResolveMacSingleInstanceIdentity();
+      NSString* temp_dir = NSTemporaryDirectory();
+      const char* temp_utf8 = temp_dir != nil ? temp_dir.UTF8String : nullptr;
+      const PosixSingleInstancePaths paths = ResolvePosixSingleInstancePaths(
+          temp_utf8 != nullptr ? std::string_view(temp_utf8) : std::string_view{},
+          static_cast<std::uint32_t>(geteuid()), FormatSingleInstanceHash(HashSingleInstanceIdentity(identity)));
+      const std::vector<std::string> arguments = CurrentMacStartupArguments();
+      single_instance = std::make_unique<PosixSingleInstanceHost>();
+      if (single_instance->AcquireOrForward(paths, arguments) != PosixSingleInstanceAcquireResult::Primary) {
+        return 0;
+      }
+    }
     MacRuntime runtime;
     runtime.Start(application);
+    if (single_instance) {
+      runtime.AttachSingleInstance(single_instance.get());
+    }
     UseApplication().OpenWindow(application.root_factory, application.options.window);
     [NSApplication.sharedApplication run];
     runtime.RethrowFailure();
@@ -2811,6 +2974,14 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
   if (huxeruiApplicationRuntime != nullptr) {
     huxeruiApplicationRuntime->OpenURLs(urls);
   }
+}
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication*)sender hasVisibleWindows:(BOOL)flag {
+  HUXERUI_UNUSED(sender);
+  if (!flag && huxeruiApplicationRuntime != nullptr) {
+    huxeruiApplicationRuntime->HandleReopen();
+  }
+  return YES;
 }
 
 - (void)applicationDidBecomeActive:(NSNotification*)notification {

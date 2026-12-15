@@ -1268,7 +1268,33 @@ ApplicationActivation ParseWin32ApplicationActivation(std::span<const std::wstri
   return LaunchActivation{};
 }
 
-std::vector<wchar_t> EncodeWin32ApplicationArguments(std::span<const std::wstring> arguments) {
+std::vector<std::wstring> NormalizeWin32ForwardedArguments(std::span<const std::wstring> arguments) {
+  std::vector<std::wstring> normalized;
+  normalized.reserve(arguments.size());
+  for (const std::wstring& argument : arguments) {
+    if (argument.empty()) continue;
+    // Resolve existing relative file paths against the secondary process's working directory before forwarding.
+    if (GetFileAttributesW(argument.c_str()) != INVALID_FILE_ATTRIBUTES) {
+      const DWORD required = GetFullPathNameW(argument.c_str(), 0, nullptr, nullptr);
+      if (required > 1) {
+        std::wstring full_path(required, L'\0');
+        const DWORD length = GetFullPathNameW(argument.c_str(), required, full_path.data(), nullptr);
+        if (length > 0 && length < required) {
+          full_path.resize(length);
+          normalized.push_back(std::move(full_path));
+          continue;
+        }
+      }
+    }
+    normalized.push_back(argument);
+  }
+  return normalized;
+}
+
+std::vector<wchar_t> EncodeWin32ApplicationArguments(std::span<const std::wstring> arguments, bool allow_empty) {
+  if (arguments.empty()) {
+    return allow_empty ? std::vector<wchar_t>{L'\0', L'\0'} : std::vector<wchar_t>{};
+  }
   std::size_t character_count = 1;
   for (const std::wstring& argument : arguments) {
     if (argument.empty() || argument.size() > std::numeric_limits<std::size_t>::max() - character_count - 1) {
@@ -1287,10 +1313,14 @@ std::vector<wchar_t> EncodeWin32ApplicationArguments(std::span<const std::wstrin
   return payload;
 }
 
-std::optional<ApplicationActivation> DecodeWin32ApplicationActivation(std::span<const wchar_t> payload) noexcept {
+std::optional<ApplicationActivation> DecodeWin32ApplicationActivation(std::span<const wchar_t> payload,
+                                                                      bool allow_launch) noexcept {
   try {
     if (payload.size() < 2 || payload.back() != L'\0') {
       return std::nullopt;
+    }
+    if (payload.size() == 2 && payload[0] == L'\0' && payload[1] == L'\0') {
+      return allow_launch ? std::optional<ApplicationActivation>{LaunchActivation{}} : std::nullopt;
     }
     std::vector<std::wstring> arguments;
     std::size_t offset = 0;
@@ -1310,7 +1340,7 @@ std::optional<ApplicationActivation> DecodeWin32ApplicationActivation(std::span<
     }
     // File capabilities are resolved in the receiving process instead of being serialized across the process boundary.
     ApplicationActivation activation = ParseWin32ApplicationActivation(arguments);
-    if (std::holds_alternative<LaunchActivation>(activation)) {
+    if (std::holds_alternative<LaunchActivation>(activation) && !allow_launch) {
       return std::nullopt;
     }
     return activation;
@@ -1338,16 +1368,21 @@ std::wstring Win32ApplicationWindowClassName() {
   return L"HuxerUI.Win32.Window." + Hexadecimal(hash);
 }
 
-bool TryForwardWin32ApplicationActivation(
-    std::wstring_view window_class_name, std::span<const std::wstring> arguments
-) {
+bool TryForwardWin32ApplicationActivation(std::wstring_view window_class_name, std::span<const std::wstring> arguments,
+                                          bool allow_launch) {
   HWND target = FindWindowW(std::wstring(window_class_name).c_str(), nullptr);
   if (target == nullptr) {
     return false;
   }
-  std::vector<wchar_t> payload = EncodeWin32ApplicationArguments(arguments);
+  const std::vector<std::wstring> normalized = NormalizeWin32ForwardedArguments(arguments);
+  std::vector<wchar_t> payload = EncodeWin32ApplicationArguments(normalized, allow_launch);
   if (payload.empty() || payload.size() > win32_application_activation_max_characters) {
     return false;
+  }
+  DWORD target_pid = 0;
+  GetWindowThreadProcessId(target, &target_pid);
+  if (target_pid != 0) {
+    AllowSetForegroundWindow(target_pid);
   }
   COPYDATASTRUCT data{
       static_cast<ULONG_PTR>(win32_application_activation_data_id),
@@ -1356,18 +1391,55 @@ bool TryForwardWin32ApplicationActivation(
   };
   DWORD_PTR result = 0;
   const LRESULT sent = SendMessageTimeoutW(
-      target,
-      WM_COPYDATA,
-      0,
-      reinterpret_cast<LPARAM>(&data),
-      SMTO_ABORTIFHUNG | SMTO_BLOCK,
-      2000,
-      &result
-  );
-  if (sent == 0 || result == 0) {
-    return false;
+      target, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &result);
+  return sent != 0 && result != 0;
+}
+
+Win32SingleInstanceLock::~Win32SingleInstanceLock() {
+  Release();
+}
+
+Win32SingleInstanceLock::Win32SingleInstanceLock(Win32SingleInstanceLock&& other) noexcept
+    : handle_(std::exchange(other.handle_, nullptr)), owned_(std::exchange(other.owned_, false)) {}
+
+Win32SingleInstanceLock& Win32SingleInstanceLock::operator=(Win32SingleInstanceLock&& other) noexcept {
+  if (this != &other) {
+    Release();
+    handle_ = std::exchange(other.handle_, nullptr);
+    owned_ = std::exchange(other.owned_, false);
   }
-  return true;
+  return *this;
+}
+
+bool Win32SingleInstanceLock::TryAcquire(std::wstring_view mutex_name) noexcept {
+  if (owned_) return true;
+  if (mutex_name.empty()) return false;
+  if (handle_ == nullptr) {
+    const std::wstring name(mutex_name);
+    handle_ = CreateMutexW(nullptr, FALSE, name.c_str());
+    if (handle_ == nullptr) return false;
+  }
+  const DWORD wait = WaitForSingleObject(static_cast<HANDLE>(handle_), 0);
+  if (wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED) {
+    owned_ = true;
+    return true;
+  }
+  return false;
+}
+
+void Win32SingleInstanceLock::Release() noexcept {
+  if (handle_ != nullptr) {
+    if (owned_) {
+      ReleaseMutex(static_cast<HANDLE>(handle_));
+      owned_ = false;
+    }
+    CloseHandle(static_cast<HANDLE>(handle_));
+    handle_ = nullptr;
+  }
+}
+
+std::wstring Win32SingleInstanceMutexName(std::wstring_view window_class_name) {
+  return L"Local\\HuxerUI.SingleInstance." + std::wstring(window_class_name);
 }
 
 std::shared_ptr<PermissionTransport> CreateWin32PermissionTransport() {

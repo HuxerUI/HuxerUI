@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "application/platform_registry_internal.h"
+#include "application/single_instance_internal.h"
 #include "macros_internal.h"
 
 namespace huxerui::test {
@@ -827,6 +828,135 @@ TEST_CASE("UI resource configuration and window lifecycle are available before r
   REQUIRE(scales == std::vector<float>{2.0F, 3.0F});
   REQUIRE(states == std::vector{WindowLifecycleState::Active, WindowLifecycleState::Inactive});
   REQUIRE(UseService<Resources>()->Configuration().display_scale == 1.0F);
+}
+
+TEST_CASE("Single-instance identity hashing, cmdline parsing, and argument framing") {
+  REQUIRE_FALSE(AppOptions{}.single_instance);
+
+  const std::uint64_t hash_a = detail::HashSingleInstanceIdentity("/opt/app/huxerui");
+  const std::uint64_t hash_b = detail::HashSingleInstanceIdentity("/opt/other/huxerui");
+  REQUIRE(hash_a == detail::HashSingleInstanceIdentity("/opt/app/huxerui"));
+  REQUIRE(hash_a != hash_b);
+  const std::string formatted = detail::FormatSingleInstanceHash(hash_a);
+  REQUIRE(formatted.size() == 16);
+  for (const char ch : formatted) {
+    REQUIRE(((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')));
+  }
+
+  REQUIRE(detail::ResolvePosixSingleInstanceIdentity("/tmp/app.AppImage", "com.example.app", "/usr/bin/app") ==
+          "com.example.app");
+  REQUIRE(detail::ResolvePosixSingleInstanceIdentity("/tmp/app.AppImage", "", "/tmp/.mount_xyz/usr/bin/app") ==
+          "/tmp/app.AppImage");
+  REQUIRE(detail::ResolvePosixSingleInstanceIdentity("", "", "/usr/bin/app") == "/usr/bin/app");
+
+  const char raw_cmdline[] = "app\0first\0文档.txt\0";
+  const std::string cmdline(raw_cmdline, sizeof(raw_cmdline) - 1);
+  REQUIRE(detail::ParseProcCmdlineArguments(cmdline) == std::vector<std::string>{"first", "文档.txt"});
+  const char empty_segment_cmdline[] = "app\0\0arg\0";
+  REQUIRE(detail::ParseProcCmdlineArguments(std::span(empty_segment_cmdline, sizeof(empty_segment_cmdline) - 1)) ==
+          std::vector<std::string>{"arg"});
+  const char unterminated_cmdline[] = "app\0tail";
+  REQUIRE(detail::ParseProcCmdlineArguments(std::span(unterminated_cmdline, sizeof(unterminated_cmdline) - 1)) ==
+          std::vector<std::string>{"tail"});
+  const std::string only_argv0("app\0", 4);
+  REQUIRE(detail::ParseProcCmdlineArguments(only_argv0).empty());
+  REQUIRE(detail::ParseProcCmdlineArguments({}).empty());
+
+  const std::optional<std::vector<std::byte>> empty_encoded = detail::EncodeSingleInstanceArguments({});
+  REQUIRE(empty_encoded.has_value());
+  REQUIRE(empty_encoded->size() == 4);
+  const std::optional<std::vector<std::string>> empty_decoded = detail::DecodeSingleInstanceArguments(*empty_encoded);
+  REQUIRE(empty_decoded.has_value());
+  REQUIRE(empty_decoded->empty());
+
+  const std::vector<std::string> inputs{"huxerui://open/测试", "/tmp/文档.txt"};
+  const std::optional<std::vector<std::byte>> encoded = detail::EncodeSingleInstanceArguments(inputs);
+  REQUIRE(encoded.has_value());
+  const std::optional<std::vector<std::string>> decoded = detail::DecodeSingleInstanceArguments(*encoded);
+  REQUIRE(decoded.has_value());
+  REQUIRE(*decoded == inputs);
+
+  std::vector<std::byte> truncated = *encoded;
+  truncated.pop_back();
+  REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(truncated).has_value());
+
+  std::vector<std::byte> with_trailing = *encoded;
+  with_trailing.push_back(std::byte{0});
+  REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(with_trailing).has_value());
+
+  REQUIRE_FALSE(detail::DecodeSingleInstanceArguments({}).has_value());
+  const std::byte short_header[3]{std::byte{0}, std::byte{0}, std::byte{0}};
+  REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(short_header).has_value());
+
+  const auto append_u32 = [](std::vector<std::byte>& out, std::uint32_t value) {
+    out.push_back(static_cast<std::byte>(value & 0xFFU));
+    out.push_back(static_cast<std::byte>((value >> 8U) & 0xFFU));
+    out.push_back(static_cast<std::byte>((value >> 16U) & 0xFFU));
+    out.push_back(static_cast<std::byte>((value >> 24U) & 0xFFU));
+  };
+  {
+    std::vector<std::byte> wire_too_many;
+    append_u32(wire_too_many, detail::single_instance_max_arguments + 1);
+    REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(wire_too_many).has_value());
+  }
+  {
+    std::vector<std::byte> wire_oob_length;
+    append_u32(wire_oob_length, 1);
+    append_u32(wire_oob_length, 100);
+    wire_oob_length.push_back(std::byte{'a'});
+    REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(wire_oob_length).has_value());
+  }
+  {
+    std::vector<std::byte> wire_invalid_utf8;
+    append_u32(wire_invalid_utf8, 1);
+    append_u32(wire_invalid_utf8, 2);
+    wire_invalid_utf8.push_back(std::byte{0xFF});
+    wire_invalid_utf8.push_back(std::byte{0xFE});
+    REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(wire_invalid_utf8).has_value());
+  }
+  {
+    std::vector<std::byte> wire_embedded_nul;
+    append_u32(wire_embedded_nul, 1);
+    append_u32(wire_embedded_nul, 3);
+    wire_embedded_nul.push_back(std::byte{'a'});
+    wire_embedded_nul.push_back(std::byte{0});
+    wire_embedded_nul.push_back(std::byte{'b'});
+    REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(wire_embedded_nul).has_value());
+  }
+
+  const std::vector<std::string> embedded_nul{std::string("bad\0arg", 7)};
+  REQUIRE_FALSE(detail::EncodeSingleInstanceArguments(embedded_nul).has_value());
+  const std::vector<std::string> invalid_utf8{std::string("\xFF\xFE")};
+  REQUIRE_FALSE(detail::EncodeSingleInstanceArguments(invalid_utf8).has_value());
+  const std::vector<std::string> too_many(detail::single_instance_max_arguments + 1, "a");
+  REQUIRE_FALSE(detail::EncodeSingleInstanceArguments(too_many).has_value());
+  const std::vector<std::string> too_large{std::string(detail::single_instance_max_payload_bytes, 'x')};
+  REQUIRE_FALSE(detail::EncodeSingleInstanceArguments(too_large).has_value());
+}
+
+TEST_CASE("Application activation delivers subsequent LaunchActivation events without a window") {
+  TestPlatform platform;
+  int launch_count = 0;
+  Application application(EmptyApplication, {
+      .show_debug_overlay = false,
+      .single_instance = true,
+      .application_hooks = {
+          [&](ApplicationContext& context) {
+            context.OnActivation([&](ApplicationActivation activation) {
+              if (std::holds_alternative<LaunchActivation>(activation)) {
+                ++launch_count;
+              }
+            });
+          },
+      },
+  });
+  RuntimeLifetime runtime(application, platform);
+  runtime.HandleApplicationActivation(LaunchActivation{});
+  platform.RunPlatformModuleTasks();
+  REQUIRE(launch_count == 1);
+  runtime.HandleApplicationActivation(LaunchActivation{});
+  platform.RunPlatformModuleTasks();
+  REQUIRE(launch_count == 2);
 }
 
 } // namespace

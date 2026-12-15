@@ -394,6 +394,10 @@ struct AppOptions {
   /// Whether closing the last framework-owned desktop window requests application shutdown.
   /// Hidden windows still count. External UI attachments and an initially windowless Runtime do not trigger this.
   bool quit_on_last_window_closed = true;
+  /// Enforces one running desktop process per user session and executable identity.
+  /// Subsequent launches forward their normalized activation (including LaunchActivation) to the existing instance's
+  /// ApplicationContext::OnActivation() and exit with code 0. Ignored on Android, iOS, and Web.
+  bool single_instance = false;
   /// Application installers, called once per Runtime in declaration order before windows or queued work.
   /// The list may be empty; an empty callback throws std::invalid_argument during application initialization.
   std::vector<ApplicationHook> application_hooks{};

@@ -164,7 +164,7 @@ const Application application{
 
 `ApplicationHook` callbacks receive a borrowed `ApplicationContext` on the application thread in declaration order; after all succeed, services and factories freeze before queued work or windows start. `WindowHook` callbacks receive a borrowed `WindowContext` once per `UiWindow` before its first composition. Empty hook entries throw `std::invalid_argument`, hook failures roll back already installed services for that scope, and neither context may be retained past its callback.
 
-`UseApplication()` exposes lifecycle state, cold-start and runtime activations (`UrlActivation::url` as a validated `Uri` from `<huxerui/data.h>`, `FileActivation` carrying `FileReference` capabilities, and `NotificationActivation` carrying stable notification IDs and optional data), permissions, local notifications, desktop system tray, and `Quit()`.
+`UseApplication()` exposes lifecycle state, cold-start and runtime activations (`LaunchActivation`, `UrlActivation::url` as a validated `Uri` from `<huxerui/data.h>`, `FileActivation` carrying `FileReference` capabilities, and `NotificationActivation` carrying stable notification IDs and optional data), permissions, local notifications, desktop system tray, and `Quit()`. Set `AppOptions::single_instance = true` for desktop apps that should keep one running process per user session and forward secondary launches to `ApplicationContext::OnActivation()` (call `WindowHandle::Activate()` there to focus or restore your window; Android, iOS, and Web ignore the flag).
 
 ### Permissions and local notifications
 

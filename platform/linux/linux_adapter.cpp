@@ -1,5 +1,6 @@
 #include "linux_internal.h"
 
+#include <glib-unix.h>
 #include <gtk/gtk.h>
 #include <pango/pangocairo.h>
 #ifdef GDK_WINDOWING_X11
@@ -20,14 +21,17 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -60,6 +64,7 @@
 #include "text/text_internal.h"
 #include "application/window_internal.h"
 #include "application/application_internal.h"
+#include "application/single_instance_internal.h"
 #include "macros_internal.h"
 #include "application/system_task_internal.h"
 
@@ -972,8 +977,9 @@ public:
 
   /// Initializes services and begins observing GTK toplevel additions/removals.
   /// @param application Declaration that outlives this Runtime, accessed on the GTK application thread.
-  void Start(const Application& application) {
-    InitializeApplication(application);
+  /// @param startup_activation Initial activation delivered after application hooks.
+  void Start(const Application& application, ApplicationActivation startup_activation = LaunchActivation{}) {
+    InitializeApplication(application, std::move(startup_activation));
     windows_ = gtk_window_get_toplevels();
     g_signal_connect(windows_, "items-changed", G_CALLBACK(WindowsChanged), this);
     if (GdkDisplay* display = gdk_display_get_default()) {
@@ -983,6 +989,14 @@ public:
       }
     }
     ObserveWindows();
+  }
+
+  /// Watches a single-instance socket owned by RunPlatformApplication and delivers forwarded activations.
+  void AttachSingleInstance(PosixSingleInstanceHost* host) {
+    StopSingleInstance();
+    if (host == nullptr || host->ServerFd() < 0) return;
+    single_instance_ = host;
+    single_instance_source_ = g_unix_fd_add(host->ServerFd(), G_IO_IN, SingleInstanceReady, this);
   }
 
   /// Aggregates mapped, non-minimized GTK toplevels into application activity on the main thread.
@@ -1262,8 +1276,19 @@ private:
     if (IsInitialized()) UpdateLifecycleState();
   }
 
+  static gboolean SingleInstanceReady(gint, GIOCondition, gpointer data);
+
+  void StopSingleInstance() noexcept {
+    if (single_instance_source_ != 0) {
+      g_source_remove(single_instance_source_);
+      single_instance_source_ = 0;
+    }
+    single_instance_ = nullptr;
+  }
+
   /// Stops toplevel and native surface observation before Runtime retirement releases native services.
   void StopObservingLifecycle() {
+    StopSingleInstance();
     if (windows_) g_signal_handlers_disconnect_by_data(windows_, this);
     windows_ = nullptr;
     if (monitors_) g_signal_handlers_disconnect_by_data(monitors_, this);
@@ -1281,6 +1306,8 @@ private:
   GListModel* windows_ = nullptr;
   GListModel* monitors_ = nullptr;
   std::vector<GObject*> observed_windows_;
+  PosixSingleInstanceHost* single_instance_ = nullptr;
+  guint single_instance_source_ = 0;
   bool stopped_ = false;
   bool clipboard_read_active_ = false;
   std::exception_ptr failure_;
@@ -2863,15 +2890,94 @@ public:
   }
 };
 
+std::vector<std::string> CurrentLinuxStartupArguments() {
+  std::ifstream input("/proc/self/cmdline", std::ios::binary);
+  if (!input) return {};
+  std::vector<char> bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+  return ParseProcCmdlineArguments(bytes);
+}
+
+ApplicationActivation ParseLinuxApplicationActivation(std::span<const std::string> arguments) {
+  if (arguments.empty()) return LaunchActivation{};
+  if (arguments.size() == 1) {
+    if (std::optional<Uri> uri = Uri::Parse(arguments[0]); uri && uri->Scheme() != "file") {
+      return UrlActivation{std::move(*uri)};
+    }
+  }
+  std::vector<FileReference> files;
+  files.reserve(arguments.size());
+  for (const std::string& argument : arguments) {
+    if (argument.empty()) return LaunchActivation{};
+    try {
+      std::optional<File> file;
+      if (std::optional<Uri> uri = Uri::Parse(argument); uri && uri->Scheme() == "file") {
+        file = File(*uri);
+      } else {
+        file = File(argument);
+      }
+      const IoResult<FileInfo> stat = file->Stat();
+      if (!stat.Succeeded() || stat.Value().type != FileType::File) {
+        return LaunchActivation{};
+      }
+      std::optional<FileReference> reference = MakeLinuxFileReference(*file, false, true);
+      if (!reference.has_value()) {
+        return LaunchActivation{};
+      }
+      files.push_back(std::move(*reference));
+    } catch (...) {
+      return LaunchActivation{};
+    }
+  }
+  if (!files.empty()) {
+    return FileActivation{std::move(files)};
+  }
+  return LaunchActivation{};
+}
+
 } // namespace
+
+gboolean LinuxRuntime::SingleInstanceReady(gint, GIOCondition, gpointer data) {
+  auto& self = *static_cast<LinuxRuntime*>(data);
+  if (!self.IsInitialized() || self.single_instance_ == nullptr) {
+    self.single_instance_source_ = 0;
+    return G_SOURCE_REMOVE;
+  }
+  try {
+    for (const std::vector<std::string>& batch : self.single_instance_->DrainPendingConnections()) {
+      self.Runtime::HandleApplicationActivation(ParseLinuxApplicationActivation(batch));
+    }
+  } catch (...) {
+    self.ReportFailure(std::current_exception());
+  }
+  return G_SOURCE_CONTINUE;
+}
 
 std::shared_ptr<ExternalOpenTransport> CreateLinuxExternalOpenTransport() {
   return std::make_shared<LinuxExternalOpenTransport>();
 }
 
 int RunPlatformApplication(const Application& application) {
+  const std::vector<std::string> arguments = CurrentLinuxStartupArguments();
+  // Keep the single-instance host alive past LinuxRuntime teardown so the lock releases after shutdown.
+  std::unique_ptr<PosixSingleInstanceHost> single_instance;
+  if (application.options.single_instance) {
+    const char* app_image = std::getenv("APPIMAGE");
+    const std::string identity = ResolvePosixSingleInstanceIdentity(
+        app_image != nullptr ? std::string_view(app_image) : std::string_view{}, {}, ResolveLinuxExecutablePath());
+    const char* runtime_dir = std::getenv("XDG_RUNTIME_DIR");
+    const PosixSingleInstancePaths paths = ResolvePosixSingleInstancePaths(
+        runtime_dir != nullptr ? std::string_view(runtime_dir) : std::string_view{},
+        static_cast<std::uint32_t>(geteuid()), FormatSingleInstanceHash(HashSingleInstanceIdentity(identity)));
+    single_instance = std::make_unique<PosixSingleInstanceHost>();
+    if (single_instance->AcquireOrForward(paths, arguments) != PosixSingleInstanceAcquireResult::Primary) {
+      return 0;
+    }
+  }
   LinuxRuntime runtime(InitializeGtk());
-  runtime.Start(application);
+  runtime.Start(application, ParseLinuxApplicationActivation(arguments));
+  if (single_instance) {
+    runtime.AttachSingleInstance(single_instance.get());
+  }
   UseApplication().OpenWindow(application.root_factory, application.options.window);
   while (!runtime.Stopped()) g_main_context_iteration(nullptr, TRUE);
   runtime.RethrowFailure();

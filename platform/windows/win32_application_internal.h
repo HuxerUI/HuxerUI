@@ -11,7 +11,6 @@
 #include <vector>
 
 #include <huxerui/app.h>
-#include <huxerui/app.h>
 #include <huxerui/system.h>
 
 namespace huxerui::detail {
@@ -64,20 +63,41 @@ struct Win32StartupInput {
 
 ApplicationActivation ParseWin32ApplicationActivation(std::span<const std::wstring> arguments);
 
-std::vector<wchar_t> EncodeWin32ApplicationArguments(std::span<const std::wstring> arguments);
+std::vector<std::wstring> NormalizeWin32ForwardedArguments(std::span<const std::wstring> arguments);
 
-std::optional<ApplicationActivation> DecodeWin32ApplicationActivation(
-    std::span<const wchar_t> payload
-) noexcept;
+std::vector<wchar_t> EncodeWin32ApplicationArguments(std::span<const std::wstring> arguments, bool allow_empty = false);
+
+std::optional<ApplicationActivation> DecodeWin32ApplicationActivation(std::span<const wchar_t> payload,
+                                                                      bool allow_launch = false) noexcept;
 
 Win32StartupInput CurrentWin32StartupInput();
 
 std::wstring Win32ApplicationWindowClassName();
 
-bool TryForwardWin32ApplicationActivation(
-    std::wstring_view window_class_name,
-    std::span<const std::wstring> arguments
-);
+bool TryForwardWin32ApplicationActivation(std::wstring_view window_class_name, std::span<const std::wstring> arguments,
+                                          bool allow_launch = false);
+
+class Win32SingleInstanceLock final {
+public:
+  Win32SingleInstanceLock() = default;
+  ~Win32SingleInstanceLock();
+  Win32SingleInstanceLock(const Win32SingleInstanceLock&) = delete;
+  Win32SingleInstanceLock& operator=(const Win32SingleInstanceLock&) = delete;
+  Win32SingleInstanceLock(Win32SingleInstanceLock&& other) noexcept;
+  Win32SingleInstanceLock& operator=(Win32SingleInstanceLock&& other) noexcept;
+
+  bool TryAcquire(std::wstring_view mutex_name) noexcept;
+
+  bool IsOwned() const noexcept { return owned_; }
+
+  void Release() noexcept;
+
+private:
+  void* handle_ = nullptr;
+  bool owned_ = false;
+};
+
+std::wstring Win32SingleInstanceMutexName(std::wstring_view window_class_name);
 
 std::optional<unsigned int> MapWin32GlobalShortcutVirtualKey(Key key) noexcept;
 
