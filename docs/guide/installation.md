@@ -18,9 +18,11 @@ Run in an interactive shell:
 
 ```bash
 curl -fsSL https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.sh | sh
+# Non-interactive shells (without a controlling terminal):
+curl -fsSL https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.sh | sh -s -- --yes
 ```
 
-The default prefix is `~/Library/Developer/HuxerUI` on macOS and `~/.local/share/HuxerUI` on Linux and Android (Termux). The installer adds `HUXERUI_HOME` and the SDK `bin` directory to your shell profile (`~/.zprofile` or `~/.bash_profile` on macOS, `~/.zshrc` or `~/.bashrc` on Linux and Android, or `~/.profile` for other shells) and selects the matching archive: macOS `arm64`/`x86_64`, Linux `aarch64`/`x86_64` (verifying the [glibc requirement](platforms.md#linux) before running the CLI), or Android `arm64-v8a` for Termux.
+The default prefix is `~/Library/Developer/HuxerUI` on macOS and `~/.local/share/HuxerUI` on Linux and Android (Termux). The installer adds `HUXERUI_HOME` and the SDK `bin` directory to your shell profile (`~/.zprofile` or `~/.bash_profile` on macOS, `~/.zshrc` or `~/.bashrc` on Linux and Android, or `~/.profile` for other shells), links `~/.local/bin/huxerui` to the active SDK CLI for default macOS and Linux installations, and selects the matching archive: macOS `arm64`/`x86_64`, Linux `aarch64`/`x86_64` (verifying the [glibc requirement](platforms.md#linux) before running the CLI), or Android `arm64-v8a` for Termux.
 
 On Windows or Unix, open a new terminal after installation and verify the SDK:
 
@@ -62,7 +64,7 @@ huxerui sdk update
 - `sdk use <version>` switches to an installed version offline, or prompts before downloading a missing version.
 - `sdk update` checks the latest stable GitHub release, prompts before switching, and keeps earlier versions. Pass `--check` to compare without downloading or switching.
 
-Pass `--yes` to `sdk use` or `sdk update` to skip confirmation. Additional versions live under `<prefix>-versions/<version>`, and the running CLI must belong to the `HUXERUI_HOME` SDK. After switching, `HUXERUI_HOME` and `PATH` point to the chosen SDK in new terminals (on Unix, the existing shell profile is reused and printed, or you can reload the current shell with `. <profile> && hash -r`). To override the SDK for one command, see [Select an SDK for one invocation](getting-started.md#select-an-sdk-for-one-invocation).
+Pass `--yes` to `sdk use` or `sdk update` to skip confirmation. Additional versions live under `<prefix>-versions/<version>`. On default macOS and Linux installations, switching updates the `~/.local/bin/huxerui` symlink and refreshes `HUXERUI_HOME` and `PATH` in your shell profile for new terminals (on Unix, the existing shell profile is reused and printed—migrating legacy Linux `~/.zprofile`/`~/.bash_profile` entries to `~/.zshrc`/`~/.bashrc` when those files exist—or you can reload the current shell with `. <profile> && hash -r`). If `HUXERUI_HOME` in an existing shell points to a removed SDK directory, `huxerui sdk` falls back to the running CLI's installation. To override the SDK for one command, see [Select an SDK for one invocation](getting-started.md#select-an-sdk-for-one-invocation).
 
 ## Uninstall
 

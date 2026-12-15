@@ -74,6 +74,20 @@ std::filesystem::path Normalize(const std::filesystem::path& path) {
   return error ? std::filesystem::absolute(path) : normalized;
 }
 
+std::optional<std::filesystem::path> LocateExecutableSdkHome(const std::filesystem::path& executable_path) {
+  const std::filesystem::path executable_directory = executable_path.parent_path();
+  const std::array candidates{
+      executable_directory.parent_path(),
+      executable_directory.parent_path().parent_path(),
+  };
+  for (const std::filesystem::path& candidate : candidates) {
+    if (IsInstalledHome(candidate)) {
+      return Normalize(candidate);
+    }
+  }
+  return std::nullopt;
+}
+
 } // namespace
 
 bool IsSourceHome(const std::filesystem::path& path) {
@@ -116,15 +130,8 @@ SdkLocation LocateHuxerUIHome(const std::filesystem::path& executable_path) {
     return {path.empty() ? path : Normalize(path), SdkLocationSource::Environment};
   }
 
-  const std::filesystem::path executable_directory = executable_path.parent_path();
-  const std::array candidates{
-      executable_directory.parent_path(),
-      executable_directory.parent_path().parent_path(),
-  };
-  for (const std::filesystem::path& candidate : candidates) {
-    if (IsInstalledHome(candidate)) {
-      return {Normalize(candidate), SdkLocationSource::Executable};
-    }
+  if (const auto installed = LocateExecutableSdkHome(executable_path)) {
+    return {*installed, SdkLocationSource::Executable};
   }
   return {};
 }
@@ -175,9 +182,22 @@ void ValidateManagedSdk(const SdkLocation& sdk, const std::filesystem::path& exe
   }
 }
 
+SdkLocation ResolveManagedSdk(const SdkLocation& sdk, const std::filesystem::path& executable_path) {
+  if (sdk.source == SdkLocationSource::Environment && !sdk.home.empty() && !IsSourceHome(sdk.home) &&
+      !IsInstalledHome(sdk.home)) {
+    if (const auto installed = LocateExecutableSdkHome(executable_path)) {
+      const SdkLocation recovered{*installed, SdkLocationSource::Executable};
+      ValidateManagedSdk(recovered, executable_path);
+      return recovered;
+    }
+  }
+  ValidateManagedSdk(sdk, executable_path);
+  return sdk;
+}
+
 int RunSdkInstaller(const SdkLocation& sdk, std::string_view sdk_command, std::string_view target_version,
     bool check_only, bool assume_yes, std::ostream& output) {
-  ValidateManagedSdk(sdk, ExecutablePath({}));
+  const SdkLocation managed_sdk = ResolveManagedSdk(sdk, ExecutablePath({}));
   std::random_device random;
   std::filesystem::path directory;
   for (int attempt = 0; attempt < 16; ++attempt) {
@@ -222,7 +242,7 @@ int RunSdkInstaller(const SdkLocation& sdk, std::string_view sdk_command, std::s
       throw std::runtime_error("HuxerUI cannot write the temporary installer");
     }
     const auto script_path = script.u8string();
-    const auto sdk_path = sdk.home.u8string();
+    const auto sdk_path = managed_sdk.home.u8string();
     command.arguments.insert(command.arguments.end(),
         {std::string(script_path.begin(), script_path.end()), sdk_option, std::string(sdk_command), prefix_option,
          std::string(sdk_path.begin(), sdk_path.end())});

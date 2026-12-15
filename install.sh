@@ -9,6 +9,7 @@ profile_end="# huxerui-sdk environment end"
 version=""
 prefix=""
 profile=""
+explicit_prefix=false
 explicit_profile=false
 archive=""
 assume_yes=false
@@ -17,6 +18,8 @@ update=false
 sdk_command=""
 check=false
 explicit_version=false
+manage_bin_symlink=false
+migrate_from_profile=""
 lock_directory=""
 temporary_directory=""
 staging_directory=""
@@ -78,6 +81,7 @@ while [ "$#" -gt 0 ]; do
   --prefix)
     require_value "$@"
     prefix=$2
+    explicit_prefix=true
     shift 2
     ;;
   --profile)
@@ -178,33 +182,35 @@ x86_64 | amd64)
 esac
 
 [ -n "${HOME:-}" ] || fail "HOME is not configured"
-if [ -z "$prefix" ]; then
-  if [ "$host_system" = "macos" ]; then
-    prefix="$HOME/Library/Developer/HuxerUI"
-  else
-    prefix="$HOME/.local/share/HuxerUI"
-  fi
+if [ "$host_system" = "macos" ]; then
+  default_prefix="$HOME/Library/Developer/HuxerUI"
+else
+  default_prefix="$HOME/.local/share/HuxerUI"
 fi
+if [ -z "$prefix" ]; then
+  prefix=$default_prefix
+fi
+case "${SHELL:-}" in
+*/zsh)
+  if [ "$host_system" = "macos" ]; then
+    default_profile="$HOME/.zprofile"
+  else
+    default_profile="$HOME/.zshrc"
+  fi
+  ;;
+*/bash)
+  if [ "$host_system" = "macos" ]; then
+    default_profile="$HOME/.bash_profile"
+  else
+    default_profile="$HOME/.bashrc"
+  fi
+  ;;
+*)
+  default_profile="$HOME/.profile"
+  ;;
+esac
 if [ -z "$profile" ]; then
-  case "${SHELL:-}" in
-  */zsh)
-    if [ "$host_system" = "macos" ]; then
-      profile="$HOME/.zprofile"
-    else
-      profile="$HOME/.zshrc"
-    fi
-    ;;
-  */bash)
-    if [ "$host_system" = "macos" ]; then
-      profile="$HOME/.bash_profile"
-    else
-      profile="$HOME/.bashrc"
-    fi
-    ;;
-  *)
-    profile="$HOME/.profile"
-    ;;
-  esac
+  profile=$default_profile
 fi
 
 case "$prefix" in
@@ -241,11 +247,26 @@ confirm() {
   esac
 }
 
+has_sdk_cmake_config() {
+  sdk_root=$1
+  if [ -f "$sdk_root/lib/cmake/HuxerUI/HuxerUIConfig.cmake" ] ||
+    [ -f "$sdk_root/lib64/cmake/HuxerUI/HuxerUIConfig.cmake" ] ||
+    [ -f "$sdk_root/share/cmake/HuxerUI/HuxerUIConfig.cmake" ]; then
+    return 0
+  fi
+  for cmake_candidate in "$sdk_root/lib"/*/cmake/HuxerUI/HuxerUIConfig.cmake; do
+    if [ -f "$cmake_candidate" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 is_sdk() {
   sdk_root=$1
   [ -x "$sdk_root/bin/huxerui" ] &&
     [ -f "$sdk_root/include/huxerui/huxerui.h" ] &&
-    [ -f "$sdk_root/lib/cmake/HuxerUI/HuxerUIConfig.cmake" ] &&
+    has_sdk_cmake_config "$sdk_root" &&
     [ -f "$sdk_root/share/huxerui/resources/huxerui/resources.bin" ]
 }
 
@@ -300,21 +321,74 @@ profile_mode() {
   fi
 }
 
-rewrite_profile() {
+canonical_default_prefix() {
+  default_parent=$(dirname "$default_prefix")
+  default_name=$(basename "$default_prefix")
+  if [ -d "$default_parent" ]; then
+    printf '%s/%s\n' "$(cd "$default_parent" && pwd -P)" "$default_name"
+  else
+    printf '%s\n' "$default_prefix"
+  fi
+}
+
+is_default_sdk_prefix() {
+  case "$host_system" in
+  linux | macos) ;;
+  *) return 1 ;;
+  esac
+  [ "$1" = "$default_prefix" ] || [ "$1" = "$(canonical_default_prefix)" ]
+}
+
+update_bin_symlink() {
+  [ "$manage_bin_symlink" = true ] || return 0
+  bin_directory="$HOME/.local/bin"
+  bin_link="$bin_directory/huxerui"
+  if [ -e "$bin_link" ] && [ ! -L "$bin_link" ]; then
+    printf 'HuxerUI installer: leaving non-symlink %s untouched\n' "$bin_link" >&2
+    return 0
+  fi
+  if [ -e "$bin_directory" ] && [ ! -d "$bin_directory" ]; then
+    printf 'HuxerUI installer: leaving non-directory %s untouched\n' "$bin_directory" >&2
+    return 0
+  fi
+  mkdir -p "$bin_directory" || return 1
+  temp_link=$(mktemp "$bin_directory/.huxerui-bin.XXXXXX") || return 1
+  if ! ln -sf "$prefix/bin/huxerui" "$temp_link" || ! mv -f "$temp_link" "$bin_link"; then
+    rm -f "$temp_link"
+    return 1
+  fi
+}
+
+remove_owned_bin_symlink() {
+  case "$host_system" in
+  linux | macos) ;;
+  *) return 0 ;;
+  esac
+  bin_link="$HOME/.local/bin/huxerui"
+  if [ -L "$bin_link" ]; then
+    link_target=$(readlink "$bin_link" 2>/dev/null || true)
+    if [ "$link_target" = "$prefix/bin/huxerui" ]; then
+      rm -f "$bin_link" || true
+    fi
+  fi
+}
+
+rewrite_profile_at() {
   rewrite_mode=$1
-  profile_directory=$(dirname "$profile")
-  [ ! -d "$profile" ] || return 1
+  target_profile=$2
+  profile_directory=$(dirname "$target_profile")
+  [ ! -d "$target_profile" ] || return 1
   mkdir -p "$profile_directory" || return 1
   profile_temporary=$(mktemp "$profile_directory/.huxerui-profile.XXXXXX") || return 1
   original_mode=""
-  if [ -f "$profile" ]; then
-    original_mode=$(profile_mode "$profile") || { rm -f "$profile_temporary"; return 1; }
+  if [ -f "$target_profile" ]; then
+    original_mode=$(profile_mode "$target_profile") || { rm -f "$profile_temporary"; return 1; }
     if ! awk -v begin="$profile_begin" -v end="$profile_end" '
       $0 == begin { skipping = 1; next }
       skipping && $0 == end { skipping = 0; next }
       !skipping { print }
       END { if (skipping) exit 2 }
-    ' "$profile" >"$profile_temporary"; then
+    ' "$target_profile" >"$profile_temporary"; then
       rm -f "$profile_temporary"
       return 1
     fi
@@ -323,7 +397,7 @@ rewrite_profile() {
   if [ "$rewrite_mode" = add ]; then
     quoted_prefix=$(shell_quote "$prefix")
     if ! printf '%s\n' "$profile_begin" "export HUXERUI_HOME=$quoted_prefix" \
-      'export PATH="$HUXERUI_HOME/bin:$PATH"' "export _HUXERUI_SDK_PROFILE=$(shell_quote "$profile")" \
+      'export PATH="$HUXERUI_HOME/bin:$PATH"' "export _HUXERUI_SDK_PROFILE=$(shell_quote "$target_profile")" \
       "$profile_end" >>"$profile_temporary"; then
       rm -f "$profile_temporary"
       return 1
@@ -333,7 +407,31 @@ rewrite_profile() {
   if [ -n "$original_mode" ]; then
     chmod "$original_mode" "$profile_temporary" || { rm -f "$profile_temporary"; return 1; }
   fi
-  mv -f "$profile_temporary" "$profile" || { rm -f "$profile_temporary"; return 1; }
+  mv -f "$profile_temporary" "$target_profile" || { rm -f "$profile_temporary"; return 1; }
+}
+
+rewrite_profile() {
+  rewrite_profile_at "$1" "$profile"
+}
+
+legacy_linux_login_profile() {
+  [ "$host_system" = linux ] || return 1
+  if [ "$default_profile" = "$HOME/.zshrc" ]; then
+    printf '%s\n' "$HOME/.zprofile"
+    return 0
+  fi
+  if [ "$default_profile" = "$HOME/.bashrc" ]; then
+    printf '%s\n' "$HOME/.bash_profile"
+    return 0
+  fi
+  return 1
+}
+
+cleanup_migrated_profile() {
+  if [ -n "$migrate_from_profile" ] && [ -f "$migrate_from_profile" ]; then
+    rewrite_profile_at remove "$migrate_from_profile" || true
+    migrate_from_profile=""
+  fi
 }
 
 remove_owned_profile_environment() {
@@ -394,7 +492,13 @@ find_sdk_profile() {
       ;;
     *) continue ;;
     esac
-    profile=$candidate
+    if [ "$sdk_command" != list ] && [ -f "$default_profile" ] &&
+      legacy_profile=$(legacy_linux_login_profile) && [ "$candidate" = "$legacy_profile" ]; then
+      profile=$default_profile
+      migrate_from_profile=$candidate
+    else
+      profile=$candidate
+    fi
     return
   done
 }
@@ -410,10 +514,15 @@ verify_sdk_selection() {
 select_sdk() {
   verify_sdk_selection "$prefix"
   rewrite_profile add || fail "profile contains an incomplete HuxerUI environment block: $profile"
+  cleanup_migrated_profile
+  update_bin_symlink || fail "failed to update symlink at $HOME/.local/bin/huxerui"
 }
 
 print_selection() {
   printf 'Selected HuxerUI SDK %s at %s\n' "$version" "$prefix"
+  if [ "$manage_bin_symlink" = true ] && [ -L "$HOME/.local/bin/huxerui" ]; then
+    printf 'Symlink: %s -> %s\n' "$HOME/.local/bin/huxerui" "$prefix/bin/huxerui"
+  fi
   printf 'Shell profile: %s\n' "$profile"
   printf 'Restart the terminal, or run: . %s && hash -r\n' "$(shell_quote "$profile")"
 }
@@ -432,6 +541,9 @@ if [ -n "$sdk_command" ]; then
   fi
   versions_directory="$original_prefix-versions"
   [ ! -L "$versions_directory" ] || fail "SDK versions directory must not be a symbolic link: $versions_directory"
+  if is_default_sdk_prefix "$original_prefix"; then
+    manage_bin_symlink=true
+  fi
   if [ "$explicit_profile" = false ]; then
     find_sdk_profile
   fi
@@ -466,6 +578,7 @@ if [ "$uninstall" = true ]; then
   confirm
   acquire_lock
   remove_owned_profile_environment
+  remove_owned_bin_symlink
   rm -rf "$prefix"
   printf 'HuxerUI SDK removed from %s\n' "$prefix"
   exit 0
@@ -666,6 +779,9 @@ elif [ -n "$sdk_command" ]; then
 fi
 
 normalize_prefix
+if [ -z "$sdk_command" ] && is_default_sdk_prefix "$prefix"; then
+  manage_bin_symlink=true
+fi
 if [ -z "$lock_directory" ]; then
   acquire_lock
 fi
@@ -697,6 +813,7 @@ published_directory="$prefix"
 
 if [ "$update" = true ]; then
   [ "$(sdk_version "$prefix")" = "$version" ] || fail "installed SDK version does not match $version"
+  update_bin_symlink || fail "failed to update symlink at $HOME/.local/bin/huxerui"
 elif [ -n "$sdk_command" ]; then
   select_sdk
 elif ! rewrite_profile add; then
@@ -707,6 +824,19 @@ elif ! rewrite_profile add; then
     backup_directory=""
   fi
   fail "profile contains an incomplete HuxerUI environment block: $profile"
+else
+  if [ "$explicit_profile" = false ] && legacy_profile=$(legacy_linux_login_profile) && [ -f "$legacy_profile" ]; then
+    legacy_selection=$(profile_sdk_selection "$legacy_profile")
+    version_selection="export HUXERUI_HOME=$(shell_quote "$prefix-versions/")"
+    version_selection=${version_selection%?}
+    case "$legacy_selection" in
+    "export HUXERUI_HOME=$(shell_quote "$prefix")" | "$version_selection"*"'")
+      migrate_from_profile=$legacy_profile
+      cleanup_migrated_profile
+      ;;
+    esac
+  fi
+  update_bin_symlink || fail "failed to update symlink at $HOME/.local/bin/huxerui"
 fi
 
 # Once publication succeeds, cleanup must not roll back to a partially removed backup.
@@ -723,6 +853,9 @@ if [ -n "$sdk_command" ]; then
   print_selection
 else
   printf 'HuxerUI SDK installed at %s\n' "$prefix"
+  if [ "$manage_bin_symlink" = true ] && [ -L "$HOME/.local/bin/huxerui" ]; then
+    printf 'Symlink: %s -> %s\n' "$HOME/.local/bin/huxerui" "$prefix/bin/huxerui"
+  fi
   if [ "$update" = false ]; then
     printf 'Restart the terminal, or run: . %s && hash -r\n' "$(shell_quote "$profile")"
   fi

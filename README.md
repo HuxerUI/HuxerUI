@@ -32,7 +32,7 @@ irm https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.ps1 | ie
 curl -fsSL https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.sh | sh
 ```
 
-On desktop computers, `xlings install huxerui -y` installs the SDK through [xlings](https://github.com/d2learn/xlings).
+Pass `-s -- --yes` when running without an interactive terminal. On desktop computers, `xlings install huxerui -y` installs the SDK through [xlings](https://github.com/d2learn/xlings).
 
 For toolchain requirements and SDK version selection, see [Installation](docs/guide/installation.md).
 
