@@ -26,6 +26,8 @@ HuxerUI は、C++20 向けの宣言的クロスプラットフォーム UI フ�
 irm https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.ps1 | iex
 ```
 
+Windows 7 SP1（Platform Update 適用済み）対応のアプリケーションをビルドする場合は、[Windows 7 互換 SDK](../guide/installation.md#windows-7-compatibility-sdk)（`install.ps1 -Win7` または `huxerui-sdk-<version>-windows-win7-x86_64.zip`）をインストールしてください。
+
 **macOS、Linux、または ARM64 Termux**
 
 ```bash
@@ -102,12 +104,13 @@ const Application application{App, {.window = {.title = "Counter"}}};
 
 ## IDE サポート
 
-Visual Studio Code と CLion 向けの公式プラグインは [IDE-Plugins](https://github.com/HuxerUI/IDE-Plugins) で提供されており、プロジェクト作成、SDK 管理、マルチプラットフォーム実行・デバッグ、`[[huxerui::composable]]` およびリソース補完、ライブ `View` プレビューに対応しています。
+Visual Studio Code、CLion、Android Studio 向けの公式プラグインは [IDE-Plugins](https://github.com/HuxerUI/IDE-Plugins) で提供されており、プロジェクト作成、SDK 管理、マルチプラットフォーム実行・デバッグ、`[[huxerui::composable]]` およびリソース補完、ライブ `View` プレビューに対応しています。
 
 | IDE | 対応バージョン | インストール |
 |---|---|---|
 | [Visual Studio Code](https://github.com/HuxerUI/IDE-Plugins/blob/main/VSCode/README.md) | 1.96+ | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=huxerui.huxerui) |
-| [CLion](https://github.com/HuxerUI/IDE-Plugins/blob/main/CLion/README.md) | 2025.3+ | **Settings → Plugins → Marketplace** で **HuxerUI** を検索 |
+| [CLion](https://github.com/HuxerUI/IDE-Plugins/blob/main/JetBrains/README.md) | 2024.3+ | **Settings → Plugins → Marketplace** で **HuxerUI** を検索 |
+| [Android Studio](https://github.com/HuxerUI/IDE-Plugins/blob/main/JetBrains/README.md) | 2024.3.1+ (Meerkat) | **Settings → Plugins → Marketplace** で **HuxerUI** を検索 |
 
 ## 公式ライブラリ
 

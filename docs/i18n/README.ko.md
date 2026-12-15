@@ -26,6 +26,8 @@ HuxerUI는 C++20용 선언형 크로스 플랫폼 UI 프레임워크입니다. *
 irm https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.ps1 | iex
 ```
 
+Windows 7 SP1(Platform Update 포함) 호환 애플리케이션을 빌드하려면 [Windows 7 호환 SDK](../guide/installation.md#windows-7-compatibility-sdk)(`install.ps1 -Win7` 또는 `huxerui-sdk-<version>-windows-win7-x86_64.zip`)를 설치하세요.
+
 **macOS, Linux 또는 ARM64 Termux**
 
 ```bash
@@ -102,12 +104,13 @@ const Application application{App, {.window = {.title = "Counter"}}};
 
 ## IDE 지원
 
-Visual Studio Code와 CLion용 공식 플러그인은 [IDE-Plugins](https://github.com/HuxerUI/IDE-Plugins)에서 제공되며, 프로젝트 생성, SDK 관리, 멀티 플랫폼 실행 및 디버깅, `[[huxerui::composable]]` 및 리소스 자동 완성, 실시간 `View` 미리보기를 지원합니다.
+Visual Studio Code, CLion, Android Studio용 공식 플러그인은 [IDE-Plugins](https://github.com/HuxerUI/IDE-Plugins)에서 제공되며, 프로젝트 생성, SDK 관리, 멀티 플랫폼 실행 및 디버깅, `[[huxerui::composable]]` 및 리소스 자동 완성, 실시간 `View` 미리보기를 지원합니다.
 
 | IDE | 최소 버전 | 설치 |
 |---|---|---|
 | [Visual Studio Code](https://github.com/HuxerUI/IDE-Plugins/blob/main/VSCode/README.md) | 1.96+ | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=huxerui.huxerui) |
-| [CLion](https://github.com/HuxerUI/IDE-Plugins/blob/main/CLion/README.md) | 2025.3+ | **Settings → Plugins → Marketplace**에서 **HuxerUI** 검색 |
+| [CLion](https://github.com/HuxerUI/IDE-Plugins/blob/main/JetBrains/README.md) | 2024.3+ | **Settings → Plugins → Marketplace**에서 **HuxerUI** 검색 |
+| [Android Studio](https://github.com/HuxerUI/IDE-Plugins/blob/main/JetBrains/README.md) | 2024.3.1+ (Meerkat) | **Settings → Plugins → Marketplace**에서 **HuxerUI** 검색 |
 
 ## 공식 라이브러리
 

@@ -26,6 +26,8 @@ This quick start targets HuxerUI **0.7.1**. The installers select the latest pub
 irm https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.ps1 | iex
 ```
 
+To build applications compatible with Windows 7 SP1 (with Platform Update), install the [Windows 7 compatibility SDK](docs/guide/installation.md#windows-7-compatibility-sdk) (`install.ps1 -Win7` or `huxerui-sdk-<version>-windows-win7-x86_64.zip`).
+
 **macOS, Linux, or ARM64 Termux**
 
 ```bash
@@ -102,12 +104,13 @@ For build requirements and backend capabilities, see [Platform Support](docs/gui
 
 ## IDE Support
 
-Official plugins for Visual Studio Code and CLion live in [IDE-Plugins](https://github.com/HuxerUI/IDE-Plugins), providing project creation, SDK management, multi-platform run and debug, `[[huxerui::composable]]` and resource completion, and live `View` previews.
+Official plugins for Visual Studio Code, CLion, and Android Studio live in [IDE-Plugins](https://github.com/HuxerUI/IDE-Plugins), providing project creation, SDK management, multi-platform run and debug, `[[huxerui::composable]]` and resource completion, and live `View` previews.
 
 | IDE | Version | Install |
 |---|---|---|
 | [Visual Studio Code](https://github.com/HuxerUI/IDE-Plugins/blob/main/VSCode/README.md) | 1.96+ | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=huxerui.huxerui) |
-| [CLion](https://github.com/HuxerUI/IDE-Plugins/blob/main/CLion/README.md) | 2025.3+ | Search **HuxerUI** in **Settings → Plugins → Marketplace** |
+| [CLion](https://github.com/HuxerUI/IDE-Plugins/blob/main/JetBrains/README.md) | 2024.3+ | Search **HuxerUI** in **Settings → Plugins → Marketplace** |
+| [Android Studio](https://github.com/HuxerUI/IDE-Plugins/blob/main/JetBrains/README.md) | 2024.3.1+ (Meerkat) | Search **HuxerUI** in **Settings → Plugins → Marketplace** |
 
 ## Official Libraries
 

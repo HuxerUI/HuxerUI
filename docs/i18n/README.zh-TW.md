@@ -26,6 +26,8 @@ HuxerUI 是一個基於 C++20 的宣告式跨平台 UI 框架。*Huxer* 這個�
 irm https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.ps1 | iex
 ```
 
+如需建置相容 Windows 7 SP1（含 Platform Update）的應用程式，請安裝 [Windows 7 相容 SDK](../guide/installation.md#windows-7-compatibility-sdk)（`install.ps1 -Win7` 或下載 `huxerui-sdk-<version>-windows-win7-x86_64.zip`）。
+
 **macOS、Linux 或 ARM64 Termux**
 
 ```bash
@@ -102,12 +104,13 @@ const Application application{App, {.window = {.title = "Counter"}}};
 
 ## IDE 支援
 
-Visual Studio Code 與 CLion 的官方外掛維護於 [IDE-Plugins](https://github.com/HuxerUI/IDE-Plugins)，提供專案建立、SDK 管理、多平台執行與除錯、`[[huxerui::composable]]` 與資源自動補全，以及即時 `View` 預覽功能。
+Visual Studio Code、CLion 與 Android Studio 的官方外掛維護於 [IDE-Plugins](https://github.com/HuxerUI/IDE-Plugins)，提供專案建立、SDK 管理、多平台執行與除錯、`[[huxerui::composable]]` 與資源自動補全，以及即時 `View` 預覽功能。
 
 | IDE | 最低版本 | 安裝方式 |
 |---|---|---|
 | [Visual Studio Code](https://github.com/HuxerUI/IDE-Plugins/blob/main/VSCode/README.md) | 1.96+ | [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=huxerui.huxerui) |
-| [CLion](https://github.com/HuxerUI/IDE-Plugins/blob/main/CLion/README.md) | 2025.3+ | 在 **Settings → Plugins → Marketplace** 搜尋 **HuxerUI** |
+| [CLion](https://github.com/HuxerUI/IDE-Plugins/blob/main/JetBrains/README.md) | 2024.3+ | 在 **Settings → Plugins → Marketplace** 搜尋 **HuxerUI** |
+| [Android Studio](https://github.com/HuxerUI/IDE-Plugins/blob/main/JetBrains/README.md) | 2024.3.1+ (Meerkat) | 在 **Settings → Plugins → Marketplace** 搜尋 **HuxerUI** |
 
 ## 官方生態函式庫
 
