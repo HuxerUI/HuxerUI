@@ -416,6 +416,8 @@ View SelectionDemo() {
   auto tab = UseState<std::size_t>(0);
   auto density = UseState<std::size_t>(1);
   auto value = UseState(0.35F);
+  auto range_start = UseState(20.0F);
+  auto range_end = UseState(80.0F);
   auto font_size = UseState(16.0);
   auto scale_percent = UseState(100.0);
   const std::vector<std::string> density_options{"Compact", "Comfortable", "Spacious"};
@@ -477,11 +479,24 @@ View SelectionDemo() {
     ),
     GallerySection(
         "Continuous value",
-        "Slider reports a controlled value with optional range and step constraints.",
-        Row {
-          Slider(value).Step(0.05F).OnChanged([value](float next) { value = next; }),
-          Text::Format("{}%", static_cast<int>(value * 100.0F)),
-        }.With(Spacing(theme.spacing.medium), CrossAlign(CrossAxisAlignment::Center))
+        "Slider and RangeSlider report controlled continuous or interval values with optional range, step, and separation constraints.",
+        Column {
+          Row {
+            Slider(value).Step(0.05F).OnChanged([value](float next) { value = next; }),
+            Text::Format("{}%", static_cast<int>(value * 100.0F)),
+          }.With(Spacing(theme.spacing.medium), CrossAlign(CrossAxisAlignment::Center)),
+          Row {
+            RangeSlider(range_start, range_end)
+                .Range(0.0F, 100.0F)
+                .Step(5.0F)
+                .MinSeparation(10.0F)
+                .OnChanged([range_start, range_end](float start, float end) {
+                  range_start = start;
+                  range_end = end;
+                }),
+            Text::Format("{} - {}", static_cast<int>(float{range_start}), static_cast<int>(float{range_end})),
+          }.With(Spacing(theme.spacing.medium), CrossAlign(CrossAxisAlignment::Center)),
+        }.With(Spacing(theme.spacing.small))
     ),
     GallerySection(
         "Numeric stepper",

@@ -31,6 +31,7 @@ Constructors accepting `State<T>` only read the current value; bind `.OnChanged(
 | `TreeView(roots, factory, item_info)` | Controlled expansion + optional single selection; `.OnExpandedChanged`, `.OnSelectionChanged`, `.OnActivated`. |
 | `Tabs(items, selected_index)` | Controlled index; `TabItem::Enabled` disables a tab; page content is separately owned. |
 | `Slider(value)` | Controlled `float`; `.Range`, optional `.Step`, `.OnChanged`. |
+| `RangeSlider(start, end)` | Controlled non-crossing `float` interval reusing `SliderStyle`; `.Range`, `.Step`, `.MinSeparation`, `.StartLabel`/`.EndLabel`, `.OnStarted`/`.OnChanged`/`.OnCommitted`/`.OnCanceled`. |
 | `SpinBox(value)` | Controlled `double`; `.Label`, `.Range`/`.Minimum`/`.Maximum`, `.Step`, `.PageStep`, `.Decimals`, `.Prefix`/`.Suffix`, `.ButtonPlacement` (`Compact`\|`Split`\|`Hidden`), `.Wrap`, `.WheelStep`, `.Validation`, `.OnChanged`, `.OnCommitted`. |
 | `DatePicker(value)` | Controlled `std::chrono::year_month_day`; `.OnChanged`. |
 | `TimePicker(value)` | Controlled `std::chrono::minutes` in `[0, 1440)`; `.OnChanged`. |

@@ -145,7 +145,7 @@ Use `Path::Contains(point, fill_rule)` for fill-area hit testing matching the pa
 - `Chip` takes an optional icon and controlled selected state; `SegmentedButton` and `Select` take items and a controlled selected index.
 - `ComboBox` takes a controlled `TextEditingValue` and an application-supplied suggestion range.
 - `DatePicker` takes a controlled `std::chrono::year_month_day`; `TimePicker` takes controlled minutes since midnight.
-- `Slider` takes a controlled value with optional `Range` and `Step`; `ProgressCircle` and `ProgressBar` support determinate and indeterminate states.
+- `Slider` takes a controlled value with optional `Range` and `Step`; `RangeSlider` takes controlled `start` and `end` floats with optional `Range`, `Step`, `MinSeparation`, `StartLabel`/`EndLabel`, and the same `OnStarted`/`OnChanged`/`OnCommitted`/`OnCanceled` lifecycle while reusing `SliderStyle`; `ProgressCircle` and `ProgressBar` support determinate and indeterminate states.
 - `SpinBox` takes a controlled `double` with optional `Range`/`Minimum`/`Maximum`, `Step`, `PageStep`, `Decimals`, `Prefix`/`Suffix`, `ButtonPlacement` (`Compact`, `Split`, `Hidden`), `Wrap`, and `WheelStep`; it emits `OnChanged` and `OnCommitted` while keeping in-progress text drafts mounted until Enter, blur, or step actions commit (Escape reverts).
 
 ```cpp

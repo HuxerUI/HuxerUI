@@ -364,6 +364,8 @@ export namespace huxerui {
     using huxerui::RadioButton;
     using huxerui::RadioButtonStyle;
     using huxerui::RandomAccessStream;
+    using huxerui::RangeSlider;
+    using huxerui::RangeSliderEvents;
     using huxerui::RawAsset;
     using huxerui::RawResource;
     using huxerui::Rect;

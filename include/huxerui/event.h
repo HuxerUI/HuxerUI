@@ -619,6 +619,20 @@ struct SliderEvents {
   struct Canceled : Event<void()> {};
 };
 
+/// Event keys emitted by RangeSlider.
+struct RangeSliderEvents {
+  /// Begins an adjustment with the currently displayed controlled start and end values.
+  struct Started : Event<void(float, float)> {};
+  /// Requests new constrained RangeSlider start and end values.
+  struct Changed : Event<void(float, float)> {};
+  /// Finishes an adjustment with its final start and end proposal, not an acknowledgement of owner acceptance.
+  /// Each effective key down, including repeats, and each accessibility adjustment commits independently.
+  struct Committed : Event<void(float, float)> {};
+  /// Cancels an active pointer adjustment without rolling back the controlled values.
+  /// Unmounting does not guarantee a terminal event.
+  struct Canceled : Event<void()> {};
+};
+
 /// Event keys emitted by SpinBox.
 struct SpinBoxEvents {
   /// Requests a new constrained numeric value after stepping or committing edited input.

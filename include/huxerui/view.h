@@ -1515,6 +1515,77 @@ private:
   std::optional<float> step_;
 };
 
+/// Presents a controlled continuous interval with two non-crossing thumbs and optional range, step, and separation
+/// constraints.
+///
+/// Reuses `SliderStyle` from the active theme. Finite ordered inputs (`start <= end`) outside `[minimum, maximum]` are
+/// clamped for display and interaction; non-finite values, `start > end`, non-increasing bounds, non-positive steps, or
+/// invalid separation throw `std::invalid_argument`.
+/// @code
+/// return RangeSlider(min_price, max_price)
+///     .Range(0.0F, 100.0F)
+///     .Step(5.0F)
+///     .MinSeparation(10.0F)
+///     .OnChanged([min_price, max_price](float start, float end) mutable {
+///       min_price = start;
+///       max_price = end;
+///     });
+/// @endcode
+class RangeSlider final : public detail::TypedView<RangeSlider> {
+public:
+  RangeSlider(float start, float end);
+  RangeSlider(const State<float>& start, const State<float>& end) : RangeSlider(start.Get(), end.Get()) {}
+  RangeSlider(const State<float>& start, float end) : RangeSlider(start.Get(), end) {}
+  RangeSlider(float start, const State<float>& end) : RangeSlider(start, end.Get()) {}
+
+  /// Sets the finite increasing value range.
+  RangeSlider Range(float minimum, float maximum) &&;
+
+  /// Quantizes interaction proposals to a positive finite step from the range minimum.
+  RangeSlider Step(float step) &&;
+
+  /// Sets the non-negative finite minimum distance kept between start and end thumbs.
+  RangeSlider MinSeparation(float separation) &&;
+
+  /// Overrides the accessible label exposed by the start thumb.
+  RangeSlider StartLabel(StringVariant label) &&;
+
+  /// Overrides the accessible label exposed by the end thumb.
+  RangeSlider EndLabel(StringVariant label) &&;
+
+  /// Handles a requested controlled start and end value change.
+  template <class Function> RangeSlider OnChanged(Function&& function) && {
+    return std::move(*this).On<RangeSliderEvents::Changed>(std::forward<Function>(function));
+  }
+
+  /// Observes the displayed controlled start and end values at the start of an adjustment.
+  template <class Function> RangeSlider OnStarted(Function&& function) && {
+    return std::move(*this).On<RangeSliderEvents::Started>(std::forward<Function>(function));
+  }
+
+  /// Handles the final proposal; key repeats commit independently and pointer clicks may commit unchanged values.
+  template <class Function> RangeSlider OnCommitted(Function&& function) && {
+    return std::move(*this).On<RangeSliderEvents::Committed>(std::forward<Function>(function));
+  }
+
+  /// Observes pointer adjustment cancellation without automatic rollback or a guaranteed event on unmount.
+  template <class Function> RangeSlider OnCanceled(Function&& function) && {
+    return std::move(*this).On<RangeSliderEvents::Canceled>(std::forward<Function>(function));
+  }
+
+private:
+  void UpdateModifier();
+
+  float start_ = 0.0F;
+  float end_ = 1.0F;
+  float minimum_ = 0.0F;
+  float maximum_ = 1.0F;
+  std::optional<float> step_;
+  float min_separation_ = 0.0F;
+  std::optional<StringVariant> start_label_;
+  std::optional<StringVariant> end_label_;
+};
+
 /// Selects how SpinBox arranges its increment and decrement buttons.
 enum class SpinBoxButtonPlacement {
   /// Stacks increment above decrement on the trailing side of the field.
