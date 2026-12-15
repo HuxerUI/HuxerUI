@@ -1367,4 +1367,74 @@ vec4 huxerui_backdrop(HuxerUIBackdropInput data) {
   renderer.Discard();
 }
 
+TEST_CASE("LinuxRendererUnboundedSingleLinePhysicalLeftLayoutAndDraw") {
+  detail::LinuxRenderer renderer;
+  renderer.Initialize();
+  const TextStyle style{Font::FromFamily(TestFontFamily(), 20.0F), Color::Black()};
+
+  struct Case {
+    std::string text;
+    TextLayoutOptions options;
+  };
+  const std::vector<Case> cases{
+      {
+          "https://example.com/subscription/long-token",
+          TextLayoutOptions{.shaping = {.direction = TextDirection::Auto}, .align = TextAlign::Leading, .wrap = TextWrap::NoWrap},
+      },
+      {
+          "\xD7\x90\xD7\x91\xD7\x92\xD7\x93\xD7\x94\xD7\x95\xD7\x96",
+          TextLayoutOptions{.shaping = {.direction = TextDirection::RightToLeft}, .align = TextAlign::Trailing, .wrap = TextWrap::NoWrap},
+      },
+  };
+
+  for (const Case& entry : cases) {
+    CAPTURE(entry.text);
+    const auto layout = renderer.CreatePlatformTextLayout(
+        AttributedText(entry.text),
+        style,
+        std::numeric_limits<float>::infinity(),
+        entry.options
+    );
+    const Size size = layout->Measure();
+    REQUIRE(size.width > 0.0F);
+
+    const TextOffset length = AttributedText(entry.text).Length();
+    const Rect start_caret = layout->CaretRect(0, TextAffinity::Downstream);
+    const Rect end_caret = layout->CaretRect(length, TextAffinity::Downstream);
+    REQUIRE(start_caret.x >= 0.0F);
+    REQUIRE(end_caret.x >= 0.0F);
+    REQUIRE(std::max(start_caret.x, end_caret.x) <= size.width + 1.0F);
+
+    const auto selection = layout->RangeRects({0, length});
+    REQUIRE_FALSE(selection.empty());
+    for (const Rect& rect : selection) {
+      REQUIRE(rect.x >= 0.0F);
+      REQUIRE(rect.x + rect.width <= size.width + 1.0F);
+    }
+
+    // Drawing with rect.width >= size.width and negative paragraph_offset keeps ink visible inside the clip.
+    const float clip_width = std::max(20.0F, size.width * 0.5F);
+    const float scroll_offset = std::max(0.0F, size.width - clip_width);
+    RenderNode root;
+    {
+      PaintContext paint(root.content, {0.0F, 0.0F, clip_width, 40.0F});
+      paint.PushClip({0.0F, 0.0F, clip_width, 40.0F});
+      paint.DrawText(
+          {0.0F, 0.0F, std::max(clip_width, size.width), size.height},
+          entry.text,
+          style,
+          entry.options,
+          {-scroll_offset, 0.0F}
+      );
+      paint.PopClip();
+      paint.Finish();
+    }
+    const auto pixels = RenderBackdropPixels(renderer, root, {clip_width, 40.0F}, 1.0F);
+    const bool has_ink = std::ranges::any_of(pixels, [](std::uint32_t pixel) { return (pixel >> 24U) != 0U; });
+    REQUIRE(has_ink);
+  }
+
+  renderer.Discard();
+}
+
 } // namespace huxerui::test
