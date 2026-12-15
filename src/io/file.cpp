@@ -58,6 +58,22 @@ namespace {
 
 namespace fs = std::filesystem;
 
+#if defined(_WIN32) && defined(HUXERUI_WINDOWS_7_COMPAT)
+std::chrono::system_clock::time_point FileTimeToSystemTime(FILETIME file_time) noexcept {
+  using WindowsTicks = std::chrono::duration<std::int64_t, std::ratio<1, 10'000'000>>;
+  constexpr std::uint64_t windows_to_unix_epoch_ticks = 116444736000000000ULL;
+  const std::uint64_t ticks =
+      (static_cast<std::uint64_t>(file_time.dwHighDateTime) << 32U) |
+      static_cast<std::uint64_t>(file_time.dwLowDateTime);
+  const std::int64_t unix_ticks = ticks >= windows_to_unix_epoch_ticks
+      ? static_cast<std::int64_t>(ticks - windows_to_unix_epoch_ticks)
+      : -static_cast<std::int64_t>(windows_to_unix_epoch_ticks - ticks);
+  return std::chrono::system_clock::time_point(
+      std::chrono::duration_cast<std::chrono::system_clock::duration>(WindowsTicks{unix_ticks})
+  );
+}
+#endif
+
 #if defined(__EMSCRIPTEN__)
 bool& WebPersistentMutationAllowed() {
   static bool allowed = false;
@@ -248,11 +264,19 @@ IoResult<FileInfo> Stat(std::string_view path) {
     info.type = FileType::Directory;
   }
 
+#if defined(_WIN32) && defined(HUXERUI_WINDOWS_7_COMPAT)
+  // Avoid MSVC 14.40+ STL clock::now() which statically imports GetSystemTimePreciseAsFileTime (Windows 8+).
+  WIN32_FILE_ATTRIBUTE_DATA attributes{};
+  if (GetFileAttributesExW(platform_path.c_str(), GetFileExInfoStandard, &attributes) != FALSE) {
+    info.modified_at = FileTimeToSystemTime(attributes.ftLastWriteTime);
+  }
+#else
   const fs::file_time_type modified = fs::last_write_time(platform_path, error);
   if (!error) {
     info.modified_at = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
         modified - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
   }
+#endif
   return IoResult<FileInfo>(std::move(info));
 }
 
@@ -477,8 +501,13 @@ bool Copy(std::string_view source, std::string_view destination, bool overwrite)
   if (!fs::is_regular_file(PlatformPath(source), error) || error) {
     return false;
   }
+#if defined(_WIN32) && defined(HUXERUI_WINDOWS_7_COMPAT)
+  // MSVC 14.40+ std::filesystem::copy_file statically imports CopyFile2 (Windows 8+).
+  return CopyFileW(PlatformPath(source).c_str(), PlatformPath(destination).c_str(), overwrite ? FALSE : TRUE) != FALSE;
+#else
   const fs::copy_options options = overwrite ? fs::copy_options::overwrite_existing : fs::copy_options::none;
   return fs::copy_file(PlatformPath(source), PlatformPath(destination), options, error) && !error;
+#endif
 }
 
 bool Move(std::string_view source, std::string_view destination, bool overwrite) {

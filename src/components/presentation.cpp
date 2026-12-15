@@ -1690,7 +1690,7 @@ struct DebugTraceExport {
 std::shared_ptr<DebugTraceFile> PrepareDebugTrace(const std::shared_ptr<detail::ProfileRecorder>& recorder,
                                                   const File& directory) {
   static std::atomic<std::uint64_t> next_identity{1};
-  const auto timestamp = std::chrono::system_clock::now().time_since_epoch().count();
+  const auto timestamp = std::chrono::steady_clock::now().time_since_epoch().count();
   auto trace = std::make_shared<DebugTraceFile>(directory.Child(
       "huxerui-trace-" + std::to_string(timestamp) + "-" + std::to_string(next_identity++) + ".json"));
   recorder->WriteTraceFile(std::filesystem::u8path(trace->file.Path()));

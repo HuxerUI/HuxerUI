@@ -363,7 +363,7 @@ std::shared_ptr<ProfileRecorder> CreateRuntimeProfiler() {
     return nullptr;
   }
   static std::atomic<std::uint64_t> next_identity{1};
-  const auto timestamp = std::chrono::system_clock::now().time_since_epoch().count();
+  const auto timestamp = std::chrono::steady_clock::now().time_since_epoch().count();
   auto recorder = std::make_shared<ProfileRecorder>();
   recorder->Start(level);
   recorder->output_file_ = output_directory / ("runtime-" + std::to_string(timestamp) + "-" +

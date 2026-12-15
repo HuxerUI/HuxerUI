@@ -503,9 +503,15 @@ private:
         if (WinHttpSetOption(request_handle, WINHTTP_OPTION_DECOMPRESSION, &decompression, sizeof(decompression)) ==
             FALSE) {
           const DWORD error = GetLastError();
+#if defined(HUXERUI_WINDOWS_7_COMPAT)
+          if (error != ERROR_WINHTTP_INVALID_OPTION && error != ERROR_INVALID_PARAMETER) {
+            return error;
+          }
+#else
           if (error != ERROR_WINHTTP_INVALID_OPTION) {
             return error;
           }
+#endif
         } else {
           automatic_decompression_ = true;
         }

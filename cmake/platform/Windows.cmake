@@ -4,6 +4,16 @@ if (HUXERUI_WINDOWS_7_COMPAT)
             WINVER=0x0601
             _WIN32_WINNT=0x0601
     )
+    if (MSVC AND MSVC_VERSION GREATER_EQUAL 1940)
+        message(WARNING
+                "HUXERUI_WINDOWS_7_COMPAT=ON with MSVC ${MSVC_VERSION} (v14.40+): "
+                "MSVC v14.40+ CRT/STL statically imports Windows 8+ APIs (CreateFile2, WaitOnAddress, "
+                "WakeByAddressAll, and in msvcp140.dll also CopyFile2 and GetSystemTimePreciseAsFileTime), "
+                "and MSVC 14.40+ std::mutex is incompatible with older msvcp140.dll (< 14.40). "
+                "HuxerUI avoids Windows 8+ APIs internally, but Windows 7 deployment requires either "
+                "MSVC v14.38 (VS 2022 17.8) or earlier, or static CRT (/MT) with YY-Thunks."
+        )
+    endif ()
 else ()
     set(HUXERUI_WINDOWS_VERSION_DEFINITIONS
             WINVER=0x0A00

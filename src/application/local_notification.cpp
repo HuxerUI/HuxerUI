@@ -1,6 +1,8 @@
 #include <huxerui/system.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <deque>
 #include <exception>
 #include <mutex>
@@ -9,6 +11,13 @@
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32) && defined(HUXERUI_WINDOWS_7_COMPAT)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include "application_internal.h"
 #include "platform_registry_internal.h"
 #include "resources/resource_internal.h"
@@ -16,6 +25,27 @@
 namespace huxerui::detail {
 
 namespace {
+
+std::chrono::system_clock::time_point CurrentSystemTime() noexcept {
+#if defined(_WIN32) && defined(HUXERUI_WINDOWS_7_COMPAT)
+  // Avoid MSVC 14.40+ std::chrono::system_clock::now() which statically imports GetSystemTimePreciseAsFileTime.
+  FILETIME file_time{};
+  GetSystemTimeAsFileTime(&file_time);
+  using WindowsTicks = std::chrono::duration<std::int64_t, std::ratio<1, 10'000'000>>;
+  constexpr std::uint64_t windows_to_unix_epoch_ticks = 116444736000000000ULL;
+  const std::uint64_t ticks =
+      (static_cast<std::uint64_t>(file_time.dwHighDateTime) << 32U) |
+      static_cast<std::uint64_t>(file_time.dwLowDateTime);
+  const std::int64_t unix_ticks = ticks >= windows_to_unix_epoch_ticks
+      ? static_cast<std::int64_t>(ticks - windows_to_unix_epoch_ticks)
+      : -static_cast<std::int64_t>(windows_to_unix_epoch_ticks - ticks);
+  return std::chrono::system_clock::time_point(
+      std::chrono::duration_cast<std::chrono::system_clock::duration>(WindowsTicks{unix_ticks})
+  );
+#else
+  return std::chrono::system_clock::now();
+#endif
+}
 
 void InvokeCancellation(std::function<void()> cancellation) noexcept {
   if (!cancellation) {
@@ -440,7 +470,7 @@ LocalNotificationService::Show(LocalNotification notification) const {
 
 Task<LocalNotificationOperationStatus>
 LocalNotificationService::Schedule(LocalNotification notification, std::chrono::system_clock::time_point delivery_time) const {
-  if (delivery_time <= std::chrono::system_clock::now()) {
+  if (delivery_time <= CurrentSystemTime()) {
     throw std::invalid_argument("HuxerUI local notification delivery time must be in the future");
   }
   return ScheduleNotification(impl_, Resolve(std::move(notification)), delivery_time);

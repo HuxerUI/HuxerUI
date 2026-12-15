@@ -14,6 +14,15 @@ set_tests_properties(HuxerUIProfilingBuildTests PROPERTIES
         RESOURCE_LOCK huxerui_build_install
 )
 
+if (WIN32 AND MSVC AND HUXERUI_WINDOWS_7_COMPAT)
+    add_test(NAME HuxerUIWindows7CompatImportTests
+            COMMAND "${CMAKE_COMMAND}"
+                    "-DLIBRARY_FILE=$<TARGET_FILE:${HUXERUI_TEST_LIBRARY}>"
+                    "-DCOMPILER_PATH=${CMAKE_CXX_COMPILER}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/windows_7_compat_imports.cmake"
+    )
+endif ()
+
 if (CMAKE_CROSSCOMPILING)
     return()
 endif ()
