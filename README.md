@@ -148,6 +148,7 @@ Official plugins for Visual Studio Code, CLion, and Android Studio live in [IDE-
 | [Lib-QRCode](https://github.com/HuxerUI/Lib-QRCode) | Generates and decodes QR codes and barcodes with declarative views and SVG export. |
 | [Lib-ScreenCapture](https://github.com/HuxerUI/Lib-ScreenCapture) | Captures screens and windows for screenshots and screen recording. |
 | [Lib-Speech](https://github.com/HuxerUI/Lib-Speech) | Provides native speech recognition (STT) and text-to-speech (TTS) across platforms. |
+| [Lib-VideoFeed](https://github.com/HuxerUI/Lib-VideoFeed) | Plays vertical swipe video feeds with player pooling, preloading, seamless transitions, and customizable overlays. |
 
 ### AI, Plugins, and Runtime
 

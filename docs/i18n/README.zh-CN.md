@@ -148,6 +148,7 @@ Visual Studio Code、CLion 与 Android Studio 的官方插件维护在 [IDE-Plug
 | [Lib-QRCode](https://github.com/HuxerUI/Lib-QRCode) | 生成与解码二维码和条形码，提供声明式组件与 SVG 导出 |
 | [Lib-ScreenCapture](https://github.com/HuxerUI/Lib-ScreenCapture) | 捕获屏幕与窗口画面，支持截图与录屏 |
 | [Lib-Speech](https://github.com/HuxerUI/Lib-Speech) | 提供跨平台原生语音识别（STT）与语音合成（TTS）能力 |
+| [Lib-VideoFeed](https://github.com/HuxerUI/Lib-VideoFeed) | 播放竖屏滑动短视频流，支持播放器池复用、预加载、无缝切换与自定义浮层 |
 
 ### AI、插件与运行时
 

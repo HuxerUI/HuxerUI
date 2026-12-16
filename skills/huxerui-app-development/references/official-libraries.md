@@ -46,6 +46,7 @@ Every library below lives at `https://github.com/HuxerUI/<Repo>`. Verify exact r
 - **`Lib-QRCode`** (`HuxerUI::QRCode`, `<huxerui/qrcode.h>`) — Vendored ZXing-C++ generator and decoder supporting QR Code, Code 128/39/93, EAN, UPC, ITF, Codabar, Data Matrix, Aztec, PDF417 (plus Micro QR/rMQR/MaxiCode/DataBar decoding), declarative `QRCode`/`Barcode` views, SVG/bitmap export, and multi-symbol buffer decoding across all platforms.
 - **`Lib-ScreenCapture`** (`HuxerUI::DesktopCapture`, `HuxerUI::DesktopRecording`, `HuxerUI::MobileRecording`) — Display/window capture on Windows, macOS, and Linux (shared `ExternalTexture` preview, `Bitmap` snapshots, desktop MP4 recording) plus mobile MP4 recording on Android and iOS. Enable `HUXERUI_DESKTOP_CAPTURE_BUILD_RECORDING ON` before registering `HuxerUI::DesktopRecording`.
 - **`Lib-Speech`** (`HuxerUI::Speech`, `<huxerui/speech.h>`) — Native speech-to-text (`SpeechRecognizer`: streaming interim/final results, locale & offline capability queries) and text-to-speech (`SpeechSynthesizer`: voice discovery, rate/pitch/volume, queueing, pause/resume, UTF-8 word-progress callbacks).
+- **`Lib-VideoFeed`** (`HuxerUI::VideoFeed`, `<huxerui/videofeed.h>`) — Vertical full-screen swipe video feed player built on `HuxerUI::Media` (transitively linked) with bounded player pooling, cover/media preloading, zero-black-screen transitions, and customizable overlay slots; register both `huxerui::media::Install` and `huxerui::videofeed::Install` in `application_hooks`.
 
 ### AI, plugins, and runtime
 

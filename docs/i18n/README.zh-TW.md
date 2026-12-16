@@ -148,6 +148,7 @@ Visual Studio Code、CLion 與 Android Studio 的官方外掛維護於 [IDE-Plug
 | [Lib-QRCode](https://github.com/HuxerUI/Lib-QRCode) | 產生與解碼 QR Code 與條碼，提供宣告式檢視與 SVG 匯出 |
 | [Lib-ScreenCapture](https://github.com/HuxerUI/Lib-ScreenCapture) | 擷取螢幕與視窗畫面，支援截圖與螢幕錄影 |
 | [Lib-Speech](https://github.com/HuxerUI/Lib-Speech) | 提供跨平台原生語音辨識（STT）與文字轉語音（TTS）能力 |
+| [Lib-VideoFeed](https://github.com/HuxerUI/Lib-VideoFeed) | 播放直向滑動短影音串流，支援播放器池複用、預載、無縫切換與自訂浮層 |
 
 ### AI、外掛與執行階段
 

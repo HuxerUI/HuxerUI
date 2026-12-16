@@ -148,6 +148,7 @@ Visual Studio Code, CLion, Android Studio용 공식 플러그인은 [IDE-Plugins
 | [Lib-QRCode](https://github.com/HuxerUI/Lib-QRCode) | 선언형 뷰와 SVG 내보내기를 지원하는 QR 코드 및 바코드 생성·디코딩 라이브러리입니다 |
 | [Lib-ScreenCapture](https://github.com/HuxerUI/Lib-ScreenCapture) | 스크린샷과 화면 녹화를 위해 화면 및 창을 캡처합니다 |
 | [Lib-Speech](https://github.com/HuxerUI/Lib-Speech) | 크로스 플랫폼 네이티브 음성 인식(STT) 및 음성 합성(TTS) 기능을 제공합니다 |
+| [Lib-VideoFeed](https://github.com/HuxerUI/Lib-VideoFeed) | 플레이어 풀링, 프리로딩, 매끄러운 전환 및 사용자 지정 오버레이를 지원하는 세로 스와이프 비디오 피드를 재생합니다 |
 
 ### AI, 플러그인 및 런타임
 
