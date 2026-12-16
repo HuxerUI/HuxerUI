@@ -2432,10 +2432,10 @@ void detail::PointerInteraction::HandlePointerCancel(const PointerEvent& event) 
   if (captured == pointer_sessions_.end()) {
     return;
   }
-  if (!captured->second.quarantined) {
-    CancelPointerSession(captured->second, event);
+  auto cancelled = pointer_sessions_.extract(captured);
+  if (!cancelled.mapped().quarantined) {
+    CancelPointerSession(cancelled.mapped(), event);
   }
-  pointer_sessions_.erase(captured);
 }
 
 void detail::PointerInteraction::HandlePointerUp(const PointerEvent& event) {
@@ -2454,12 +2454,18 @@ void detail::PointerInteraction::HandlePointerUp(const PointerEvent& event) {
   session.pressed_buttons = event.pressed_buttons;
   const bool final_release = session.pressed_buttons == PointerButton::None;
   if (!session.chorded &&
-      (session.pressed_buttons != PointerButton::None || event.changed_button != session.initiating_button) &&
-      !BeginPointerChord(session, event)) {
-    if (final_release) {
-      pointer_sessions_.erase(captured);
+      (session.pressed_buttons != PointerButton::None || event.changed_button != session.initiating_button)) {
+    const bool chord_started = BeginPointerChord(session, event);
+    captured = pointer_sessions_.find(event.pointer_id);
+    if (captured == pointer_sessions_.end() || &captured->second != &session) {
+      return;
     }
-    return;
+    if (!chord_started) {
+      if (final_release) {
+        pointer_sessions_.erase(captured);
+      }
+      return;
+    }
   }
   if (captured->second.quarantined) {
     if (final_release) {
@@ -2473,6 +2479,10 @@ void detail::PointerInteraction::HandlePointerUp(const PointerEvent& event) {
 
   if (session.chorded) {
     DispatchChordPointerEvent(session, event);
+    captured = pointer_sessions_.find(event.pointer_id);
+    if (captured == pointer_sessions_.end() || &captured->second != &session) {
+      return;
+    }
     session.last_position = event.position;
     if (final_release) {
       pointer_sessions_.erase(captured);
@@ -2506,20 +2516,28 @@ void detail::PointerInteraction::HandlePointerUp(const PointerEvent& event) {
   std::array<std::optional<float>, 2> scroll_velocity;
   std::optional<std::uint64_t> scroll_origin;
   if (const std::optional<std::size_t> owner = RecognitionOwnerIndex(session)) {
-    PointerRecognition& recognition = session.recognitions[*owner];
-    if (auto* scroll = std::get_if<ScrollRecognitionState>(&recognition.state)) {
+    if (auto* scroll = std::get_if<ScrollRecognitionState>(&session.recognitions[*owner].state)) {
       if (scroll->both_axes) {
         scroll_origin = scroll->node_identity;
       }
-      for (Axis axis : ScrollAxes(scroll->axis, scroll->both_axes)) {
-        const bool settling = FinishDragScroll(*scroll, axis, ScrollPhase::End);
+      const Axis scroll_axis = scroll->axis;
+      const bool both_axes = scroll->both_axes;
+      for (Axis axis : ScrollAxes(scroll_axis, both_axes)) {
+        auto& active_scroll = std::get<ScrollRecognitionState>(session.recognitions[*owner].state);
+        const bool settling = FinishDragScroll(active_scroll, axis, ScrollPhase::End);
+        if (!continue_release()) {
+          return;
+        }
         if (!settling && session.device_kind == PointerDeviceKind::Touch) {
           scroll_velocity[ScrollAxisIndex(axis)] = EstimateScrollVelocity(session, axis, runtime_state_.owner_.Now());
         }
       }
     } else {
       HUXERUI_DISCARD(UpdatePointerRecognition(session, *owner, event));
-      if (std::holds_alternative<ExtensionRecognitionState>(recognition.state)) {
+      if (!continue_release()) {
+        return;
+      }
+      if (std::holds_alternative<ExtensionRecognitionState>(session.recognitions[*owner].state)) {
         CommitPendingPointerFocus(session, event);
         if (!continue_release()) {
           return;
@@ -2527,9 +2545,15 @@ void detail::PointerInteraction::HandlePointerUp(const PointerEvent& event) {
       }
     }
     EndPointerInteraction(session, InteractionEvent::Type::Release, event);
-    recognition.active = false;
+    if (!continue_release()) {
+      return;
+    }
+    session.recognitions[*owner].active = false;
   } else {
     EndPointerInteraction(session, InteractionEvent::Type::Release, event);
+    if (!continue_release()) {
+      return;
+    }
     for (std::size_t index = 0; index < session.recognitions.size(); ++index) {
       PointerRecognition& recognition = session.recognitions[index];
       if (!recognition.active || std::holds_alternative<TapRecognitionState>(recognition.state) ||
@@ -2539,11 +2563,19 @@ void detail::PointerInteraction::HandlePointerUp(const PointerEvent& event) {
         continue;
       }
       const GestureDecision decision = UpdatePointerRecognition(session, index, event);
-      if (decision == GestureDecision::Accept) {
-        AcceptPointerRecognition(session, index, event);
-        break;
+      if (!continue_release()) {
+        return;
       }
-      recognition.active = false;
+      if (decision == GestureDecision::Accept) {
+        const bool accepted = AcceptPointerRecognition(session, index, event);
+        if (!continue_release()) {
+          return;
+        }
+        if (accepted) {
+          break;
+        }
+      }
+      session.recognitions[index].active = false;
     }
     if (!session.owner.has_value()) {
       CommitPendingPointerFocus(session, event);
@@ -2574,6 +2606,9 @@ void detail::PointerInteraction::HandlePointerUp(const PointerEvent& event) {
         if (detail::MountedNode* target = FindNode(*runtime_state_.mounted_root_, *raw_target);
             target && target->interaction.enabled) {
           EmitEvent<ViewEvents::Pointer>(target->event_bindings, event);
+          if (!continue_release()) {
+            return;
+          }
         }
       }
       for (std::size_t index = 0; index < session.recognitions.size(); ++index) {
@@ -2583,17 +2618,35 @@ void detail::PointerInteraction::HandlePointerUp(const PointerEvent& event) {
           continue;
         }
         const GestureDecision decision = UpdatePointerRecognition(session, index, event);
+        if (!continue_release()) {
+          return;
+        }
         if (decision == GestureDecision::Accept) {
-          AcceptPointerRecognition(session, index, event);
-          if (auto* tap = std::get_if<TapRecognitionState>(&session.recognitions[index].state)) {
-            PublishTap(*tap, event);
+          const bool accepted = AcceptPointerRecognition(session, index, event);
+          if (!continue_release()) {
+            return;
+          }
+          if (!accepted) {
+            break;
+          }
+          if (const auto* tap = std::get_if<TapRecognitionState>(&session.recognitions[index].state)) {
+            TapRecognitionState tap_copy = *tap;
+            PublishTap(tap_copy, event);
           } else {
-            PublishContextMenu(std::get<ContextMenuRecognitionState>(session.recognitions[index].state), event);
+            ContextMenuRecognitionState context_menu_copy =
+                std::get<ContextMenuRecognitionState>(session.recognitions[index].state);
+            PublishContextMenu(context_menu_copy, event);
+          }
+          if (!continue_release()) {
+            return;
           }
           break;
         } else {
           const PointerEvent cancellation = CancellationEvent(event);
           CancelPointerRecognition(session.recognitions[index], cancellation);
+          if (!continue_release()) {
+            return;
+          }
         }
       }
     }
@@ -2630,6 +2683,9 @@ void detail::PointerInteraction::HandlePointerUp(const PointerEvent& event) {
         break;
       }
     }
+  }
+  if (!continue_release()) {
+    return;
   }
   if (final_release) {
     pointer_sessions_.erase(captured);
