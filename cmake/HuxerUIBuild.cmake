@@ -56,15 +56,44 @@ function(huxerui_configure_public_target target_name resource_package)
                 "$<BUILD_INTERFACE:${HUXERUI_PROJECT_DIR}/platform/web/web_file.js>"
         )
     endif ()
+endfunction()
 
-    if (WIN32)
-        get_target_property(HUXERUI_TARGET_TYPE ${target_name} TYPE)
-        if (HUXERUI_TARGET_TYPE STREQUAL "SHARED_LIBRARY")
-            set_target_properties(${target_name} PROPERTIES
-                    WINDOWS_EXPORT_ALL_SYMBOLS ON
-            )
-        endif ()
+function(_huxerui_configure_windows_shared_exports target_name objects_target)
+    if (NOT WIN32)
+        return()
     endif ()
+    if (NOT MSVC)
+        set_target_properties(${target_name} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+        return()
+    endif ()
+
+    find_program(HUXERUI_POWERSHELL_EXECUTABLE
+            NAMES powershell.exe powershell pwsh
+            REQUIRED
+    )
+    set(exports_dir "${CMAKE_CURRENT_BINARY_DIR}/windows_exports")
+    set(exports_objs "${exports_dir}/${target_name}_$<CONFIG>.objs")
+    set(exports_raw_def "${exports_dir}/${target_name}_$<CONFIG>.raw.def")
+    set(exports_def "${exports_dir}/${target_name}_$<CONFIG>.def")
+    set(filter_script "${HUXERUI_BUILD_CMAKE_DIR}/FilterWindowsExports.ps1")
+
+    file(GENERATE
+            OUTPUT "${exports_objs}"
+            CONTENT "$<JOIN:$<TARGET_OBJECTS:${objects_target}>,\n>\n"
+    )
+    add_custom_command(TARGET ${target_name} PRE_LINK
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${exports_dir}"
+            COMMAND "${CMAKE_COMMAND}" -E __create_def "${exports_raw_def}" "${exports_objs}"
+            COMMAND "${HUXERUI_POWERSHELL_EXECUTABLE}"
+                    -NoProfile -ExecutionPolicy Bypass
+                    -File "${filter_script}"
+                    -InputDef "${exports_raw_def}"
+                    -OutputDef "${exports_def}"
+            COMMENT "Generating filtered Windows exports for ${target_name}"
+            VERBATIM
+    )
+    target_link_options(${target_name} PRIVATE "/DEF:${exports_def}")
+    set_property(TARGET ${target_name} APPEND PROPERTY LINK_DEPENDS "${filter_script}")
 endfunction()
 
 function(huxerui_configure_targets)
@@ -140,6 +169,7 @@ function(huxerui_configure_targets)
                 ${HUXERUI_SHARED_LIB_NAME}
                 "${HUXERUI_BUILTIN_RESOURCE_PACKAGE}"
         )
+        _huxerui_configure_windows_shared_exports(${HUXERUI_SHARED_LIB_NAME} huxerui_core_objects)
         _huxerui_configure_optimization(${HUXERUI_SHARED_LIB_NAME})
         add_library(HuxerUI::huxerui ALIAS ${HUXERUI_SHARED_LIB_NAME})
     endif ()
