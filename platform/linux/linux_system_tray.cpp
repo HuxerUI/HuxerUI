@@ -35,6 +35,7 @@ constexpr const char* item_xml = R"xml(
     <method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
     <method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
     <method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>
+    <method name="ProvideXdgActivationToken"><arg type="s" direction="in"/></method>
     <property name="Category" type="s" access="read"/>
     <property name="Id" type="s" access="read"/>
     <property name="Title" type="s" access="read"/>
@@ -184,7 +185,8 @@ struct LinuxSystemTrayTransport::Impl {
     std::vector<MenuPropertyChange> properties;
   };
 
-  explicit Impl(std::optional<std::string> address) : bus_address(std::move(address)) {
+  explicit Impl(std::optional<std::string> address, std::function<void(std::string)> token_handler)
+      : bus_address(std::move(address)), activation_token_handler(std::move(token_handler)) {
     GError* error = nullptr;
     item_node = g_dbus_node_info_new_for_xml(item_xml, &error);
     if (item_node == nullptr) {
@@ -203,6 +205,7 @@ struct LinuxSystemTrayTransport::Impl {
 
   ~Impl() {
     event_handler = {};
+    activation_token_handler = {};
     StopWatching();
     g_dbus_node_info_unref(menu_node);
     g_dbus_node_info_unref(item_node);
@@ -742,13 +745,20 @@ struct LinuxSystemTrayTransport::Impl {
       const gchar*,
       const gchar*,
       const gchar* method,
-      GVariant*,
+      GVariant* parameters,
       GDBusMethodInvocation* invocation,
       gpointer data
   ) {
     auto& impl = *static_cast<Impl*>(data);
     try {
-      if (std::string_view(method) == "Activate" && impl.event_handler) {
+      const std::string_view name = method;
+      if (name == "ProvideXdgActivationToken") {
+        const gchar* token = nullptr;
+        g_variant_get(parameters, "(&s)", &token);
+        if (token != nullptr && token[0] != '\0' && impl.activation_token_handler) {
+          impl.activation_token_handler(token);
+        }
+      } else if (name == "Activate" && impl.event_handler) {
         impl.event_handler({.type = SystemTrayEventType::Activate});
       }
       g_dbus_method_invocation_return_value(invocation, nullptr);
@@ -994,6 +1004,7 @@ struct LinuxSystemTrayTransport::Impl {
   inline static const std::string empty_string;
 
   std::optional<std::string> bus_address;
+  std::function<void(std::string)> activation_token_handler;
   std::function<void(SystemTrayEvent)> event_handler;
   std::optional<ResolvedSystemTrayPresentation> presentation;
   std::optional<IconPixmap> icon;
@@ -1012,8 +1023,11 @@ struct LinuxSystemTrayTransport::Impl {
   bool available = false;
 };
 
-LinuxSystemTrayTransport::LinuxSystemTrayTransport(std::optional<std::string> bus_address)
-    : impl_(std::make_unique<Impl>(std::move(bus_address))) {}
+LinuxSystemTrayTransport::LinuxSystemTrayTransport(
+    std::optional<std::string> bus_address,
+    std::function<void(std::string)> activation_token_handler
+)
+    : impl_(std::make_unique<Impl>(std::move(bus_address), std::move(activation_token_handler))) {}
 
 LinuxSystemTrayTransport::~LinuxSystemTrayTransport() = default;
 
