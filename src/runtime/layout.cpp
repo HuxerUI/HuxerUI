@@ -166,6 +166,11 @@ bool HandlesPointer(const MountedNode& node) {
          HasEventBinding<ViewEvents::Pointer>(node.event_bindings);
 }
 
+// An interceptor joins the press route without replacing an ancestor's raw pointer or click target.
+bool InterceptsPointer(const MountedNode& node) {
+  return node.interaction.enabled && HasEventBinding<ViewEvents::PointerIntercept>(node.event_bindings);
+}
+
 bool ExtensionHandlesPointer(MountedNode& node, Point position) {
   return std::any_of(node.extensions.begin(), node.extensions.end(), [&](const NodeExtensionEntry& entry) {
     return entry.extension && entry.extension->HitTest(node, position);
@@ -181,6 +186,7 @@ bool ExtensionHandlesHover(MountedNode& node, Point position) {
 
 enum class PointerRoutePurpose {
   Input,
+  Press,
   ContextMenu,
   Cursor,
   Hover,
@@ -223,6 +229,8 @@ bool BuildPointerRouteImpl(MountedNode& node, Point position, std::vector<Mounte
   if (within_node &&
       (HandlesPointer(node) || ExtensionHandlesPointer(node, *local_position) ||
        ExtensionHandlesHover(node, *local_position) || IsScrollContainer(node) || node.IsFocusable() ||
+       ((purpose == PointerRoutePurpose::Press || purpose == PointerRoutePurpose::ContextMenu) &&
+        InterceptsPointer(node)) ||
        (purpose == PointerRoutePurpose::ContextMenu && node.interaction.enabled &&
         HasEventBinding<ViewEvents::ContextMenuRequested>(node.event_bindings)) ||
        (purpose == PointerRoutePurpose::Cursor && node.properties.pointer_cursor.has_value()) ||
@@ -262,8 +270,8 @@ WindowHitTarget HitTestWindowTarget(MountedNode& node, Point position) {
   if (!within_node) {
     return WindowHitTarget::None;
   }
-  if (HandlesPointer(node) || ExtensionHandlesPointer(node, *local_position) || IsScrollContainer(node) ||
-      node.IsFocusable()) {
+  if (HandlesPointer(node) || InterceptsPointer(node) || ExtensionHandlesPointer(node, *local_position) ||
+      IsScrollContainer(node) || node.IsFocusable()) {
     return WindowHitTarget::Client;
   }
   return node.properties.window_drag_region ? WindowHitTarget::Drag : WindowHitTarget::None;
@@ -799,6 +807,11 @@ void LayoutNode(MountedNode& node, Point offset) {
 bool BuildPointerRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route) {
   route.clear();
   return BuildPointerRouteImpl(node, position, route, PointerRoutePurpose::Input);
+}
+
+bool BuildPointerPressRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route) {
+  route.clear();
+  return BuildPointerRouteImpl(node, position, route, PointerRoutePurpose::Press);
 }
 
 bool BuildContextMenuRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route) {

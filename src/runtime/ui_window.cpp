@@ -2192,7 +2192,7 @@ std::optional<std::uint64_t> UiWindow::HitTestPlatformView(Point position) const
     return std::nullopt;
   }
   std::vector<detail::MountedNode*> route;
-  if (!detail::BuildPointerRoute(*state_->mounted_root_, position, route) || route.empty()) {
+  if (!detail::BuildPointerPressRoute(*state_->mounted_root_, position, route) || route.empty()) {
     return std::nullopt;
   }
   const detail::MountedNode* target = route.back();

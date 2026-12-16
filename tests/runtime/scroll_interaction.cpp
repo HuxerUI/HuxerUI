@@ -150,6 +150,19 @@ View ShortScrollBarApp() {
       .With(huxerui::ScrollBar{});
 }
 
+void Fling(UiWindow& runtime, TestPlatform& platform, Point from, Point to) {
+  const Point middle{(from.x + to.x) * 0.5F, (from.y + to.y) * 0.5F};
+  runtime.HandlePointerEvent({PointerEventType::Down, 60, from, PointerDeviceKind::Touch});
+  platform.AdvanceTime(0.016);
+  runtime.HandlePointerEvent({PointerEventType::Move, 60, middle, PointerDeviceKind::Touch});
+  platform.AdvanceTime(0.016);
+  runtime.HandlePointerEvent({PointerEventType::Move, 60, to, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Up, 60, to, PointerDeviceKind::Touch});
+  runtime.BuildFrame();
+  platform.AdvanceTime(0.016);
+  runtime.BuildFrame();
+}
+
 } // namespace
 
 TEST_CASE("TestPointerDragScrollingAndClickArbitration") {
@@ -249,72 +262,193 @@ TEST_CASE("TestPointerDragScrollingAndClickArbitration") {
 }
 
 TEST_CASE("TestTouchDragContinuesWithMomentumAndCancelsOnPress") {
+  const auto device = GENERATE(PointerDeviceKind::Touch, PointerDeviceKind::Mouse, PointerDeviceKind::Pen);
   TestPlatform platform;
   UiWindow runtime{DragScrollApp, platform};
-  runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+  runtime.SetWindowMetrics({.viewport = {100, 100}});
   runtime.BuildFrame();
-
-  runtime.HandlePointerEvent(
-      PointerEvent{
-          PointerEventType::Down,
-          60,
-          {50.0F, 30.0F},
-          PointerDeviceKind::Touch,
-      }
-  );
-  platform.AdvanceTime(0.016);
-  runtime.HandlePointerEvent(
-      PointerEvent{
-          PointerEventType::Move,
-          60,
-          {50.0F, 20.0F},
-          PointerDeviceKind::Touch,
-      }
-  );
-  platform.AdvanceTime(0.016);
-  runtime.HandlePointerEvent(
-      PointerEvent{
-          PointerEventType::Move,
-          60,
-          {50.0F, 10.0F},
-          PointerDeviceKind::Touch,
-      }
-  );
-  runtime.HandlePointerEvent(
-      PointerEvent{
-          PointerEventType::Up,
-          60,
-          {50.0F, 10.0F},
-          PointerDeviceKind::Touch,
-      }
-  );
-
-  const float released_offset = drag_scroll.Offset();
-  runtime.BuildFrame();
-  platform.AdvanceTime(0.016);
-  runtime.BuildFrame();
-  REQUIRE(drag_scroll.Offset() > released_offset);
-
+  Fling(runtime, platform, {50, 30}, {50, 10});
   const float moving_offset = drag_scroll.Offset();
-  runtime.HandlePointerEvent(
-      PointerEvent{
-          PointerEventType::Down,
-          61,
-          {50.0F, 30.0F},
-          PointerDeviceKind::Touch,
-      }
-  );
+  REQUIRE(moving_offset > 20);
+
+  drag_item_clicks = 0;
+  drag_item_cancels = 0;
+  runtime.HandlePointerEvent({PointerEventType::Down, 61, {50, 30}, device});
   platform.AdvanceTime(0.05);
   runtime.BuildFrame();
   REQUIRE(drag_scroll.Offset() == moving_offset);
-  runtime.HandlePointerEvent(
-      PointerEvent{
-          PointerEventType::Cancel,
-          61,
-          {50.0F, 30.0F},
-          PointerDeviceKind::Touch,
-      }
-  );
+  REQUIRE(drag_item_cancels == 0);
+
+  SECTION("Only a touch release consumes the stopping tap") {
+    runtime.HandlePointerEvent({PointerEventType::Up, 61, {50, 30}, device});
+    REQUIRE(drag_item_cancels == (device == PointerDeviceKind::Touch ? 1 : 0));
+    REQUIRE(drag_item_clicks == (device == PointerDeviceKind::Touch ? 0 : 1));
+  }
+  SECTION("A host cancellation is delivered once") {
+    runtime.HandlePointerEvent({PointerEventType::Cancel, 61, {50, 30}, device});
+    REQUIRE(drag_item_cancels == 1);
+    REQUIRE(drag_item_clicks == 0);
+  }
+
+  const int clicks = drag_item_clicks;
+  runtime.HandlePointerEvent({PointerEventType::Down, 61, {50, 30}, device});
+  runtime.HandlePointerEvent({PointerEventType::Up, 61, {50, 30}, device});
+  REQUIRE(drag_item_clicks == clicks + 1);
+}
+
+TEST_CASE("Stopping momentum leaves touch gestures free to take ownership") {
+  static std::vector<std::string> events;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    drag_scroll = UseScrollController();
+    return ScrollView {
+      Button("Item")
+          .With(huxerui::Frame{100, 600}, MultiTapGesture{}, LongPressGesture{}, TransformGesture{})
+          .OnClick([] { events.emplace_back("click"); })
+          .On<MultiTapEvents::Recognized>([](const MultiTapEvent&) { events.emplace_back("double"); })
+          .On<LongPressEvents::Started>([](const LongPressEvent&) { events.emplace_back("long press"); })
+          .On<LongPressEvents::Ended>([](const LongPressEvent&) { events.emplace_back("released"); })
+          .On<TransformEvents::Started>([](const TransformEvent&) { events.emplace_back("transform"); })
+          .On<TransformEvents::Ended>([](const TransformEvent&) { events.emplace_back("ended"); }),
+    }.Controller(drag_scroll);
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {100, 100}});
+  runtime.BuildFrame();
+  Fling(runtime, platform, {50, 70}, {50, 50});
+  const float offset = drag_scroll.Offset();
+  REQUIRE(offset > 20);
+  events.clear();
+
+  const auto touch = [&](PointerEventType type, std::int64_t id, Point point) {
+    runtime.HandlePointerEvent({type, id, point, PointerDeviceKind::Touch});
+  };
+  touch(PointerEventType::Down, 1, {20, 50});
+  SECTION("The stopping tap does not count toward a double tap") {
+    touch(PointerEventType::Up, 1, {20, 50});
+    REQUIRE(events.empty());
+    touch(PointerEventType::Down, 1, {20, 50});
+    touch(PointerEventType::Up, 1, {20, 50});
+    REQUIRE(events == std::vector<std::string>{"click"});
+    touch(PointerEventType::Down, 1, {20, 50});
+    touch(PointerEventType::Up, 1, {20, 50});
+    REQUIRE(events == std::vector<std::string>{"click", "double", "click"});
+  }
+  SECTION("The same finger can resume dragging") {
+    touch(PointerEventType::Move, 1, {20, 30});
+    touch(PointerEventType::Up, 1, {20, 30});
+    REQUIRE(drag_scroll.Offset() == offset + 20);
+    REQUIRE(events.empty());
+  }
+  SECTION("A long press completes normally") {
+    platform.AdvanceTime(0.6);
+    runtime.BuildFrame();
+    touch(PointerEventType::Up, 1, {20, 50});
+    REQUIRE(events == std::vector<std::string>{"long press", "released"});
+  }
+  SECTION("A second finger can start a transform") {
+    touch(PointerEventType::Down, 2, {60, 50});
+    touch(PointerEventType::Move, 2, {80, 50});
+    touch(PointerEventType::Up, 2, {80, 50});
+    touch(PointerEventType::Up, 1, {20, 50});
+    REQUIRE(events == std::vector<std::string>{"transform", "ended"});
+  }
+}
+
+TEST_CASE("A touch stops all moving axes on its route without consuming unrelated taps") {
+  const auto end = GENERATE(Point{50, 70}, Point{70, 50}, Point{50, 50});
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    drag_scroll = UseScrollController();
+    horizontal_drag_scroll = UseScrollController();
+    return Row {
+      ScrollView {
+        Text("Content").With(huxerui::Frame{500, 500}).OnClick([] { ++drag_item_clicks; }),
+      }.ScrollBothAxes()
+          .Controller(Axis::Horizontal, horizontal_drag_scroll)
+          .Controller(Axis::Vertical, drag_scroll)
+          .With(huxerui::Frame{100, 100}),
+      Button("Other").With(huxerui::Frame{100, 100}).OnClick([] { ++drag_item_clicks; }),
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {200, 100}});
+  runtime.BuildFrame();
+  Fling(runtime, platform, {70, 70}, end);
+  const float x = horizontal_drag_scroll.Offset();
+  const float y = drag_scroll.Offset();
+  REQUIRE((x > 20) == (end.x == 50));
+  REQUIRE((y > 20) == (end.y == 50));
+
+  drag_item_clicks = 0;
+  for (const Point position : {Point{150, 50}, Point{50, 50}}) {
+    runtime.HandlePointerEvent({PointerEventType::Down, 1, position, PointerDeviceKind::Touch});
+    runtime.HandlePointerEvent({PointerEventType::Up, 1, position, PointerDeviceKind::Touch});
+    REQUIRE(drag_item_clicks == 1);
+  }
+  platform.AdvanceTime(0.016);
+  runtime.BuildFrame();
+  REQUIRE(horizontal_drag_scroll.Offset() == x);
+  REQUIRE(drag_scroll.Offset() == y);
+}
+
+TEST_CASE("Interrupting an inner or outer scroll suppresses the nested tap") {
+  const bool outer = GENERATE(false, true);
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    nested_outer_scroll = UseScrollController();
+    nested_inner_scroll = UseScrollController();
+    return ScrollView {
+      Column {
+        ScrollView {
+          Text("Item").With(huxerui::Frame{100, 500}).OnClick([] { ++drag_item_clicks; }),
+        }.Controller(nested_inner_scroll).With(huxerui::Frame{100, 200}),
+      },
+    }.Controller(nested_outer_scroll);
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {100, 100}});
+  runtime.BuildFrame();
+  REQUIRE(nested_outer_scroll.MaxOffset() == 100);
+  REQUIRE(nested_inner_scroll.MaxOffset() == 300);
+  if (outer) {
+    REQUIRE(nested_inner_scroll.ScrollTo(nested_inner_scroll.MaxOffset()));
+    runtime.BuildFrame();
+  }
+  Fling(runtime, platform, {50, 70}, {50, 50});
+  const auto& moving = outer ? nested_outer_scroll : nested_inner_scroll;
+  const float offset = moving.Offset();
+  REQUIRE(offset > 20);
+  drag_item_clicks = 0;
+  runtime.HandlePointerEvent({PointerEventType::Down, 1, {50, 50}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Up, 1, {50, 50}, PointerDeviceKind::Touch});
+  platform.AdvanceTime(0.016);
+  runtime.BuildFrame();
+  REQUIRE(moving.Offset() == offset);
+  REQUIRE(drag_item_clicks == 0);
+}
+
+TEST_CASE("A touch tap is delivered when there is no momentum left to stop") {
+  TestPlatform platform;
+  UiWindow runtime{DragScrollApp, platform};
+  runtime.SetWindowMetrics({.viewport = {100, 100}});
+  runtime.BuildFrame();
+  SECTION("Momentum ended at a boundary") {
+    REQUIRE(drag_scroll.ScrollTo(drag_scroll.MaxOffset() - 22));
+    runtime.BuildFrame();
+    Fling(runtime, platform, {50, 70}, {50, 50});
+    REQUIRE(drag_scroll.Offset() == drag_scroll.MaxOffset());
+  }
+  SECTION("A programmatic scroll already stopped momentum") {
+    Fling(runtime, platform, {50, 70}, {50, 50});
+    REQUIRE(drag_scroll.ScrollTo(60));
+    runtime.BuildFrame();
+  }
+  SECTION("Only overscroll settlement is active") {
+    Fling(runtime, platform, {50, 50}, {50, 70});
+    REQUIRE(runtime.RootNode()->scroll_state->Motion(Axis::Vertical).overscroll_offset != 0);
+  }
+  drag_item_clicks = 0;
+  runtime.HandlePointerEvent({PointerEventType::Down, 1, {50, 50}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Up, 1, {50, 50}, PointerDeviceKind::Touch});
+  REQUIRE(drag_item_clicks == 1);
 }
 
 TEST_CASE("TestDefaultTouchMomentumCarriesReleaseVelocity") {

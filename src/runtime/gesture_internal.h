@@ -320,6 +320,7 @@ struct PointerSession {
   PointerButton pressed_buttons = PointerButton::None;
   std::array<ScrollVelocitySample, 8> scroll_velocity_samples;
   std::size_t scroll_velocity_sample_count = 0;
+  bool interrupted_momentum = false;
   bool focus_pending = false;
   bool chorded = false;
   // Deactivation preserves the host pointer sequence without retaining any mounted output target.

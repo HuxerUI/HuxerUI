@@ -75,27 +75,32 @@ struct CapturePointer {
   bool operator==(const CapturePointer&) const = default;
 };
 
-struct ObservePointer;
+struct ObservePointer {
+  class Extension;
+  std::optional<std::int64_t> ignored_pointer;
 
-class ObservePointerExtension final : public NodeExtension {
+  bool operator==(const ObservePointer&) const = default;
+};
+
+class ObservePointer::Extension final : public NodeExtension {
 public:
-  ObservePointerExtension(ViewNode&, const ObservePointer&) {}
+  Extension(ViewNode&, const ObservePointer& modifier) : ignored_pointer_(modifier.ignored_pointer) {}
 
-  void Update(ViewNode&, const ObservePointer&) {}
+  void Update(ViewNode&, const ObservePointer& modifier) {
+    ignored_pointer_ = modifier.ignored_pointer;
+  }
 
   bool HitTest(ViewNode& node, Point position) const override {
     return node.Bounds().Contains(position);
   }
 
   PointerResult OnPointer(ViewNode&, const PointerEvent& event) override {
-    return event.type == PointerEventType::Down ? PointerResult::Observe : PointerResult::Ignored;
+    received_pointer_events.push_back(event);
+    return event.pointer_id == ignored_pointer_ ? PointerResult::Ignored : PointerResult::Observe;
   }
-};
 
-struct ObservePointer {
-  using Extension = ObservePointerExtension;
-
-  bool operator==(const ObservePointer&) const = default;
+private:
+  std::optional<std::int64_t> ignored_pointer_;
 };
 
 struct StableExtension;
@@ -697,6 +702,7 @@ TEST_CASE("TestCapturedPointerPublishesInteractionCancel") {
 }
 
 TEST_CASE("TestObservedPointerPublishesOneInteractionLifecycle") {
+  received_pointer_events.clear();
   recorded_interactions.clear();
   TestPlatform platform;
   UiWindow runtime{ObservedInteractionEventApp, platform};
@@ -709,6 +715,49 @@ TEST_CASE("TestObservedPointerPublishesOneInteractionLifecycle") {
   REQUIRE(recorded_interactions[0].second.type == InteractionEvent::Type::Press);
   REQUIRE(recorded_interactions[1].second.type == InteractionEvent::Type::Release);
   REQUIRE(recorded_interactions[0].second.press_id == recorded_interactions[1].second.press_id);
+}
+
+TEST_CASE("Transform cancels each observed touch once and leaves ignored touches alone") {
+  received_pointer_events.clear();
+  pointer_clicks = 0;
+  static bool ignore_second;
+  ignore_second = GENERATE(false, true);
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return Column {
+      Text("Editor")
+          .With(huxerui::Frame{160, 100}, ObservePointer{ignore_second ? std::optional{2} : std::nullopt})
+          .OnClick([] { ++pointer_clicks; }),
+    }.With(TransformGesture{});
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {160, 100}});
+  runtime.BuildFrame();
+  const auto touch = [&](PointerEventType type, std::int64_t id, float x) {
+    runtime.HandlePointerEvent({type, id, {x, 30}, PointerDeviceKind::Touch});
+  };
+  const auto events_for = [](std::int64_t id) {
+    std::vector<PointerEventType> types;
+    for (const auto& event : received_pointer_events) {
+      if (event.pointer_id == id) types.push_back(event.type);
+    }
+    return types;
+  };
+
+  touch(PointerEventType::Down, 1, 20);
+  touch(PointerEventType::Down, 2, 60);
+  touch(PointerEventType::Move, 2, 80);
+  touch(PointerEventType::Up, 2, 80);
+  touch(PointerEventType::Up, 1, 20);
+  const std::vector observed{PointerEventType::Down, PointerEventType::Cancel};
+  REQUIRE(events_for(1) == observed);
+  REQUIRE(events_for(2) == (ignore_second ? std::vector{PointerEventType::Down} : observed));
+  REQUIRE(pointer_clicks == 0);
+
+  received_pointer_events.clear();
+  touch(PointerEventType::Down, 1, 20);
+  touch(PointerEventType::Up, 1, 20);
+  REQUIRE(events_for(1) == std::vector{PointerEventType::Down, PointerEventType::Up});
+  REQUIRE(pointer_clicks == 1);
 }
 
 TEST_CASE("TestActivationImplementationDoesNotInvalidateEqualExtensions") {

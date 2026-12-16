@@ -196,7 +196,8 @@ struct ScrollMotionFrameResult {
 
 class ScrollMotion {
 public:
-  void Stop(MountedNode& node, Axis axis, ScrollPhase phase = ScrollPhase::Cancel);
+  // Only interrupted momentum consumes a touch tap. Stopping overscroll settlement does not.
+  bool Stop(MountedNode& node, Axis axis, ScrollPhase phase = ScrollPhase::Cancel);
 
   bool StartMomentum(MountedNode& node, Axis axis, float velocity);
 
@@ -700,6 +701,8 @@ void UpdateInteraction(MountedNode& node, InteractionState state, std::optional<
 
 bool BuildPointerRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
 
+bool BuildPointerPressRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
+
 bool BuildContextMenuRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
 
 bool BuildPointerCursorRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
@@ -738,9 +741,9 @@ void ValidateScrollPhysics(const ScrollPhysics& physics);
 
 void NotifyScrollNodeActivity(MountedNode& node, Axis axis, ScrollSource source, ScrollPhase phase, float delta);
 
-void StopScrollNodeMotion(MountedNode& node, Axis axis, ScrollPhase phase = ScrollPhase::Cancel);
+bool StopScrollNodeMotion(MountedNode& node, Axis axis, ScrollPhase phase = ScrollPhase::Cancel);
 
-void StopScrollNodeMotion(MountedNode& node, ScrollPhase phase = ScrollPhase::Cancel);
+bool StopScrollNodeMotion(MountedNode& node, ScrollPhase phase = ScrollPhase::Cancel);
 
 float ApplyScrollTransaction(const std::vector<MountedNode*>& route, Axis axis, float delta, ScrollSource source,
                              std::vector<std::uint64_t>* direct_activity_nodes = nullptr,

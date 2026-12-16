@@ -117,9 +117,10 @@ public:
 
   /// Reports how an extension participates in the current pointer sequence.
   enum class PointerResult {
-    /// Rejects the sequence and performs no further observation.
+    /// On Down, rejects this pointer. No further events, including Up or Cancel, follow for this sequence.
     Ignored,
-    /// Keeps observing while another target may continue to own the sequence.
+    /// On Down, keeps this pointer pending without claiming it. If another recognizer takes ownership,
+    /// the extension receives Cancel for this pointer. Release any per-pointer state on either Up or Cancel.
     Observe,
     /// Accepts and consumes the sequence.
     Handled,

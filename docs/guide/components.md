@@ -436,7 +436,13 @@ return Canvas(content)
 
 `TransformEvent` reports incremental pan, scale, and clockwise rotation around the centroid from both multi-touch pointers and desktop trackpad pinch/rotation gestures (`device_kind == PointerDeviceKind::Trackpad`, `pointer_count == 0`), with logical coordinates and explicit cancellation; avoid duplicating built-in recognizers with raw pointer state machines or platform gesture hooks.
 
-For raw pointer input, `PointerEvent::changed_button` identifies the added/removed button, `pressed_buttons` and `IsButtonPressed()` report active chords (only the primary button drives built-in clicks, selection, drag, and scroll), `ViewEvents::Pointer` observes raw Down/Move/Up/Cancel on the deepest target, and `ViewEvents::PointerIntercept` returns `true` to claim exclusive ownership (canceling pending recognizers). Bind `ViewEvents::ContextMenuRequested` for context actions (receiving window-local position for secondary-button clicks or focused center for Context Menu / Shift+F10) without blocking primary clicks or scrolling behind the View.
+For raw pointer input, `PointerEvent::changed_button` identifies the added or removed button. `pressed_buttons` and `IsButtonPressed()` report active chords. Only the primary button drives built-in clicks, selection, drag, and scroll. `ViewEvents::Pointer` observes raw Down/Move/Up/Cancel on the deepest target.
+
+Bind `ViewEvents::PointerIntercept` directly to a View such as a `Canvas` to claim a pointer sequence. Return `true` to take ownership or `false` to keep observing while other handlers on the same hit route compete. A child that returns `false` still allows its parent to handle the click. This does not pass the press through to a sibling behind the child.
+
+When a `NodeExtension` tracks multiple touches, return `PointerResult::Observe` on each `Down` you track and remove that `pointer_id` on `Up` or `Cancel`. Returning `Ignored` on `Down` ends observation for that pointer immediately.
+
+Bind `ViewEvents::ContextMenuRequested` for context actions (receiving window-local position for secondary-button clicks or focused center for Context Menu / Shift+F10) without blocking primary clicks or scrolling behind the View.
 
 Use `ViewEvents::Hover` for mouse/pen presence without claiming pointer ownership (`position` is View-local, `window_position` is window-local; delivered directly without bubbling; disabled Views still receive it; touch never emits it; `PlatformView` owns native hover):
 

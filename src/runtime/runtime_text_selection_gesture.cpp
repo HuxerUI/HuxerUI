@@ -171,7 +171,7 @@ void detail::PointerInteraction::RecordTextSelectionTap(
   }
 
   std::vector<detail::MountedNode*> route;
-  if (!BuildPointerRoute(*runtime_state_.mounted_root_, event.position, route) ||
+  if (!BuildPointerPressRoute(*runtime_state_.mounted_root_, event.position, route) ||
       std::ranges::find(route, focused->identity, &detail::MountedNode::identity) == route.end()) {
     return;
   }

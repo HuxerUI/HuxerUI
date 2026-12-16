@@ -570,6 +570,93 @@ TEST_CASE("Keyboard context menu uses the focused View center") {
   REQUIRE(context_menu_positions == std::vector<Point>{{30.0F, 30.0F}});
 }
 
+TEST_CASE("PointerIntercept alone receives presses and follows the pointer outside the View") {
+  ResetGestureEvents();
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return Text("surface").With(huxerui::Frame{100, 40}).On<ViewEvents::PointerIntercept>(
+        [](const PointerEvent& event) {
+          gesture_events.push_back(PointerEventName(event.type));
+          return event.type == PointerEventType::Down;
+        }
+    );
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {100, 40}});
+  runtime.BuildFrame();
+
+  SECTION("Primary press") {
+    const auto device = GENERATE(PointerDeviceKind::Touch, PointerDeviceKind::Mouse, PointerDeviceKind::Pen);
+    Pointer(runtime, PointerEventType::Down, 1, {10, 20}, device);
+    Pointer(runtime, PointerEventType::Move, 1, {120, 20}, device);
+    Pointer(runtime, PointerEventType::Up, 1, {120, 20}, device);
+    REQUIRE(gesture_events == std::vector<std::string>{"down", "move", "up"});
+  }
+  SECTION("Secondary press") {
+    Pointer(runtime, PointerEventType::Down, 1, {10, 20}, PointerButton::Secondary, PointerButton::Secondary);
+    Pointer(runtime, PointerEventType::Up, 1, {10, 20}, PointerButton::Secondary, PointerButton::None);
+    REQUIRE(gesture_events == std::vector<std::string>{"down", "up"});
+  }
+}
+
+TEST_CASE("PointerIntercept on a child leaves the parent's raw target and click intact until accepted") {
+  ResetGestureEvents();
+  static bool accept;
+  accept = GENERATE(false, true);
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return Column {
+      Canvas([](PaintContext&, Size) {})
+          .With(huxerui::Frame{100, 40})
+          .On<ViewEvents::PointerIntercept>([](const PointerEvent& event) {
+            gesture_events.push_back(PointerEventName(event.type));
+            return accept;
+          }),
+    }.On<ViewEvents::Pointer>([](const PointerEvent& event) {
+      gesture_events.push_back("raw " + PointerEventName(event.type));
+    }).OnClick([] { gesture_events.emplace_back("click"); });
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {100, 40}});
+  runtime.BuildFrame();
+  ClickAt(runtime, {20, 20});
+  if (accept) {
+    REQUIRE(gesture_events == std::vector<std::string>{"down", "up"});
+  } else {
+    REQUIRE(gesture_events == std::vector<std::string>{"down", "raw down", "up", "raw up", "click"});
+  }
+}
+
+TEST_CASE("PointerIntercept only affects enabled press targets and leaves wheel input alone") {
+  ResetGestureEvents();
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    gesture_target_enabled = UseState(true);
+    return Stack {
+      Button("Behind")
+          .With(huxerui::Frame{100, 40})
+          .OnClick([] { ++gesture_clicks; })
+          .On<ViewEvents::ScrollInput>([](const ScrollInputEvent&) { return true; }),
+      Row {}.With(huxerui::Frame{100, 40}, Enabled(gesture_target_enabled))
+          .On<ViewEvents::PointerIntercept>([](const PointerEvent& event) {
+            gesture_events.push_back(PointerEventName(event.type));
+            return true;
+          }),
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {100, 40}});
+  runtime.BuildFrame();
+  const Point point{20, 20};
+  REQUIRE(runtime.HandleScrollInput({.position = point, .delta_y = 40}) == Point{0, 40});
+  ClickAt(runtime, point);
+  REQUIRE(gesture_events == std::vector<std::string>{"down", "up"});
+  REQUIRE(gesture_clicks == 0);
+
+  gesture_target_enabled = false;
+  runtime.BuildFrame();
+  ClickAt(runtime, point);
+  REQUIRE(gesture_clicks == 1);
+  REQUIRE(gesture_events.size() == 2);
+}
+
 TEST_CASE("PointerIntercept can own Down before raw delivery and retained recognizers") {
   ResetGestureEvents();
   TestPlatform platform;

@@ -898,6 +898,48 @@ TEST_CASE("TestTouchScrollOverTextFieldDoesNotFocusOrStartTextInput") {
   REQUIRE(text_field_scroll.Metrics().offset > 0.0F);
 }
 
+TEST_CASE("A touch that stops momentum preserves text focus, selection and keyboard state") {
+  ResetTextFieldState();
+  TextFieldPlatformInput text_input;
+  TestPlatform platform;
+  platform.platform_text_input = &text_input;
+  UiWindow runtime{ScrollableTextFieldApp, platform};
+  runtime.SetWindowMetrics({.viewport = {200, 80}});
+  runtime.BuildFrame();
+  const auto tap = [&](Point position) {
+    runtime.HandlePointerEvent({PointerEventType::Down, 1, position, PointerDeviceKind::Touch});
+    runtime.HandlePointerEvent({PointerEventType::Up, 1, position, PointerDeviceKind::Touch});
+  };
+  const bool focused = GENERATE(false, true);
+  if (focused) {
+    tap({50, 20});
+    runtime.BuildFrame();
+    platform.AdvanceTime(0.5);
+    REQUIRE(text_input.started_sessions == std::vector<TextInputSessionId>{1});
+  }
+  const auto selection = TextFieldShared().value.Get().selection;
+  const auto requests = text_input.show_requests.size();
+  runtime.HandlePointerEvent({PointerEventType::Down, 2, {20, 70}, PointerDeviceKind::Touch});
+  platform.AdvanceTime(0.016);
+  runtime.HandlePointerEvent({PointerEventType::Move, 2, {20, 60}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Up, 2, {20, 60}, PointerDeviceKind::Touch});
+  runtime.BuildFrame();
+  platform.AdvanceTime(0.016);
+  runtime.BuildFrame();
+  REQUIRE(text_field_scroll.Offset() > 10);
+
+  tap({20, 10});
+  REQUIRE(text_input.started_sessions.empty() == !focused);
+  REQUIRE(text_input.stopped_sessions.empty());
+  REQUIRE(text_input.show_requests.size() == requests);
+  REQUIRE(TextFieldShared().value.Get().selection == selection);
+
+  tap({20, 10});
+  REQUIRE(text_input.started_sessions == std::vector<TextInputSessionId>{1});
+  REQUIRE(text_input.show_requests.size() == requests + 1);
+  REQUIRE(TextFieldShared().value.Get().selection == TextSelection{1, 1});
+}
+
 TEST_CASE("TestTouchTapStartsTextInputOnReleaseAndRetapRequestsKeyboard") {
   ResetTextFieldState();
   TextFieldPlatformInput text_input;

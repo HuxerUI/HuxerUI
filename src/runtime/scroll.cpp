@@ -538,7 +538,7 @@ void ScrollMotion::Reset() noexcept {
   mode_ = Mode::Idle;
 }
 
-void ScrollMotion::Stop(MountedNode& node, Axis axis, ScrollPhase phase) {
+bool ScrollMotion::Stop(MountedNode& node, Axis axis, ScrollPhase phase) {
   const Mode mode = mode_;
   const float overscroll = std::exchange(overscroll_offset, 0.0F);
   Reset();
@@ -554,6 +554,7 @@ void ScrollMotion::Stop(MountedNode& node, Axis axis, ScrollPhase phase) {
     }
     InternalAccess::RequestFrame(*node.ui_window);
   }
+  return mode == Mode::Momentum;
 }
 
 bool ScrollMotion::StartMomentum(MountedNode& node, Axis axis, float velocity) {
@@ -765,18 +766,18 @@ bool AdvanceMountedNodeFrame(MountedNode& node, const FrameInfo& frame) {
   return AdvanceMountedNodeFrameImpl(node, frame, scroll_ancestors);
 }
 
-void StopScrollNodeMotion(MountedNode& node, Axis axis, ScrollPhase phase) {
-  if (node.scroll_state) {
-    node.scroll_state->Motion(axis).Stop(node, axis, phase);
-  }
+bool StopScrollNodeMotion(MountedNode& node, Axis axis, ScrollPhase phase) {
+  return node.scroll_state && node.scroll_state->Motion(axis).Stop(node, axis, phase);
 }
 
-void StopScrollNodeMotion(MountedNode& node, ScrollPhase phase) {
+bool StopScrollNodeMotion(MountedNode& node, ScrollPhase phase) {
+  bool interrupted_momentum = false;
   if (node.scroll_state) {
     for (Axis axis : node.scroll_state->Axes()) {
-      StopScrollNodeMotion(node, axis, phase);
+      interrupted_momentum |= StopScrollNodeMotion(node, axis, phase);
     }
   }
+  return interrupted_momentum;
 }
 
 namespace {

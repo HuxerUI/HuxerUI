@@ -59,7 +59,9 @@ return content.On<ViewEvents::PointerIntercept>([](const PointerEvent& event) {
 });
 ```
 
-Returning `false` on `Down` or `Move` keeps recognition pending; the first candidate returning `true` becomes sole owner before later candidates see that update. After acceptance, the node's current binding receives `Move`, `Up`, and `Cancel` out of bounds and later return values are ignored. Pending interceptors that saw the sequence receive `Cancel` once if another recognizer wins. Removal, disablement, incompatible replacement, or unmount never transfers ownership. Because interception advances only on `PointerEvent` dispatch, stationary deadline recognition uses retained recognizers (`LongPressGesture` or delayed `DragGesture`).
+An enabled interceptor participates in press hit testing even when it is the only binding. The raw pointer and click targets are resolved independently on that same route. The same press target takes precedence over title bar dragging and a `PlatformView` behind it. Within the shared View tree, an interceptor alone does not affect wheel, trackpad transform, cursor, or hover hit testing.
+
+Returning `false` on `Down` or `Move` keeps recognition pending. The first candidate returning `true` becomes sole owner before later candidates see that update. After acceptance, the node's current binding receives `Move`, `Up`, and `Cancel` out of bounds and later return values are ignored. Pending interceptors that saw the sequence receive `Cancel` once if another recognizer wins. Removal, disablement, incompatible replacement, or unmount never transfers ownership. Because interception advances only on `PointerEvent` dispatch, stationary deadline recognition uses retained recognizers (`LongPressGesture` or delayed `DragGesture`).
 
 ## Click, repeated taps, and context-menu requests
 
@@ -97,7 +99,9 @@ Recognizers snapshot the owning node's coordinate transform at creation and use 
 
 Each compatible scroll branch contributes one internal recognizer that walks the session's committed route through the transaction in [Scrolling](scrolling.md). After movement crosses slop, the deepest container able to consume movement (or touch boundary with terminal overscroll enabled) accepts. Descendant `DragGesture` and ancestor scroll recognizers compete purely by route order and thresholds; a delayed drag rejects pre-deadline movement, allowing scrolling to win.
 
-`NodeExtension::OnPointer` ([modifier.h](../../include/huxerui/modifier.h)) participates through a private recognition state: `Capture` or `Handled` on `Down` owns the sequence, `Observe` stays pending, `CancelTarget` accepts and cancels the raw target, and `Ignored` rejects. Immediate controls (`DrawerLayout`, `BottomSheet`, `ScrollBar`) use `OnPointer` directly, while deadline-based behaviors such as `Tooltip` touch long press use the internal recognizer path.
+`NodeExtension::OnPointer` ([modifier.h](../../include/huxerui/modifier.h)) participates independently for each pointer. On `Down`, `Capture` or `Handled` claims the sequence, `Observe` stays pending, and `Ignored` rejects further delivery for that pointer. `CancelTarget` claims ownership and cancels the raw target. When a parent `TransformGesture` takes ownership, each pending observation receives one `Cancel` before the transform starts. This ends the observation even if the finger remains on the screen.
+
+Immediate controls (`DrawerLayout`, `BottomSheet`, `ScrollBar`) use `OnPointer` directly, while deadline-based behaviors such as `Tooltip` touch long press use the internal recognizer path.
 
 `TextSelectionOverlay` is the sole pre-route arbitration entry because its committed handles and action menu are not mounted View nodes. When `Down` hits overlay geometry, it becomes the direct `PointerSession` owner, blocking underlying targets and sharing standard owner cancellation. Editor selection contributes private recognizers from the mounted text-selection capability to manage grapheme-aware ranges and IME coordination.
 

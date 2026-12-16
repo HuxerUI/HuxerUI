@@ -1577,12 +1577,15 @@ GestureDecision detail::PointerInteraction::UpdatePointerRecognition(
       return event.type == PointerEventType::Cancel ? GestureDecision::Reject : GestureDecision::Continue;
     }
 
-    detail::MountedNode* released = HitTestPointer(*runtime_state_.mounted_root_, event.position);
-    tap_state->activates = tap_state->activates && released && released->interaction.enabled &&
-                           released->identity == tap_state->node_identity;
-
     std::vector<detail::MountedNode*> route;
-    const bool has_route = BuildPointerRoute(*runtime_state_.mounted_root_, event.position, route);
+    const bool has_route = BuildPointerPressRoute(*runtime_state_.mounted_root_, event.position, route);
+    if (tap_state->activates) {
+      const auto released = std::find_if(route.rbegin(), route.rend(), [](const MountedNode* node) {
+        return HandlesPointerEvents(*node);
+      });
+      tap_state->activates = released != route.rend() && (*released)->interaction.enabled &&
+                             (*released)->identity == tap_state->node_identity;
+    }
     const auto owner = has_route
                            ? std::ranges::find_if(route, [&](const detail::MountedNode* node) {
                                return node->identity == tap_state->node_identity;
@@ -2068,7 +2071,7 @@ bool detail::PointerInteraction::CommitPendingPointerFocus(PointerSession& sessi
   std::vector<detail::MountedNode*> route;
   // A move or recomposition can change the route before touch focus commits.
   std::optional<std::uint64_t> released;
-  if (runtime_state_.mounted_root_ && BuildPointerRoute(*runtime_state_.mounted_root_, event.position, route)) {
+  if (runtime_state_.mounted_root_ && BuildPointerPressRoute(*runtime_state_.mounted_root_, event.position, route)) {
     if (PreventsFocusChange(route)) {
       return false;
     }
@@ -2131,7 +2134,7 @@ void detail::PointerInteraction::HandlePointerDown(const PointerEvent& event) {
   const bool primary = initiating_button == PointerButton::Primary && !HasMultipleButtons(pressed_buttons);
   const bool secondary = initiating_button == PointerButton::Secondary && !HasMultipleButtons(pressed_buttons);
   std::vector<detail::MountedNode*> route;
-  const auto build_route = secondary ? BuildContextMenuRoute : BuildPointerRoute;
+  const auto build_route = secondary ? BuildContextMenuRoute : BuildPointerPressRoute;
   if (!build_route(*runtime_state_.mounted_root_, event.position, route) &&
       (event.device_kind != PointerDeviceKind::Touch || initiating_button != PointerButton::Primary)) {
     return;
@@ -2139,17 +2142,13 @@ void detail::PointerInteraction::HandlePointerDown(const PointerEvent& event) {
   if (!primary) {
     runtime_state_.text_->ResetSelectionGesture();
   }
-  if (primary) {
-    for (detail::MountedNode* node : route) {
-      if (IsScrollContainer(*node)) {
-        StopScrollNodeMotion(*node);
-      }
-    }
-  }
 
   PointerSession session;
   session.route.reserve(route.size());
-  for (const detail::MountedNode* node : route) {
+  for (detail::MountedNode* node : route) {
+    if (primary && IsScrollContainer(*node)) {
+      session.interrupted_momentum |= StopScrollNodeMotion(*node);
+    }
     session.route.push_back(node->identity);
   }
   session.down_position = event.position;
@@ -2481,6 +2480,13 @@ void detail::PointerInteraction::HandlePointerUp(const PointerEvent& event) {
         RefreshHover(false);
       }
     }
+    return;
+  }
+
+  // Wait until release so a drag, long press or transform can still claim the touch.
+  if (session.device_kind == PointerDeviceKind::Touch && session.interrupted_momentum && !session.owner) {
+    auto stopped = pointer_sessions_.extract(captured);
+    CancelPointerSession(stopped.mapped(), event);
     return;
   }
 
