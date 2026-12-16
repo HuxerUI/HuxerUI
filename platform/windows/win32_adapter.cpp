@@ -66,6 +66,7 @@
 #include "win32_system_tray.h"
 #include "win32_text_input.h"
 #include "win32_ui_dispatcher.h"
+#include "win32_vsync_pacer.h"
 #include "application/window_internal.h"
 #include "macros_internal.h"
 
@@ -77,6 +78,7 @@ constexpr UINT kRenderMessage = WM_APP + 1;
 constexpr UINT kWindowCommandMessage = WM_APP + 3;
 constexpr UINT kFullscreenMessage = WM_APP + 4;
 constexpr UINT kApplicationDragMessage = WM_APP + 5;
+constexpr UINT kVsyncMessage = WM_APP + 6;
 constexpr UINT_PTR kFrameTimer = 1;
 #if !defined(HUXERUI_WINDOWS_7_COMPAT)
 constexpr UINT_PTR kDirectManipulationTimer = 2;
@@ -1543,6 +1545,7 @@ public:
 
   ~WindowsRuntime() override {
     Retire();
+    vsync_pacer_.Shutdown();
     if (system_tray_) {
       system_tray_->SetWindow(nullptr);
     }
@@ -1592,6 +1595,10 @@ public:
 
   void UnregisterUiWindow(WindowsUiWindow* window) noexcept {
     std::erase(live_windows_, window);
+  }
+
+  Win32VsyncPacer& VsyncPacer() noexcept {
+    return vsync_pacer_;
   }
 
   void RefreshDisplays();
@@ -1840,6 +1847,7 @@ private:
   Win32Api win32_api_;
   std::vector<Win32DisplayMapping> display_mappings_;
   std::vector<WindowsUiWindow*> live_windows_;
+  Win32VsyncPacer vsync_pacer_{kVsyncMessage};
   std::shared_ptr<Win32SystemTrayTransport> system_tray_;
   std::shared_ptr<LocalNotificationTransport> notifications_;
   bool single_instance_ = false;
@@ -1927,35 +1935,59 @@ public:
 
   void RequestFrameAt(double deadline) override {
     if (const std::optional<double> scheduled = frame_coordinator_.Request(deadline, Now(), window_ != nullptr)) {
-      ScheduleFrame(*scheduled);
+      ScheduleFrame(*scheduled, false);
     }
   }
 
-  void ScheduleFrame(double deadline) {
-    const double delay_seconds = std::max(0.0, deadline - Now());
+  void CancelFrameTimer() noexcept {
+    if (timer_armed_ && window_ != nullptr) {
+      KillTimer(window_, kFrameTimer);
+    }
+    timer_armed_ = false;
+    timer_deadline_.reset();
+  }
+
+  void CancelVsyncRequest() noexcept {
+    ++vsync_generation_;
+    if (vsync_requested_ && registered_runtime_ != nullptr && window_ != nullptr) {
+      registered_runtime_->VsyncPacer().Cancel(window_);
+    }
+    vsync_requested_ = false;
+  }
+
+  void ScheduleFrame(double deadline, bool pace_to_vsync = false) {
+    const double now = Now();
+    const double delay_seconds = std::max(0.0, deadline - now);
     if (delay_seconds <= 0.0) {
-      if (timer_armed_) {
-        KillTimer(window_, kFrameTimer);
-        timer_armed_ = false;
-        timer_deadline_.reset();
+      CancelFrameTimer();
+      if (render_message_posted_) {
+        return;
       }
-      if (!render_message_posted_) {
+      const bool can_pace = registered_runtime_ != nullptr && window_ != nullptr;
+      const bool recent_commit =
+          can_pace && last_frame_commit_time_.has_value() &&
+          (now - *last_frame_commit_time_) < (registered_runtime_->VsyncPacer().RefreshIntervalSeconds() * 0.5);
+      if (can_pace && (pace_to_vsync || vsync_requested_ || recent_commit)) {
+        if (!vsync_requested_) {
+          const WPARAM token = ++vsync_generation_;
+          vsync_requested_ = true;
+          registered_runtime_->VsyncPacer().Request(window_, token, last_frame_commit_time_);
+        }
+        return;
+      }
+      if (window_ != nullptr) {
         render_message_posted_ = PostMessageW(window_, kRenderMessage, 0, 0) != FALSE;
       }
       return;
     }
 
-    if (render_message_posted_) {
+    if (render_message_posted_ || vsync_requested_) {
       return;
     }
     if (timer_armed_ && timer_deadline_.has_value() && *timer_deadline_ <= deadline) {
       return;
     }
-    if (timer_armed_) {
-      KillTimer(window_, kFrameTimer);
-      timer_armed_ = false;
-      timer_deadline_.reset();
-    }
+    CancelFrameTimer();
     const double milliseconds = std::ceil(delay_seconds * 1000.0);
     const double bounded = std::clamp(milliseconds, 1.0, static_cast<double>(std::numeric_limits<UINT>::max()));
     timer_armed_ = SetTimer(window_, kFrameTimer, static_cast<UINT>(bounded), nullptr) != 0;
@@ -2366,6 +2398,8 @@ private:
   }
 
   void Cleanup() noexcept {
+    CancelFrameTimer();
+    CancelVsyncRequest();
     if (registered_runtime_ != nullptr) {
       registered_runtime_->UnregisterUiWindow(this);
       registered_runtime_ = nullptr;
@@ -2468,7 +2502,7 @@ private:
 
   void FlushDeferredFrame() {
     if (const std::optional<double> deadline = frame_coordinator_.TakeDeferred(window_ != nullptr)) {
-      ScheduleFrame(*deadline);
+      ScheduleFrame(*deadline, true);
     }
   }
 
@@ -2499,6 +2533,8 @@ private:
 
   void CommitFrameAndInvalidate() {
     frame_coordinator_.Commit([&] {
+      CancelVsyncRequest();
+      last_frame_commit_time_ = Now();
       const auto previous_revision = committed_frame_ ? committed_frame_->revision : 0;
       const FrameCommit& commit = BuildFrameOrErrorPage([](const char* message) noexcept {
         try {
@@ -3056,6 +3092,8 @@ private:
       text_input_.SetDpiScale(DpiScale());
       return 0;
     case WM_DESTROY:
+      CancelFrameTimer();
+      CancelVsyncRequest();
 #if !defined(HUXERUI_WINDOWS_7_COMPAT)
       SetDirectManipulationPolling(false);
       direct_manipulation_.Shutdown();
@@ -3211,12 +3249,21 @@ private:
         platform_views_->DidPresent();
       }
       if (const std::optional<double> deadline = frame_coordinator_.EndPaint(window_ != nullptr)) {
-        ScheduleFrame(*deadline);
+        ScheduleFrame(*deadline, true);
       }
       return 0;
     }
     case kRenderMessage:
       render_message_posted_ = false;
+      if (frame_coordinator_.FrameBuildPending()) {
+        CommitFrameAndInvalidate();
+      }
+      return 0;
+    case kVsyncMessage:
+      if (w_param != vsync_generation_) {
+        return 0;
+      }
+      vsync_requested_ = false;
       if (frame_coordinator_.FrameBuildPending()) {
         CommitFrameAndInvalidate();
       }
@@ -3385,7 +3432,10 @@ private:
   std::optional<Size> maximum_size_;
   bool first_nc_calc_ = true;
   bool render_message_posted_ = false;
+  bool vsync_requested_ = false;
+  WPARAM vsync_generation_ = 0;
   bool timer_armed_ = false;
+  std::optional<double> last_frame_commit_time_;
   FrameCoordinator frame_coordinator_;
   MouseTrackingArea mouse_tracking_area_ = MouseTrackingArea::None;
   PointerCursorKind pointer_cursor_kind_ = PointerCursorKind::Default;

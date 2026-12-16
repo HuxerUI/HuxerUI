@@ -36,6 +36,7 @@ set(HUXERUI_PLATFORM_SOURCE_FILES
         "${HUXERUI_PROJECT_DIR}/platform/windows/win32_system_tray.cpp"
         "${HUXERUI_PROJECT_DIR}/platform/windows/win32_text_input.cpp"
         "${HUXERUI_PROJECT_DIR}/platform/windows/win32_ui_dispatcher.cpp"
+        "${HUXERUI_PROJECT_DIR}/platform/windows/win32_vsync_pacer.cpp"
 )
 set(HUXERUI_PLATFORM_COMPILE_DEFINITIONS
         UNICODE
