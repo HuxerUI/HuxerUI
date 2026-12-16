@@ -1956,9 +1956,9 @@ bool HasCoreShell(const PlatformDriver& platform) {
   return platform.Id() == "android" || platform.Id() == "ios";
 }
 
-std::vector<const PlatformDriver*> ResolveBuildPlatforms(const Project& project, BuildOptions& options,
-                                                         std::string_view command,
-                                                         ShellUse shells = ShellUse::Required) {
+std::vector<const PlatformDriver*> ResolvePlatformSelection(const Project& project, BuildOptions& options,
+                                                            std::string_view command,
+                                                            ShellUse shells = ShellUse::Required) {
   std::vector<const PlatformDriver*> platforms;
   if (!options.platforms) {
     const PlatformDriver* current = FindPlatformDriver(CurrentHostId());
@@ -2035,6 +2035,11 @@ std::vector<const PlatformDriver*> ResolveBuildPlatforms(const Project& project,
   if (options.java_home && !builds_android) {
     throw UsageError("--java-home is supported only for Android builds");
   }
+  return platforms;
+}
+
+void ValidatePlatformEnvironment(const Project& project, std::span<const PlatformDriver* const> platforms,
+                                 ShellUse shells = ShellUse::Required) {
   for (const PlatformDriver* platform : platforms) {
     if (shells == ShellUse::Required &&
         std::find(project.platforms.begin(), project.platforms.end(), platform->Id()) == project.platforms.end()) {
@@ -2054,6 +2059,13 @@ std::vector<const PlatformDriver*> ResolveBuildPlatforms(const Project& project,
       }
     }
   }
+}
+
+std::vector<const PlatformDriver*> ResolveBuildPlatforms(const Project& project, BuildOptions& options,
+                                                         std::string_view command,
+                                                         ShellUse shells = ShellUse::Required) {
+  std::vector<const PlatformDriver*> platforms = ResolvePlatformSelection(project, options, command, shells);
+  ValidatePlatformEnvironment(project, platforms, shells);
   return platforms;
 }
 
@@ -2421,11 +2433,8 @@ McppBuild PrepareMcppBuild(const Project& project, BuildOptions& options, std::s
   }
   // The profile the release overrides select is a usage question, answered before the platforms are checked.
   auto mcpp_options = McppOptions(project, {}, options);
-  if (!project.unknown_platforms.empty()) {
-    throw std::runtime_error("unknown platform directory: " + project.unknown_platforms.front());
-  }
-  std::vector<const PlatformDriver*> platforms =
-      ResolveBuildPlatforms(project, options, command, options.no_shell ? ShellUse::Optional : ShellUse::Required);
+  const ShellUse shells = options.no_shell ? ShellUse::Optional : ShellUse::Required;
+  std::vector<const PlatformDriver*> platforms = ResolvePlatformSelection(project, options, command, shells);
   if (options.no_shell) {
     for (const PlatformDriver* platform : platforms) {
       if (!HasCoreShell(*platform)) {
@@ -2448,6 +2457,10 @@ McppBuild PrepareMcppBuild(const Project& project, BuildOptions& options, std::s
     }
   }
   ApplyMcppOptionRules(options, through_shell, error);
+  if (!project.unknown_platforms.empty()) {
+    throw std::runtime_error("unknown platform directory: " + project.unknown_platforms.front());
+  }
+  ValidatePlatformEnvironment(project, platforms, shells);
   ResolveJavaHome(options, working_directory);
   ResolveIosExportOptions(options, working_directory);
   mcpp_options.abis = options.abis;
@@ -2523,11 +2536,8 @@ int RunMcppLibraryBuild(const Project& project, BuildOptions& options, const std
     throw UsageError("--no-shell applies only to application builds; library builds do not use an application shell");
   }
   auto mcpp_options = McppOptions(project, {}, options);
-  if (!project.unknown_platforms.empty()) {
-    throw std::runtime_error("unknown platform directory: " + project.unknown_platforms.front());
-  }
   const std::vector<const PlatformDriver*> platforms =
-      ResolveBuildPlatforms(project, options, {}, ShellUse::Library);
+      ResolvePlatformSelection(project, options, {}, ShellUse::Library);
   for (const std::string& abi : options.abis) {
     try {
       static_cast<void>(mcpp::AbiTriple(platforms.front()->Id(), abi));
@@ -2539,6 +2549,10 @@ int RunMcppLibraryBuild(const Project& project, BuildOptions& options, const std
       std::filesystem::is_regular_file(project.root / "platform/android/build.gradle") &&
       std::ranges::any_of(platforms, [](const PlatformDriver* platform) { return platform->Id() == "android"; });
   ApplyMcppOptionRules(options, builds_android_gradle, error);
+  if (!project.unknown_platforms.empty()) {
+    throw std::runtime_error("unknown platform directory: " + project.unknown_platforms.front());
+  }
+  ValidatePlatformEnvironment(project, platforms, ShellUse::Library);
   ResolveJavaHome(options, working_directory);
   ResolveIosExportOptions(options, working_directory);
   mcpp_options.abis = options.abis;
