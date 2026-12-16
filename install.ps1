@@ -22,6 +22,28 @@ function Fail([string]$Message) {
     throw "HuxerUI installer: $Message"
 }
 
+function Enable-Tls12 {
+    try {
+        $Protocol = [Net.ServicePointManager]::SecurityProtocol
+        if ([int]$Protocol -ne 0 -and -not ($Protocol -band [Net.SecurityProtocolType]::Tls12)) {
+            [Net.ServicePointManager]::SecurityProtocol = $Protocol -bor [Net.SecurityProtocolType]::Tls12
+        }
+    } catch {
+        # Ignore on runtimes that manage TLS exclusively outside ServicePointManager.
+    }
+}
+
+function Invoke-SdkDownload([string]$Uri, [string]$OutFile) {
+    Enable-Tls12
+    $PreviousProgressPreference = $ProgressPreference
+    $ProgressPreference = "SilentlyContinue"
+    try {
+        Invoke-WebRequest -Uri $Uri -OutFile $OutFile -UseBasicParsing
+    } finally {
+        $ProgressPreference = $PreviousProgressPreference
+    }
+}
+
 function Get-AbsolutePath([string]$Path) {
     if ([System.IO.Path]::IsPathRooted($Path)) {
         return [System.IO.Path]::GetFullPath($Path)
@@ -129,48 +151,280 @@ function Assert-SafePrefix([string]$Path) {
     }
 }
 
-function Set-UserEnvironment([string]$SdkRoot) {
-    $OldHome = [Environment]::GetEnvironmentVariable("HUXERUI_HOME", "User")
-    $OldPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    $Entries = [System.Collections.Generic.List[string]]::new()
-    if ($OldPath) {
-        foreach ($Entry in $OldPath.Split(";", [System.StringSplitOptions]::RemoveEmptyEntries)) {
-            if ($OldHome -and $Entry.Equals((Join-Path $OldHome "bin"), [System.StringComparison]::OrdinalIgnoreCase)) {
-                continue
-            }
-            if (-not $Entry.Equals((Join-Path $SdkRoot "bin"), [System.StringComparison]::OrdinalIgnoreCase)) {
-                $Entries.Add($Entry)
+function Normalize-PathEntry([string]$Entry) {
+    if ([string]::IsNullOrWhiteSpace($Entry)) {
+        return ""
+    }
+    $Normalized = $Entry.Trim()
+    if ($Normalized.Length -ge 2 -and $Normalized.StartsWith('"') -and $Normalized.EndsWith('"')) {
+        $Normalized = $Normalized.Substring(1, $Normalized.Length - 2).Trim()
+    }
+    if ([string]::IsNullOrWhiteSpace($Normalized)) {
+        return ""
+    }
+    $Normalized = $Normalized.Replace('/', '\')
+    if ($Normalized -match '^[A-Za-z]:\\+$') {
+        return $Normalized.Substring(0, 3)
+    }
+    if ($Normalized.Length -gt 1) {
+        $Normalized = $Normalized.TrimEnd('\')
+    }
+    return $Normalized
+}
+
+function Update-PathList(
+    [string]$RawPath,
+    [string[]]$RemoveBins = @(),
+    [string]$AddBin = "",
+    [switch]$Prepend
+) {
+    $RemoveSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($RemoveBins) {
+        foreach ($Bin in $RemoveBins) {
+            $NormalizedBin = Normalize-PathEntry $Bin
+            if ($NormalizedBin) {
+                [void]$RemoveSet.Add($NormalizedBin)
             }
         }
     }
-    $Entries.Add((Join-Path $SdkRoot "bin"))
-    try {
-        [Environment]::SetEnvironmentVariable("HUXERUI_HOME", $SdkRoot, "User")
-        [Environment]::SetEnvironmentVariable("Path", ($Entries -join ";"), "User")
-    } catch {
-        [Environment]::SetEnvironmentVariable("HUXERUI_HOME", $OldHome, "User")
-        [Environment]::SetEnvironmentVariable("Path", $OldPath, "User")
-        throw
+    $NormalizedAdd = Normalize-PathEntry $AddBin
+    if ($NormalizedAdd) {
+        [void]$RemoveSet.Add($NormalizedAdd)
+    }
+
+    $Entries = [System.Collections.Generic.List[string]]::new()
+    if ($Prepend -and $NormalizedAdd) {
+        $Entries.Add($NormalizedAdd)
+    }
+    if ($RawPath) {
+        foreach ($Entry in $RawPath.Split(";", [System.StringSplitOptions]::RemoveEmptyEntries)) {
+            $NormalizedEntry = Normalize-PathEntry $Entry
+            if (-not $NormalizedEntry -or $RemoveSet.Contains($NormalizedEntry)) {
+                continue
+            }
+            $Entries.Add($Entry)
+        }
+    }
+    if (-not $Prepend -and $NormalizedAdd) {
+        $Entries.Add($NormalizedAdd)
+    }
+    return ($Entries -join ";")
+}
+
+function Test-PathContainsBin([string]$RawPath, [string]$ExpectedBin) {
+    $Target = Normalize-PathEntry $ExpectedBin
+    if (-not $RawPath -or -not $Target) {
+        return $false
+    }
+    foreach ($Entry in $RawPath.Split(";", [System.StringSplitOptions]::RemoveEmptyEntries)) {
+        if ((Normalize-PathEntry $Entry).Equals($Target, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Get-RegistryEnvironmentSnapshot([Microsoft.Win32.RegistryKey]$EnvKey) {
+    $NoExpand = [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames
+    $HomeValue = $EnvKey.GetValue("HUXERUI_HOME", $null, $NoExpand)
+    $HasHome = ($null -ne $HomeValue)
+    $HomeKind = if ($HasHome) {
+        $EnvKey.GetValueKind("HUXERUI_HOME")
+    } else {
+        [Microsoft.Win32.RegistryValueKind]::String
+    }
+    $PathValue = $EnvKey.GetValue("Path", $null, $NoExpand)
+    $HasPath = ($null -ne $PathValue)
+    $PathKind = if ($HasPath) {
+        $EnvKey.GetValueKind("Path")
+    } else {
+        [Microsoft.Win32.RegistryValueKind]::ExpandString
+    }
+    return [pscustomobject]@{
+        HasHome  = $HasHome
+        Home     = if ($HasHome) { [string]$HomeValue } else { $null }
+        HomeKind = $HomeKind
+        HasPath  = $HasPath
+        Path     = if ($HasPath) { [string]$PathValue } else { $null }
+        PathKind = $PathKind
     }
 }
 
-function Remove-UserEnvironment([string]$SdkRoot) {
-    $CurrentHome = [Environment]::GetEnvironmentVariable("HUXERUI_HOME", "User")
-    if (-not $CurrentHome -or
-        -not $CurrentHome.Equals($SdkRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-        return
+function Set-RegistryPathValue([Microsoft.Win32.RegistryKey]$EnvKey, [string]$PathValue) {
+    if ([string]::IsNullOrEmpty($PathValue)) {
+        $EnvKey.DeleteValue("Path", $false)
+    } else {
+        $EnvKey.SetValue("Path", $PathValue, [Microsoft.Win32.RegistryValueKind]::ExpandString)
     }
-    $CurrentPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    $Entries = [System.Collections.Generic.List[string]]::new()
-    if ($CurrentPath) {
-        foreach ($Entry in $CurrentPath.Split(";", [System.StringSplitOptions]::RemoveEmptyEntries)) {
-            if (-not $Entry.Equals((Join-Path $SdkRoot "bin"), [System.StringComparison]::OrdinalIgnoreCase)) {
-                $Entries.Add($Entry)
+    $EnvKey.Flush()
+}
+
+function Restore-RegistryPathValue([Microsoft.Win32.RegistryKey]$EnvKey, [pscustomobject]$Snapshot) {
+    if ($Snapshot.HasPath) {
+        $EnvKey.SetValue("Path", $Snapshot.Path, $Snapshot.PathKind)
+    } else {
+        $EnvKey.DeleteValue("Path", $false)
+    }
+    $EnvKey.Flush()
+}
+
+function Update-ProcessEnvironment([string]$SdkRoot, [string[]]$PreviousBins = @()) {
+    $NormalizedRoot = Normalize-PathEntry $SdkRoot
+    $SdkBin = Normalize-PathEntry (Join-Path $NormalizedRoot "bin")
+    $RemoveBins = [System.Collections.Generic.List[string]]::new()
+    if ($PreviousBins) {
+        foreach ($Bin in $PreviousBins) {
+            if ($Bin) {
+                $RemoveBins.Add($Bin)
             }
         }
     }
-    [Environment]::SetEnvironmentVariable("HUXERUI_HOME", $null, "User")
-    [Environment]::SetEnvironmentVariable("Path", ($Entries -join ";"), "User")
+    $ProcessHome = [Environment]::GetEnvironmentVariable("HUXERUI_HOME", "Process")
+    if ($ProcessHome) {
+        $RemoveBins.Add((Join-Path $ProcessHome "bin"))
+    }
+    $CurrentProcessPath = [Environment]::GetEnvironmentVariable("Path", "Process")
+    $NewProcessPath = Update-PathList -RawPath $CurrentProcessPath -RemoveBins $RemoveBins.ToArray() -AddBin $SdkBin -Prepend
+    [Environment]::SetEnvironmentVariable("HUXERUI_HOME", $NormalizedRoot, "Process")
+    [Environment]::SetEnvironmentVariable("Path", $NewProcessPath, "Process")
+}
+
+function Remove-ProcessEnvironment([string]$SdkRoot) {
+    $NormalizedRoot = Normalize-PathEntry $SdkRoot
+    $SdkBin = Normalize-PathEntry (Join-Path $NormalizedRoot "bin")
+    $ProcessHome = [Environment]::GetEnvironmentVariable("HUXERUI_HOME", "Process")
+    if ($ProcessHome -and (Normalize-PathEntry $ProcessHome).Equals($NormalizedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        [Environment]::SetEnvironmentVariable("HUXERUI_HOME", $null, "Process")
+    }
+    $CurrentProcessPath = [Environment]::GetEnvironmentVariable("Path", "Process")
+    if ($CurrentProcessPath) {
+        $NewProcessPath = Update-PathList -RawPath $CurrentProcessPath -RemoveBins @($SdkBin)
+        [Environment]::SetEnvironmentVariable("Path", $NewProcessPath, "Process")
+    }
+}
+
+# Write Path directly with REG_EXPAND_SZ first so %VAR% entries stay intact, then update HUXERUI_HOME via .NET
+# to trigger its native WM_SETTINGCHANGE broadcast without compiling helper C# code via Add-Type.
+function Set-UserEnvironment([string]$SdkRoot) {
+    $NormalizedRoot = Normalize-PathEntry $SdkRoot
+    $SdkBin = Normalize-PathEntry (Join-Path $NormalizedRoot "bin")
+    $Snapshot = $null
+    $RemoveBins = [System.Collections.Generic.List[string]]::new()
+
+    $EnvKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
+    if ($null -eq $EnvKey) {
+        Fail "cannot open HKCU\Environment to configure user environment variables"
+    }
+    try {
+        $Snapshot = Get-RegistryEnvironmentSnapshot $EnvKey
+        if ($Snapshot.HasHome -and $Snapshot.Home) {
+            $RemoveBins.Add((Join-Path $Snapshot.Home "bin"))
+            if ($Snapshot.HomeKind -eq [Microsoft.Win32.RegistryValueKind]::ExpandString) {
+                $ExpandedHome = [Environment]::ExpandEnvironmentVariables($Snapshot.Home)
+                if ($ExpandedHome) {
+                    $RemoveBins.Add((Join-Path $ExpandedHome "bin"))
+                }
+            }
+        }
+        $NewPath = Update-PathList -RawPath $Snapshot.Path -RemoveBins $RemoveBins.ToArray() -AddBin $SdkBin
+        Set-RegistryPathValue $EnvKey $NewPath
+    } finally {
+        $EnvKey.Dispose()
+    }
+
+    try {
+        [Environment]::SetEnvironmentVariable("HUXERUI_HOME", $NormalizedRoot, "User")
+
+        $VerifyKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $false)
+        if ($null -eq $VerifyKey) {
+            Fail "cannot reopen HKCU\Environment to verify user environment variables"
+        }
+        try {
+            $Verified = Get-RegistryEnvironmentSnapshot $VerifyKey
+        } finally {
+            $VerifyKey.Dispose()
+        }
+        if (-not $Verified.HasHome -or
+            -not (Normalize-PathEntry $Verified.Home).Equals($NormalizedRoot, [System.StringComparison]::OrdinalIgnoreCase) -or
+            -not $Verified.HasPath -or
+            -not (Test-PathContainsBin $Verified.Path $SdkBin)) {
+            Fail "user environment verification failed in HKCU\Environment for $([Environment]::UserName)"
+        }
+    } catch {
+        $OriginalError = $_
+        try {
+            $RollbackKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
+            if ($null -ne $RollbackKey) {
+                try {
+                    Restore-RegistryPathValue $RollbackKey $Snapshot
+                    if ($Snapshot.HasHome -and $Snapshot.HomeKind -ne [Microsoft.Win32.RegistryValueKind]::String) {
+                        $RollbackKey.SetValue("HUXERUI_HOME", $Snapshot.Home, $Snapshot.HomeKind)
+                        $RollbackKey.Flush()
+                    }
+                } finally {
+                    $RollbackKey.Dispose()
+                }
+            }
+            if (-not $Snapshot.HasHome) {
+                [Environment]::SetEnvironmentVariable("HUXERUI_HOME", $null, "User")
+            } elseif ($Snapshot.HomeKind -eq [Microsoft.Win32.RegistryValueKind]::String) {
+                [Environment]::SetEnvironmentVariable("HUXERUI_HOME", $Snapshot.Home, "User")
+            }
+        } catch {
+            Write-Warning "HuxerUI installer: failed to restore previous user environment: $_"
+        }
+        throw $OriginalError
+    }
+
+    Update-ProcessEnvironment $NormalizedRoot $RemoveBins.ToArray()
+}
+
+function Remove-UserEnvironment([string]$SdkRoot) {
+    $NormalizedRoot = Normalize-PathEntry $SdkRoot
+    $SdkBin = Normalize-PathEntry (Join-Path $NormalizedRoot "bin")
+    $EnvKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
+    if ($null -eq $EnvKey) {
+        Remove-ProcessEnvironment $NormalizedRoot
+        return
+    }
+    $MatchesUserHome = $false
+    try {
+        $Snapshot = Get-RegistryEnvironmentSnapshot $EnvKey
+        if ($Snapshot.HasHome -and
+            (Normalize-PathEntry $Snapshot.Home).Equals($NormalizedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $MatchesUserHome = $true
+            if ($Snapshot.HasPath) {
+                $NewPath = Update-PathList -RawPath $Snapshot.Path -RemoveBins @($SdkBin)
+                Set-RegistryPathValue $EnvKey $NewPath
+            }
+        }
+    } finally {
+        $EnvKey.Dispose()
+    }
+    if ($MatchesUserHome) {
+        [Environment]::SetEnvironmentVariable("HUXERUI_HOME", $null, "User")
+    }
+    Remove-ProcessEnvironment $NormalizedRoot
+}
+
+function Write-UserEnvironmentSummary([string]$SdkRoot, [switch]$IncludeCurrentSessionHint) {
+    $NormalizedRoot = Normalize-PathEntry $SdkRoot
+    $SdkBin = Normalize-PathEntry (Join-Path $NormalizedRoot "bin")
+    $UserName = [Environment]::UserName
+    $UserDomain = [Environment]::UserDomainName
+    $Account = if ($UserDomain -and -not $UserDomain.Equals($UserName, [System.StringComparison]::OrdinalIgnoreCase)) {
+        "$UserDomain\$UserName"
+    } else {
+        $UserName
+    }
+    Write-Host "Updated user environment ($Account):"
+    Write-Host "  HUXERUI_HOME = $NormalizedRoot"
+    Write-Host "  User Path   += $SdkBin"
+    if ($IncludeCurrentSessionHint) {
+        Write-Host "Current PowerShell session updated (when run directly). For other terminals or IDEs (VS Code, CLion, Windows Terminal), restart the entire application."
+    } else {
+        Write-Host "Restart the terminal or IDE (the entire application for VS Code, CLion, or Windows Terminal) to use the updated user environment."
+    }
 }
 
 function Test-SdkLink([string]$Path) {
@@ -201,7 +455,7 @@ function Assert-SdkSelection([string]$Root, [string]$ExpectedVersion) {
 
 function Write-SdkSelection {
     Write-Host "Selected HuxerUI SDK $Version at $Prefix"
-    Write-Host "Restart the terminal to use the updated user environment."
+    Write-UserEnvironmentSummary $Prefix
 }
 
 function Select-Sdk {
@@ -344,7 +598,7 @@ if ($LocalSdkDir) {
         Fail "SDK directory does not match this host (windows-$HostArchitecture): $LocalSdkDir"
     }
     if ((Test-Path -LiteralPath $Prefix) -and -not (Test-HuxerUISdk $Prefix)) {
-        Fail "installation prefix exists but is not a HuxerUI SDK: $Prefix"
+        Fail "installation prefix exists but is not a HuxerUI SDK: $Prefix (choose another directory with -Prefix <path>)"
     }
     $NormalizedPrefix = Normalize-DirectoryPath $Prefix
     if ($NormalizedPrefix.Equals($LocalSdkDir, [StringComparison]::OrdinalIgnoreCase)) {
@@ -368,7 +622,7 @@ if ($LocalSdkDir) {
             Remove-Item -LiteralPath "$Prefix.huxerui-lock"
         }
         Write-Host "HuxerUI SDK installed at $Prefix"
-        Write-Host "Restart the terminal to use the updated user environment."
+        Write-UserEnvironmentSummary $Prefix -IncludeCurrentSessionHint
         exit 0
     }
     Confirm-Action "Install HuxerUI SDK`n  Source: $LocalSdkDir`n  SDK: $Prefix"
@@ -376,6 +630,9 @@ if ($LocalSdkDir) {
     $ReleaseTag = $null
     if (-not $Archive) {
         if (-not $Version) {
+            Enable-Tls12
+            $PreviousProgressPreference = $ProgressPreference
+            $ProgressPreference = "SilentlyContinue"
             try {
                 $Response = (Invoke-WebRequest -Uri "$RepositoryUrl/releases/latest" -Method Head -UseBasicParsing).BaseResponse
                 $ReleaseUri = if ($Response -is [System.Net.HttpWebResponse]) {
@@ -385,6 +642,8 @@ if ($LocalSdkDir) {
                 }
             } catch {
                 Fail "failed to resolve the latest HuxerUI release: $_"
+            } finally {
+                $ProgressPreference = $PreviousProgressPreference
             }
 
             $TagPrefix = [regex]::Escape("$RepositoryUrl/releases/tag/")
@@ -418,7 +677,7 @@ if ($LocalSdkDir) {
     }
     $PackagePlatform = $Matches[1]
     if ((Test-Path -LiteralPath $Prefix) -and -not (Test-HuxerUISdk $Prefix)) {
-        Fail "installation prefix exists but is not a HuxerUI SDK: $Prefix"
+        Fail "installation prefix exists but is not a HuxerUI SDK: $Prefix (choose another directory with -Prefix <path>)"
     }
 
     if ($Update) {
@@ -525,8 +784,9 @@ try {
         }
         if (-not $Archive) {
             $Archive = Join-Path $TemporaryDirectory $ArchiveName
-            Invoke-WebRequest -Uri $ArchiveSource -OutFile $Archive -UseBasicParsing
-            Invoke-WebRequest -Uri "$ArchiveSource.sha256" -OutFile "$Archive.sha256" -UseBasicParsing
+            Write-Host "Downloading $ArchiveName..."
+            Invoke-SdkDownload $ArchiveSource $Archive
+            Invoke-SdkDownload "$ArchiveSource.sha256" "$Archive.sha256"
         }
 
         $ChecksumPath = "$Archive.sha256"
@@ -558,7 +818,8 @@ try {
         } finally {
             $Zip.Dispose()
         }
-        Expand-Archive -LiteralPath $Archive -DestinationPath $ExtractDirectory
+        Write-Host "Extracting $ArchiveName..."
+        [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $ExtractDirectory)
         $ExtractedSdk = Join-Path $ExtractDirectory $ArchiveRoot
         if (-not (Test-HuxerUISdk $ExtractedSdk)) {
             Fail "archive does not contain a complete HuxerUI SDK"
@@ -634,6 +895,6 @@ if ($Sdk) {
 } else {
     Write-Host "HuxerUI SDK installed at $Prefix"
     if (-not $Update) {
-        Write-Host "Restart the terminal to use the updated user environment."
+        Write-UserEnvironmentSummary $Prefix -IncludeCurrentSessionHint
     }
 }
