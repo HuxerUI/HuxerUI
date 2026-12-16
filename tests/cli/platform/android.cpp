@@ -507,3 +507,70 @@ TEST_CASE("HuxerUICliEnablesPrivateDeploymentOnlyForAndroidDebugWatch") {
   REQUIRE(std::find(release.front().arguments.begin(), release.front().arguments.end(), "-PhuxeruiWatch=true") ==
           release.front().arguments.end());
 }
+
+TEST_CASE("HuxerUICliPlansAndroidLibraryBuildCommands") {
+  TemporaryDirectory temporary;
+  const std::filesystem::path sdk = temporary.Path() / "android-sdk";
+  const std::filesystem::path toolchain = sdk / "ndk/29.0.14206865/build/cmake/android.toolchain.cmake";
+  const std::filesystem::path ninja = sdk / "cmake/3.22.1/bin/ninja";
+  std::filesystem::create_directories(toolchain.parent_path());
+  std::filesystem::create_directories(ninja.parent_path());
+  std::ofstream(toolchain) << "# fake toolchain\n";
+  std::ofstream(ninja) << "# fake ninja\n";
+
+  huxerui::cli::PlatformCommandContext context;
+  context.project_root = temporary.Path() / "camera_lib";
+  context.huxerui_home = temporary.Path() / "huxerui-sdk";
+  context.build_directory = temporary.Path() / "camera_lib/.huxerui/build/android/debug";
+  context.profile = "debug";
+  std::filesystem::create_directories(context.project_root);
+
+  REQUIRE_THROWS_WITH(huxerui::cli::detail::AndroidLibraryBuildCommands(context, "linux", {}, temporary.Path() / "empty"),
+                      "Android NDK 29.0.14206865 is unavailable; run 'huxerui doctor android'");
+
+  // A common-only library builds arm64-v8a and x86_64 via CMake without invoking Gradle.
+  const auto multi_abi = huxerui::cli::detail::AndroidLibraryBuildCommands(context, "linux", {}, sdk);
+  REQUIRE(multi_abi.size() == 4);
+  REQUIRE(multi_abi[0].executable == "cmake");
+  REQUIRE(std::ranges::find(multi_abi[0].arguments, "-DANDROID_ABI=arm64-v8a") != multi_abi[0].arguments.end());
+  REQUIRE(std::ranges::find(multi_abi[0].arguments, "-DANDROID_STL=c++_static") != multi_abi[0].arguments.end());
+  REQUIRE(std::ranges::find(multi_abi[0].arguments, "-DCMAKE_TOOLCHAIN_FILE=" + toolchain.string()) !=
+          multi_abi[0].arguments.end());
+  REQUIRE(multi_abi[1].arguments ==
+          std::vector<std::string>{"--build", (context.build_directory / "arm64-v8a").string(), "--config", "Debug"});
+  REQUIRE(std::ranges::find(multi_abi[2].arguments, "-DANDROID_ABI=x86_64") != multi_abi[2].arguments.end());
+  REQUIRE(multi_abi[3].arguments ==
+          std::vector<std::string>{"--build", (context.build_directory / "x86_64").string(), "--config", "Debug"});
+
+  // When platform/android/build.gradle exists, Gradle assembles the Android library module after CMake builds.
+  const std::filesystem::path android_shell = context.project_root / "platform/android";
+  std::filesystem::create_directories(android_shell);
+  std::ofstream(android_shell / "build.gradle") << "plugins { id 'com.android.library' }\n";
+  context.profile = "release";
+  context.abis = {"arm64-v8a"};
+  context.optimization = "size";
+  context.lto = true;
+  context.profiling = true;
+
+  const auto with_gradle = huxerui::cli::detail::AndroidLibraryBuildCommands(context, "windows", {}, sdk);
+  REQUIRE(with_gradle.size() == 3);
+  REQUIRE(std::ranges::find(with_gradle[0].arguments, "-DHUXERUI_OPTIMIZATION=size") != with_gradle[0].arguments.end());
+  REQUIRE(std::ranges::find(with_gradle[0].arguments, "-DHUXERUI_ENABLE_LTO=ON") != with_gradle[0].arguments.end());
+  REQUIRE(std::ranges::find(with_gradle[0].arguments, "-DHUXERUI_ENABLE_PROFILING=ON") !=
+          with_gradle[0].arguments.end());
+  REQUIRE(with_gradle[1].arguments ==
+          std::vector<std::string>{"--build", context.build_directory.string(), "--config", "Release"});
+  REQUIRE(std::filesystem::path(with_gradle[2].executable).generic_string() ==
+          (android_shell / "gradlew.bat").generic_string());
+  REQUIRE(with_gradle[2].arguments == std::vector<std::string>{"assembleRelease"});
+  REQUIRE(with_gradle[2].working_directory == android_shell);
+
+  // Termux builds natively with CMake and passes packaged aapt2 to Gradle when platform/android exists.
+  REQUIRE_THROWS_WITH(huxerui::cli::detail::AndroidLibraryBuildCommands(context, "android", {}),
+                      "HuxerUI Termux aapt2 is unavailable; run 'huxerui doctor android'");
+  const std::filesystem::path termux_aapt2 = "/data/data/com.termux/files/usr/bin/aapt2";
+  const auto termux = huxerui::cli::detail::AndroidLibraryBuildCommands(context, "android", termux_aapt2);
+  REQUIRE(termux.size() == 3);
+  REQUIRE(termux[2].arguments ==
+          std::vector<std::string>{"-Pandroid.aapt2FromMavenOverride=" + termux_aapt2.string(), "assembleRelease"});
+}

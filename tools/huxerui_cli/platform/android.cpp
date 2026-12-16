@@ -591,6 +591,12 @@ public:
     return detail::AndroidBuildCommands(context, CurrentHostId(), aapt2.value_or(std::filesystem::path{}));
   }
 
+  std::vector<ProcessCommand> LibraryBuildCommands(const PlatformCommandContext& context) const override {
+    const std::optional<std::filesystem::path> aapt2 =
+        CurrentHostId() == "android" ? FindExecutable("aapt2") : std::optional<std::filesystem::path>{};
+    return detail::AndroidLibraryBuildCommands(context, CurrentHostId(), aapt2.value_or(std::filesystem::path{}));
+  }
+
   std::vector<ProcessCommand> RunCommands(const PlatformCommandContext& context) const override {
     return detail::AndroidRunCommands(context, CurrentHostId());
   }
@@ -675,6 +681,100 @@ AndroidBuildCommands(const PlatformCommandContext& context, std::string_view hos
     arguments.push_back("-PhuxeruiWatch=true");
   }
   return {{wrapper.string(), std::move(arguments), shell}};
+}
+
+std::vector<ProcessCommand>
+AndroidLibraryBuildCommands(const PlatformCommandContext& context, std::string_view host_id,
+                            const std::filesystem::path& aapt2, const std::filesystem::path& sdk_override) {
+  const std::string configuration = ProfileConfiguration(context.profile);
+  const std::filesystem::path shell = context.project_root / "platform/android";
+  const bool has_gradle_library = std::filesystem::is_regular_file(shell / "build.gradle");
+  std::vector<ProcessCommand> commands;
+
+  if (host_id == "android") {
+    commands = DesktopBuildCommands(context);
+    if (!commands.empty()) {
+      std::erase(commands.front().arguments, "-DHUXERUI_PACKAGE=OFF");
+    }
+    if (has_gradle_library) {
+      if (aapt2.empty()) {
+        throw std::runtime_error("HuxerUI Termux aapt2 is unavailable; run 'huxerui doctor android'");
+      }
+      commands.push_back({(shell / "gradlew").string(),
+                          {"-Pandroid.aapt2FromMavenOverride=" + aapt2.string(), "assemble" + configuration},
+                          shell});
+    }
+    return commands;
+  }
+
+  EnvironmentRequest request;
+  request.project_root = context.project_root;
+  const std::filesystem::path sdk = sdk_override.empty() ? AndroidSdkRoot(request) : sdk_override;
+  const std::string ndk = AndroidVersion(request, "huxeruiNdkVersion", android_ndk_version);
+  const std::filesystem::path toolchain = sdk / "ndk" / ndk / "build/cmake/android.toolchain.cmake";
+  if (sdk.empty() || !std::filesystem::is_regular_file(toolchain)) {
+    throw std::runtime_error("Android NDK " + ndk + " is unavailable; run 'huxerui doctor android'");
+  }
+
+  std::optional<std::filesystem::path> ninja = FindExecutable("ninja", context.environment);
+  if (!ninja) {
+    const std::string ninja_name = host_id == "windows" ? "ninja.exe" : "ninja";
+    std::error_code error;
+    for (const auto& entry : std::filesystem::directory_iterator(sdk / "cmake", error)) {
+      const std::filesystem::path candidate = entry.path() / "bin" / ninja_name;
+      if (std::filesystem::is_regular_file(candidate) &&
+          (!ninja || entry.path().filename() > ninja->parent_path().parent_path().filename())) {
+        ninja = candidate;
+      }
+    }
+  }
+
+  const std::vector<std::string> abis =
+      context.abis.empty() ? std::vector<std::string>{"arm64-v8a", "x86_64"} : context.abis;
+  for (const std::string& abi : abis) {
+    const std::filesystem::path abi_build =
+        context.abis.size() == 1 ? context.build_directory : context.build_directory / abi;
+    std::vector<std::string> configure_arguments{
+        "-S",
+        context.project_root.string(),
+        "-B",
+        abi_build.string(),
+        "-DCMAKE_TOOLCHAIN_FILE=" + toolchain.string(),
+        "-DANDROID_ABI=" + abi,
+        "-DANDROID_PLATFORM=android-" + std::string(android_min_sdk),
+        "-DANDROID_STL=c++_static",
+        "-DCMAKE_BUILD_TYPE=" + configuration,
+        "-DHUXERUI_HOME=" + context.huxerui_home.string(),
+    };
+    std::string generator = context.cmake_generator;
+    if (generator.empty() && !std::filesystem::is_regular_file(abi_build / "CMakeCache.txt") &&
+        !ReadEnvironmentVariable("CMAKE_GENERATOR") && ninja) {
+      generator = "Ninja";
+    }
+    if (!generator.empty()) {
+      configure_arguments.insert(configure_arguments.begin(), {"-G", generator});
+      if (generator == "Ninja" && ninja) {
+        configure_arguments.push_back("-DCMAKE_MAKE_PROGRAM=" + ninja->string());
+      }
+    }
+    if (context.optimization) {
+      configure_arguments.push_back("-DHUXERUI_OPTIMIZATION=" + *context.optimization);
+    }
+    if (context.lto) {
+      configure_arguments.push_back(std::string("-DHUXERUI_ENABLE_LTO=") + (*context.lto ? "ON" : "OFF"));
+    }
+    if (context.profiling) {
+      configure_arguments.push_back("-DHUXERUI_ENABLE_PROFILING=ON");
+    }
+    commands.push_back({"cmake", std::move(configure_arguments), context.project_root});
+    commands.push_back({"cmake", {"--build", abi_build.string(), "--config", configuration}, context.project_root});
+  }
+
+  if (has_gradle_library) {
+    const std::filesystem::path wrapper = shell / (host_id == "windows" ? "gradlew.bat" : "gradlew");
+    commands.push_back({wrapper.string(), {"assemble" + configuration}, shell});
+  }
+  return commands;
 }
 
 std::vector<ProcessCommand> AndroidRunCommands(const PlatformCommandContext& context, std::string_view host_id) {

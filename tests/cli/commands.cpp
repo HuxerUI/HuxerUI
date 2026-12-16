@@ -693,3 +693,143 @@ TEST_CASE("HuxerUICliDoctorEmitsAnOperationScopedJsonPlan") {
   REQUIRE(Invoke(temporary.Path(), {"setup", "android", "--json"}).result == 2);
   REQUIRE(Invoke(temporary.Path(), {"doctor", "android", "--operation", "devices", "--format", "rpm"}).result == 2);
 }
+
+TEST_CASE("HuxerUICliDispatchesLibraryBuildsAndExampleSelection") {
+  TemporaryDirectory temporary;
+  REQUIRE(Invoke(temporary.Path(), {"--help"}).output.find("[-e|--example <name>]") != std::string::npos);
+  for (const std::string_view command : {"build", "run", "package", "open"}) {
+    REQUIRE(Invoke(temporary.Path(), {command, "--help"}).output.find("[-e|--example <name>]") != std::string::npos);
+  }
+
+  for (const std::initializer_list<std::string_view> missing_value : {
+           std::initializer_list<std::string_view>{"build", "windows", "-e"},
+           std::initializer_list<std::string_view>{"build", "windows", "--example", "--help"},
+           std::initializer_list<std::string_view>{"doctor", "-e", "--json"},
+           std::initializer_list<std::string_view>{"platform", "add", "linux", "-e"},
+       }) {
+    const Invocation invocation = Invoke(temporary.Path(), missing_value);
+    REQUIRE(invocation.result == 2);
+    REQUIRE(invocation.error.find("requires a value") != std::string::npos);
+  }
+  for (const std::initializer_list<std::string_view> duplicate_value : {
+           std::initializer_list<std::string_view>{"build", "windows", "-e", "a", "--example", "b"},
+           std::initializer_list<std::string_view>{"doctor", "-e", "a", "--example", "b"},
+           std::initializer_list<std::string_view>{"platform", "add", "linux", "-e", "a", "--example", "b"},
+       }) {
+    const Invocation invocation = Invoke(temporary.Path(), duplicate_value);
+    REQUIRE(invocation.result == 2);
+    REQUIRE(invocation.error.find("--example may be specified only once") != std::string::npos);
+  }
+
+  REQUIRE(Invoke(temporary.Path(), {"create", "library", "chart-kit", "--platform", "macos", "--agent", "none", "--yes"})
+              .result == 0);
+  const std::filesystem::path library = temporary.Path() / "chart-kit";
+  const std::filesystem::path basic = library / "examples/basic";
+  std::filesystem::rename(library / "examples/preview", basic);
+
+  // Inside an example directory, commands already operate on that application and reject --example.
+  const Invocation from_example = Invoke(basic, {"build", "macos", "-e", "basic", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
+  REQUIRE(from_example.result == 2);
+  REQUIRE(from_example.error.find("--example applies only to library projects") != std::string::npos);
+  REQUIRE(Invoke(basic, {"doctor", "-e", "basic"}).result == 2);
+  REQUIRE(Invoke(basic, {"platform", "add", "linux", "-e", "basic"}).result == 2);
+
+  // Add a second example to verify multi-example enforcement across run, open, package, doctor, and build.
+  REQUIRE(Invoke(library / "examples", {"create", "app", "showcase", "--platform", "macos", "--agent", "none", "--yes"})
+              .result == 0);
+  const std::filesystem::path showcase = library / "examples/showcase";
+
+  const Invocation ambiguous_run = Invoke(library, {"run", "macos", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
+  REQUIRE(ambiguous_run.result == 2);
+  REQUIRE(ambiguous_run.error.find("multiple example applications found (basic, showcase); specify --example <name>") !=
+          std::string::npos);
+
+  const Invocation ambiguous_open = Invoke(library, {"open", "ios", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
+  REQUIRE(ambiguous_open.result == 2);
+  REQUIRE(ambiguous_open.error.find("multiple example applications found (basic, showcase); specify --example <name>") !=
+          std::string::npos);
+
+  const Invocation library_package = Invoke(library, {"package", "macos", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
+  REQUIRE(library_package.result == 2);
+  REQUIRE(library_package.error.find("library packaging is not yet supported; specify --example <name>") !=
+          std::string::npos);
+
+  const Invocation example_package =
+      Invoke(library, {"package", "linux", "-e", "basic", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
+  REQUIRE(example_package.result == 1);
+  REQUIRE(example_package.error.find("platform is not enabled by this project: linux") != std::string::npos);
+
+  // Doctor on a multi-example library diagnoses the library root unless --example or --operation run selects an app.
+  const Invocation root_doctor = Invoke(library, {"doctor", "macos"});
+  REQUIRE(root_doctor.output.find("Project: " + library.string()) != std::string::npos);
+  REQUIRE(root_doctor.output.find("C++ modules: import chart_kit\n") != std::string::npos);
+
+  const Invocation run_doctor = Invoke(library, {"doctor", "macos", "--operation", "run"});
+  REQUIRE(run_doctor.result == 2);
+  REQUIRE(run_doctor.error.find("multiple example applications found (basic, showcase); specify --example <name>") !=
+          std::string::npos);
+
+  const Invocation targeted_doctor = Invoke(library, {"doctor", "macos", "-e", "showcase"});
+  REQUIRE(targeted_doctor.output.find("Project: " + showcase.string()) != std::string::npos);
+  REQUIRE(targeted_doctor.output.find("C++ modules: import chart_kit\n") != std::string::npos);
+
+  // Library-root mcpp builds reject --no-shell, while example mcpp builds proceed to the mcpp engine check.
+  const ScopedPath empty(temporary.Path() / "no-tools");
+  const Invocation library_no_shell = Invoke(library, {"build", "android", "--build-system", "mcpp", "--no-shell"});
+  REQUIRE(library_no_shell.result == 2);
+  REQUIRE(library_no_shell.error.find("--no-shell applies only to application builds") != std::string::npos);
+
+  const Invocation example_no_shell =
+      Invoke(library, {"build", "android", "--build-system", "mcpp", "--no-shell", "-e", "basic"});
+  REQUIRE(example_no_shell.result == 1);
+  REQUIRE(example_no_shell.error.find("mcpp is unavailable") != std::string::npos);
+
+#if !defined(_WIN32)
+  // Verify end-to-end CMake and mcpp execution for both library-root builds (even with zero examples) and -e <name>.
+  const std::filesystem::path tools = temporary.Path() / "tools";
+  const std::filesystem::path log = temporary.Path() / "commands.log";
+  std::filesystem::create_directories(tools);
+  {
+    std::ofstream cmake_script(tools / "cmake");
+    cmake_script << "#!/bin/sh\n"
+                 << "if [ \"$1\" = \"--version\" ]; then echo 'cmake version 3.30.0'; exit 0; fi\n"
+                 << "printf 'cmake %s\\n' \"$*\" >> \"" << log.string() << "\"\n";
+    std::ofstream mcpp_script(tools / "mcpp");
+    mcpp_script << "#!/bin/sh\n"
+                << "if [ \"$1\" = \"--version\" ]; then echo 'mcpp 2026.11.17.1'; exit 0; fi\n"
+                << "printf 'mcpp %s\\n' \"$*\" >> \"" << log.string() << "\"\n";
+  }
+  std::filesystem::permissions(tools / "cmake", std::filesystem::perms::owner_all);
+  std::filesystem::permissions(tools / "mcpp", std::filesystem::perms::owner_all);
+  const ScopedPath stub_tools(tools);
+  const std::string host{huxerui::cli::CurrentHostId()};
+
+  if (host != "macos") {
+    REQUIRE(Invoke(library, {"platform", "add", host, "-e", "showcase"}).result == 0);
+  }
+  const Invocation example_build =
+      Invoke(library, {"build", host, "-e", "showcase", "--build-system", "cmake", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
+  INFO(example_build.error);
+  REQUIRE(example_build.result == 0);
+  REQUIRE(example_build.output.find("Building " + host + " (debug) with cmake") != std::string::npos);
+  REQUIRE(Read(log).find("cmake -S " + showcase.string()) != std::string::npos);
+
+  std::filesystem::remove(log);
+  std::filesystem::remove_all(library / "examples");
+  const Invocation cmake_library_build =
+      Invoke(library, {"build", "--build-system", "cmake", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
+  INFO(cmake_library_build.error);
+  REQUIRE(cmake_library_build.result == 0);
+  REQUIRE(cmake_library_build.output.find("Building library for " + host + " (debug) with cmake") != std::string::npos);
+  const std::string cmake_library_log = Read(log);
+  REQUIRE(cmake_library_log.find("cmake -S " + library.string()) != std::string::npos);
+  REQUIRE(cmake_library_log.find("HUXERUI_PACKAGE") == std::string::npos);
+
+  std::filesystem::remove(log);
+  const Invocation mcpp_library_build = Invoke(library, {"build", "--build-system", "mcpp", "--config", "release"});
+  INFO(mcpp_library_build.error);
+  REQUIRE(mcpp_library_build.result == 0);
+  REQUIRE(mcpp_library_build.output.find("Building library for " + host + " (release) with mcpp") != std::string::npos);
+  REQUIRE(Read(log).find("mcpp build") != std::string::npos);
+#endif
+}

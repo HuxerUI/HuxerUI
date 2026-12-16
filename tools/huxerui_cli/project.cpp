@@ -1106,13 +1106,86 @@ BuildSystem Project::DefaultBuildSystem() const noexcept {
   return build_systems.empty() ? BuildSystem::CMake : build_systems.front();
 }
 
-Project ResolveApplicationProject(const Project& project) {
-  const std::filesystem::path preview = project.root / "examples/preview";
-  if ((std::filesystem::is_regular_file(preview / "CMakeLists.txt") || IsMcppProjectRoot(preview)) &&
-      IsLibraryRoot(project.root)) {
-    return InspectProjectRoot(project.root / "examples/preview");
+bool IsLibraryProject(const Project& project) {
+  return IsLibraryRoot(project.root);
+}
+
+std::vector<Project> DiscoverExampleProjects(const Project& project) {
+  if (!IsLibraryProject(project)) {
+    return {};
   }
-  return project;
+  const std::filesystem::path examples_root = project.root / "examples";
+  if (!std::filesystem::is_directory(examples_root)) {
+    return {};
+  }
+  std::vector<std::filesystem::path> directories;
+  for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(examples_root)) {
+    if (!entry.is_directory()) {
+      continue;
+    }
+    const std::string name = entry.path().filename().string();
+    if (name.empty() || name.front() == '.') {
+      continue;
+    }
+    const std::filesystem::path& candidate = entry.path();
+    const bool has_declaration = std::filesystem::is_regular_file(candidate / "CMakeLists.txt") ||
+                                 IsMcppProjectRoot(candidate);
+    if (has_declaration && !IsLibraryRoot(candidate)) {
+      directories.push_back(candidate);
+    }
+  }
+  std::ranges::sort(directories, {}, [](const std::filesystem::path& path) { return path.filename().string(); });
+  std::vector<Project> examples;
+  examples.reserve(directories.size());
+  for (const std::filesystem::path& directory : directories) {
+    examples.push_back(InspectProjectRoot(directory));
+  }
+  return examples;
+}
+
+Project ResolveApplicationProject(const Project& project, std::string_view example_name) {
+  if (!IsLibraryProject(project)) {
+    if (!example_name.empty()) {
+      throw std::invalid_argument("--example applies only to library projects");
+    }
+    return project;
+  }
+  if (!example_name.empty() &&
+      (example_name == "." || example_name == ".." || example_name.find('/') != std::string_view::npos ||
+       example_name.find('\\') != std::string_view::npos)) {
+    throw std::invalid_argument("--example must name a directory under examples/");
+  }
+
+  const std::vector<Project> examples = DiscoverExampleProjects(project);
+  const auto join_names = [&examples] {
+    std::string joined;
+    for (const Project& candidate : examples) {
+      joined += (joined.empty() ? "" : ", ") + candidate.root.filename().string();
+    }
+    return joined;
+  };
+
+  if (!example_name.empty()) {
+    const auto found = std::ranges::find_if(examples, [example_name](const Project& candidate) {
+      return candidate.root.filename().string() == example_name;
+    });
+    if (found != examples.end()) {
+      return *found;
+    }
+    if (examples.empty()) {
+      throw std::invalid_argument("library has no example applications under examples/");
+    }
+    throw std::invalid_argument("unknown example: " + std::string(example_name) +
+                                "; available examples: " + join_names());
+  }
+  if (examples.empty()) {
+    throw std::invalid_argument("library has no example applications under examples/");
+  }
+  if (examples.size() > 1) {
+    throw std::invalid_argument("multiple example applications found (" + join_names() +
+                                "); specify --example <name>");
+  }
+  return examples.front();
 }
 
 void CreateProject(const std::filesystem::path& destination, const ProjectTemplate& project_template,
@@ -1224,28 +1297,49 @@ std::string_view McppPackageVersion() noexcept {
 }
 
 void AddProjectPlatforms(const Project& project, const ProjectTemplate& project_template,
-    std::span<const PlatformDriver* const> platforms) {
+                         std::span<const PlatformDriver* const> platforms, std::string_view example_name) {
   if (platforms.empty()) {
     throw std::invalid_argument("at least one platform is required");
   }
   const auto* library = std::get_if<LibraryTemplateContext>(&project_template);
+  if (library == nullptr && !example_name.empty()) {
+    throw std::invalid_argument("--example applies only to library projects");
+  }
   const ProjectTemplateContext& context = ProjectContext(project_template);
-  const std::filesystem::path shell_root = library == nullptr ? project.root / "platform"
-                                                              : project.root / "examples/preview/platform";
-  const ProjectTemplateContext shell_context = library == nullptr ? context : PreviewContext(*library);
+  std::vector<std::pair<std::filesystem::path, ProjectTemplateContext>> shell_targets;
+  if (library == nullptr) {
+    shell_targets.emplace_back(project.root / "platform", context);
+  } else {
+    const std::vector<Project> examples = !example_name.empty()
+                                              ? std::vector<Project>{ResolveApplicationProject(project, example_name)}
+                                              : DiscoverExampleProjects(project);
+    for (const Project& example : examples) {
+      ProjectTemplateContext example_context = PreviewContext(*library);
+      if (std::filesystem::is_regular_file(example.root / "HuxerUIProject.cmake") || !example.Declares(BuildSystem::CMake)) {
+        const ProjectTemplate loaded = LoadProjectTemplate(example);
+        if (const auto* app = std::get_if<ProjectTemplateContext>(&loaded)) {
+          example_context = *app;
+          example_context.source_style = HasModuleSources(example.root) ? SourceStyle::Modules : SourceStyle::Headers;
+        }
+      }
+      shell_targets.emplace_back(example.root / "platform", std::move(example_context));
+    }
+  }
 
   std::vector<GeneratedTree> generated;
-  generated.reserve(platforms.size() * 2);
+  generated.reserve(platforms.size() * (shell_targets.size() + 1));
   for (const PlatformDriver* platform : platforms) {
-    if (library != nullptr) {
+    if (library != nullptr && example_name.empty()) {
       GeneratedTree package = platform->CreateLibraryPackage(*library, project.root);
       if (!package.files.empty() && !std::filesystem::exists(package.directory)) {
         generated.push_back(std::move(package));
       }
     }
-    std::filesystem::path shell_destination = shell_root / platform->Id();
-    if (!std::filesystem::exists(shell_destination)) {
-      generated.push_back({std::move(shell_destination), platform->CreateShell(shell_context)});
+    for (const auto& [shell_root, shell_context] : shell_targets) {
+      std::filesystem::path shell_destination = shell_root / platform->Id();
+      if (!std::filesystem::exists(shell_destination)) {
+        generated.push_back({std::move(shell_destination), platform->CreateShell(shell_context)});
+      }
     }
   }
   if (generated.empty()) {

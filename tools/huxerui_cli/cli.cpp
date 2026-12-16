@@ -60,7 +60,7 @@ constexpr std::array agent_skill_mappings{
 
 constexpr std::string_view build_options =
     "[--build-system cmake|mcpp] [-d|--device <id>] [--config debug|release] [--generator <name>] [--sdk <path>] "
-    "[--java-home <path>] [--no-shell]";
+    "[--java-home <path>] [--no-shell] [-e|--example <name>]";
 constexpr std::string_view package_format_option = " [-f|--format appimage|deb|rpm]";
 constexpr std::string_view watch_option_help = "--watch rebuilds and relaunches the selected application after edits.\n";
 constexpr std::string_view sdk_option_help =
@@ -78,7 +78,9 @@ void PrintBuildOptions(std::ostream& output) {
          << "--config defaults to debug for build and run, and release for package.\n"
          << "--profile enables profiling in a source build selected with --sdk <path>.\n"
          << "Build, run, and package accept --abi <abi-list> for a single platform.\n"
-         << "They also accept --optimization default|size|minsize and --lto on|off.\n";
+         << "They also accept --optimization default|size|minsize and --lto on|off.\n"
+         << "In a library project, build targets the library itself unless -e or --example <name> selects an example\n"
+         << "under examples/; run selects a single example automatically or requires --example <name> when several exist.\n";
 }
 
 void PrintPackageOptions(std::ostream& output) {
@@ -88,7 +90,7 @@ void PrintPackageOptions(std::ostream& output) {
 void PrintBuildHelp(std::ostream& output, std::string_view command) {
   output << "Usage:\n  huxerui " << command;
   if (command == "open") {
-    output << " ios [--build-system cmake|mcpp] [--sdk <path>]\n\n" << sdk_option_help;
+    output << " ios [--build-system cmake|mcpp] [--sdk <path>] [-e|--example <name>]\n\n" << sdk_option_help;
     return;
   }
   const auto platforms = command == "build" ? "[platform-list]" : command == "run" ? "<platform>" : "<platform-list>";
@@ -162,14 +164,14 @@ void PrintHelp(std::ostream& output) {
          << "  huxerui create [library <name>] [--build-system <build-system-list>] "
             "[--namespace <cpp-namespace>] [--target <public-cmake-target>] "
             "[--id <project-id>] [-p|--platform <platform-list>] [--agent <agent-list>] [--yes]\n"
-         << "  huxerui platform add <platform-list>\n"
-         << "  huxerui doctor [platform-list] [--operation build|run|package|devices] [--json]\n"
-         << "  huxerui setup <platform-list> [--operation build|run|package|devices] [--yes]\n"
+         << "  huxerui platform add <platform-list> [-e|--example <name>]\n"
+         << "  huxerui doctor [platform-list] [--operation build|run|package|devices] [-e|--example <name>] [--json]\n"
+         << "  huxerui setup <platform-list> [--operation build|run|package|devices] [-e|--example <name>] [--yes]\n"
          << sdk_commands << "  huxerui devices [platform]\n"
          << "  huxerui build [platform-list] " << build_options << '\n'
          << "  huxerui run <platform> " << build_options << " [--watch]\n"
          << "  huxerui package <platform-list> " << build_options << package_format_option << '\n'
-         << "  huxerui open ios [--build-system cmake|mcpp] [--sdk <path>]\n"
+         << "  huxerui open ios [--build-system cmake|mcpp] [--sdk <path>] [-e|--example <name>]\n"
          << "  huxerui --version\n\n";
   output << "Command aliases:\n";
   for (const auto& [alias, command] : command_aliases) {
@@ -762,14 +764,39 @@ int RunCreate(std::span<const std::string_view> arguments, const std::filesystem
 
 int RunPlatform(std::span<const std::string_view> arguments, const std::filesystem::path& working_directory,
                 std::ostream& output) {
-  if (arguments.size() != 3 || arguments[1] != "add") {
-    throw UsageError("platform usage: huxerui platform add <platform-list>");
+  if (arguments.size() < 3 || arguments[1] != "add") {
+    throw UsageError("platform usage: huxerui platform add <platform-list> [-e|--example <name>]");
+  }
+  std::optional<std::string_view> platform_list;
+  std::optional<std::string_view> example;
+  for (std::size_t index = 2; index < arguments.size(); ++index) {
+    const std::string_view argument = arguments[index];
+    if (argument == "-e" || argument == "--example") {
+      if (example) {
+        throw UsageError("--example may be specified only once");
+      }
+      if (++index >= arguments.size() || arguments[index].empty() || arguments[index].starts_with('-')) {
+        throw UsageError(std::string(argument) + " requires a value");
+      }
+      example = arguments[index];
+    } else if (!argument.starts_with('-') && !platform_list) {
+      platform_list = argument;
+    } else {
+      throw UsageError("platform usage: huxerui platform add <platform-list> [-e|--example <name>]");
+    }
+  }
+  if (!platform_list) {
+    throw UsageError("platform usage: huxerui platform add <platform-list> [-e|--example <name>]");
   }
 
   const Project project = DiscoverProject(working_directory);
   const ProjectTemplate project_template = LoadProjectTemplate(project);
-  const std::vector<const PlatformDriver*> platforms = ResolvePlatforms(arguments[2]);
-  AddProjectPlatforms(project, project_template, platforms);
+  const std::vector<const PlatformDriver*> platforms = ResolvePlatforms(*platform_list);
+  try {
+    AddProjectPlatforms(project, project_template, platforms, example.value_or(std::string_view{}));
+  } catch (const std::invalid_argument& error) {
+    throw UsageError(error.what());
+  }
 
   output << "Updated platforms:";
   for (const PlatformDriver* platform : platforms) {
@@ -781,6 +808,7 @@ int RunPlatform(std::span<const std::string_view> arguments, const std::filesyst
 
 struct EnvironmentOptions {
   std::optional<std::string_view> platforms;
+  std::optional<std::string_view> example;
   std::optional<std::filesystem::path> sdk;
   EnvironmentRequest request = {};
   std::vector<std::string_view> abis;
@@ -801,7 +829,7 @@ EnvironmentOptions ParseEnvironmentOptions(std::span<const std::string_view> arg
   for (std::size_t index = 1; index < arguments.size(); ++index) {
     const auto option = arguments[index];
     const auto value = [&] {
-      if (++index == arguments.size() || arguments[index].empty() || arguments[index].starts_with("--")) {
+      if (++index == arguments.size() || arguments[index].empty() || arguments[index].starts_with('-')) {
         throw UsageError(std::string(option) + " requires a value");
       }
       return arguments[index];
@@ -813,6 +841,10 @@ EnvironmentOptions ParseEnvironmentOptions(std::span<const std::string_view> arg
       if (position == operation_names.end())
         throw UsageError("unknown operation: " + std::string(operation));
       options.request.operation = static_cast<EnvironmentOperation>(position - operation_names.begin());
+    } else if (option == "--example" || option == "-e") {
+      if (options.example)
+        throw UsageError("--example may be specified only once");
+      options.example = value();
     } else if (option == "--json" && !setup && !options.json) {
       options.json = true;
     } else if (option == "--yes" && setup && !options.yes) {
@@ -882,7 +914,8 @@ std::vector<const PlatformDriver*> EnvironmentPlatforms(const EnvironmentOptions
         (options.request.operation == EnvironmentOperation::Devices && !driver->SupportsDeviceDiscovery())) {
       continue;
     }
-    if (!project || std::ranges::find(project->platforms, id) != project->platforms.end())
+    if (!project || IsLibraryProject(*project) ||
+        std::ranges::find(project->platforms, id) != project->platforms.end())
       platforms.push_back(driver);
   }
   return platforms;
@@ -1312,11 +1345,30 @@ int ApplyEnvironmentPlan(EnvironmentPlan plan, const SdkLocation& sdk, const Env
 int RunEnvironment(std::span<const std::string_view> arguments, const std::filesystem::path& directory, SdkLocation sdk,
                    bool setup, std::istream& input, std::ostream& output) {
   auto options = ParseEnvironmentOptions(arguments, setup, directory);
-  auto project = TryDiscoverProject(directory);
-  // A library is diagnosed through the Preview it runs, but its C++ modules are the library root's own.
+  std::optional<Project> project = options.example ? std::optional<Project>{DiscoverProject(directory)}
+                                                   : TryDiscoverProject(directory);
+  // A library is diagnosed through its selected or sole example when available, while its C++ modules belong to the
+  // library root itself.
   const std::optional<Project> discovered = project;
   if (project) {
-    project = ResolveApplicationProject(*project);
+    if (options.example) {
+      try {
+        project = ResolveApplicationProject(*project, *options.example);
+      } catch (const std::invalid_argument& error) {
+        throw UsageError(error.what());
+      }
+    } else if (IsLibraryProject(*project)) {
+      const std::vector<Project> examples = DiscoverExampleProjects(*project);
+      if (examples.size() == 1) {
+        project = examples.front();
+      } else if (options.request.operation == EnvironmentOperation::Run) {
+        try {
+          project = ResolveApplicationProject(*project);
+        } catch (const std::invalid_argument& error) {
+          throw UsageError(error.what());
+        }
+      }
+    }
     options.request.project_root = project->root;
     options.build_system = project->DefaultBuildSystem();
     options.declared = project->build_systems;
@@ -1372,20 +1424,22 @@ int RunEnvironment(std::span<const std::string_view> arguments, const std::files
       project_errors.push_back("missing src directory");
     for (const auto& id : project->unknown_platforms)
       project_errors.push_back("unknown platform directory: " + id);
-    auto shell_platforms = platforms;
-    if (!options.platforms || *options.platforms == "all") {
-      shell_platforms.clear();
-      for (const auto& id : project->platforms)
-        shell_platforms.push_back(FindPlatformDriver(id));
-    }
-    for (const auto* platform : shell_platforms) {
-      if (std::ranges::find(project->platforms, platform->Id()) == project->platforms.end()) {
-        project_errors.push_back("platform is not enabled by this project: " + std::string(platform->Id()));
-        continue;
+    if (!IsLibraryProject(*project)) {
+      auto shell_platforms = platforms;
+      if (!options.platforms || *options.platforms == "all") {
+        shell_platforms.clear();
+        for (const auto& id : project->platforms)
+          shell_platforms.push_back(FindPlatformDriver(id));
       }
-      for (const auto& check : platform->Diagnose(project->root / "platform" / platform->Id())) {
-        if (check.error)
-          project_errors.push_back(check.message);
+      for (const auto* platform : shell_platforms) {
+        if (std::ranges::find(project->platforms, platform->Id()) == project->platforms.end()) {
+          project_errors.push_back("platform is not enabled by this project: " + std::string(platform->Id()));
+          continue;
+        }
+        for (const auto& check : platform->Diagnose(project->root / "platform" / platform->Id())) {
+          if (check.error)
+            project_errors.push_back(check.message);
+        }
       }
     }
   }
@@ -1454,8 +1508,10 @@ int RunDevices(std::span<const std::string_view> arguments, const std::filesyste
                std::ostream& output) {
   EnvironmentRequest request;
   request.operation = EnvironmentOperation::Devices;
-  if (const auto project = TryDiscoverProject(directory))
-    request.project_root = ResolveApplicationProject(*project).root;
+  if (const auto project = TryDiscoverProject(directory)) {
+    const std::vector<Project> examples = DiscoverExampleProjects(*project);
+    request.project_root = examples.size() == 1 ? examples.front().root : project->root;
+  }
   if (arguments.size() > 2) {
     throw UsageError("devices accepts at most one platform");
   }
@@ -1494,6 +1550,7 @@ int RunDevices(std::span<const std::string_view> arguments, const std::filesyste
 
 struct BuildOptions {
   std::optional<std::string_view> platforms;
+  std::optional<std::string> example;
   std::optional<std::filesystem::path> sdk_override;
   std::optional<std::filesystem::path> java_home;
   std::string profile = "debug";
@@ -1569,6 +1626,11 @@ BuildOptions ParseBuildOptions(std::span<const std::string_view> arguments, std:
         throw UsageError("lto must be on or off");
       }
       options.lto = lto == "on";
+    } else if (option == "--example" || option == "-e") {
+      if (options.example) {
+        throw UsageError("--example may be specified only once");
+      }
+      options.example = std::string(read_value());
     } else if (option == "--device" || option == "-d") {
       if (!options.device.empty()) {
         throw UsageError("--device may be specified only once");
@@ -1633,6 +1695,8 @@ enum class ShellUse {
   /// The integration builds without the standard shell, selected explicitly with `--no-shell`; its build rules read
   /// whatever shell inputs exist and report what they lack.
   Optional,
+  /// The command builds a library root directly without an application shell.
+  Library,
 };
 
 /// Whether a platform's application core is consumed by a standard shell that builds and packages the application:
@@ -1647,14 +1711,27 @@ std::vector<const PlatformDriver*> ResolveBuildPlatforms(const Project& project,
   std::vector<const PlatformDriver*> platforms;
   if (!options.platforms) {
     const PlatformDriver* current = FindPlatformDriver(CurrentHostId());
-    if (!current ||
-        std::find(project.platforms.begin(), project.platforms.end(), current->Id()) == project.platforms.end()) {
+    if (shells == ShellUse::Library) {
+      if (!current || !current->SupportsCurrentHost()) {
+        throw UsageError("build requires a platform when the current host platform is unavailable");
+      }
+    } else if (!current ||
+               std::find(project.platforms.begin(), project.platforms.end(), current->Id()) == project.platforms.end()) {
       throw UsageError("build requires a platform when the current host platform is not enabled");
     }
     platforms.push_back(current);
   } else if (*options.platforms == "all") {
-    for (const std::string& id : project.platforms) {
-      platforms.push_back(FindPlatformDriver(id));
+    if (shells == ShellUse::Library) {
+      for (const std::string_view id : PlatformIds()) {
+        const PlatformDriver* driver = FindPlatformDriver(id);
+        if (driver->SupportsCurrentHost()) {
+          platforms.push_back(driver);
+        }
+      }
+    } else {
+      for (const std::string& id : project.platforms) {
+        platforms.push_back(FindPlatformDriver(id));
+      }
     }
   } else {
     platforms = ResolvePlatforms(*options.platforms);
@@ -1708,7 +1785,7 @@ std::vector<const PlatformDriver*> ResolveBuildPlatforms(const Project& project,
           "platform " + std::string(platform->Id()) + " cannot be built from host " + std::string(CurrentHostId())
       );
     }
-    if (shells == ShellUse::Optional) {
+    if (shells != ShellUse::Required) {
       continue;
     }
     for (const Diagnostic& diagnostic : platform->Diagnose(project.root / "platform" / platform->Id())) {
@@ -1875,6 +1952,15 @@ void BuildPlatform(const PlatformDriver& platform, const PlatformCommandContext&
   platform.VerifyBuildAbis(context);
 }
 
+void BuildLibraryPlatform(const PlatformDriver& platform, const PlatformCommandContext& context, std::ostream& output) {
+  std::string step = "Building library for " + std::string(platform.Id()) + " (" + context.profile;
+  if (!context.abis.empty()) {
+    step += ", " + detail::JoinTargetAbis(context.abis, ',');
+  }
+  console.Step(output, step + ") with " + std::string(BuildSystemName(context.build_system)));
+  ExecuteCommands(platform.LibraryBuildCommands(context), output, context.environment);
+}
+
 std::optional<PlatformDevice> SelectDevice(const PlatformDriver& platform, std::string_view requested,
                                            const std::filesystem::path& project_root) {
   if (!platform.SupportsDeviceDiscovery()) {
@@ -1938,10 +2024,11 @@ struct BuildProject {
   Project project;
   BuildSystem build_system;
   std::filesystem::path huxerui_home;
+  bool is_library = false;
 };
 
 BuildProject ResolveBuildProject(const std::filesystem::path& working_directory, const std::filesystem::path& sdk_home,
-                                 const BuildOptions& options, std::ostream& output) {
+                                 const BuildOptions& options, bool require_application, std::ostream& output) {
   Project project;
   try {
     project = DiscoverProject(working_directory);
@@ -1950,10 +2037,27 @@ BuildProject ResolveBuildProject(const std::filesystem::path& working_directory,
     static_cast<void>(ResolveCMakeBuildSdk(sdk_home, options, working_directory));
     throw;
   }
-  project = ResolveApplicationProject(project);
+  bool is_library = false;
+  if (!IsLibraryProject(project)) {
+    if (options.example) {
+      throw UsageError("--example applies only to library projects");
+    }
+  } else if (require_application || options.example) {
+    try {
+      project = ResolveApplicationProject(project, options.example ? std::string_view(*options.example)
+                                                                   : std::string_view{});
+    } catch (const std::invalid_argument& error) {
+      throw UsageError(error.what());
+    }
+  } else if (options.package) {
+    throw UsageError("library packaging is not yet supported; specify --example <name> to package an example "
+                     "application");
+  } else {
+    is_library = true;
+  }
   const BuildSystem build_system = SelectBuildSystem(project, options);
   if (build_system == BuildSystem::Mcpp) {
-    return {std::move(project), build_system, {}};
+    return {std::move(project), build_system, {}, is_library};
   }
   if (!options.build_system && project.Declares(BuildSystem::Mcpp)) {
     console.Note(output, "Using cmake, the default (or --build-system mcpp)");
@@ -1962,7 +2066,7 @@ BuildProject ResolveBuildProject(const std::filesystem::path& working_directory,
   if (!project.unknown_platforms.empty()) {
     throw std::runtime_error("unknown platform directory: " + project.unknown_platforms.front());
   }
-  return {std::move(project), build_system, std::move(huxerui_home)};
+  return {std::move(project), build_system, std::move(huxerui_home), is_library};
 }
 
 /// Applies the contract's rule for options the mcpp integration cannot honor: an option that would change the
@@ -2112,6 +2216,56 @@ void RequireMcpp(std::span<const PlatformDriver* const> platforms) {
     return;
   }
   throw std::runtime_error("mcpp is unavailable; run 'huxerui doctor " + JoinPlatformIds(platforms) + "'");
+}
+
+int RunMcppLibraryBuild(const Project& project, BuildOptions& options, const std::filesystem::path& working_directory,
+                        std::ostream& output, std::ostream& error) {
+  if (!options.cmake_generator.empty()) {
+    error << "huxerui: warning: --generator selects a CMake generator and does not apply to an mcpp project; "
+             "it is not applied\n";
+    options.cmake_generator.clear();
+  }
+  if (options.no_shell) {
+    throw UsageError("--no-shell applies only to application builds; library builds do not use an application shell");
+  }
+  auto mcpp_options = McppOptions(project, {}, options);
+  if (!project.unknown_platforms.empty()) {
+    throw std::runtime_error("unknown platform directory: " + project.unknown_platforms.front());
+  }
+  const std::vector<const PlatformDriver*> platforms =
+      ResolveBuildPlatforms(project, options, {}, ShellUse::Library);
+  for (const std::string& abi : options.abis) {
+    try {
+      static_cast<void>(mcpp::AbiTriple(platforms.front()->Id(), abi));
+    } catch (const std::invalid_argument& abi_error) {
+      throw UsageError("--abi " + abi + " is not available for an mcpp project: " + abi_error.what());
+    }
+  }
+  const bool builds_android_gradle =
+      std::filesystem::is_regular_file(project.root / "platform/android/build.gradle") &&
+      std::ranges::any_of(platforms, [](const PlatformDriver* platform) { return platform->Id() == "android"; });
+  ApplyMcppOptionRules(options, builds_android_gradle, error);
+  ResolveJavaHome(options, working_directory);
+  mcpp_options.abis = options.abis;
+  RequireMcpp(platforms);
+
+  for (const PlatformDriver* platform : platforms) {
+    mcpp_options.platform = platform->Id();
+    console.Step(output, "Building library for " + std::string(platform->Id()) + " (" + options.profile + ") with mcpp");
+    const ProcessCommand build = mcpp::BuildCommand(mcpp_options);
+    ExecuteCommands(std::span(&build, 1), output, {});
+    if (platform->Id() == "android" && builds_android_gradle) {
+      EnvironmentRequest request;
+      request.project_root = project.root;
+      request.java_home = options.java_home.value_or(std::filesystem::path{});
+      const ProcessEnvironment environment = platform->ResolveEnvironment(request);
+      const std::filesystem::path shell = project.root / "platform/android";
+      const std::filesystem::path wrapper = shell / (CurrentHostId() == "windows" ? "gradlew.bat" : "gradlew");
+      const ProcessCommand gradle{wrapper.string(), {"assemble" + detail::ProfileConfiguration(options.profile)}, shell};
+      ExecuteCommands(std::span(&gradle, 1), output, environment);
+    }
+  }
+  return 0;
 }
 
 int RunMcppCommand(const Project& project, BuildOptions& options, std::string_view command,
@@ -2352,13 +2506,19 @@ int RunBuildCommand(std::string_view command, std::span<const std::string_view> 
   if (options.package && !options.profile_explicit) {
     options.profile = "release";
   }
-  const auto [project, build_system, huxerui_home] = ResolveBuildProject(working_directory, sdk_home, options, output);
+  const bool run = command == "run";
+  const auto [project, build_system, huxerui_home, is_library] =
+      ResolveBuildProject(working_directory, sdk_home, options, run, output);
   if (build_system == BuildSystem::Mcpp) {
+    if (is_library) {
+      return RunMcppLibraryBuild(project, options, working_directory, output, error);
+    }
     return options.package ? RunMcppPackage(project, options, working_directory, output, error)
                            : RunMcppCommand(project, options, command, working_directory, output, error);
   }
-  const bool run = command == "run";
-  const auto platforms = ResolveBuildPlatforms(project, options, run ? command : std::string_view{});
+  const auto platforms =
+      ResolveBuildPlatforms(project, options, run ? command : std::string_view{},
+                            is_library ? ShellUse::Library : ShellUse::Required);
   ResolveJavaHome(options, working_directory);
   if (run || !options.device.empty()) {
     options.selected_device = SelectDevice(*platforms.front(), options.device, project.root);
@@ -2370,6 +2530,10 @@ int RunBuildCommand(std::string_view command, std::span<const std::string_view> 
     const auto contexts = MakeBuildContexts(project, *platform, huxerui_home, options);
     if (options.package) {
       PackagePlatform(*platform, contexts, options, output);
+    } else if (is_library) {
+      for (const PlatformCommandContext& context : contexts) {
+        BuildLibraryPlatform(*platform, context, output);
+      }
     } else {
       for (const PlatformCommandContext& context : contexts) {
         BuildPlatform(*platform, context, options, output);
@@ -2383,13 +2547,15 @@ int RunOpen(std::span<const std::string_view> arguments, const std::filesystem::
             const std::filesystem::path& sdk_home, std::ostream& output) {
   BuildOptions options = ParseBuildOptions(arguments, "open");
   if (!options.platforms || *options.platforms != "ios") {
-    throw UsageError("open usage: huxerui open ios [--build-system cmake|mcpp] [--sdk <path>]");
+    throw UsageError("open usage: huxerui open ios [--build-system cmake|mcpp] [--sdk <path>] [-e|--example <name>]");
   }
   if (options.profile_explicit || !options.device.empty() || !options.cmake_generator.empty() || options.java_home ||
       options.optimization || options.lto || !options.abis.empty()) {
-    throw UsageError("open accepts only --sdk <path> and --build-system");
+    throw UsageError("open accepts only --sdk <path>, --build-system, and --example <name>");
   }
-  const auto [project, build_system, huxerui_home] = ResolveBuildProject(working_directory, sdk_home, options, output);
+  const auto [project, build_system, huxerui_home, is_library] =
+      ResolveBuildProject(working_directory, sdk_home, options, true, output);
+  static_cast<void>(is_library);
   const bool use_mcpp = build_system == BuildSystem::Mcpp;
   if (use_mcpp && options.sdk_override) {
     throw UsageError("--sdk does not apply to an mcpp project: it takes HuxerUI from the huxerui dependency in "

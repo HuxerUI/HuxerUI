@@ -258,10 +258,15 @@ public:
   /// Checks the output ABI where the target is selected by an external toolchain.
   virtual void VerifyBuildAbis(const PlatformCommandContext& context) const;
 
-  /// Plans commands that build the selected platform and profile.
+  /// Plans commands that build the selected platform and profile for an application project.
   /// @param context Active build context.
   /// @return Commands executed in order by the CLI.
   virtual std::vector<ProcessCommand> BuildCommands(const PlatformCommandContext& context) const = 0;
+
+  /// Plans commands that build the selected platform and profile for a library root without an application shell.
+  /// @param context Active build context.
+  /// @return Commands executed in order by the CLI.
+  virtual std::vector<ProcessCommand> LibraryBuildCommands(const PlatformCommandContext& context) const;
 
   /// Plans commands that launch an already-built application.
   /// @param context Active build context, including the selected device when required.
@@ -373,6 +378,11 @@ AndroidLibraryGraphCommands(const PlatformCommandContext& context, std::string_v
 /// Plans Android Gradle commands for an explicit host and optional Termux `aapt2` path.
 std::vector<ProcessCommand> AndroidBuildCommands(const PlatformCommandContext& context, std::string_view host_id,
                                                  const std::filesystem::path& aapt2);
+
+/// Plans Android CMake (and optional Gradle library) build commands for a library root on an explicit host.
+std::vector<ProcessCommand> AndroidLibraryBuildCommands(const PlatformCommandContext& context, std::string_view host_id,
+                                                        const std::filesystem::path& aapt2,
+                                                        const std::filesystem::path& sdk_override = {});
 
 /// Plans Android launch commands for an explicit host.
 std::vector<ProcessCommand> AndroidRunCommands(const PlatformCommandContext& context, std::string_view host_id);

@@ -692,6 +692,49 @@ public:
     return {{"xcodebuild", std::move(build_arguments), context.project_root}};
   }
 
+  std::vector<ProcessCommand> LibraryBuildCommands(const PlatformCommandContext& context) const override {
+    if (std::filesystem::is_regular_file(context.project_root / "platform/ios/Package.swift")) {
+      throw std::runtime_error("HuxerUI iOS library uses the old Swift package layout under platform/ios");
+    }
+    const bool physical = IsIosPhysicalDevice(context);
+    const std::string configuration = detail::ProfileConfiguration(context.profile);
+    const std::string architectures =
+        context.abis.empty() ? std::string("arm64") : detail::JoinTargetAbis(context.abis, ';');
+    std::vector<std::string> configure_arguments{
+        "-S",
+        context.project_root.string(),
+        "-B",
+        context.build_directory.string(),
+        "-DCMAKE_SYSTEM_NAME=iOS",
+        std::string("-DCMAKE_OSX_SYSROOT=") + (physical ? "iphoneos" : "iphonesimulator"),
+        "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0",
+        "-DCMAKE_OSX_ARCHITECTURES=" + architectures,
+        "-DCMAKE_BUILD_TYPE=" + configuration,
+        "-DHUXERUI_HOME=" + context.huxerui_home.string(),
+    };
+    std::string generator = context.cmake_generator;
+    if (generator.empty() && !std::filesystem::is_regular_file(context.build_directory / "CMakeCache.txt") &&
+        !ReadEnvironmentVariable("CMAKE_GENERATOR") && FindExecutable("ninja", context.environment)) {
+      generator = "Ninja";
+    }
+    if (!generator.empty()) {
+      configure_arguments.insert(configure_arguments.begin(), {"-G", generator});
+    }
+    if (context.optimization) {
+      configure_arguments.push_back("-DHUXERUI_OPTIMIZATION=" + *context.optimization);
+    }
+    if (context.lto) {
+      configure_arguments.push_back(std::string("-DHUXERUI_ENABLE_LTO=") + (*context.lto ? "ON" : "OFF"));
+    }
+    if (context.profiling) {
+      configure_arguments.push_back("-DHUXERUI_ENABLE_PROFILING=ON");
+    }
+    return {
+        {"cmake", std::move(configure_arguments), context.project_root},
+        {"cmake", {"--build", context.build_directory.string(), "--config", configuration}, context.project_root},
+    };
+  }
+
   std::vector<ProcessCommand> RunCommands(const PlatformCommandContext& context) const override {
     const std::string plan = detail::ReadFile(detail::AppIntegrationPlan(context));
     const std::string bundle = detail::JsonString(plan, "bundle");

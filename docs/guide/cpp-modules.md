@@ -56,7 +56,7 @@ Preprocessor macros do not cross module boundaries, so `HUXERUI_SCOPE` is not ex
 
 ## Library module naming
 
-Name a library's module after its package identity (`<package namespace>.<package name>`, or `<package name>` alone, replacing `-` with `_`) so module names stay globally unique even when libraries share a C++ namespace. Assign a published library its package namespace up front; adding one later renames the module for every consumer. Pure module libraries put their root interface at `src/<package name>.cppm` (matching `[lib] path`) and submodules under `src/<package name>/` (for example, `src/widgets.cppm` for `acme.widgets` and `src/widgets/meter.cppm` for `acme.widgets.meter`). Run `huxerui run <platform>` from a library root to launch `examples/preview`.
+Name a library's module after its package identity (`<package namespace>.<package name>`, or `<package name>` alone, replacing `-` with `_`) so module names stay globally unique even when libraries share a C++ namespace. Assign a published library its package namespace up front; adding one later renames the module for every consumer. Pure module libraries put their root interface at `src/<package name>.cppm` (matching `[lib] path`) and submodules under `src/<package name>/` (for example, `src/widgets.cppm` for `acme.widgets` and `src/widgets/meter.cppm` for `acme.widgets.meter`). From a library root, `huxerui build [platform-list]` builds the library itself and `huxerui run <platform> [-e|--example <name>]` launches its example under `examples/` (scaffolded at `examples/preview`).
 
 ## Add C++ modules to an existing headers library
 

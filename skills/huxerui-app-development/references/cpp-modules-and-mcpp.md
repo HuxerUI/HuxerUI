@@ -36,7 +36,7 @@ int main() {
 
 - Keep `[build] sources = []` when `huxerui.rules` owns discovery; globbing originals alongside transformed composables causes duplicate definitions.
 - Resources compile via `hrc`. App resource namespace defaults to `app` (override via `resource_namespace`); libraries use their public identity. Module units reach resources with `import <namespace>.resources;`.
-- Library module naming: `<package namespace>.<package name>` (or name alone), replacing `-` with `_`. Set the package namespace from the start (adding it later renames the module for all importers). Root interface is `src/<package name>.cppm` (`[lib] path`); sub-units mirror module segments (`src/widgets/meter.cppm` → `export module acme.widgets.meter;`). Libraries include `examples/preview` (`huxerui run <platform>` from library root runs it). Android packages under `platform/android` attach automatically; add `[package.metadata.dist-apk]` only to override (e.g., Maven coordinates).
+- Library module naming: `<package namespace>.<package name>` (or name alone), replacing `-` with `_`. Set the package namespace from the start (adding it later renames the module for all importers). Root interface is `src/<package name>.cppm` (`[lib] path`); sub-units mirror module segments (`src/widgets/meter.cppm` → `export module acme.widgets.meter;`). Libraries scaffold `examples/preview` and may carry multiple apps under `examples/*` (`huxerui build` from library root builds the library itself; `huxerui run <platform> [-e|--example <name>]` runs an example). Android packages under `platform/android` attach automatically; add `[package.metadata.dist-apk]` only to override (e.g., Maven coordinates).
 
 ## Module code
 

@@ -134,7 +134,7 @@ Generated projects load typed resource keys from `resources/`. See [Resources an
 
 ## Libraries
 
-Scaffold a reusable C++ library with `huxerui create library <name>`. Running `huxerui run <platform>` from the library root builds and launches its `examples/preview` app (which enables all platforms unless `--platform` narrows it). Override derived names with `--namespace` and `--target`—for example, `--namespace scave::camera --target Scave::Camera` generates `<scave/camera.h>`, `scave::camera::Install`, and `Scave::Camera`.
+Scaffold a reusable C++ library with `huxerui create library <name>`. From the library root, `huxerui build [platform-list]` compiles the library itself, while `huxerui run <platform>` (and `-e|--example <name>` on `build`, `run`, `package`, `open ios`, `doctor`, `setup`, and `platform add`) targets an example app under `examples/`—auto-selecting a sole example (scaffolded at `examples/preview`, which enables all platforms unless `--platform` narrows it) or requiring `--example <name>` when multiple examples exist. Override derived names with `--namespace` and `--target`—for example, `--namespace scave::camera --target Scave::Camera` generates `<scave/camera.h>`, `scave::camera::Install`, and `Scave::Camera`.
 
 Attach a library to an application or another library with `huxerui_use_library`:
 
@@ -153,10 +153,10 @@ Run `huxerui --help` (or `huxerui <command> --help` for `build`, `run`, `package
 
 | Task | Command |
 | --- | --- |
-| Create a project or add shells | `huxerui create app <name>`, `huxerui create library <name>`, `huxerui platform add <platform-list>` |
+| Create a project or add shells | `huxerui create app <name>`, `huxerui create library <name>`, `huxerui platform add <platform-list> [-e|--example <name>]` |
 | Check or install toolchains | `huxerui doctor [platform-list]`, `huxerui setup <platform-list>` |
 | List mobile destinations | `huxerui devices [platform]` |
-| Build, run, or package | `huxerui build [platform-list]`, `huxerui run <platform>`, `huxerui package <platform-list>` |
-| Open the iOS workspace | `huxerui open ios` |
+| Build, run, or package | `huxerui build [platform-list] [-e|--example <name>]`, `huxerui run <platform> [-e|--example <name>]`, `huxerui package <platform-list> [-e|--example <name>]` |
+| Open the iOS workspace | `huxerui open ios [-e|--example <name>]` |
 
 Platform lists accept comma-separated names or `all` (for `build`, omitting the list builds the host platform if enabled). Build intermediates live under `.huxerui`. See [Packaging Applications](packaging.md) for ABIs, signing, and distributables, and continue with [Core Concepts](core-concepts.md) and [Components and Input](components.md).

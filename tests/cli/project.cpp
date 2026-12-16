@@ -914,3 +914,75 @@ TEST_CASE("HuxerUICliHelpReadsTheSameWithAndWithoutATerminal") {
     REQUIRE(plain.str().find("Usage:\n") != std::string::npos);
   }
 }
+
+TEST_CASE("HuxerUICliDiscoversAndSelectsMultipleLibraryExamples") {
+  TemporaryDirectory temporary;
+  REQUIRE(Invoke(temporary.Path(), {"create", "library", "WidgetKit", "--platform", "macos", "--agent", "none", "--yes"})
+              .result == 0);
+  const std::filesystem::path library = temporary.Path() / "WidgetKit";
+  const huxerui::cli::Project discovered = huxerui::cli::DiscoverProject(library);
+  REQUIRE(huxerui::cli::IsLibraryProject(discovered));
+  REQUIRE_FALSE(huxerui::cli::IsLibraryProject(huxerui::cli::DiscoverProject(library / "examples/preview")));
+  REQUIRE(huxerui::cli::DiscoverExampleProjects(huxerui::cli::DiscoverProject(library / "examples/preview")).empty());
+
+  // A sole example under examples/ resolves automatically even when renamed away from preview.
+  const std::filesystem::path demo = library / "examples/demo";
+  std::filesystem::rename(library / "examples/preview", demo);
+  std::filesystem::create_directories(library / "examples/assets");
+  std::filesystem::create_directories(library / "examples/.cache");
+  std::ofstream(library / "examples/.cache/CMakeLists.txt") << "project(hidden)\n";
+  const auto sole_examples = huxerui::cli::DiscoverExampleProjects(discovered);
+  REQUIRE(sole_examples.size() == 1);
+  REQUIRE(std::filesystem::equivalent(sole_examples.front().root, demo));
+  REQUIRE(std::filesystem::equivalent(huxerui::cli::ResolveApplicationProject(discovered).root, demo));
+  REQUIRE(std::filesystem::equivalent(huxerui::cli::ResolveApplicationProject(discovered, "demo").root, demo));
+  REQUIRE_THROWS_WITH(huxerui::cli::ResolveApplicationProject(discovered, "preview"),
+                      "unknown example: preview; available examples: demo");
+  REQUIRE_THROWS_WITH(huxerui::cli::ResolveApplicationProject(huxerui::cli::DiscoverProject(demo), "demo"),
+                      "--example applies only to library projects");
+
+  // Multiple examples require an explicit --example selection and sort lexicographically.
+  REQUIRE(Invoke(library / "examples", {"create", "app", "gallery", "--platform", "linux", "--agent", "none", "--yes"})
+              .result == 0);
+  const std::filesystem::path gallery = library / "examples/gallery";
+  const auto multiple_examples = huxerui::cli::DiscoverExampleProjects(discovered);
+  REQUIRE(multiple_examples.size() == 2);
+  REQUIRE(multiple_examples[0].root.filename() == "demo");
+  REQUIRE(multiple_examples[1].root.filename() == "gallery");
+  REQUIRE_THROWS_WITH(huxerui::cli::ResolveApplicationProject(discovered),
+                      "multiple example applications found (demo, gallery); specify --example <name>");
+  REQUIRE(std::filesystem::equivalent(huxerui::cli::ResolveApplicationProject(discovered, "gallery").root, gallery));
+  REQUIRE_THROWS_WITH(huxerui::cli::ResolveApplicationProject(discovered, "missing"),
+                      "unknown example: missing; available examples: demo, gallery");
+  for (const std::string_view invalid : {".", "..", "../demo", "demo/src", "demo\\src"}) {
+    REQUIRE_THROWS_WITH(huxerui::cli::ResolveApplicationProject(discovered, invalid),
+                        "--example must name a directory under examples/");
+  }
+
+  // `platform add -e <name>` updates only that example's shells, while `platform add` without `-e` updates all examples.
+  const Invocation targeted_add = Invoke(library, {"platform", "add", "windows", "-e", "gallery"});
+  INFO(targeted_add.error);
+  REQUIRE(targeted_add.result == 0);
+  REQUIRE(std::filesystem::is_regular_file(gallery / "platform/windows/main.cpp"));
+  REQUIRE_FALSE(std::filesystem::exists(demo / "platform/windows"));
+  REQUIRE_FALSE(std::filesystem::exists(library / "platform/windows"));
+
+  const Invocation shared_add = Invoke(library, {"platform", "add", "web"});
+  INFO(shared_add.error);
+  REQUIRE(shared_add.result == 0);
+  REQUIRE(std::filesystem::is_regular_file(demo / "platform/web/index.html.in"));
+  REQUIRE(std::filesystem::is_regular_file(gallery / "platform/web/index.html.in"));
+
+  // A library with zero examples still accepts library platform packages without creating a phantom preview shell.
+  std::filesystem::remove_all(library / "examples");
+  REQUIRE(huxerui::cli::DiscoverExampleProjects(discovered).empty());
+  REQUIRE_THROWS_WITH(huxerui::cli::ResolveApplicationProject(discovered),
+                      "library has no example applications under examples/");
+  REQUIRE_THROWS_WITH(huxerui::cli::ResolveApplicationProject(discovered, "demo"),
+                      "library has no example applications under examples/");
+  const Invocation headless_add = Invoke(library, {"platform", "add", "linux"});
+  INFO(headless_add.error);
+  REQUIRE(headless_add.result == 0);
+  REQUIRE(std::filesystem::is_regular_file(library / "platform/linux/src/.gitkeep"));
+  REQUIRE_FALSE(std::filesystem::exists(library / "examples"));
+}

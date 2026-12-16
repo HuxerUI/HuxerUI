@@ -178,10 +178,23 @@ struct LibraryModules {
 /// @return `NotLibrary` for an application.
 LibraryModules DescribeLibraryModules(const Project& project);
 
+/// Checks whether a discovered project root is a reusable library rather than an application.
+/// @param project Discovered project root.
+/// @return `true` for a library root.
+bool IsLibraryProject(const Project& project);
+
+/// Discovers example application projects under a library's `examples/` directory in lexicographical directory order.
+/// @param project Discovered application or library project.
+/// @return Discovered example projects, or an empty list for applications or libraries without examples.
+std::vector<Project> DiscoverExampleProjects(const Project& project);
+
 /// Selects the runnable application for a project.
 /// @param project Discovered application or library project.
-/// @return The project itself for applications, or its preview application for libraries.
-Project ResolveApplicationProject(const Project& project);
+/// @param example_name Optional example directory name under `examples/`; required when a library has multiple examples.
+/// @return The project itself for applications, or the selected example application for libraries.
+/// @throws std::invalid_argument if `--example` is used on an application, names an unknown example, or is omitted when
+///         a library has zero or multiple examples.
+Project ResolveApplicationProject(const Project& project, std::string_view example_name = {});
 
 /// Generates a complete project and publishes it atomically at the destination.
 /// @param destination New project directory, which must not already exist.
@@ -214,9 +227,11 @@ std::string_view McppPackageVersion() noexcept;
 /// @param project Existing project.
 /// @param project_template Existing application or library template values.
 /// @param platforms Platform drivers whose missing generated trees should be added.
-/// @throws std::invalid_argument if no platform is supplied.
+/// @param example_name Optional example directory name under `examples/` to receive shells without adding library
+///        platform packages.
+/// @throws std::invalid_argument if no platform is supplied or `example_name` is invalid.
 /// @throws std::runtime_error if every requested platform is already complete or publication fails.
 void AddProjectPlatforms(const Project& project, const ProjectTemplate& project_template,
-    std::span<const PlatformDriver* const> platforms);
+    std::span<const PlatformDriver* const> platforms, std::string_view example_name = {});
 
 } // namespace huxerui::cli

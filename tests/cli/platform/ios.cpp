@@ -488,3 +488,65 @@ esac
           });
 }
 #endif
+
+TEST_CASE("HuxerUICliPlansIosLibraryBuildCommands") {
+  TemporaryDirectory temporary;
+  const huxerui::cli::PlatformDriver* ios = huxerui::cli::FindPlatformDriver("ios");
+  REQUIRE(ios != nullptr);
+
+  huxerui::cli::PlatformCommandContext context;
+  context.project_root = temporary.Path() / "camera_lib";
+  context.huxerui_home = temporary.Path() / "huxerui-sdk";
+  context.build_directory = temporary.Path() / "camera_lib/.huxerui/build/ios-simulator/debug";
+  context.cmake_generator = "Ninja";
+  context.profile = "debug";
+  std::filesystem::create_directories(context.project_root);
+
+  const auto simulator = ios->LibraryBuildCommands(context);
+  REQUIRE(simulator.size() == 2);
+  REQUIRE(simulator[0].executable == "cmake");
+  REQUIRE(std::ranges::find(simulator[0].arguments, "-DCMAKE_SYSTEM_NAME=iOS") != simulator[0].arguments.end());
+  REQUIRE(std::ranges::find(simulator[0].arguments, "-DCMAKE_OSX_SYSROOT=iphonesimulator") !=
+          simulator[0].arguments.end());
+  REQUIRE(std::ranges::find(simulator[0].arguments, "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0") !=
+          simulator[0].arguments.end());
+  REQUIRE(std::ranges::find(simulator[0].arguments, "-DCMAKE_OSX_ARCHITECTURES=arm64") !=
+          simulator[0].arguments.end());
+  REQUIRE(simulator[1].arguments ==
+          std::vector<std::string>{"--build", context.build_directory.string(), "--config", "Debug"});
+
+  auto universal = context;
+  universal.abis = {"arm64", "x86_64"};
+  const auto universal_commands = ios->LibraryBuildCommands(universal);
+  REQUIRE(std::ranges::find(universal_commands[0].arguments, "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64") !=
+          universal_commands[0].arguments.end());
+
+  auto physical = context;
+  physical.profile = "release";
+  physical.optimization = "minsize";
+  physical.lto = false;
+  physical.profiling = true;
+  physical.device = huxerui::cli::PlatformDevice{
+      "AC622B12-7BDD-5F92-9091-A0673B827C3A",
+      "iPhone",
+      huxerui::cli::DeviceState::Ready,
+      huxerui::cli::DeviceKind::Physical,
+      "00008130-000C048A1A90001C",
+  };
+  const auto physical_commands = ios->LibraryBuildCommands(physical);
+  REQUIRE(std::ranges::find(physical_commands[0].arguments, "-DCMAKE_OSX_SYSROOT=iphoneos") !=
+          physical_commands[0].arguments.end());
+  REQUIRE(std::ranges::find(physical_commands[0].arguments, "-DCMAKE_BUILD_TYPE=Release") !=
+          physical_commands[0].arguments.end());
+  REQUIRE(std::ranges::find(physical_commands[0].arguments, "-DHUXERUI_OPTIMIZATION=minsize") !=
+          physical_commands[0].arguments.end());
+  REQUIRE(std::ranges::find(physical_commands[0].arguments, "-DHUXERUI_ENABLE_LTO=OFF") !=
+          physical_commands[0].arguments.end());
+  REQUIRE(std::ranges::find(physical_commands[0].arguments, "-DHUXERUI_ENABLE_PROFILING=ON") !=
+          physical_commands[0].arguments.end());
+
+  std::filesystem::create_directories(context.project_root / "platform/ios");
+  std::ofstream(context.project_root / "platform/ios/Package.swift") << "// legacy\n";
+  REQUIRE_THROWS_WITH(ios->LibraryBuildCommands(context),
+                      "HuxerUI iOS library uses the old Swift package layout under platform/ios");
+}

@@ -283,6 +283,14 @@ void PlatformDriver::ValidateBuildAbis(const PlatformCommandContext&) const {}
 
 void PlatformDriver::VerifyBuildAbis(const PlatformCommandContext&) const {}
 
+std::vector<ProcessCommand> PlatformDriver::LibraryBuildCommands(const PlatformCommandContext& context) const {
+  std::vector<ProcessCommand> commands = BuildCommands(context);
+  if (!commands.empty()) {
+    std::erase(commands.front().arguments, "-DHUXERUI_PACKAGE=OFF");
+  }
+  return commands;
+}
+
 std::vector<ProcessCommand> PlatformDriver::OpenCommands(const PlatformCommandContext&) const {
   throw std::logic_error("platform does not support opening a development project: " + std::string(Id()));
 }
