@@ -735,7 +735,7 @@ TEST_CASE("HuxerUICliPlansIosArchiveAndIpaPackaging") {
   auto auto_pkg = package_context;
   auto_pkg.ios_signing.team_id = "7FBWN97Q4S";
   const auto auto_archive = ios->BuildCommands(auto_pkg);
-  const std::filesystem::path expected_archive = auto_pkg.build_directory / "package/sample.xcarchive";
+  const std::filesystem::path expected_archive = auto_pkg.build_directory / "package" / "sample.xcarchive";
   REQUIRE(std::ranges::find(auto_archive[0].arguments, "generic/platform=iOS") != auto_archive[0].arguments.end());
   REQUIRE(std::ranges::find(auto_archive[0].arguments, "DEVELOPMENT_TEAM=7FBWN97Q4S") !=
           auto_archive[0].arguments.end());

@@ -745,7 +745,7 @@ TEST_CASE("HuxerUICliDispatchesLibraryBuildsAndExampleSelection") {
   // Add a second example to verify multi-example enforcement across run, open, package, doctor, and build.
   REQUIRE(Invoke(library / "examples", {"create", "app", "showcase", "--platform", "macos", "--agent", "none", "--yes"})
               .result == 0);
-  const std::filesystem::path showcase = library / "examples/showcase";
+  const std::filesystem::path showcase = library / "examples" / "showcase";
 
   const Invocation ambiguous_run = Invoke(library, {"run", "macos", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
   REQUIRE(ambiguous_run.result == 2);

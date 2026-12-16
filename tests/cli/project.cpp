@@ -526,7 +526,7 @@ TEST_CASE("HuxerUICliCreatesLibraryAndPreviewProjects") {
 
   REQUIRE(invocation.result == 0);
   const std::filesystem::path library = temporary.Path() / "HuxerUI-CameraKit";
-  const std::filesystem::path preview = library / "examples/preview";
+  const std::filesystem::path preview = library / "examples" / "preview";
   REQUIRE(std::filesystem::is_regular_file(library / "include/huxeruicamerakit/huxeruicamerakit.h"));
   REQUIRE(std::filesystem::is_regular_file(library / "src/huxer_ui_camera_kit.cpp"));
   REQUIRE(std::filesystem::is_directory(library / "resources/images"));
@@ -630,7 +630,7 @@ TEST_CASE("HuxerUICliCreatesLibrariesWithIndependentPublicIdentities") {
 
   REQUIRE(invocation.result == 0);
   const std::filesystem::path library = temporary.Path() / "CameraKit";
-  const std::filesystem::path preview = library / "examples/preview";
+  const std::filesystem::path preview = library / "examples" / "preview";
   REQUIRE(std::filesystem::is_regular_file(library / "include/scave/camera.h"));
   REQUIRE(std::filesystem::is_regular_file(library / "src/camera_kit.cpp"));
   const std::string header = Read(library / "include/scave/camera.h");

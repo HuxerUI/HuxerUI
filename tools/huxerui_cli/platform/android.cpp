@@ -345,7 +345,7 @@ public:
     const bool sdk_ready = !sdk.empty() && std::filesystem::is_directory(sdk);
     const auto api = AndroidVersion(request, "huxeruiCompileSdk", android_compile_sdk);
     const auto ndk = AndroidVersion(request, "huxeruiNdkVersion", android_ndk_version);
-    const auto ndk_toolchain = sdk / "ndk" / ndk / "build/cmake/android.toolchain.cmake";
+    const auto ndk_toolchain = sdk / "ndk" / ndk / "build" / "cmake" / "android.toolchain.cmake";
     const auto platform_jar = sdk / "platforms" / ("android-" + api) / "android.jar";
     const auto build_tools = sdk / "build-tools" / android_build_tools / "source.properties";
     const auto adb = termux ? std::filesystem::path{} : AndroidAdb(request);
@@ -711,7 +711,7 @@ AndroidLibraryBuildCommands(const PlatformCommandContext& context, std::string_v
   request.project_root = context.project_root;
   const std::filesystem::path sdk = sdk_override.empty() ? AndroidSdkRoot(request) : sdk_override;
   const std::string ndk = AndroidVersion(request, "huxeruiNdkVersion", android_ndk_version);
-  const std::filesystem::path toolchain = sdk / "ndk" / ndk / "build/cmake/android.toolchain.cmake";
+  const std::filesystem::path toolchain = sdk / "ndk" / ndk / "build" / "cmake" / "android.toolchain.cmake";
   if (sdk.empty() || !std::filesystem::is_regular_file(toolchain)) {
     throw std::runtime_error("Android NDK " + ndk + " is unavailable; run 'huxerui doctor android'");
   }

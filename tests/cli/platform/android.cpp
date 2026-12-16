@@ -514,7 +514,7 @@ TEST_CASE("HuxerUICliEnablesPrivateDeploymentOnlyForAndroidDebugWatch") {
 TEST_CASE("HuxerUICliPlansAndroidLibraryBuildCommands") {
   TemporaryDirectory temporary;
   const std::filesystem::path sdk = temporary.Path() / "android-sdk";
-  const std::filesystem::path toolchain = sdk / "ndk/29.0.14206865/build/cmake/android.toolchain.cmake";
+  const std::filesystem::path toolchain = sdk / "ndk" / "29.0.14206865" / "build" / "cmake" / "android.toolchain.cmake";
   const std::filesystem::path ninja = sdk / "cmake/3.22.1/bin/ninja";
   std::filesystem::create_directories(toolchain.parent_path());
   std::filesystem::create_directories(ninja.parent_path());
