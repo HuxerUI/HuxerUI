@@ -1172,4 +1172,43 @@ TEST_CASE("TestDisabledButtonStyleChangeInvalidatesContentPaint") {
   REQUIRE(FindRectWithColor(scene, updated) != nullptr);
 }
 
+namespace {
+
+int reentrant_cancel_clicks = 0;
+UiWindow* reentrant_cancel_window = nullptr;
+
+View ReentrantCancelButtonApp() {
+  return Button("Hide").OnClick([] {
+    ++reentrant_cancel_clicks;
+    if (reentrant_cancel_window != nullptr) {
+      reentrant_cancel_window->HandlePointerEvent({
+          PointerEventType::Cancel,
+          201,
+          {40.0F, 20.0F},
+          PointerDeviceKind::Mouse,
+          PointerButton::None,
+          PointerButton::None,
+      });
+    }
+  });
+}
+
+} // namespace
+
+TEST_CASE("TestReentrantPointerCancelDuringClickRelease") {
+  TestPlatform platform;
+  reentrant_cancel_clicks = 0;
+  UiWindow runtime{ReentrantCancelButtonApp, platform};
+  reentrant_cancel_window = &runtime;
+  runtime.SetWindowMetrics({.viewport = {180.0F, 64.0F}});
+  static_cast<void>(runtime.BuildFrame());
+
+  ClickAt(runtime, {40.0F, 20.0F}, 201);
+  REQUIRE(reentrant_cancel_clicks == 1);
+
+  ClickAt(runtime, {40.0F, 20.0F}, 201);
+  REQUIRE(reentrant_cancel_clicks == 2);
+  reentrant_cancel_window = nullptr;
+}
+
 } // namespace huxerui::test
