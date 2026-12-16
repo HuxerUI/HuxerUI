@@ -963,6 +963,42 @@ View DisabledButtonStyleUpdateApp() {
   return Theme {std::move(definition), Button("disabled style").With(Enabled{false})};
 }
 
+int reentrant_cancel_clicks = 0;
+int reentrant_cancel_events = 0;
+int reentrant_cancel_ups = 0;
+UiWindow* reentrant_cancel_window = nullptr;
+
+View ReentrantCancelButtonApp() {
+  return Button("Hide").OnClick([] {
+    ++reentrant_cancel_clicks;
+    if (reentrant_cancel_window != nullptr) {
+      reentrant_cancel_window->HandlePointerEvent({
+          PointerEventType::Cancel,
+          201,
+          {40.0F, 20.0F},
+          PointerDeviceKind::Mouse,
+          PointerButton::None,
+          PointerButton::None,
+      });
+    }
+  });
+}
+
+View ReentrantCancelPointerApp() {
+  return Button("Target")
+      .With(Frame{120.0F, 60.0F})
+      .On<ViewEvents::Pointer>([](const PointerEvent& event) {
+        if (event.type == PointerEventType::Cancel) {
+          ++reentrant_cancel_events;
+          if (reentrant_cancel_events == 1 && reentrant_cancel_window != nullptr) {
+            reentrant_cancel_window->HandlePointerEvent(event);
+          }
+        } else if (event.type == PointerEventType::Up) {
+          ++reentrant_cancel_ups;
+        }
+      });
+}
+
 } // namespace
 
 TEST_CASE("TestThemeDrivesHoverAndPressedIndication") {
@@ -1170,6 +1206,47 @@ TEST_CASE("TestDisabledButtonStyleChangeInvalidatesContentPaint") {
   const FlattenedScene& scene = runtime.BuildFrame();
   REQUIRE(FindRectWithColor(scene, initial) == nullptr);
   REQUIRE(FindRectWithColor(scene, updated) != nullptr);
+}
+
+TEST_CASE("TestReentrantPointerCancelDuringClickRelease") {
+  TestPlatform platform;
+  reentrant_cancel_clicks = 0;
+  UiWindow runtime{ReentrantCancelButtonApp, platform};
+  reentrant_cancel_window = &runtime;
+  runtime.SetWindowMetrics({.viewport = {180.0F, 64.0F}});
+  static_cast<void>(runtime.BuildFrame());
+
+  ClickAt(runtime, {40.0F, 20.0F}, 201);
+  REQUIRE(reentrant_cancel_clicks == 1);
+
+  ClickAt(runtime, {40.0F, 20.0F}, 201);
+  REQUIRE(reentrant_cancel_clicks == 2);
+  reentrant_cancel_window = nullptr;
+}
+
+TEST_CASE("TestReentrantPointerCancelDuringCancelCallback") {
+  TestPlatform platform;
+  reentrant_cancel_events = 0;
+  reentrant_cancel_ups = 0;
+  UiWindow runtime{ReentrantCancelPointerApp, platform};
+  reentrant_cancel_window = &runtime;
+  runtime.SetWindowMetrics({.viewport = {180.0F, 64.0F}});
+  static_cast<void>(runtime.BuildFrame());
+
+  runtime.HandlePointerEvent(PointerEvent{PointerEventType::Down, 202, {40.0F, 20.0F}});
+  runtime.HandlePointerEvent(PointerEvent{
+      PointerEventType::Cancel,
+      202,
+      {40.0F, 20.0F},
+      PointerDeviceKind::Mouse,
+      PointerButton::None,
+      PointerButton::None,
+  });
+  REQUIRE(reentrant_cancel_events == 1);
+
+  ClickAt(runtime, {40.0F, 20.0F}, 202);
+  REQUIRE(reentrant_cancel_ups == 1);
+  reentrant_cancel_window = nullptr;
 }
 
 } // namespace huxerui::test
