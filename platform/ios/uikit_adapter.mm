@@ -1036,17 +1036,14 @@ public:
         };
       }
     }
-    const bool resize = keyboard_avoidance_ == KeyboardAvoidance::Resize && keyboard_bounds.has_value();
-    UiWindow::SetWindowMetrics({
-        .viewport = {width, resize ? keyboard_bounds->y : height},
-        .safe_area = {
-            .top = std::max(0.0F, static_cast<float>(safe_area.top)),
-            .right = std::max(0.0F, static_cast<float>(safe_area.right)),
-            .bottom = resize ? 0.0F : std::max(0.0F, static_cast<float>(safe_area.bottom)),
-            .left = std::max(0.0F, static_cast<float>(safe_area.left)),
-        },
-        .keyboard_bounds = keyboard_bounds,
-    });
+    const EdgeInsets insets{
+        .top = std::max(0.0F, static_cast<float>(safe_area.top)),
+        .right = std::max(0.0F, static_cast<float>(safe_area.right)),
+        .bottom = std::max(0.0F, static_cast<float>(safe_area.bottom)),
+        .left = std::max(0.0F, static_cast<float>(safe_area.left)),
+    };
+    UiWindow::SetWindowMetrics(
+        detail::ResolveKeyboardWindowMetrics({width, height}, insets, keyboard_bounds, keyboard_avoidance_));
   }
 
   void CommitFrameAndInvalidate() {

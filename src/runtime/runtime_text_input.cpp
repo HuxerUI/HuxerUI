@@ -1,5 +1,6 @@
 #include "ui_window_internal.h"
 #include "runtime_text_internal.h"
+#include "application/window_internal.h"
 #include "text/text_input_internal.h"
 
 #include <algorithm>
@@ -444,12 +445,14 @@ bool detail::TextInteraction::BringTextInputIntoView() {
       geometry.caret.width + margin * 2.0F,
       geometry.caret.height + margin * 2.0F,
   };
+  const std::optional<float> keyboard_top =
+      runtime_state_.window_ ? runtime_state_.window_->OverlayDockedKeyboardTop() : std::nullopt;
   bool changed = false;
   for (auto ancestor = path.rbegin(); ancestor != path.rend(); ++ancestor) {
     if ((*ancestor)->scroll_state && !(*ancestor)->scroll_state->allows_automatic_reveal) {
       break;
     }
-    if (!detail::ScrollNodeRectIntoView(**ancestor, target)) {
+    if (!detail::ScrollNodeRectIntoView(**ancestor, target, keyboard_top)) {
       continue;
     }
     changed = true;

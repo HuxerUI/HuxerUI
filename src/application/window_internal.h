@@ -69,10 +69,49 @@ inline Size ResolveInitialWindowSize(const WindowOptions& options) noexcept {
   return resolved;
 }
 
+// Floating and undocked tablet keyboards hover within the viewport without replacing its bottom work area.
+inline bool IsBottomDockedKeyboard(const Rect& keyboard, Size viewport) noexcept {
+  if (keyboard.IsEmpty() || viewport.width <= 0.0F || viewport.height <= 0.0F) {
+    return false;
+  }
+  constexpr float edge_tolerance = 1.0F;
+  return keyboard.x <= edge_tolerance && keyboard.x + keyboard.width >= viewport.width - edge_tolerance &&
+         keyboard.y + keyboard.height >= viewport.height - edge_tolerance && keyboard.y < viewport.height;
+}
+
+inline WindowMetrics ResolveKeyboardWindowMetrics(Size host_viewport, EdgeInsets safe_area,
+                                                  const std::optional<Rect>& keyboard_bounds,
+                                                  KeyboardAvoidance avoidance) noexcept {
+  const bool resize = avoidance == KeyboardAvoidance::Resize && keyboard_bounds.has_value() &&
+                      IsBottomDockedKeyboard(*keyboard_bounds, host_viewport);
+  return {
+      .viewport = {host_viewport.width, resize ? std::max(0.0F, keyboard_bounds->y) : host_viewport.height},
+      .safe_area = {
+          .top = safe_area.top,
+          .right = safe_area.right,
+          .bottom = resize ? 0.0F : safe_area.bottom,
+          .left = safe_area.left,
+      },
+      .keyboard_bounds = keyboard_bounds,
+  };
+}
+
 struct WindowState {
   explicit WindowState(const WindowOptions& options)
       : content_mode(options.content_mode), chrome_mode(options.chrome_mode), caption_labels(options.caption_labels),
         activatable(options.activatable), resizable(options.resizable), keyboard_avoidance(options.keyboard_avoidance) {}
+
+  std::optional<Rect> OverlayKeyboardBounds() const noexcept {
+    return keyboard_avoidance == KeyboardAvoidance::Overlay ? metrics.keyboard_bounds : std::nullopt;
+  }
+
+  std::optional<float> OverlayDockedKeyboardTop() const noexcept {
+    if (keyboard_avoidance != KeyboardAvoidance::Overlay || !metrics.keyboard_bounds.has_value() ||
+        !IsBottomDockedKeyboard(*metrics.keyboard_bounds, metrics.viewport)) {
+      return std::nullopt;
+    }
+    return std::max(0.0F, metrics.keyboard_bounds->y);
+  }
 
   WindowContentMode content_mode = WindowContentMode::SafeArea;
   WindowChromeMode chrome_mode = WindowChromeMode::System;
@@ -81,9 +120,6 @@ struct WindowState {
   bool resizable;
   KeyboardAvoidance keyboard_avoidance;
   WindowMetrics metrics;
-  std::optional<Rect> OverlayKeyboardBounds() const noexcept {
-    return keyboard_avoidance == KeyboardAvoidance::Overlay ? metrics.keyboard_bounds : std::nullopt;
-  }
   SystemBarsAppearance appearance = SystemBarsAppearance::Default();
   Color caption_foreground = Color::Rgb(32, 32, 32);
   // This cache suppresses redundant native system-bar updates; the resolved appearance remains the paint authority.

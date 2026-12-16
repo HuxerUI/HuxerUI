@@ -729,7 +729,7 @@ bool CanOverscrollNode(const MountedNode& node, Axis axis, float delta);
 
 float ScrollNodeBy(MountedNode& node, Axis axis, float delta, ScrollSource source);
 
-bool ScrollNodeRectIntoView(MountedNode& node, Rect& rect);
+bool ScrollNodeRectIntoView(MountedNode& node, Rect& rect, std::optional<float> window_bottom_limit = std::nullopt);
 
 float AlignedScrollOffset(float start, float extent, float viewport_extent, ScrollAlignment alignment);
 

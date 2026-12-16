@@ -992,7 +992,9 @@ bool detail::SemanticTree::PerformSemanticAction(SemanticNodeId node_id, const S
         if (!self(self, *child)) {
           continue;
         }
-        if (current.scroll_state && detail::ScrollNodeRectIntoView(current, target)) {
+        const std::optional<float> keyboard_top =
+            runtime_state_.window_ ? runtime_state_.window_->OverlayDockedKeyboardTop() : std::nullopt;
+        if (current.scroll_state && detail::ScrollNodeRectIntoView(current, target, keyboard_top)) {
           scrolled = true;
         }
         return true;

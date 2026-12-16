@@ -1482,7 +1482,7 @@ public:
   void SyncWindowPosition() {
     if (!IsInitialized() || window_ == nil) return;
     const Rect outer = MacNSRectToTopLeft(window_.frame, MacPrimaryScreenHeight());
-    UpdateWindowPosition({outer.x, outer.y});
+    UpdateWindowPosition(Point{outer.x, outer.y});
   }
 
   void SyncWindowDisplay() {

@@ -456,7 +456,7 @@ float ScrollNodeBy(MountedNode& node, Axis axis, float delta, ScrollSource sourc
   return offset - previous;
 }
 
-bool ScrollNodeRectIntoView(MountedNode& node, Rect& rect) {
+bool ScrollNodeRectIntoView(MountedNode& node, Rect& rect, std::optional<float> window_bottom_limit) {
   if (!node.interaction.enabled || !IsScrollContainer(node) || !AllowsScrollSource(node, ScrollSource::FocusReveal)) {
     return false;
   }
@@ -466,7 +466,25 @@ bool ScrollNodeRectIntoView(MountedNode& node, Rect& rect) {
     return false;
   }
 
-  const Rect viewport = ScrollViewport(node);
+  Rect viewport = ScrollViewport(node);
+  if (window_bottom_limit.has_value() && (node.kind == NodeKind::ScrollView || node.kind == NodeKind::VirtualLayout)) {
+    const Rect window_viewport = TransformBounds(node.presentation.resolved_transform, viewport);
+    if (*window_bottom_limit <= window_viewport.y) {
+      return false;
+    }
+    if (*window_bottom_limit < window_viewport.y + window_viewport.height) {
+      const Rect visible_window_viewport{
+          window_viewport.x,
+          window_viewport.y,
+          window_viewport.width,
+          *window_bottom_limit - window_viewport.y,
+      };
+      if (const auto local_viewport =
+              InverseTransformBounds(node.presentation.resolved_transform, visible_window_viewport)) {
+        viewport = viewport.Intersection(*local_viewport);
+      }
+    }
+  }
   bool moved = false;
   for (Axis axis : node.scroll_state->Axes()) {
     const bool vertical = axis == Axis::Vertical;

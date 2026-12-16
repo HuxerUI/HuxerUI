@@ -547,6 +547,10 @@ MountedNode* FindLayerEntryNode(MountedNode& root, LayerId id) {
   return found == layer_stack->children.end() ? nullptr : found->get();
 }
 
+struct LayerWindowStateValue {
+  using Value = std::shared_ptr<const WindowState>;
+};
+
 class LayerEntryLayout final : public huxerui::Layout<LayerEntryLayout> {
 public:
   using Layout::Layout;
@@ -562,18 +566,25 @@ public:
     const auto* placement_value = node.LayoutValue<LayerPlacementValue>();
     const LayerPlacement fallback;
     const LayerPlacement& placement = placement_value && *placement_value ? **placement_value : fallback;
+    const EdgeInsets layer_padding = static_cast<detail::MountedNode&>(node).resolved_padding;
     const float viewport_width = constraints.max_width;
     const float viewport_height = constraints.max_height;
+    float usable_height = viewport_height;
+    if (const auto* window_state = node.LayoutValue<LayerWindowStateValue>(); window_state && *window_state) {
+      if (const auto keyboard_top = (*window_state)->OverlayDockedKeyboardTop()) {
+        usable_height = std::min(viewport_height, std::max(0.0F, *keyboard_top - layer_padding.top));
+      }
+    }
     const Constraints loose = constraints.Loose();
     const float horizontal_margin =
         std::min(std::max(0.0F, placement.viewport_margin), std::max(0.0F, viewport_width * 0.5F));
     const float vertical_margin =
-        std::min(std::max(0.0F, placement.viewport_margin), std::max(0.0F, viewport_height * 0.5F));
+        std::min(std::max(0.0F, placement.viewport_margin), std::max(0.0F, usable_height * 0.5F));
     const Constraints inset_constraints{
         0.0F,
         std::max(0.0F, viewport_width - horizontal_margin * 2.0F),
         0.0F,
-        std::max(0.0F, viewport_height - vertical_margin * 2.0F),
+        std::max(0.0F, usable_height - vertical_margin * 2.0F),
     };
 
     Size child_size;
@@ -589,7 +600,7 @@ public:
       child_size = context.Measure(child, inset_constraints);
       child_offset = {
           (viewport_width - child_size.width) * 0.5F,
-          (viewport_height - child_size.height) * 0.5F,
+          (usable_height - child_size.height) * 0.5F,
       };
       break;
     case LayerPlacementKind::TopCenter:
@@ -604,21 +615,18 @@ public:
         const float available = std::max(0.0F, viewport_width - horizontal_margin * 2.0F);
         const float width = std::min(available, std::max(0.0F, placement.maximum_cross_axis_extent));
         child_size = context.Measure(
-            child,
-            Constraints{width, width, 0.0F, std::max(0.0F, viewport_height - vertical_margin * 2.0F)}
-        );
+            child, Constraints{width, width, 0.0F, std::max(0.0F, usable_height - vertical_margin * 2.0F)});
       } else {
         child_size = context.Measure(child, inset_constraints);
       }
       child_offset = {
           (viewport_width - child_size.width) * 0.5F,
-          viewport_height - vertical_margin - child_size.height,
+          usable_height - vertical_margin - child_size.height,
       };
       break;
     case LayerPlacementKind::Positioned: {
       child_size = context.Measure(child, loose);
       // LayoutNode adds the safe-area padding back after placing the child.
-      const EdgeInsets layer_padding = static_cast<detail::MountedNode&>(node).resolved_padding;
       child_offset = {
           placement.anchor.x - layer_padding.left + placement.offset.x,
           placement.anchor.y - layer_padding.top + placement.offset.y,
@@ -631,13 +639,12 @@ public:
       child_size = context.Measure(child, inset_constraints);
       LayerAnchorSide side = placement.preferred_side;
       Rect anchor = placement.anchor;
-      const EdgeInsets layer_padding = static_cast<detail::MountedNode&>(node).resolved_padding;
       anchor.x -= layer_padding.left;
       anchor.y -= layer_padding.top;
       const float anchor_right = anchor.x + anchor.width;
       const float anchor_bottom = anchor.y + anchor.height;
       const float gap = std::max(0.0F, placement.gap);
-      const float below = viewport_height - vertical_margin - anchor_bottom - gap;
+      const float below = usable_height - vertical_margin - anchor_bottom - gap;
       const float above = anchor.y - vertical_margin - gap;
       const float right = viewport_width - horizontal_margin - anchor_right - gap;
       const float left = anchor.x - horizontal_margin - gap;
@@ -692,16 +699,10 @@ public:
       }
       child_offset.x += placement.offset.x;
       child_offset.y += placement.offset.y;
-      child_offset.x = std::clamp(
-          child_offset.x,
-          horizontal_margin,
-          std::max(horizontal_margin, viewport_width - horizontal_margin - child_size.width)
-      );
-      child_offset.y = std::clamp(
-          child_offset.y,
-          vertical_margin,
-          std::max(vertical_margin, viewport_height - vertical_margin - child_size.height)
-      );
+      child_offset.x = std::clamp(child_offset.x, horizontal_margin,
+                                  std::max(horizontal_margin, viewport_width - horizontal_margin - child_size.width));
+      child_offset.y = std::clamp(child_offset.y, vertical_margin,
+                                  std::max(vertical_margin, usable_height - vertical_margin - child_size.height));
       break;
     }
     }
@@ -1104,7 +1105,7 @@ void ResolveFocusedFlags(MountedNode& node, const std::optional<std::uint64_t>& 
   }
 }
 
-bool RevealFocusInTwoAxes(MountedNode& root, std::uint64_t identity) {
+bool RevealFocusInTwoAxes(MountedNode& root, std::uint64_t identity, std::optional<float> window_bottom_limit) {
   std::vector<MountedNode*> path;
   if (!FindNodePath(root, identity, path)) {
     return false;
@@ -1123,7 +1124,7 @@ bool RevealFocusInTwoAxes(MountedNode& root, std::uint64_t identity) {
     if (node.scroll_state && !node.scroll_state->allows_automatic_reveal) {
       break;
     }
-    revealed |= ScrollNodeRectIntoView(node, target);
+    revealed |= ScrollNodeRectIntoView(node, target, window_bottom_limit);
   }
   return revealed;
 }
@@ -2142,6 +2143,7 @@ void UiWindow::SetWindowMetrics(WindowMetrics metrics) {
     return;
   }
   const WindowMetrics previous = state_->window_->metrics;
+  const std::optional<float> previous_overlay_keyboard_top = state_->window_->OverlayDockedKeyboardTop();
   state_->window_->metrics = metrics;
   if (previous.viewport != metrics.viewport) {
     state_->window_service_->UpdateClientSize(metrics.viewport);
@@ -2151,6 +2153,22 @@ void UiWindow::SetWindowMetrics(WindowMetrics metrics) {
   }
   if (previous.viewport == metrics.viewport && previous.safe_area == metrics.safe_area &&
       previous.title_bar == metrics.title_bar) {
+    if (previous_overlay_keyboard_top != state_->window_->OverlayDockedKeyboardTop() && state_->mounted_root_) {
+      if (detail::MountedNode* layer_stack = FindLayerStack(*state_->mounted_root_);
+          layer_stack && !layer_stack->children.empty()) {
+        state_->mounted_root_->measure_dirty = true;
+        layer_stack->measure_dirty = true;
+        for (auto& layer : layer_stack->children) {
+          if (!layer) {
+            continue;
+          }
+          layer->measure_dirty = true;
+          if (!layer->children.empty() && layer->children.front()) {
+            layer->children.front()->measure_dirty = true;
+          }
+        }
+      }
+    }
     state_->text_->InvalidateOverlay();
     RequestFrame();
     return;
@@ -2619,9 +2637,11 @@ const FrameCommit& UiWindow::BuildFrame(FrameInfo frame) {
   HUXERUI_PROFILE_NEXT(profile_stage, Geometry);
   // The first layout establishes resolved caret geometry. Revealing that caret can change ancestor scroll offsets and
   // virtual realization, so the incremental layout pipeline must settle those changes before geometry is published.
-  const bool focus_revealed = std::exchange(state_->focus_reveal_pending_, false) &&
-                              state_->focused_node_identity_ && !state_->text_->HasSession() &&
-                              RevealFocusInTwoAxes(*state_->mounted_root_, *state_->focused_node_identity_);
+  const std::optional<float> overlay_keyboard_top = state_->window_->OverlayDockedKeyboardTop();
+  const bool focus_revealed =
+      std::exchange(state_->focus_reveal_pending_, false) && state_->focused_node_identity_ &&
+      !state_->text_->HasSession() &&
+      RevealFocusInTwoAxes(*state_->mounted_root_, *state_->focused_node_identity_, overlay_keyboard_top);
   if (state_->text_->BringTextInputIntoView() || focus_revealed) {
     if (PropagateVirtualLayoutInvalidation(*state_->mounted_root_)) {
       MeasureNode(
@@ -3797,7 +3817,8 @@ void UiWindow::ComposeLayers() {
       const auto environment = entry.environment ? entry.environment : state_->root_environment_;
       const bool barrier = entry.options.pointer_policy == LayerPointerPolicy::Barrier;
       const bool exiting = entry.transition && !entry.transition->target_visible;
-      View layer = Scope([entry, barrier, exiting]() -> View {
+      const auto window_state = state_->window_;
+      View layer = Scope([entry, barrier, exiting, window_state]() -> View {
         View content = entry.content();
         LayerPresentation presentation;
         if (content.spec_) {
@@ -3816,7 +3837,9 @@ void UiWindow::ComposeLayers() {
         }
         const auto placement = presentation.placement.has_value()
             ? std::make_shared<LayerPlacement>(*presentation.placement) : entry.placement;
-        View result = LayerEntryLayout{std::move(content)}.LayoutValue<LayerPlacementValue>(placement);
+        View result = LayerEntryLayout{std::move(content)}
+                          .LayoutValue<LayerPlacementValue>(placement)
+                          .LayoutValue<LayerWindowStateValue>(window_state);
         if (placement->safe_area_policy == LayerSafeAreaPolicy::Constrain) {
           result = std::move(result).With(SafeAreaPadding{});
         } else if (placement->safe_area_policy == LayerSafeAreaPolicy::ExtendBottom) {
