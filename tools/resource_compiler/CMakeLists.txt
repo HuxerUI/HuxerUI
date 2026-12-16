@@ -18,10 +18,19 @@ target_compile_options(huxerui_resource_compiler PRIVATE
         "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wpedantic>"
 )
 
-option(HUXERUI_HOST_TOOLS_STATIC_RUNTIME "Link host tools against static libstdc++ and libgcc on Linux" ON)
+option(HUXERUI_HOST_TOOLS_STATIC_RUNTIME
+        "Link host tools against static C++ runtime libraries on Windows (MSVC) and Linux"
+        ON
+)
 
-if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND HUXERUI_HOST_TOOLS_STATIC_RUNTIME)
-    target_link_options(huxerui_resource_compiler PRIVATE -static-libstdc++ -static-libgcc)
+if (HUXERUI_HOST_TOOLS_STATIC_RUNTIME)
+    if (MSVC AND NOT CMAKE_MSVC_RUNTIME_LIBRARY)
+        set_target_properties(huxerui_resource_compiler PROPERTIES
+                MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+        )
+    elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(huxerui_resource_compiler PRIVATE -static-libstdc++ -static-libgcc)
+    endif ()
 endif ()
 
 set_target_properties(huxerui_resource_compiler PROPERTIES

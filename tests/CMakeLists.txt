@@ -28,9 +28,12 @@ if (EMSCRIPTEN)
 endif ()
 
 function(huxerui_add_test_suite target_name test_name)
-    cmake_parse_arguments(TEST "" "MAIN" "SOURCES;LIBRARIES;LABELS" ${ARGN})
+    cmake_parse_arguments(TEST "" "MAIN;CATCH2_TARGET" "SOURCES;LIBRARIES;LABELS" ${ARGN})
     if (NOT TEST_MAIN)
         set(TEST_MAIN "${HUXERUI_TEST_DIR}/tests_main.cpp")
+    endif ()
+    if (NOT TEST_CATCH2_TARGET)
+        set(TEST_CATCH2_TARGET HuxerUI3p::Catch2)
     endif ()
     set(test_support_objects)
     if ("${HUXERUI_TEST_LIBRARY}" IN_LIST TEST_LIBRARIES)
@@ -46,7 +49,7 @@ function(huxerui_add_test_suite target_name test_name)
             "${HUXERUI_PROJECT_DIR}/src"
             "${HUXERUI_TEST_DIR}/support"
     )
-    target_link_libraries(${target_name} PRIVATE HuxerUI3p::Catch2 ${TEST_LIBRARIES})
+    target_link_libraries(${target_name} PRIVATE ${TEST_CATCH2_TARGET} ${TEST_LIBRARIES})
     if (EMSCRIPTEN)
         set_target_properties(${target_name} PROPERTIES _HUXERUI_WEB_TEST TRUE SUFFIX ".cjs")
         # Deep scene tests exceed Node's default V8 call stack with Asyncify-instrumented Wasm.

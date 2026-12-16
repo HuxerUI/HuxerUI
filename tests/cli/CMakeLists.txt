@@ -2,11 +2,43 @@ if (NOT TARGET huxerui_cli_core)
     return()
 endif ()
 file(TO_CMAKE_PATH "${HUXERUI_PROJECT_DIR}" HUXERUI_TEST_SOURCE_DIRECTORY)
+set(HUXERUI_CLI_TEST_CATCH2_TARGET HuxerUI3p::Catch2)
+set(HUXERUI_CLI_TEST_MSVC_RUNTIME "")
+if (MSVC)
+    get_target_property(_huxerui_cli_runtime huxerui_cli_core MSVC_RUNTIME_LIBRARY)
+    get_target_property(_huxerui_catch2_runtime huxerui_3p_catch2 MSVC_RUNTIME_LIBRARY)
+    if (_huxerui_cli_runtime AND NOT "${_huxerui_cli_runtime}" STREQUAL "${_huxerui_catch2_runtime}")
+        # Match huxerui_cli_core's static CRT without switching the shared Catch2 library used by /MD test suites.
+        add_library(huxerui_3p_catch2_cli STATIC
+                "${HUXERUI_PROJECT_DIR}/3dparty/catch2/src/catch_amalgamated.cpp"
+        )
+        target_compile_features(huxerui_3p_catch2_cli PUBLIC cxx_std_14)
+        target_compile_definitions(huxerui_3p_catch2_cli PUBLIC CATCH_AMALGAMATED_CUSTOM_MAIN=ON)
+        target_include_directories(huxerui_3p_catch2_cli
+                PUBLIC
+                "${HUXERUI_PROJECT_DIR}/3dparty/catch2/include"
+                PRIVATE
+                "${HUXERUI_PROJECT_DIR}/3dparty/catch2/include/catch2"
+        )
+        set_target_properties(huxerui_3p_catch2_cli PROPERTIES
+                MSVC_RUNTIME_LIBRARY "${_huxerui_cli_runtime}"
+        )
+        set(HUXERUI_CLI_TEST_CATCH2_TARGET huxerui_3p_catch2_cli)
+        set(HUXERUI_CLI_TEST_MSVC_RUNTIME "${_huxerui_cli_runtime}")
+    endif ()
+endif ()
+
 function(huxerui_add_cli_test_suite target_name test_name)
     huxerui_add_test_suite(${target_name} ${test_name}
+            CATCH2_TARGET ${HUXERUI_CLI_TEST_CATCH2_TARGET}
             LIBRARIES huxerui_cli_core
             ${ARGN}
     )
+    if (HUXERUI_CLI_TEST_MSVC_RUNTIME)
+        set_target_properties(${target_name} PROPERTIES
+                MSVC_RUNTIME_LIBRARY "${HUXERUI_CLI_TEST_MSVC_RUNTIME}"
+        )
+    endif ()
     target_include_directories(${target_name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(${target_name} PRIVATE
             HUXERUI_TEST_SOURCE_DIRECTORY="${HUXERUI_TEST_SOURCE_DIRECTORY}"
