@@ -7,12 +7,23 @@ namespace {
 std::optional<State<std::size_t>> navigation_selection;
 std::optional<State<bool>> navigation_pane_expanded;
 std::optional<State<bool>> drawer_open;
+std::optional<State<bool>> edge_start_open;
+std::optional<State<bool>> edge_end_open;
+std::optional<State<bool>> disable_edge_drag;
+std::optional<ScrollController> edge_scroll_controller;
 std::optional<State<bool>> responsive_start_open;
 std::optional<State<bool>> responsive_end_open;
+std::optional<State<bool>> dynamic_show_start;
+std::optional<State<bool>> dynamic_show_end;
+std::optional<State<bool>> dynamic_start_open;
+std::optional<State<bool>> dynamic_end_open;
 std::size_t navigation_change = 0;
 int application_back_requests = 0;
 int drawer_actions = 0;
 int content_actions = 0;
+int start_edge_actions = 0;
+int end_edge_actions = 0;
+int close_handle_actions = 0;
 int top_app_bar_actions = 0;
 
 VectorAsset NavigationTestIcon() {
@@ -136,6 +147,56 @@ View DrawerApp() {
   };
 }
 
+View EdgeControlsDrawerApp() {
+  auto start_open = UseState(false);
+  auto end_open = UseState(false);
+  auto no_edge_drag = UseState(false);
+  auto scroll = UseScrollController();
+  edge_start_open = start_open;
+  edge_end_open = end_open;
+  disable_edge_drag = no_edge_drag;
+  edge_scroll_controller = scroll;
+
+  DrawerStyle style = DrawerStyle::Default();
+  if (no_edge_drag.Get()) {
+    style.edge_drag_width = 0.0F;
+  }
+  ThemeDefinition definition = FlatThemeDefinition();
+  definition.Set(style);
+
+  return Theme {
+    definition,
+    huxerui::DrawerLayout {
+      ScrollView {
+        Column {
+          Row {
+            Button("Start edge").OnClick([] { ++start_edge_actions; }).With(Frame{.width = 40.0F, .height = 40.0F}),
+            Spacer().With(Grow()),
+            Button("End edge").OnClick([] { ++end_edge_actions; }).With(Frame{.width = 40.0F, .height = 40.0F}),
+          }.With(CrossAlign(CrossAxisAlignment::Center)),
+          Spacer().With(Frame{.height = 600.0F}),
+        }.With(CrossAlign(CrossAxisAlignment::Stretch)),
+      }.Controller(scroll),
+      huxerui::StartDrawer {
+        Column {
+          Row {
+            Spacer().With(Grow()),
+            Button("Inner close")
+                .OnClick([start_open] {
+                  ++close_handle_actions;
+                  start_open = false;
+                })
+                .With(Frame{.width = 40.0F, .height = 40.0F}),
+          },
+        }.With(CrossAlign(CrossAxisAlignment::Stretch)),
+      }.Open(start_open).OnOpenChanged([start_open](bool value) { start_open = value; }),
+      huxerui::EndDrawer {
+        Text("Edge end panel"),
+      }.Open(end_open).OnOpenChanged([end_open](bool value) { end_open = value; }),
+    },
+  };
+}
+
 View ResponsiveDrawerApp() {
   auto start_open = UseState(false);
   auto end_open = UseState(false);
@@ -163,6 +224,26 @@ View ConstrainedResponsiveDrawerApp() {
         Text("End panel"),
       }.Open(false),
     }.With(Frame{.width = 700.0F}),
+  };
+}
+
+View DynamicEmptyDrawerApp() {
+  auto show_start = UseState(false);
+  auto show_end = UseState(true);
+  auto start_open = UseState(true);
+  auto end_open = UseState(false);
+  dynamic_show_start = show_start;
+  dynamic_show_end = show_end;
+  dynamic_start_open = start_open;
+  dynamic_end_open = end_open;
+  return huxerui::DrawerLayout {
+    Button("Dynamic content").OnClick([] { ++content_actions; }),
+    huxerui::StartDrawer(show_start.Get() ? View{Text("Dynamic start")} : View{})
+        .Open(start_open)
+        .OnOpenChanged([start_open](bool value) { start_open = value; }),
+    huxerui::EndDrawer(show_end.Get() ? View{Text("Dynamic end")} : View{})
+        .Open(end_open)
+        .OnOpenChanged([end_open](bool value) { end_open = value; }),
   };
 }
 
@@ -263,12 +344,23 @@ void ResetNavigationUiState() {
   navigation_selection.reset();
   navigation_pane_expanded.reset();
   drawer_open.reset();
+  edge_start_open.reset();
+  edge_end_open.reset();
+  disable_edge_drag.reset();
+  edge_scroll_controller.reset();
   responsive_start_open.reset();
   responsive_end_open.reset();
+  dynamic_show_start.reset();
+  dynamic_show_end.reset();
+  dynamic_start_open.reset();
+  dynamic_end_open.reset();
   navigation_change = 0;
   application_back_requests = 0;
   drawer_actions = 0;
   content_actions = 0;
+  start_edge_actions = 0;
+  end_edge_actions = 0;
+  close_handle_actions = 0;
   top_app_bar_actions = 0;
 }
 
@@ -500,6 +592,84 @@ TEST_CASE("DrawerEdgeDragRequestsControlledOpening") {
   REQUIRE(drawer_open->Get());
 }
 
+TEST_CASE("DrawerEdgeGesturePreservesEdgeControlsAndArbitratesHorizontalDrags") {
+  ResetNavigationUiState();
+  TestPlatform platform;
+  UiWindow runtime(EdgeControlsDrawerApp, platform);
+  runtime.SetWindowMetrics({.viewport = {480.0F, 320.0F}});
+  runtime.BuildFrame();
+  REQUIRE(edge_start_open.has_value());
+  REQUIRE(edge_end_open.has_value());
+  REQUIRE(disable_edge_drag.has_value());
+  REQUIRE(edge_scroll_controller.has_value());
+
+  runtime.HandlePointerEvent({PointerEventType::Move, 1, {8.0F, 16.0F}, PointerDeviceKind::Mouse});
+  runtime.BuildFrame();
+  const detail::MountedNode* root = runtime.RootNode();
+  REQUIRE(root != nullptr);
+  const detail::MountedNode* start_button = FindClickableContaining(*root, "Start edge");
+  REQUIRE(start_button != nullptr);
+  REQUIRE(start_button->interaction.hovered);
+
+  ClickAt(runtime, {8.0F, 16.0F});
+  REQUIRE(start_edge_actions == 1);
+  REQUIRE_FALSE(edge_start_open->Get());
+
+  ClickAt(runtime, {472.0F, 16.0F});
+  REQUIRE(end_edge_actions == 1);
+  REQUIRE_FALSE(edge_end_open->Get());
+
+  runtime.HandlePointerEvent({PointerEventType::Down, 2, {8.0F, 160.0F}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Move, 2, {9.0F, 80.0F}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Up, 2, {9.0F, 80.0F}, PointerDeviceKind::Touch});
+  runtime.BuildFrame();
+  REQUIRE(edge_scroll_controller->Offset() > 0.0F);
+  REQUIRE_FALSE(edge_start_open->Get());
+
+  runtime.HandlePointerEvent({PointerEventType::Down, 3, {8.0F, 16.0F}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Move, 3, {220.0F, 18.0F}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Up, 3, {220.0F, 18.0F}, PointerDeviceKind::Touch});
+  REQUIRE(start_edge_actions == 1);
+  REQUIRE(edge_start_open->Get());
+
+  runtime.BuildFrame();
+  platform.AdvanceTime(0.5);
+  runtime.BuildFrame();
+  ClickAt(runtime, {310.0F, 16.0F});
+  REQUIRE(close_handle_actions == 1);
+  REQUIRE_FALSE(edge_start_open->Get());
+
+  *edge_start_open = true;
+  runtime.BuildFrame();
+  platform.AdvanceTime(0.5);
+  runtime.BuildFrame();
+  runtime.HandlePointerEvent({PointerEventType::Down, 4, {312.0F, 16.0F}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Move, 4, {60.0F, 16.0F}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Up, 4, {60.0F, 16.0F}, PointerDeviceKind::Touch});
+  REQUIRE(close_handle_actions == 1);
+  REQUIRE_FALSE(edge_start_open->Get());
+  runtime.BuildFrame();
+  platform.AdvanceTime(0.5);
+  runtime.BuildFrame();
+
+  runtime.HandlePointerEvent({PointerEventType::Down, 5, {472.0F, 16.0F}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Move, 5, {240.0F, 16.0F}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Up, 5, {240.0F, 16.0F}, PointerDeviceKind::Touch});
+  REQUIRE(end_edge_actions == 1);
+  REQUIRE(edge_end_open->Get());
+  *edge_end_open = false;
+  runtime.BuildFrame();
+  platform.AdvanceTime(0.5);
+  runtime.BuildFrame();
+
+  *disable_edge_drag = true;
+  runtime.BuildFrame();
+  runtime.HandlePointerEvent({PointerEventType::Down, 6, {2.0F, 160.0F}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Move, 6, {240.0F, 160.0F}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Up, 6, {240.0F, 160.0F}, PointerDeviceKind::Touch});
+  REQUIRE_FALSE(edge_start_open->Get());
+}
+
 TEST_CASE("DrawerLayoutAdaptsModalAndInlinePlacementByViewportClass") {
   ResetNavigationUiState();
   TestPlatform platform;
@@ -705,6 +875,70 @@ TEST_CASE("DrawerLayoutFallsBackFromTheEndWhenLocalWidthIsConstrained") {
   REQUIRE(scrims[1]->render_node.opacity == 0.0F);
 }
 
+TEST_CASE("DrawerLayoutOmitsEmptyDrawersAndPreservesRemainingDrawerIdentity") {
+  ResetNavigationUiState();
+  TestPlatform platform;
+  UiWindow runtime(DynamicEmptyDrawerApp, platform);
+  runtime.SetWindowMetrics({.viewport = {840.0F, 480.0F}});
+  runtime.BuildFrame();
+  REQUIRE(dynamic_show_start.has_value());
+  REQUIRE(dynamic_show_end.has_value());
+  REQUIRE(dynamic_start_open.has_value());
+  REQUIRE(dynamic_end_open.has_value());
+
+  const detail::MountedNode* root = runtime.RootNode();
+  REQUIRE(root != nullptr);
+  REQUIRE_FALSE(ContainsMountedText(*root, "Dynamic start"));
+  const detail::MountedNode* end = FindBackgroundContaining(*root, DrawerStyle::Default().background, "Dynamic end");
+  REQUIRE(end != nullptr);
+  const std::uint64_t end_identity = end->identity;
+
+  std::vector<const detail::MountedNode*> scrims;
+  CollectBackgrounds(*root, DrawerStyle::Default().scrim, scrims);
+  REQUIRE(scrims.size() == 1);
+
+  const detail::MountedNode* content = FindClickableContaining(*root, "Dynamic content");
+  REQUIRE(content != nullptr);
+  REQUIRE(content->PresentationBounds().x == 0.0F);
+  REQUIRE(content->LayoutSize().width == 520.0F);
+
+  runtime.SetWindowMetrics({.viewport = {480.0F, 320.0F}});
+  runtime.BuildFrame();
+  REQUIRE_FALSE(runtime.HandleBack());
+  runtime.HandlePointerEvent({PointerEventType::Down, 11, {2.0F, 160.0F}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Move, 11, {240.0F, 160.0F}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Up, 11, {240.0F, 160.0F}, PointerDeviceKind::Touch});
+  REQUIRE(content_actions == 1);
+  ClickAt(runtime, {12.0F, 24.0F});
+  REQUIRE(content_actions == 2);
+
+  *dynamic_end_open = true;
+  runtime.BuildFrame();
+  platform.AdvanceTime(0.5);
+  runtime.BuildFrame();
+
+  *dynamic_show_start = true;
+  runtime.BuildFrame();
+  root = runtime.RootNode();
+  REQUIRE(root != nullptr);
+  REQUIRE(ContainsMountedText(*root, "Dynamic start"));
+  end = FindBackgroundContaining(*root, DrawerStyle::Default().background, "Dynamic end");
+  REQUIRE(end != nullptr);
+  REQUIRE(end->identity == end_identity);
+  REQUIRE(dynamic_end_open->Get());
+
+  *dynamic_show_start = false;
+  *dynamic_show_end = false;
+  runtime.BuildFrame();
+  root = runtime.RootNode();
+  REQUIRE(root != nullptr);
+  REQUIRE_FALSE(ContainsMountedText(*root, "Dynamic start"));
+  REQUIRE_FALSE(ContainsMountedText(*root, "Dynamic end"));
+  scrims.clear();
+  CollectBackgrounds(*root, DrawerStyle::Default().scrim, scrims);
+  REQUIRE(scrims.empty());
+}
+
 TEST_CASE("NavigationUiValidatesRequiredConfiguration") {
   REQUIRE_THROWS_AS(TopAppBar(" \t"), std::invalid_argument);
   REQUIRE_THROWS_AS(TopAppBar("Title", std::optional<View>{View{}}), std::invalid_argument);
@@ -713,6 +947,11 @@ TEST_CASE("NavigationUiValidatesRequiredConfiguration") {
   REQUIRE_THROWS_AS(huxerui::NavigationBar({huxerui::NavigationItem("Home")}, 1), std::invalid_argument);
   REQUIRE_THROWS_AS(huxerui::NavigationBar({huxerui::NavigationItem("Home")}, 0), std::invalid_argument);
   REQUIRE_THROWS_AS(huxerui::DrawerLayout(View{}), std::invalid_argument);
+  REQUIRE_THROWS_AS(huxerui::DrawerLayout(View{}, huxerui::StartDrawer(Text("Start"))), std::invalid_argument);
+  REQUIRE_NOTHROW(huxerui::DrawerLayout(Text("Content"), huxerui::StartDrawer{}, huxerui::EndDrawer{}));
+  REQUIRE_NOTHROW(huxerui::DrawerLayout(Text("Content"),
+                                        huxerui::StartDrawer(View{}).Open(true).OnOpenChanged([](bool) {}),
+                                        huxerui::EndDrawer(View{}).Open(true).OnOpenChanged([](bool) {})));
 }
 
 TEST_CASE("BuiltInThemesProvideNavigationSelectionAndDrawerStyles") {

@@ -419,7 +419,9 @@ public:
 
 /// Declares the start-side panel of a DrawerLayout.
 ///
-/// Open() is controlled visibility. Gesture, backdrop, and Back dismissal requests are emitted through OnOpenChanged().
+/// An empty StartDrawer omits the start panel from DrawerLayout while still accepting chained Open(), OnOpenChanged(),
+/// and modifier configuration. Open() is controlled visibility; gesture, backdrop, and Back dismissal requests are
+/// emitted through OnOpenChanged().
 /// @code
 /// auto open = UseState(false);
 /// return DrawerLayout(
@@ -429,6 +431,7 @@ public:
 /// @endcode
 class StartDrawer final : public Layout<StartDrawer> {
 public:
+  StartDrawer();
   explicit StartDrawer(View content);
 
   /// Sets the authoritative visibility of this drawer.
@@ -459,6 +462,7 @@ public:
   static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints);
 
 private:
+  bool has_content_ = false;
   bool open_ = false;
 
   friend class DrawerLayout;
@@ -466,7 +470,9 @@ private:
 
 /// Declares the end-side panel of a DrawerLayout.
 ///
-/// Open() is controlled visibility. Gesture, backdrop, and Back dismissal requests are emitted through OnOpenChanged().
+/// An empty EndDrawer omits the end panel from DrawerLayout while still accepting chained Open(), OnOpenChanged(), and
+/// modifier configuration. Open() is controlled visibility; gesture, backdrop, and Back dismissal requests are emitted
+/// through OnOpenChanged().
 /// @code
 /// auto open = UseState(false);
 /// return DrawerLayout(
@@ -476,6 +482,7 @@ private:
 /// @endcode
 class EndDrawer final : public Layout<EndDrawer> {
 public:
+  EndDrawer();
   explicit EndDrawer(View content);
 
   /// Sets the authoritative visibility of this drawer.
@@ -506,6 +513,7 @@ public:
   static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints);
 
 private:
+  bool has_content_ = false;
   bool open_ = false;
 
   friend class DrawerLayout;

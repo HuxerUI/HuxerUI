@@ -2,7 +2,7 @@
 
 ## Navigation surfaces and stack
 
-- `NavigationBar` and `NavigationPane` are controlled destination selectors, not routers. `DrawerLayout` pairs content with `StartDrawer`/`EndDrawer` (controlled `.Open` and `.OnOpenChanged`).
+- `NavigationBar` and `NavigationPane` are controlled destination selectors, not routers. `DrawerLayout` pairs non-empty content with `StartDrawer`/`EndDrawer` (controlled `.Open` and `.OnOpenChanged`; passing `View{}` or default `StartDrawer{}`/`EndDrawer{}` omits that panel).
 - `NavigationStack(root_factory)` provides factory-based navigation. Routed navigation uses copyable, equality-comparable `Route` values, `State<NavigationPath<Route>>`, a root factory, a `Route → View` resolver, `UseNavigation<Route>()` (nearest stack), and `UseRootNavigation<Route>()` (root stack). Controller methods: `Push`, `Replace`, `Pop`, `SetPath`, `CanPop`, `Depth`. Keep route parameters in `Route`.
 
 ```cpp

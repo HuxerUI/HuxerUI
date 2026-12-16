@@ -412,7 +412,7 @@ return NavigationPane(destinations, selected, true).OnChanged([selected](std::si
 });
 ```
 
-`DrawerLayout` pairs main content with controlled `StartDrawer` and/or `EndDrawer`, switching responsively between persistent and modal presentation from viewport width. `TopAppBar` displays a title, optional leading content, and actions; wire its button to open a drawer in application code.
+`DrawerLayout` pairs main content with controlled `StartDrawer` and/or `EndDrawer`, switching responsively between persistent and modal presentation from viewport width (passing an empty `StartDrawer(View{})` or `EndDrawer(View{})` omits that panel cleanly). `TopAppBar` displays a title, optional leading content, and actions; wire its button to open a drawer in application code.
 
 ## NavigationStack
 

@@ -715,12 +715,11 @@ Size MeasureSingleChild(LayoutContext& context, ViewNode& node, Constraints cons
   return context.Measure(node.ChildAt(0), child_constraints);
 }
 
-std::vector<View> DrawerPanelChild(View content, const char* name) {
-  if (!content) {
-    throw std::invalid_argument(std::string("HuxerUI ") + name + " content must not be empty");
-  }
+std::vector<View> DrawerPanelChild(const View& content) {
   std::vector<View> children;
-  children.push_back(std::move(content));
+  if (content) {
+    children.push_back(content);
+  }
   return children;
 }
 
@@ -899,10 +898,13 @@ public:
     const DrawerPlacement placement = Placement();
     if (placement_ != placement) {
       placement_ = placement;
+      edge_dragging_ = false;
       interactive_ = false;
+      ResetPointer();
       target_visible_ = target_visible;
       progress_.Set(target_visible ? 1.0F : 0.0F);
     } else if (!interactive_ && target_visible_ != target_visible) {
+      edge_dragging_ = false;
       target_visible_ = target_visible;
       if (IsModal()) {
         progress_.AnimateTo(target_visible ? 1.0F : 0.0F, Motion(target_visible));
@@ -926,23 +928,16 @@ public:
     }
     auto& mounted = static_cast<detail::MountedNode&>(node);
     const bool trap_focus = target_visible || progress_.Value() > 0.001F;
+    if (!trap_focus) {
+      mounted.presentation.children_clips.push_back(ClipShape{});
+    }
     const bool focus_changed = mounted.trap_focus != trap_focus;
     mounted.trap_focus = trap_focus;
     return {result.needs_frame || focus_changed, result.wake_after};
   }
 
   bool HitTest(ViewNode& node, Point position) const override {
-    if (!IsModal() || !node.IsEnabled() || !node.Bounds().Contains(position)) {
-      return false;
-    }
-    if (progress_.Value() > 0.001F || TargetVisible()) {
-      return true;
-    }
-    if (!configuration_.presentation || !configuration_.presentation->allow_open_gesture) {
-      return false;
-    }
-    const float edge = std::max(0.0F, configuration_.edge_drag_width);
-    return configuration_.side == DrawerSide::Start ? position.x <= edge : position.x >= node.Bounds().width - edge;
+    return node.IsEnabled() && node.Bounds().Contains(position) && IsModalActive();
   }
 
   PointerResult OnPointer(ViewNode& node, const PointerEvent& event) override {
@@ -951,47 +946,81 @@ public:
       return PointerResult::Ignored;
     }
     if (event.type == PointerEventType::Down) {
-      pointer_id_ = event.pointer_id;
-      drag_origin_ = event.position.x;
-      drag_origin_progress_ = progress_.Value();
+      ResetPointer();
       const Rect panel = PresentedPanelBounds(node);
-      outside_press_ = progress_.Value() > 0.001F && !panel.Contains(event.position);
+      if (IsModalActive() && !panel.Contains(event.position)) {
+        pointer_id_ = event.pointer_id;
+        outside_press_ = true;
+        return PointerResult::Capture;
+      }
       const float handle = std::max(0.0F, configuration_.edge_drag_width);
-      const bool close_handle = configuration_.side == DrawerSide::Start
-                                    ? std::abs(event.position.x - (panel.x + panel.width)) <= handle
-                                    : std::abs(event.position.x - panel.x) <= handle;
-      dragging_ = !outside_press_ && (progress_.Value() <= 0.001F || close_handle);
-      return outside_press_ || dragging_ ? PointerResult::Capture : PointerResult::Ignored;
+      const bool close_handle =
+          handle > 0.0F && (configuration_.side == DrawerSide::Start
+                                ? std::abs(event.position.x - (panel.x + panel.width)) <= handle
+                                : std::abs(event.position.x - panel.x) <= handle);
+      if (!close_handle) {
+        return PointerResult::Ignored;
+      }
+      pointer_id_ = event.pointer_id;
+      down_position_ = event.position;
+      drag_origin_progress_ = progress_.Value();
+      close_candidate_ = true;
+      return PointerResult::Observe;
     }
     if (!pointer_id_.has_value() || *pointer_id_ != event.pointer_id) {
       return PointerResult::Ignored;
     }
-    if (event.type == PointerEventType::Move && dragging_) {
-      const float width = std::max(1.0F, PanelWidth(node));
-      const float delta =
-          configuration_.side == DrawerSide::Start ? event.position.x - drag_origin_ : drag_origin_ - event.position.x;
-      progress_.Set(std::clamp(drag_origin_progress_ + delta / width, 0.0F, 1.0F));
-      return PointerResult::Handled;
+    if (event.type == PointerEventType::Move) {
+      if (close_candidate_ && !dragging_) {
+        const float dx = event.position.x - down_position_.x;
+        const float dy = event.position.y - down_position_.y;
+        constexpr float slop = detail::touch_gesture_slop;
+        if (std::abs(dy) >= slop && std::abs(dy) > std::abs(dx)) {
+          ResetPointer();
+          return PointerResult::Ignored;
+        }
+        if (std::abs(dx) >= slop && std::abs(dx) >= std::abs(dy)) {
+          dragging_ = true;
+          drag_origin_ = dx > 0.0F ? std::min(event.position.x, down_position_.x + slop)
+                                   : std::max(event.position.x, down_position_.x - slop);
+          UpdateDragProgress(node, event.position.x);
+          return PointerResult::CancelTarget;
+        }
+        return PointerResult::Observe;
+      }
+      if (dragging_) {
+        UpdateDragProgress(node, event.position.x);
+        return PointerResult::Handled;
+      }
+      return outside_press_ ? PointerResult::Handled : PointerResult::Ignored;
     }
     if (event.type == PointerEventType::Up) {
       if (outside_press_) {
         EmitOpenChanged(node, false);
         target_visible_ = false;
         progress_.AnimateTo(0.0F, Motion(false));
-      } else if (dragging_) {
+        ResetPointer();
+        return PointerResult::Handled;
+      }
+      if (dragging_) {
         const bool next_open = progress_.Value() >= 0.5F;
         EmitOpenChanged(node, next_open);
         target_visible_ = next_open;
         progress_.AnimateTo(next_open ? 1.0F : 0.0F, Motion(next_open));
+        ResetPointer();
+        return PointerResult::Handled;
       }
       ResetPointer();
-      return PointerResult::Handled;
+      return PointerResult::Ignored;
     }
     if (event.type == PointerEventType::Cancel) {
-      target_visible_ = TargetVisible();
-      progress_.AnimateTo(target_visible_ ? 1.0F : 0.0F, Motion(target_visible_));
+      const bool was_active = outside_press_ || dragging_;
+      if (dragging_) {
+        target_visible_ = TargetVisible();
+        progress_.AnimateTo(target_visible_ ? 1.0F : 0.0F, Motion(target_visible_));
+      }
       ResetPointer();
-      return PointerResult::Handled;
+      return was_active ? PointerResult::Handled : PointerResult::Ignored;
     }
     return PointerResult::Handled;
   }
@@ -1025,6 +1054,55 @@ public:
       return true;
     }
     return false;
+  }
+
+  bool IsModalActive() const noexcept {
+    return IsModal() && (progress_.Value() > 0.001F || TargetVisible());
+  }
+
+  bool CanBeginEdgeOpen(const ViewNode& node, float x) const noexcept {
+    if (!IsModal() || !node.IsEnabled() || IsModalActive() || !configuration_.presentation ||
+        !configuration_.presentation->allow_open_gesture) {
+      return false;
+    }
+    const float edge = std::max(0.0F, configuration_.edge_drag_width);
+    if (edge <= 0.0F) {
+      return false;
+    }
+    return configuration_.side == DrawerSide::Start ? x <= edge : x >= node.Bounds().width - edge;
+  }
+
+  void BeginEdgeOpen(float origin_x) noexcept {
+    edge_dragging_ = true;
+    drag_origin_ = origin_x;
+    drag_origin_progress_ = progress_.Value();
+  }
+
+  void UpdateEdgeOpen(ViewNode& node, float x) {
+    if (!edge_dragging_ || !IsModal() || !node.IsEnabled()) {
+      return;
+    }
+    UpdateDragProgress(node, x);
+  }
+
+  void FinishEdgeOpen(ViewNode& node) {
+    if (!edge_dragging_) {
+      return;
+    }
+    edge_dragging_ = false;
+    const bool next_open = progress_.Value() >= 0.5F;
+    EmitOpenChanged(node, next_open);
+    target_visible_ = next_open;
+    progress_.AnimateTo(next_open ? 1.0F : 0.0F, Motion(next_open));
+  }
+
+  void CancelEdgeOpen() {
+    if (!edge_dragging_) {
+      return;
+    }
+    edge_dragging_ = false;
+    target_visible_ = TargetVisible();
+    progress_.AnimateTo(target_visible_ ? 1.0F : 0.0F, Motion(target_visible_));
   }
 
 private:
@@ -1066,6 +1144,15 @@ private:
     };
   }
 
+  void UpdateDragProgress(ViewNode& node, float x) {
+    const float width = std::max(1.0F, PanelWidth(node));
+    const float delta = configuration_.side == DrawerSide::Start ? x - drag_origin_ : drag_origin_ - x;
+    progress_.Set(std::clamp(drag_origin_progress_ + delta / width, 0.0F, 1.0F));
+    if (configuration_.presentation) {
+      configuration_.presentation->progress = progress_.Value();
+    }
+  }
+
   void EmitOpenChanged(ViewNode& node, bool open) const {
     if (node.ChildCount() < 2 || open == configuration_.requested_open) {
       return;
@@ -1076,6 +1163,8 @@ private:
 
   void ResetPointer() noexcept {
     pointer_id_.reset();
+    down_position_ = {};
+    close_candidate_ = false;
     dragging_ = false;
     outside_press_ = false;
   }
@@ -1083,10 +1172,13 @@ private:
   DrawerOverlayConfiguration configuration_;
   MotionController progress_;
   std::optional<std::int64_t> pointer_id_;
+  Point down_position_{};
   float drag_origin_ = 0.0F;
   float drag_origin_progress_ = 0.0F;
   bool initialized_ = false;
+  bool close_candidate_ = false;
   bool dragging_ = false;
+  bool edge_dragging_ = false;
   bool outside_press_ = false;
   bool interactive_ = false;
   bool target_visible_ = false;
@@ -1117,6 +1209,201 @@ struct DrawerLayoutConfiguration {
 struct DrawerLayoutValue {
   using Value = DrawerLayoutConfiguration;
 };
+
+struct DrawerEdgeGesture {
+  static const detail::ModifierDescriptor& Descriptor();
+
+  bool operator==(const DrawerEdgeGesture&) const = default;
+};
+
+class DrawerEdgeGestureExtension final : public NodeExtension {
+public:
+  DrawerEdgeGestureExtension(ViewNode&, const DrawerEdgeGesture&) {}
+
+  void Update(ViewNode&, const DrawerEdgeGesture&) {}
+
+  bool HitTest(ViewNode& node, Point position) const override {
+    if (!node.IsEnabled() || !node.Bounds().Contains(position)) {
+      return false;
+    }
+    if (active_side_.has_value()) {
+      return true;
+    }
+    if (HasActiveModalOverlay(node)) {
+      return false;
+    }
+    return CanOpenSide(node, DrawerSide::Start, position.x) || CanOpenSide(node, DrawerSide::End, position.x);
+  }
+
+  PointerResult OnPointer(ViewNode& node, const PointerEvent& event) override {
+    if (!node.IsEnabled()) {
+      CancelActive(node);
+      ResetPointer();
+      return PointerResult::Ignored;
+    }
+    if (event.type == PointerEventType::Down) {
+      ResetPointer();
+      if (HasActiveModalOverlay(node)) {
+        return PointerResult::Ignored;
+      }
+      allow_start_ = CanOpenSide(node, DrawerSide::Start, event.position.x);
+      allow_end_ = CanOpenSide(node, DrawerSide::End, event.position.x);
+      if (!allow_start_ && !allow_end_) {
+        return PointerResult::Ignored;
+      }
+      pointer_id_ = event.pointer_id;
+      down_position_ = event.position;
+      return PointerResult::Observe;
+    }
+    if (!pointer_id_.has_value() || *pointer_id_ != event.pointer_id) {
+      return PointerResult::Ignored;
+    }
+    if (event.type == PointerEventType::Move) {
+      if (!active_side_.has_value()) {
+        const float dx = event.position.x - down_position_.x;
+        const float dy = event.position.y - down_position_.y;
+        constexpr float slop = detail::touch_gesture_slop;
+        if (std::abs(dy) >= slop && std::abs(dy) > std::abs(dx)) {
+          ResetPointer();
+          return PointerResult::Ignored;
+        }
+        if (allow_start_ && dx >= slop && dx >= std::abs(dy)) {
+          OverlayTarget target = FindOverlay(node, DrawerSide::Start);
+          if (target.node == nullptr || target.extension == nullptr ||
+              !target.extension->CanBeginEdgeOpen(*target.node, down_position_.x)) {
+            ResetPointer();
+            return PointerResult::Ignored;
+          }
+          active_side_ = DrawerSide::Start;
+          target.extension->BeginEdgeOpen(std::min(event.position.x, down_position_.x + slop));
+          target.extension->UpdateEdgeOpen(*target.node, event.position.x);
+          return PointerResult::CancelTarget;
+        }
+        if (allow_end_ && -dx >= slop && -dx >= std::abs(dy)) {
+          OverlayTarget target = FindOverlay(node, DrawerSide::End);
+          if (target.node == nullptr || target.extension == nullptr ||
+              !target.extension->CanBeginEdgeOpen(*target.node, down_position_.x)) {
+            ResetPointer();
+            return PointerResult::Ignored;
+          }
+          active_side_ = DrawerSide::End;
+          target.extension->BeginEdgeOpen(std::max(event.position.x, down_position_.x - slop));
+          target.extension->UpdateEdgeOpen(*target.node, event.position.x);
+          return PointerResult::CancelTarget;
+        }
+        if ((dx <= -slop && !allow_end_) || (dx >= slop && !allow_start_)) {
+          ResetPointer();
+          return PointerResult::Ignored;
+        }
+        return PointerResult::Observe;
+      }
+      OverlayTarget target = FindOverlay(node, *active_side_);
+      if (target.node == nullptr || target.extension == nullptr) {
+        ResetPointer();
+        return PointerResult::Ignored;
+      }
+      target.extension->UpdateEdgeOpen(*target.node, event.position.x);
+      return PointerResult::Handled;
+    }
+    if (event.type == PointerEventType::Up) {
+      if (!active_side_.has_value()) {
+        ResetPointer();
+        return PointerResult::Ignored;
+      }
+      OverlayTarget target = FindOverlay(node, *active_side_);
+      if (target.node != nullptr && target.extension != nullptr) {
+        target.extension->FinishEdgeOpen(*target.node);
+      }
+      ResetPointer();
+      return PointerResult::Handled;
+    }
+    if (event.type == PointerEventType::Cancel) {
+      const bool was_active = active_side_.has_value();
+      CancelActive(node);
+      ResetPointer();
+      return was_active ? PointerResult::Handled : PointerResult::Ignored;
+    }
+    return active_side_.has_value() ? PointerResult::Handled : PointerResult::Ignored;
+  }
+
+private:
+  struct ConstOverlayTarget {
+    const ViewNode* node = nullptr;
+    const DrawerOverlayExtension* extension = nullptr;
+  };
+
+  struct OverlayTarget {
+    ViewNode* node = nullptr;
+    DrawerOverlayExtension* extension = nullptr;
+  };
+
+  static ConstOverlayTarget FindOverlay(const ViewNode& layout_node, DrawerSide side) noexcept {
+    const DrawerLayoutConfiguration* configuration = layout_node.LayoutValue<DrawerLayoutValue>();
+    if (configuration == nullptr) {
+      return {};
+    }
+    const std::optional<DrawerLayoutSlot>& slot = side == DrawerSide::Start ? configuration->start : configuration->end;
+    if (!slot.has_value() || slot->child_index >= layout_node.ChildCount()) {
+      return {};
+    }
+    const ViewNode& child = layout_node.ChildAt(slot->child_index);
+    const auto& mounted = static_cast<const detail::MountedNode&>(child);
+    const detail::ModifierDescriptor* descriptor = &DrawerOverlayConfiguration::Descriptor();
+    for (const detail::NodeExtensionEntry& entry : mounted.extensions) {
+      if (entry.descriptor == descriptor && entry.extension != nullptr) {
+        return {&child, static_cast<const DrawerOverlayExtension*>(entry.extension.get())};
+      }
+    }
+    return {};
+  }
+
+  static OverlayTarget FindOverlay(ViewNode& layout_node, DrawerSide side) noexcept {
+    const ConstOverlayTarget found = FindOverlay(static_cast<const ViewNode&>(layout_node), side);
+    return {const_cast<ViewNode*>(found.node), const_cast<DrawerOverlayExtension*>(found.extension)};
+  }
+
+  static bool HasActiveModalOverlay(const ViewNode& layout_node) noexcept {
+    const ConstOverlayTarget start = FindOverlay(layout_node, DrawerSide::Start);
+    if (start.extension != nullptr && start.extension->IsModalActive()) {
+      return true;
+    }
+    const ConstOverlayTarget end = FindOverlay(layout_node, DrawerSide::End);
+    return end.extension != nullptr && end.extension->IsModalActive();
+  }
+
+  static bool CanOpenSide(const ViewNode& layout_node, DrawerSide side, float x) noexcept {
+    const ConstOverlayTarget target = FindOverlay(layout_node, side);
+    return target.node != nullptr && target.extension != nullptr && target.extension->CanBeginEdgeOpen(*target.node, x);
+  }
+
+  void CancelActive(ViewNode& node) {
+    if (!active_side_.has_value()) {
+      return;
+    }
+    OverlayTarget target = FindOverlay(node, *active_side_);
+    if (target.extension != nullptr) {
+      target.extension->CancelEdgeOpen();
+    }
+  }
+
+  void ResetPointer() noexcept {
+    pointer_id_.reset();
+    down_position_ = {};
+    active_side_.reset();
+    allow_start_ = false;
+    allow_end_ = false;
+  }
+
+  std::optional<std::int64_t> pointer_id_;
+  Point down_position_{};
+  std::optional<DrawerSide> active_side_;
+  bool allow_start_ = false;
+  bool allow_end_ = false;
+};
+
+const detail::ModifierDescriptor& DrawerEdgeGesture::Descriptor() {
+  return detail::ModifierDescriptorFor<DrawerEdgeGesture, DrawerEdgeGestureExtension>();
+}
 
 template <class Value>
 Value& MutableNavigationLayoutValue(detail::ViewSpec& spec, std::type_index key, const char* message) {
@@ -1426,11 +1713,11 @@ NavigationPane::NavigationPane(std::vector<NavigationItem> items, std::size_t se
         return detail::MakeScopeSpec(NavigationPaneFactory(std::move(items), selected_index, expanded));
       }()) {}
 
+StartDrawer::StartDrawer() : StartDrawer(View{}) {}
+
 StartDrawer::StartDrawer(View content)
-    : Layout<StartDrawer>(MakeNavigationLayoutSpec<StartDrawer>(
-          DrawerPanelChild(std::move(content), "StartDrawer"),
-          ApplyStartDrawerDefaults
-      )) {
+    : Layout<StartDrawer>(MakeNavigationLayoutSpec<StartDrawer>(DrawerPanelChild(content), ApplyStartDrawerDefaults)),
+      has_content_(static_cast<bool>(content)) {
   ApplyModifiers(ClipChildren{});
 }
 
@@ -1441,16 +1728,19 @@ StartDrawer StartDrawer::Open(bool open) && {
 
 LayoutResult StartDrawer::Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
   LayoutResult result;
+  if (node.ChildCount() == 0) {
+    return result.SetSize(constraints.Constrain({}));
+  }
   const Size size = MeasureSingleChild(context, node, constraints, "StartDrawer");
   result.Place(node.ChildAt(0), {});
   return result.SetSize(constraints.Constrain(size));
 }
 
+EndDrawer::EndDrawer() : EndDrawer(View{}) {}
+
 EndDrawer::EndDrawer(View content)
-    : Layout<EndDrawer>(MakeNavigationLayoutSpec<EndDrawer>(
-          DrawerPanelChild(std::move(content), "EndDrawer"),
-          ApplyEndDrawerDefaults
-      )) {
+    : Layout<EndDrawer>(MakeNavigationLayoutSpec<EndDrawer>(DrawerPanelChild(content), ApplyEndDrawerDefaults)),
+      has_content_(static_cast<bool>(content)) {
   ApplyModifiers(ClipChildren{});
 }
 
@@ -1461,6 +1751,9 @@ EndDrawer EndDrawer::Open(bool open) && {
 
 LayoutResult EndDrawer::Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
   LayoutResult result;
+  if (node.ChildCount() == 0) {
+    return result.SetSize(constraints.Constrain({}));
+  }
   const Size size = MeasureSingleChild(context, node, constraints, "EndDrawer");
   result.Place(node.ChildAt(0), {});
   return result.SetSize(constraints.Constrain(size));
@@ -1473,20 +1766,15 @@ struct DrawerLayout::Construction {
 
 namespace {
 
-DrawerLayoutSlot AppendDrawer(
-    std::vector<View>& children,
-    DrawerSide side,
-    View panel,
-    bool open,
-    ViewportClass viewport_class
-) {
+DrawerLayoutSlot AppendDrawer(std::vector<View>& children, DrawerSide side, View panel, bool open,
+                              ViewportClass viewport_class) {
   DrawerOverlayView drawer(side, std::move(panel), open);
   const std::shared_ptr<DrawerPresentationState> presentation = drawer.Presentation();
   presentation->placement = PreferredDrawerPlacement(viewport_class, side);
   presentation->target_visible = presentation->placement == DrawerPlacement::Inline || open;
   presentation->progress = presentation->target_visible ? 1.0F : 0.0F;
   const std::size_t child_index = children.size();
-  children.push_back(std::move(drawer));
+  children.push_back(std::move(drawer).Key(side == DrawerSide::Start ? "huxerui.drawer.start" : "huxerui.drawer.end"));
   return {child_index, open, DrawerStyle::Default(), presentation};
 }
 
@@ -1538,45 +1826,32 @@ void AllocateInlineWidths(
 
 } // namespace
 
-DrawerLayout::Construction DrawerLayout::Build(
-    View content, std::optional<StartDrawer> start, std::optional<EndDrawer> end
-) {
+DrawerLayout::Construction DrawerLayout::Build(View content, std::optional<StartDrawer> start,
+                                               std::optional<EndDrawer> end) {
   if (!content) {
     throw std::invalid_argument("HuxerUI DrawerLayout content must not be empty");
   }
   Construction construction;
   construction.children.push_back(std::move(content));
   construction.configuration.viewport_class = ViewportClass::Compact;
-  if (start.has_value()) {
+  if (start.has_value() && start->has_content_) {
     const bool open = start->open_;
-    construction.configuration.start = AppendDrawer(
-        construction.children,
-        DrawerSide::Start,
-        std::move(*start),
-        open,
-        construction.configuration.viewport_class
-    );
+    construction.configuration.start = AppendDrawer(construction.children, DrawerSide::Start, std::move(*start), open,
+                                                    construction.configuration.viewport_class);
   }
-  if (end.has_value()) {
+  if (end.has_value() && end->has_content_) {
     const bool open = end->open_;
-    construction.configuration.end = AppendDrawer(
-        construction.children,
-        DrawerSide::End,
-        std::move(*end),
-        open,
-        construction.configuration.viewport_class
-    );
+    construction.configuration.end = AppendDrawer(construction.children, DrawerSide::End, std::move(*end), open,
+                                                  construction.configuration.viewport_class);
   }
   return construction;
 }
 
 DrawerLayout::DrawerLayout(Construction construction)
-    : Layout<DrawerLayout>(MakeNavigationLayoutSpec<DrawerLayout>(
-          std::move(construction.children),
-          ApplyDrawerLayoutDefaults
-      )) {
+    : Layout<DrawerLayout>(
+          MakeNavigationLayoutSpec<DrawerLayout>(std::move(construction.children), ApplyDrawerLayoutDefaults)) {
   SetLayoutValue(typeid(DrawerLayoutValue), std::move(construction.configuration));
-  ApplyModifiers(ClipChildren{});
+  ApplyModifiers(ClipChildren{}, DrawerEdgeGesture{});
 }
 
 DrawerLayout::DrawerLayout(View content)
