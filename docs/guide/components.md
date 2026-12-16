@@ -238,6 +238,20 @@ return page.On<ViewEvents::KeyIntercept>([](const KeyEvent& event) {
 
 Prefer `OnClick` for ordinary control activation instead of duplicating built-in control key handling.
 
+### Pointer focus
+
+Apply `PreventFocusChange{}` to an action or a toolbar to keep the current editor focused while using its controls. The buttons still receive clicks, and the editor keeps its selection, composition, and input session. Opt a nested search field back into normal pointer focus handling with `PreventFocusChange(false)`.
+
+```cpp
+return Row {
+  Button("Undo").OnClick(undo),
+  Button("Redo").OnClick(redo),
+  TextField(query).OnChanged(update_query).With(PreventFocusChange(false)),
+}.With(PreventFocusChange{});
+```
+
+The closest explicit declaration on the pointer hit route wins. The modifier does not make empty space interactive or change Tab traversal and explicit focus requests. Use `Focusable(false)` to exclude a control from focus traversal and requests. That setting alone still allows a press to clear the current focus.
+
 ### Programmatic focus
 
 Create a `ViewHandle` with `UseViewHandle()` during composition and attach it with `.With(target)` to a focusable control or a View with `Focusable{}`. Call `RequestFocus(bool show_indication = false)` on the application thread from an event handler or resumed `Task`; it synchronously returns `true` when the mounted target accepts (or already holds) logical focus, emitting `ViewEvents::FocusChanged` on actual changes. Active editors keep their current focus visibility while typing, whereas Tab/Shift-Tab shows focus indication:

@@ -750,7 +750,7 @@ void ValidateEnvironmentDeclaration(const ViewSpec& declaration) {
   if (declaration.scope_factory || !declaration.modifiers.empty() || !declaration.layout_values.empty() ||
       !declaration.event_bindings.empty() || declaration.activation || declaration.author_semantics.has_value() ||
       !declaration.pointer_events_enabled || !declaration.local_enabled || declaration.focusable ||
-      declaration.preserve_pointer_focus || declaration.trap_focus) {
+      declaration.trap_focus) {
     throw std::logic_error("HuxerUI Environment node cannot declare view behavior");
   }
 }
@@ -807,7 +807,6 @@ bool ExtensionNodeInputsEqual(const MountedNode& mounted, const ViewSpec& incomi
          mounted.event_bindings == incoming.event_bindings && mounted.environment == environment &&
          mounted.pointer_events_enabled == incoming.pointer_events_enabled &&
          mounted.local_enabled == incoming.local_enabled && mounted.declared_focusable == incoming.focusable &&
-         mounted.preserve_pointer_focus == incoming.preserve_pointer_focus &&
          mounted.trap_focus == incoming.trap_focus;
 }
 
@@ -852,7 +851,6 @@ void ApplyViewDeclaration(MountedNode& mounted, ViewSpec& compiled, std::shared_
   mounted.pointer_events_enabled = compiled.pointer_events_enabled;
   mounted.local_enabled = compiled.local_enabled;
   mounted.declared_focusable = compiled.focusable;
-  mounted.preserve_pointer_focus = compiled.preserve_pointer_focus;
   if (mounted.view_handle != compiled.view_handle) {
     if (mounted.view_handle && mounted.view_handle->node_identity == mounted.identity) {
       mounted.view_handle->node_identity = 0;

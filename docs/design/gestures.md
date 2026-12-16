@@ -45,7 +45,9 @@ record owner
   -> publish owner output
 ```
 
-An escaping exception therefore cannot leave dual owners or pending recognitions behind. Once accepted, the owner receives `Move`, `Up`, and `Cancel` outside its original bounds. Focus and pressed interaction are session side effects rather than recognizers: mouse and pen focus occur on `Down`, whereas touch focus waits until Tap succeeds and is cancelled if another owner wins.
+An escaping exception therefore cannot leave dual owners or pending recognitions behind. Once accepted, the owner receives `Move`, `Up`, and `Cancel` outside its original bounds. Focus and pressed interaction are session side effects. Mouse and pen focus occur on primary `Down`. Touch normally defers focus until a confirmed tap or text selection long press and cancels it when scrolling wins.
+
+The innermost explicit `PreventFocusChange` on the hit route controls automatic pointer focus. A protected press skips focus resolution entirely, including clearing focus when there is no focusable target. A deferred focus change also checks the current route before committing, since movement or recomposition may have changed the policy. The modifier does not consume the event or create a hit target.
 
 ## Pointer interception
 

@@ -515,6 +515,105 @@ bool ProgrammaticNodeFocused(UiWindow& runtime, std::string_view label) {
 
 } // namespace
 
+TEST_CASE("PreventFocusChange leaves keyboard navigation, activation and explicit focus requests intact") {
+  static std::optional<ViewHandle> action;
+  static int clicks;
+  clicks = 0;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    action = UseViewHandle();
+    return Row {
+      Stack {
+        Button("First").With(huxerui::Frame{100, 50}),
+        Spacer().With(huxerui::Frame{100, 50}, PreventFocusChange{}),
+      },
+      Button("Action").With(huxerui::Frame{100, 50}, *action, PreventFocusChange{}).OnClick([] { ++clicks; }),
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {200, 50}});
+  runtime.BuildFrame();
+
+  ClickAt(runtime, {150, 25});
+  REQUIRE(clicks == 1);
+  REQUIRE_FALSE(ProgrammaticNodeFocused(runtime, "Action"));
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::Tab}));
+  REQUIRE(ProgrammaticNodeFocused(runtime, "First"));
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::Tab}));
+  REQUIRE(ProgrammaticNodeFocused(runtime, "Action"));
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::Enter}));
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Up, Key::Enter}));
+  REQUIRE(clicks == 2);
+  REQUIRE(runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::Tab, .modifiers = {.shift = true}}));
+  REQUIRE(ProgrammaticNodeFocused(runtime, "First"));
+  REQUIRE(action->RequestFocus());
+  REQUIRE(ProgrammaticNodeFocused(runtime, "Action"));
+  ClickAt(runtime, {50, 25});
+  REQUIRE(ProgrammaticNodeFocused(runtime, "First"));
+}
+
+TEST_CASE("PreventFocusChange uses the nearest declaration and the last modifier on the same node") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return Row {
+      Button("First").With(huxerui::Frame{80, 50}),
+      Row {
+        Button("Normal").With(huxerui::Frame{80, 50}),
+        Button("Protected").With(huxerui::Frame{80, 50}, PreventFocusChange(false), PreventFocusChange{}),
+        Text("Clear").OnClick([] {}).With(huxerui::Frame{80, 50}, Focusable(false)),
+      }.With(PreventFocusChange(false)),
+      Text("Keep").OnClick([] {}).With(huxerui::Frame{80, 50}, Focusable(false)),
+    }.With(PreventFocusChange{});
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {400, 50}});
+  runtime.BuildFrame();
+  ClickAt(runtime, {120, 25});
+  REQUIRE(ProgrammaticNodeFocused(runtime, "Normal"));
+  ClickAt(runtime, {40, 25});
+  REQUIRE(ProgrammaticNodeFocused(runtime, "Normal"));
+  ClickAt(runtime, {200, 25});
+  REQUIRE(ProgrammaticNodeFocused(runtime, "Normal"));
+
+  // Both hits have no focus target, but releasing just inside the protected sibling must not clear focus.
+  runtime.HandlePointerEvent({PointerEventType::Down, 1, {319, 25}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Move, 1, {321, 25}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Up, 1, {321, 25}, PointerDeviceKind::Touch});
+  REQUIRE(ProgrammaticNodeFocused(runtime, "Normal"));
+  ClickAt(runtime, {280, 25});
+  REQUIRE_FALSE(ProgrammaticNodeFocused(runtime, "Normal"));
+}
+
+TEST_CASE("PreventFocusChange protects either end of a deferred touch focus change") {
+  static State<bool> prevent;
+  static int clicks;
+  clicks = 0;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    prevent = UseState(false);
+    return Row {
+      Button("First").With(huxerui::Frame{100, 50}),
+      Button("Second").OnClick([] { ++clicks; }).With(huxerui::Frame{100, 50}, PreventFocusChange(prevent)),
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {200, 50}});
+  runtime.BuildFrame();
+  ClickAt(runtime, {50, 25});
+  REQUIRE(ProgrammaticNodeFocused(runtime, "First"));
+  const auto touch = [&](PointerEventType type, Point point) {
+    runtime.HandlePointerEvent({type, 1, point, PointerDeviceKind::Touch});
+  };
+  for (bool next : {true, false}) {
+    touch(PointerEventType::Down, {150, 25});
+    prevent = next;
+    runtime.BuildFrame();
+    touch(PointerEventType::Up, {150, 25});
+    REQUIRE(ProgrammaticNodeFocused(runtime, "First"));
+  }
+  REQUIRE(clicks == 2);
+  touch(PointerEventType::Down, {150, 25});
+  touch(PointerEventType::Up, {150, 25});
+  REQUIRE(ProgrammaticNodeFocused(runtime, "Second"));
+}
+
 TEST_CASE("Focus requests preserve existing focus on rejection and notify only actual changes") {
   programmatic_focus_events.clear();
   programmatic_redirect = false;

@@ -579,6 +579,10 @@ void ApplyFocusable(detail::ViewSpec& spec, const Focusable& modifier) {
   spec.focusable = modifier.value;
 }
 
+void ApplyPreventFocusChange(detail::ViewSpec& spec, const PreventFocusChange& modifier) {
+  spec.properties.prevent_focus_change = modifier.value;
+}
+
 void ApplyPointerCursor(detail::ViewSpec& spec, const PointerCursor& modifier) {
   spec.properties.pointer_cursor = modifier.kind;
 }
@@ -624,6 +628,10 @@ const detail::ModifierDescriptor& Enabled::Descriptor() {
 
 const detail::ModifierDescriptor& Focusable::Descriptor() {
   return ApplyOnlyModifierDescriptor<Focusable, ApplyFocusable>();
+}
+
+const detail::ModifierDescriptor& PreventFocusChange::Descriptor() {
+  return ApplyOnlyModifierDescriptor<PreventFocusChange, ApplyPreventFocusChange>();
 }
 
 const detail::ModifierDescriptor& ViewHandle::Descriptor() {

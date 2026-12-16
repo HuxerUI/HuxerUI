@@ -175,6 +175,8 @@ struct ViewProperties {
   std::optional<float> avoid_keyboard_gap;
   // This marker participates only in system window hit testing and has no layout, paint, or retained lifecycle state.
   bool window_drag_region = false;
+  // An explicit false overrides an ancestor that prevents pointer-driven focus changes.
+  std::optional<bool> prevent_focus_change;
   // Cursor resolution reads this declaration from the final pointer hit route without affecting layout or paint.
   std::optional<PointerCursorKind> pointer_cursor;
   Frame frame;
@@ -354,7 +356,6 @@ struct ViewSpec {
   bool pointer_events_enabled = true;
   bool local_enabled = true;
   bool focusable = false;
-  bool preserve_pointer_focus = false;
   std::shared_ptr<ViewHandleBinding> view_handle;
   // The highest painted enabled trap confines keyboard and pointer focus to its subtree.
   bool trap_focus = false;

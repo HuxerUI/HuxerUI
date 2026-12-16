@@ -88,6 +88,16 @@ bool HandlesPointerEvents(const MountedNode& node) {
          HasEventBinding<ViewEvents::Pointer>(node.event_bindings);
 }
 
+bool PreventsFocusChange(const std::vector<MountedNode*>& route) {
+  for (auto node = route.rbegin(); node != route.rend(); ++node) {
+    const auto prevent = (*node)->properties.prevent_focus_change;
+    if (prevent.has_value()) {
+      return *prevent;
+    }
+  }
+  return false;
+}
+
 float PointerDelta(Point previous, Point current, Axis axis) {
   return axis == Axis::Vertical ? previous.y - current.y : previous.x - current.x;
 }
@@ -2056,10 +2066,14 @@ bool detail::PointerInteraction::CommitPendingPointerFocus(PointerSession& sessi
   const std::optional<std::uint64_t> pending = std::exchange(session.pending_focus_identity, std::nullopt);
 
   std::vector<detail::MountedNode*> route;
-  const std::optional<std::uint64_t> released =
-      runtime_state_.mounted_root_ && BuildPointerRoute(*runtime_state_.mounted_root_, event.position, route)
-          ? runtime_state_.owner_.ResolvePointerFocusTarget(route)
-          : std::nullopt;
+  // A move or recomposition can change the route before touch focus commits.
+  std::optional<std::uint64_t> released;
+  if (runtime_state_.mounted_root_ && BuildPointerRoute(*runtime_state_.mounted_root_, event.position, route)) {
+    if (PreventsFocusChange(route)) {
+      return false;
+    }
+    released = runtime_state_.owner_.ResolvePointerFocusTarget(route);
+  }
   if (released != pending) {
     return false;
   }
@@ -2149,9 +2163,7 @@ void detail::PointerInteraction::HandlePointerDown(const PointerEvent& event) {
     RecordScrollVelocitySample(session, event.position, timestamp);
   }
   std::optional<std::uint64_t> focus_target;
-  if (primary && std::ranges::none_of(route, [](const detail::MountedNode* node) {
-        return node->preserve_pointer_focus;
-      })) {
+  if (primary && !PreventsFocusChange(route)) {
     focus_target = runtime_state_.owner_.ResolvePointerFocusTarget(route);
     if (event.device_kind == PointerDeviceKind::Touch) {
       session.focus_pending = true;

@@ -2956,19 +2956,6 @@ private:
   State<std::optional<std::size_t>> open_heading_{std::nullopt};
 };
 
-struct PreservePointerFocus {
-  static const ModifierDescriptor& Descriptor() {
-    static const ModifierDescriptor descriptor{
-        .compile = [](ViewSpec& spec, ModifierSpec&, const std::shared_ptr<const Environment>&, AppResources&) {
-          spec.preserve_pointer_focus = true;
-        },
-    };
-    return descriptor;
-  }
-
-  bool operator==(const PreservePointerFocus&) const = default;
-};
-
 View DialogService::StandardContent(
     const StringVariant& title,
     const StringVariant& message,
@@ -4066,7 +4053,7 @@ View MenuBar(std::vector<MenuItem> menus) {
       auto heading = Button(label).OnClick([menu, index] { HUXERUI_DISCARD(menu->Open(index)); })
           .With(headings[index], Enabled(item.enabled),
                 Semantics{.role = SemanticRole::MenuItem, .label = label, .expanded = open_heading == index},
-                detail::PreservePointerFocus{});
+                PreventFocusChange{});
       if (open_heading == index) {
         auto expanded_indication = indication;
         expanded_indication.hover.reset();

@@ -354,6 +354,7 @@ export namespace huxerui {
     using huxerui::PopupHandle;
     using huxerui::PopupOptions;
     using huxerui::PresentationMotion;
+    using huxerui::PreventFocusChange;
     using huxerui::ProcessMetrics;
     using huxerui::ProgressBar;
     using huxerui::ProgressBarIndeterminateMotion;

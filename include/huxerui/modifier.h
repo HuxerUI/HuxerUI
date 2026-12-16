@@ -610,6 +610,26 @@ struct Focusable {
   bool operator==(const Focusable&) const = default;
 };
 
+/// Prevents pointer input on this View or its descendants from automatically moving or clearing keyboard focus.
+///
+/// The deepest explicit declaration on the hit route wins. Clicks, keyboard traversal, and explicit
+/// ViewHandle::RequestFocus() calls still work. The modifier does not create a pointer target.
+/// @code
+/// Row {
+///   Button("Undo").OnClick(undo),
+///   TextField(query).With(PreventFocusChange(false)),
+/// }.With(PreventFocusChange{});
+/// @endcode
+struct PreventFocusChange {
+  /// Returns the modifier descriptor used by View::With().
+  static const detail::ModifierDescriptor& Descriptor();
+
+  /// Set to false to restore normal pointer focus handling inside a protected subtree.
+  bool value = true;
+
+  bool operator==(const PreventFocusChange&) const = default;
+};
+
 /// A copyable, non-owning target in the window where UseViewHandle() created it.
 ///
 /// Pass the handle to With() to bind it to one View. Copies share the same target and may be passed to multiple
