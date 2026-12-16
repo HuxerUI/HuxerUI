@@ -96,6 +96,7 @@ using huxerui::PopClipCommand;
 using huxerui::PopTransformCommand;
 using huxerui::PopupContext;
 using huxerui::PopupHandle;
+using huxerui::PopupStyle;
 using huxerui::ProgressBar;
 using huxerui::ProgressBarStyle;
 using huxerui::ProgressCircle;

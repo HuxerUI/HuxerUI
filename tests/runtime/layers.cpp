@@ -30,6 +30,7 @@ State<int> layer_anchor_variant;
 State<bool> local_anchor_transform_changed;
 State<int> layer_environment_value;
 State<bool> layer_environment_provider_visible;
+State<bool> invalid_popup_motion;
 int layer_app_compositions = 0;
 int layer_background_clicks = 0;
 int popup_focus_clicks = 0;
@@ -124,6 +125,19 @@ View SectionMenuLayerApp() {
   style.separator_mode = MenuSeparatorMode::BetweenSections;
   ThemeDefinition definition;
   definition.Set(style);
+  return Theme {std::move(definition), LayerApp()};
+}
+
+View AnimatedPopupLayerApp() {
+  PopupStyle style = PopupStyle::Default();
+  style.motion = PresentationMotion{
+      .initial_scale = 0.8F,
+      .slide_distance = 12.0F,
+      .enter = TweenSpec{.duration = 0.2, .easing = Easing::Linear},
+      .exit = TweenSpec{.duration = 0.2, .easing = Easing::Linear},
+  };
+  ThemeDefinition definition;
+  definition.Set(std::move(style));
   return Theme {std::move(definition), LayerApp()};
 }
 
@@ -347,6 +361,18 @@ View InvalidBottomSheetShadowApp() {
   return Theme {std::move(definition), LayerApp()};
 }
 
+View InvalidPopupMotionApp() {
+  invalid_popup_motion = UseState(true);
+  if (!invalid_popup_motion.Get()) {
+    return LayerApp();
+  }
+  PopupStyle style = PopupStyle::Default();
+  style.motion = PresentationMotion{.initial_scale = 0.0F};
+  ThemeDefinition definition;
+  definition.Set(std::move(style));
+  return Theme {std::move(definition), LayerApp()};
+}
+
 } // namespace
 
 TEST_CASE("TestLayerMutationsDoNotRecomposeApplicationRoot") {
@@ -564,6 +590,22 @@ TEST_CASE("TestPresentationStylesRejectInvalidShadowsBeforeAttachingLayers") {
     runtime.SetWindowMetrics({.viewport = {200.0F, 120.0F}});
     runtime.BuildFrame();
     REQUIRE_THROWS_AS(layer_bottom_sheet->Show([] { return Text("sheet"); }), std::invalid_argument);
+  }
+
+  {
+    layer_popup.reset();
+    TestPlatform platform;
+    UiWindow runtime{InvalidPopupMotionApp, platform};
+    runtime.SetWindowMetrics({.viewport = {200.0F, 120.0F}});
+    runtime.BuildFrame();
+    const PopupHandle invalid_popup = *layer_popup;
+    REQUIRE_THROWS_AS(invalid_popup.Show(*layer_popup_target, [] { return Text("popup"); }), std::invalid_argument);
+
+    invalid_popup_motion = false;
+    runtime.BuildFrame();
+    const LayerId popup = layer_popup->Show(*layer_popup_target, [] { return Text("popup"); });
+    runtime.BuildFrame();
+    REQUIRE_THROWS_AS(invalid_popup.Update(popup, [] { return Text("updated"); }), std::invalid_argument);
   }
 }
 
@@ -821,6 +863,108 @@ TEST_CASE("TestMenuSectionMarksThemedSeparatorBoundaries") {
       MenuItem("Second", [] {}),
   });
   REQUIRE(FindRectWithColor(runtime.BuildFrame(), section_separator_color) != nullptr);
+}
+
+TEST_CASE("TestThemedPopupMotionAnimatesEnterExitAndPreservesOpenStateOnUpdate") {
+  static constexpr Color popup_color = Color::Rgb(38, 132, 214);
+  layer_popup.reset();
+
+  SECTION("Custom PopupStyle animates enter and exit and keeps open progress across Update") {
+    TestPlatform platform;
+    UiWindow runtime{AnimatedPopupLayerApp, platform};
+    runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
+    runtime.BuildFrame();
+
+    int popup_clicks = 0;
+    const LayerId popup = layer_popup->Show(*layer_popup_target, [&popup_clicks] {
+      return Column {
+        Text("Animated popup"),
+        Button("Popup action").OnClick([&popup_clicks] { ++popup_clicks; }),
+      }.With(
+          Frame{.width = 120.0F, .height = 60.0F},
+          Background{popup_color}
+      );
+    });
+    const FlattenedScene& entering_start = runtime.BuildFrame();
+    CHECK_FALSE(FindPresentedRectWithColor(entering_start, popup_color).has_value());
+
+    platform.AdvanceTime(0.1);
+    const FlattenedScene& entering_mid = runtime.BuildFrame();
+    const std::optional<Rect> mid_rect = FindPresentedRectWithColor(entering_mid, popup_color);
+    REQUIRE(mid_rect.has_value());
+    CHECK(mid_rect->width == Catch::Approx(108.0F));
+    CHECK(mid_rect->height == Catch::Approx(54.0F));
+
+    SettlePresentation(platform, runtime);
+    const FlattenedScene& settled = runtime.BuildFrame();
+    const std::optional<Rect> settled_rect = FindPresentedRectWithColor(settled, popup_color);
+    REQUIRE(settled_rect.has_value());
+    CHECK(settled_rect->width == Catch::Approx(120.0F));
+    CHECK(settled_rect->height == Catch::Approx(60.0F));
+    CHECK(mid_rect->y == Catch::Approx(settled_rect->y - 6.0F));
+    CHECK(ContainsText(settled, "Animated popup"));
+
+    // Updating an open popup swaps content in place without replaying the enter scale/slide transition.
+    REQUIRE(layer_popup->Update(popup, [&popup_clicks] {
+      return Column {
+        Text("Updated popup"),
+        Button("Popup action").OnClick([&popup_clicks] { ++popup_clicks; }),
+      }.With(
+          Frame{.width = 120.0F, .height = 60.0F},
+          Background{popup_color}
+      );
+    }));
+    const FlattenedScene& updated = runtime.BuildFrame();
+    const std::optional<Rect> updated_rect = FindPresentedRectWithColor(updated, popup_color);
+    REQUIRE(updated_rect.has_value());
+    CHECK(*updated_rect == *settled_rect);
+    CHECK(ContainsText(updated, "Updated popup"));
+
+    // Dismissing retains the exiting layer while disabling its controls until exit completes.
+    REQUIRE(layer_popup->Dismiss(popup));
+    const FlattenedScene& exiting_start = runtime.BuildFrame();
+    REQUIRE(ContainsText(exiting_start, "Updated popup"));
+    if (const auto button_text = FindPresentedTextRect(exiting_start, "Popup action")) {
+      ClickAt(runtime, {button_text->x + button_text->width * 0.5F, button_text->y + button_text->height * 0.5F});
+      CHECK(popup_clicks == 0);
+    }
+
+    platform.AdvanceTime(0.1);
+    const FlattenedScene& exiting_mid = runtime.BuildFrame();
+    const std::optional<Rect> exiting_rect = FindPresentedRectWithColor(exiting_mid, popup_color);
+    REQUIRE(exiting_rect.has_value());
+    CHECK(exiting_rect->width == Catch::Approx(108.0F));
+
+    SettlePresentation(platform, runtime);
+    CHECK_FALSE(ContainsText(runtime.BuildFrame(), "Updated popup"));
+  }
+
+  SECTION("MaterialTheme enables Popup enter and exit motion by default") {
+    TestPlatform platform;
+    UiWindow runtime{MaterialLayerApp, platform};
+    runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
+    runtime.BuildFrame();
+
+    const LayerId popup = layer_popup->Show(*layer_popup_target, [] {
+      return Text("Material popup").With(Frame{.width = 100.0F, .height = 40.0F}, Background{popup_color});
+    });
+    CHECK_FALSE(FindPresentedRectWithColor(runtime.BuildFrame(), popup_color).has_value());
+    platform.AdvanceTime(MaterialLightThemeSpec().motion.fast * 0.5);
+    const std::optional<Rect> enter_rect = FindPresentedRectWithColor(runtime.BuildFrame(), popup_color);
+    REQUIRE(enter_rect.has_value());
+    CHECK(enter_rect->width < 100.0F);
+    CHECK(enter_rect->width > 96.0F);
+
+    SettlePresentation(platform, runtime);
+    const std::optional<Rect> open_rect = FindPresentedRectWithColor(runtime.BuildFrame(), popup_color);
+    REQUIRE(open_rect.has_value());
+    CHECK(open_rect->width == Catch::Approx(100.0F));
+
+    REQUIRE(layer_popup->Dismiss(popup));
+    CHECK(ContainsText(runtime.BuildFrame(), "Material popup"));
+    SettlePresentation(platform, runtime);
+    CHECK_FALSE(ContainsText(runtime.BuildFrame(), "Material popup"));
+  }
 }
 
 TEST_CASE("TestThemedMenuMotionRetainsTheLayerThroughExit") {

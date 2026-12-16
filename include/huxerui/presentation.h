@@ -270,6 +270,17 @@ struct BottomSheetStyle {
   bool operator==(const BottomSheetStyle&) const = default;
 };
 
+/// Defines the themed enter and exit motion of Popup content.
+struct PopupStyle {
+  /// Optional enter and exit motion; std::nullopt disables transitions.
+  std::optional<PresentationMotion> motion;
+
+  /// Returns the default Flat Popup appearance.
+  static PopupStyle Default();
+
+  bool operator==(const PopupStyle&) const = default;
+};
+
 /// Selects where a Menu surface paints item separators.
 enum class MenuSeparatorMode {
   /// Paints no separators.

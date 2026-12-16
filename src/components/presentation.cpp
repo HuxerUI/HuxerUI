@@ -479,6 +479,10 @@ bool ShowsBottomSheetDragHandle(const BottomSheetStyle& style) {
   return style.drag_handle_size.width > 0.0F && style.drag_handle_size.height > 0.0F && style.drag_handle.alpha > 0.0F;
 }
 
+PopupStyle ResolvePopupStyle(const std::shared_ptr<const Environment>& environment) {
+  return ResolvePresentationStyle<PopupStyle>(environment, PopupStyle::Default());
+}
+
 MenuStyle ResolveMenuStyle(const std::shared_ptr<const Environment>& environment) {
   return ResolvePresentationStyle<MenuStyle>(environment, MenuStyle::Default());
 }
@@ -1217,6 +1221,36 @@ LayerOptions PopupLayerOptions(PopupOptions options) {
       .cancel_policy = options.dismiss_on_cancel ? LayerCancelPolicy::Dismiss : LayerCancelPolicy::Consume,
       .on_dismiss_request = std::move(options.on_dismiss_request),
       .barrier_color = std::nullopt,
+  };
+}
+
+void ValidatePopupStyle(const PopupStyle& style) {
+  if (style.motion.has_value() && !ValidMotion(*style.motion)) {
+    throw std::invalid_argument(
+        "HuxerUI popup motion must be finite with positive initial scale and non-negative slide");
+  }
+}
+
+ViewFactory AnimatedPopupContent(ViewFactory content, AnchorPlacement preferred_placement,
+                                 std::shared_ptr<detail::LayerTransitionState> transition) {
+  return [content = std::move(content), preferred_placement, transition = std::move(transition)]() -> View {
+    const PopupStyle style = ResolvePopupStyle(detail::CurrentEnvironment());
+    ValidatePopupStyle(style);
+    if (transition) {
+      UpdatePresentationTransition(transition, style.motion);
+    }
+    View result = Stack {content()};
+    if (transition) {
+      result = std::move(result).With(
+          PresentationContentMotion{
+              .state = transition,
+              .motion = style.motion.value_or(PresentationMotion{.enter = SnapSpec{}, .exit = SnapSpec{}}),
+              .slide_direction = AnchorMotionDirection(preferred_placement.side),
+              .origin = AnchorMotionOrigin(preferred_placement),
+          }
+      );
+    }
+    return result;
   };
 }
 
@@ -1968,12 +2002,13 @@ struct AnchoredPresentation : std::enable_shared_from_this<AnchoredPresentation>
     return TransformBounds(binding->geometry->local_to_window, target.bounds);
   }
 
-  void Bind(LayerId id, LayerPlacement placement, LayerAnchorTarget target) {
+  void Bind(LayerId id, LayerPlacement placement, AnchorPlacement preferred_placement, LayerAnchorTarget target) {
     if (active_layer.has_value() && *active_layer != id) {
       Dismiss(*active_layer);
     }
     active_layer = id;
     active_placement = std::move(placement);
+    active_preferred_placement = preferred_placement;
     active_target = target;
   }
 
@@ -2048,7 +2083,7 @@ struct AnchoredPresentation : std::enable_shared_from_this<AnchoredPresentation>
         retain_anchor_focus ? target.view : std::nullopt
     );
     *id = attached;
-    Bind(attached, std::move(placement), target);
+    Bind(attached, std::move(placement), preferred_placement, target);
     if (target.view) {
       const auto entry = std::ranges::find(layers.state_->entries, attached, &LayerEntry::id);
       if (entry != layers.state_->entries.end()) {
@@ -2063,6 +2098,7 @@ struct AnchoredPresentation : std::enable_shared_from_this<AnchoredPresentation>
   // LayerController may retain the same entry until its exit motion completes.
   std::optional<LayerId> active_layer;
   LayerPlacement active_placement;
+  AnchorPlacement active_preferred_placement;
   LayerAnchorTarget active_target;
   // Menu installs a chain-aware command here; ordinary Popup dismissal continues directly to LayerController.
   std::function<bool(LayerId)> dismiss_handler;
@@ -2241,6 +2277,8 @@ public:
               std::shared_ptr<const Environment> environment);
 
 private:
+  std::shared_ptr<LayerTransitionState> ReconcileTransition(LayerId id, const std::optional<PresentationMotion>& motion);
+
   LayerController layers_;
 };
 
@@ -3880,52 +3918,35 @@ bool PopupHandle::Dismiss(LayerId id) const {
   return presentation_ && presentation_->Dismiss(id);
 }
 
-LayerId detail::PopupService::Show(
-    const std::shared_ptr<detail::AnchoredPresentation>& anchor,
-    LayerAnchorTarget target,
-    ViewFactory content,
-    PopupOptions options,
-    std::shared_ptr<const Environment> environment
-) {
+LayerId detail::PopupService::Show(const std::shared_ptr<detail::AnchoredPresentation>& anchor,
+                                   LayerAnchorTarget target, ViewFactory content, PopupOptions options,
+                                   std::shared_ptr<const Environment> environment) {
   if (!content) {
     throw std::invalid_argument("HuxerUI popup content factory must not be empty");
   }
+  const PopupStyle style = ResolvePopupStyle(environment);
+  ValidatePopupStyle(style);
   const AnchorPlacement preferred_placement = options.placement;
   const float gap = options.gap;
   const float viewport_margin = options.viewport_margin;
   const Point offset = options.offset;
   const bool retain_anchor_focus = options.retain_anchor_focus;
-  return anchor->AttachLayer(
-      target,
-      std::move(content),
-      preferred_placement,
-      gap,
-      viewport_margin,
-      offset,
-      retain_anchor_focus,
-      PopupLayerOptions(std::move(options)),
-      std::move(environment)
-  );
+  const std::shared_ptr<detail::LayerTransitionState> transition = PresentationTransition(style.motion);
+  return anchor->AttachLayer(target, AnimatedPopupContent(std::move(content), preferred_placement, transition),
+                             preferred_placement, gap, viewport_margin, offset, retain_anchor_focus,
+                             PopupLayerOptions(std::move(options)), std::move(environment), transition);
 }
 
-LayerId detail::PopupService::Show(
-    const std::shared_ptr<detail::AnchoredPresentation>& anchor,
-    LayerAnchorTarget target,
-    PopupFactory content,
-    PopupOptions options,
-    std::shared_ptr<const Environment> environment
-) {
+LayerId detail::PopupService::Show(const std::shared_ptr<detail::AnchoredPresentation>& anchor,
+                                   LayerAnchorTarget target, PopupFactory content, PopupOptions options,
+                                   std::shared_ptr<const Environment> environment) {
   if (!content) {
     throw std::invalid_argument("HuxerUI popup content factory must not be empty");
   }
   auto id = std::make_shared<LayerId>(0);
-  const LayerId attached = Show(
-      anchor,
-      target,
-      [anchor, id, content = std::move(content)] { return content(PopupContext{anchor, *id}); },
-      std::move(options),
-      std::move(environment)
-  );
+  const LayerId attached =
+      Show(anchor, target, [anchor, id, content = std::move(content)] { return content(PopupContext{anchor, *id}); },
+           std::move(options), std::move(environment));
   *id = attached;
   return attached;
 }
@@ -3935,10 +3956,20 @@ bool detail::PopupService::Update(const std::shared_ptr<detail::AnchoredPresenta
   if (!content) {
     throw std::invalid_argument("HuxerUI popup content factory must not be empty");
   }
+  const PopupStyle style = ResolvePopupStyle(environment);
+  ValidatePopupStyle(style);
   if (!anchor || anchor->active_layer != id) {
     return false;
   }
-  return InternalAccess::UpdateEntry(layers_, id, std::nullopt, std::move(content), std::move(environment));
+  std::optional<LayerOptions> layer_options = InternalAccess::EntryOptions(layers_, id);
+  if (!layer_options.has_value()) {
+    return false;
+  }
+  const std::shared_ptr<detail::LayerTransitionState> transition = ReconcileTransition(id, style.motion);
+  return InternalAccess::UpdateCaptured(
+      layers_, id, std::move(*layer_options),
+      AnimatedPopupContent(std::move(content), anchor->active_preferred_placement, transition), std::move(environment),
+      anchor->active_placement, transition);
 }
 
 bool detail::PopupService::Update(const std::shared_ptr<detail::AnchoredPresentation>& anchor, LayerId id,
@@ -3949,6 +3980,19 @@ bool detail::PopupService::Update(const std::shared_ptr<detail::AnchoredPresenta
   return Update(anchor, id,
                 [anchor, id, content = std::move(content)] { return content(PopupContext{anchor, id}); },
                 std::move(environment));
+}
+
+std::shared_ptr<detail::LayerTransitionState>
+detail::PopupService::ReconcileTransition(LayerId id, const std::optional<PresentationMotion>& motion) {
+  if (!motion.has_value()) {
+    return {};
+  }
+  std::shared_ptr<detail::LayerTransitionState> transition = InternalAccess::Transition(layers_, id);
+  if (transition) {
+    UpdatePresentationTransition(transition, *motion);
+    return transition;
+  }
+  return PresentationTransition(motion, false);
 }
 
 PopupHandle UsePopup() {

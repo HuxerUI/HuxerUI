@@ -189,6 +189,12 @@ BottomSheetStyle FlatBottomSheetStyle(const ThemeSpec& theme) {
   };
 }
 
+PopupStyle FlatPopupStyle(const ThemeSpec&) {
+  return {
+      .motion = std::nullopt,
+  };
+}
+
 MenuStyle FlatMenuStyle(const ThemeSpec& theme) {
   Color separator = theme.colors.on_surface;
   separator.alpha *= 0.12F;
@@ -318,6 +324,7 @@ ThemeDefinition FlatDefinition(ThemeSpec theme) {
   definition.Set(FlatTooltipStyle(theme));
   definition.Set(FlatDialogStyle(theme));
   definition.Set(FlatBottomSheetStyle(theme));
+  definition.Set(FlatPopupStyle(theme));
   definition.Set(FlatMenuStyle(theme));
   definition.Set(FlatNavigationStyle(theme));
   definition.Set(FlatTopAppBarStyle(theme));
@@ -1057,6 +1064,16 @@ BottomSheetStyle MaterialBottomSheetStyle(const ThemeSpec& theme) {
   };
 }
 
+PopupStyle MaterialPopupStyle(const ThemeSpec& theme) {
+  return {
+      .motion = PresentationMotion{
+          .initial_scale = 0.96F,
+          .enter = TweenSpec{.duration = theme.motion.fast},
+          .exit = TweenSpec{.duration = theme.motion.fast},
+      },
+  };
+}
+
 MenuStyle MaterialMenuStyle(const ThemeSpec& theme) {
   Color separator = theme.colors.on_surface;
   separator.alpha *= 0.12F;
@@ -1211,6 +1228,7 @@ ThemeDefinition MaterialDefinition(ThemeSpec theme) {
   definition.Set(MaterialTooltipStyle(theme));
   definition.Set(MaterialDialogStyle(theme));
   definition.Set(MaterialBottomSheetStyle(theme));
+  definition.Set(MaterialPopupStyle(theme));
   definition.Set(MaterialMenuStyle(theme));
   definition.Set(MaterialNavigationStyle(theme));
   definition.Set(MaterialTopAppBarStyle(theme));
@@ -2024,6 +2042,10 @@ DialogStyle DialogStyle::Default() {
 
 BottomSheetStyle BottomSheetStyle::Default() {
   return FlatBottomSheetStyle(FlatLightThemeSpec());
+}
+
+PopupStyle PopupStyle::Default() {
+  return FlatPopupStyle(FlatLightThemeSpec());
 }
 
 MenuStyle MenuStyle::Default() {

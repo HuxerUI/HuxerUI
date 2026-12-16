@@ -35,7 +35,7 @@ Component styles are typed `Environment` values (verify fields in active SDK hea
 | Text & controls | `TextStyle`, `ButtonStyle`, `IconButtonStyle`, `ChipStyle`, `DividerStyle`, `SegmentedButtonStyle`, `TabsStyle`, `TreeViewStyle`, `SelectStyle`, `TextFieldStyle` (contains `TextFieldVariantStyle`), `ComboBoxStyle`, `CheckboxStyle`, `RadioButtonStyle`, `SwitchStyle`, `ProgressCircleStyle`, `ProgressBarStyle`, `SliderStyle`, `DatePickerStyle`, `TimePickerStyle` | `text.h`, `theme.h` |
 | Scrolling | `ScrollBarStyle` | `modifier.h` |
 | Navigation | `NavigationStyle`, `TopAppBarStyle`, `NavigationBarStyle`, `NavigationPaneStyle`, `DrawerStyle` | `navigation.h` |
-| Presentation | `ToastStyle`, `SnackBarStyle`, `TooltipStyle`, `DialogStyle`, `BottomSheetStyle`, `MenuStyle` | `presentation.h` |
+| Presentation | `ToastStyle`, `SnackBarStyle`, `TooltipStyle`, `DialogStyle`, `BottomSheetStyle`, `PopupStyle`, `MenuStyle` | `presentation.h` |
 | System bars | `SystemBarsAppearance` | `window.h` |
 
 - Surface types: `VisualFill` (color/gradient/image fill), `Border` / `std::optional<Border>`, and `CornerRadii` (plain geometry, distinct from the `CornerRadius` modifier in [modifiers.md](modifiers.md#corner-radii-and-shadows)). Use `Color` for text, icons, indicators, dividers, scrims, and tracks. Preserve `TimePickerStyle`'s distinct active-field, AM/PM, and dial selection roles.
@@ -75,4 +75,4 @@ Button("Next").OnClick([transition, page] {
 - `UseMenu()`: anchored menus (`menu.Show(target, {MenuItem("Rename", RenameItem), MenuItem("Delete", DeleteItem)})` or `ShowAt(window_point, ...)`).
 - `Tooltip`: modifier for hover/long-press help.
 
-Layers render outside the main tree but capture live `Environment` (following theme updates and retaining last values if the provider unmounts). Handles are window-bound and cannot present from an app task without a live window context. Style via `ToastStyle`, `SnackBarStyle`, `DialogStyle`, `BottomSheetStyle`, `MenuStyle`, `TooltipStyle`.
+Layers render outside the main tree but capture live `Environment` (following theme updates and retaining last values if the provider unmounts). Handles are window-bound and cannot present from an app task without a live window context. Style via `ToastStyle`, `SnackBarStyle`, `DialogStyle`, `BottomSheetStyle`, `PopupStyle`, `MenuStyle`, `TooltipStyle`.

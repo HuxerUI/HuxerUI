@@ -237,6 +237,10 @@ TEST_CASE("TestFlatThemeHoverAndPressedIndication") {
   REQUIRE(SolidFillColor(bottom_sheet_style.background) != nullptr);
   REQUIRE(SolidFillColor(bottom_sheet_style.background)->red == light.colors.surface.red);
 
+  const PopupStyle popup_style = ThemeDefinitionValue<PopupStyle>(definition);
+  REQUIRE(popup_style == PopupStyle::Default());
+  REQUIRE_FALSE(popup_style.motion.has_value());
+
   const MenuStyle menu_style = ThemeDefinitionValue<MenuStyle>(definition);
   Color expected_flat_shortcut = light.colors.on_surface_variant;
   expected_flat_shortcut.alpha *= 0.68F;
@@ -457,6 +461,12 @@ TEST_CASE("TestMaterialThemeDefinitionsAndIndication") {
   const huxerui::BottomSheetStyle bottom_sheet_style = ThemeDefinitionValue<huxerui::BottomSheetStyle>(definition);
   REQUIRE(SolidFillColor(bottom_sheet_style.background) != nullptr);
   REQUIRE(SolidFillColor(bottom_sheet_style.background)->red == light.colors.surface_container_low.red);
+
+  const huxerui::PopupStyle popup_style = ThemeDefinitionValue<huxerui::PopupStyle>(definition);
+  REQUIRE(popup_style.motion.has_value());
+  REQUIRE(popup_style.motion->initial_scale == 0.96F);
+  REQUIRE(std::get<TweenSpec>(popup_style.motion->enter).duration == light.motion.fast);
+  REQUIRE(std::get<TweenSpec>(popup_style.motion->exit).duration == light.motion.fast);
 
   const huxerui::MenuStyle menu_style = ThemeDefinitionValue<huxerui::MenuStyle>(definition);
   Color expected_material_shortcut = light.colors.on_surface_variant;

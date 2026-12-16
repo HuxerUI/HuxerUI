@@ -353,6 +353,7 @@ export namespace huxerui {
     using huxerui::PopupFactory;
     using huxerui::PopupHandle;
     using huxerui::PopupOptions;
+    using huxerui::PopupStyle;
     using huxerui::PresentationMotion;
     using huxerui::PreventFocusChange;
     using huxerui::ProcessMetrics;
