@@ -1162,7 +1162,7 @@ public:
   }
 
   bool SetWindowTitle(std::string_view title) override {
-    const val document = val::global("document");
+    val document = val::global("document");
     if (document.isUndefined() || document.isNull()) return false;
     document.set("title", std::string(title));
     return true;
