@@ -542,6 +542,20 @@ public:
     }
   }
 
+  void ProvideXdgActivationToken(const std::string& token) {
+    GVariant* reply = Call(item_path, item_interface, "ProvideXdgActivationToken", g_variant_new("(s)", token.c_str()));
+    if (reply != nullptr) {
+      g_variant_unref(reply);
+    }
+  }
+
+  void Activate(int x = 0, int y = 0) {
+    GVariant* reply = Call(item_path, item_interface, "Activate", g_variant_new("(ii)", x, y));
+    if (reply != nullptr) {
+      g_variant_unref(reply);
+    }
+  }
+
   const std::vector<std::string>& ItemSignals() const noexcept {
     return item_signals_;
   }
@@ -1110,6 +1124,52 @@ TEST_CASE("Linux system tray handles empty menu transitions, hide, and clean shu
   transport.SetEventHandler({});
   transport.Hide();
   REQUIRE_FALSE(transport.IsAvailable());
+}
+
+TEST_CASE("Linux system tray forwards XDG activation tokens for item and menu activation", "[system-tray]") {
+  PrivateSessionBus bus;
+  FakeStatusNotifierWatcher watcher(bus.Address());
+  std::vector<detail::SystemTrayEvent> events;
+  std::vector<std::string> tokens;
+  detail::LinuxSystemTrayTransport transport(
+      bus.Address(),
+      [&](std::string token) { tokens.push_back(std::move(token)); }
+  );
+  transport.SetEventHandler([&](detail::SystemTrayEvent event) { events.push_back(event); });
+
+  REQUIRE(PumpMainContextUntil([&] { return transport.IsAvailable(); }));
+  const RegisteredItem registered = watcher.WaitForRegistration();
+  HostTrayClient client(bus.Address(), registered.sender);
+  const ImageAsset icon = ImageAsset::FromEncoded(MakeTestPng(1, 1, {0x20, 0x40, 0x60, 0xFF}));
+
+  transport.Show({
+      .icon = icon,
+      .tooltip = "Activation token test",
+      .menu = {MakeAction("Show window", 7)},
+      .generation = 1,
+  });
+  const MenuLayoutResult layout = client.GetLayout(0, 1);
+  REQUIRE(layout.root.children.size() == 1);
+  const int show_id = layout.root.children[0].id;
+  events.clear();
+
+  client.ProvideXdgActivationToken("");
+  REQUIRE(tokens.empty());
+
+  client.ProvideXdgActivationToken("xdg-token-activate");
+  client.Activate(16, 24);
+  REQUIRE(tokens == std::vector<std::string>{"xdg-token-activate"});
+  REQUIRE(events.size() == 1);
+  REQUIRE(events[0].type == detail::SystemTrayEventType::Activate);
+
+  events.clear();
+  client.ProvideXdgActivationToken("xdg-token-menu");
+  client.SendClicked(show_id);
+  REQUIRE(tokens == std::vector<std::string>{"xdg-token-activate", "xdg-token-menu"});
+  REQUIRE(events.size() == 1);
+  REQUIRE(events[0].type == detail::SystemTrayEventType::Command);
+  REQUIRE(events[0].generation == 1);
+  REQUIRE(events[0].command == 7);
 }
 
 } // namespace huxerui::test

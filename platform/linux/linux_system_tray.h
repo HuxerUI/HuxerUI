@@ -2,6 +2,7 @@
 
 #include "linux_internal.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,7 +13,10 @@ namespace huxerui::detail {
 
 class LinuxSystemTrayTransport final : public SystemTrayTransport {
 public:
-  explicit LinuxSystemTrayTransport(std::optional<std::string> bus_address = std::nullopt);
+  explicit LinuxSystemTrayTransport(
+      std::optional<std::string> bus_address = std::nullopt,
+      std::function<void(std::string)> activation_token_handler = {}
+  );
   ~LinuxSystemTrayTransport() override;
 
   bool IsAvailable() const noexcept override;
