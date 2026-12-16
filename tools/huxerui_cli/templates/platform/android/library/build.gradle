@@ -1,5 +1,6 @@
 plugins {
     id "com.android.library"
+    id "maven-publish"
 }
 
 android {
@@ -14,5 +15,30 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8
+    }
+
+    publishing {
+        singleVariant("release")
+    }
+}
+
+def huxeruiMavenRepo = providers.gradleProperty("huxeruiMavenRepo").orNull
+if (huxeruiMavenRepo != null && !huxeruiMavenRepo.isBlank()) {
+    afterEvaluate {
+        publishing {
+            publications {
+                release(MavenPublication) {
+                    from components.release
+                    groupId = "@PROJECT_ID@"
+                    artifactId = "@TARGET_NAME@"
+                    version = providers.gradleProperty("huxeruiMavenVersion").orElse("0.1.0").get()
+                }
+            }
+            repositories {
+                maven {
+                    url = uri(file(huxeruiMavenRepo))
+                }
+            }
+        }
     }
 }

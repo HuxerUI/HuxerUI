@@ -351,4 +351,106 @@ if (LIBRARY_GRAPH_CYCLE_RESULT EQUAL 0 OR NOT LIBRARY_GRAPH_CYCLE_ERROR MATCHES 
     )
 endif ()
 
+set(IMPORTED_LIBRARY_TEST_ROOT "${TEST_ROOT}/imported-library")
+set(IMPORTED_LEAF_ROOT "${IMPORTED_LIBRARY_TEST_ROOT}/leaf")
+set(IMPORTED_PREBUILT_ROOT "${IMPORTED_LIBRARY_TEST_ROOT}/prebuilt")
+set(IMPORTED_APP_ROOT "${IMPORTED_LIBRARY_TEST_ROOT}/app")
+set(IMPORTED_GRAPH_BUILD "${IMPORTED_LIBRARY_TEST_ROOT}/graph-build")
+set(IMPORTED_NATIVE_BUILD "${IMPORTED_LIBRARY_TEST_ROOT}/native-build")
+set(IMPORTED_GRAPH_JSON "${IMPORTED_LIBRARY_TEST_ROOT}/libraries.json")
+file(MAKE_DIRECTORY
+        "${IMPORTED_LEAF_ROOT}"
+        "${IMPORTED_PREBUILT_ROOT}/include"
+        "${IMPORTED_APP_ROOT}"
+)
+file(WRITE "${IMPORTED_LEAF_ROOT}/leaf.cpp" "int imported_leaf_value() { return 11; }\n")
+file(WRITE "${IMPORTED_LEAF_ROOT}/CMakeLists.txt"
+        "huxerui_add_library(imported_leaf SOURCES leaf.cpp)\n"
+        "add_library(ImportedLeaf::ImportedLeaf ALIAS imported_leaf)\n"
+)
+file(WRITE "${IMPORTED_PREBUILT_ROOT}/include/prebuilt_widget.h" "#pragma once\nint imported_leaf_value();\n")
+file(WRITE "${IMPORTED_PREBUILT_ROOT}/CMakeLists.txt"
+        "add_library(prebuilt_widget INTERFACE IMPORTED GLOBAL)\n"
+        "add_library(PrebuiltWidget::PrebuiltWidget ALIAS prebuilt_widget)\n"
+        "target_include_directories(prebuilt_widget INTERFACE \"\${CMAKE_CURRENT_SOURCE_DIR}/include\")\n"
+        "huxerui_configure_library(prebuilt_widget)\n"
+        "huxerui_use_library(prebuilt_widget PUBLIC TARGET ImportedLeaf::ImportedLeaf PATH \"${IMPORTED_LEAF_ROOT}\")\n"
+)
+file(WRITE "${IMPORTED_APP_ROOT}/main.cpp"
+        "#include <prebuilt_widget.h>\nint main() { return imported_leaf_value() == 11 ? 0 : 1; }\n"
+)
+file(WRITE "${IMPORTED_APP_ROOT}/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 3.20)\n"
+        "if (HUXERUI_LIBRARY_GRAPH_ONLY)\n"
+        "    project(imported_app LANGUAGES NONE)\n"
+        "else ()\n"
+        "    project(imported_app LANGUAGES CXX)\n"
+        "endif ()\n"
+        "set(HUXERUI_HOST_TOOL_ROOT \"${SOURCE_DIRECTORY}/tools/prebuilt\")\n"
+        "include(\"${SOURCE_DIRECTORY}/cmake/HuxerUIBuild.cmake\")\n"
+        "include(\"${SOURCE_DIRECTORY}/cmake/HuxerUILibraries.cmake\")\n"
+        "include(\"${SOURCE_DIRECTORY}/cmake/HuxerUIApp.cmake\")\n"
+        "if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)\n"
+        "    add_library(framework INTERFACE)\n"
+        "    set_property(TARGET framework PROPERTY HUXERUI_RESOURCE_PACKAGE \"${SOURCE_DIRECTORY}/resources\")\n"
+        "    add_library(HuxerUI::huxerui_static ALIAS framework)\n"
+        "    add_executable(imported_consumer main.cpp)\n"
+        "else ()\n"
+        "    huxerui_add_app(imported_consumer SOURCES main.cpp)\n"
+        "endif ()\n"
+        "huxerui_use_library(imported_consumer TARGET PrebuiltWidget::PrebuiltWidget PATH \"${IMPORTED_PREBUILT_ROOT}\")\n"
+)
+execute_process(
+        COMMAND "${CMAKE_COMMAND}"
+                -S "${IMPORTED_APP_ROOT}"
+                -B "${IMPORTED_GRAPH_BUILD}"
+                -G "${HOST_GENERATOR}"
+                -DHUXERUI_LIBRARY_GRAPH_ONLY=ON
+                "-DHUXERUI_LIBRARY_GRAPH_OUTPUT=${IMPORTED_GRAPH_JSON}"
+        RESULT_VARIABLE IMPORTED_GRAPH_RESULT
+        OUTPUT_VARIABLE IMPORTED_GRAPH_OUTPUT
+        ERROR_VARIABLE IMPORTED_GRAPH_ERROR
+)
+if (NOT IMPORTED_GRAPH_RESULT EQUAL 0)
+    message(FATAL_ERROR
+            "Imported prebuilt library graph configure failed:\n${IMPORTED_GRAPH_OUTPUT}${IMPORTED_GRAPH_ERROR}"
+    )
+endif ()
+file(READ "${IMPORTED_GRAPH_JSON}" IMPORTED_GRAPH_CONTENT)
+string(JSON IMPORTED_GRAPH_COUNT LENGTH "${IMPORTED_GRAPH_CONTENT}" libraries)
+string(JSON IMPORTED_FIRST_TARGET GET "${IMPORTED_GRAPH_CONTENT}" libraries 0 target)
+string(JSON IMPORTED_SECOND_TARGET GET "${IMPORTED_GRAPH_CONTENT}" libraries 1 target)
+if (NOT IMPORTED_GRAPH_COUNT EQUAL 2
+        OR NOT IMPORTED_FIRST_TARGET STREQUAL "PrebuiltWidget::PrebuiltWidget"
+        OR NOT IMPORTED_SECOND_TARGET STREQUAL "ImportedLeaf::ImportedLeaf")
+    message(FATAL_ERROR "Imported library graph did not record transitive dependencies:\n${IMPORTED_GRAPH_CONTENT}")
+endif ()
+
+execute_process(
+        COMMAND "${CMAKE_COMMAND}"
+                -S "${IMPORTED_APP_ROOT}"
+                -B "${IMPORTED_NATIVE_BUILD}"
+                -G "${HOST_GENERATOR}"
+                -DCMAKE_BUILD_TYPE=Debug
+        RESULT_VARIABLE IMPORTED_NATIVE_RESULT
+        OUTPUT_VARIABLE IMPORTED_NATIVE_OUTPUT
+        ERROR_VARIABLE IMPORTED_NATIVE_ERROR
+)
+if (NOT IMPORTED_NATIVE_RESULT EQUAL 0)
+    message(FATAL_ERROR
+            "Imported prebuilt library native configure failed:\n${IMPORTED_NATIVE_OUTPUT}${IMPORTED_NATIVE_ERROR}"
+    )
+endif ()
+execute_process(
+        COMMAND "${CMAKE_COMMAND}" --build "${IMPORTED_NATIVE_BUILD}" --config Debug --target imported_consumer
+        RESULT_VARIABLE IMPORTED_BUILD_RESULT
+        OUTPUT_VARIABLE IMPORTED_BUILD_OUTPUT
+        ERROR_VARIABLE IMPORTED_BUILD_ERROR
+)
+if (NOT IMPORTED_BUILD_RESULT EQUAL 0)
+    message(FATAL_ERROR
+            "Imported prebuilt library native build failed:\n${IMPORTED_BUILD_OUTPUT}${IMPORTED_BUILD_ERROR}"
+    )
+endif ()
+
 file(REMOVE_RECURSE "${TEST_ROOT}")

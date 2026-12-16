@@ -54,10 +54,38 @@ if (!huxeruiLibraryGraphFile.isFile()) {
 }
 def huxeruiLibraryGraph = new JsonSlurper().parse(huxeruiLibraryGraphFile)
 def huxeruiLibraries = []
+def huxeruiMavenRepositories = []
+huxeruiLibraryGraph.libraries.eachWithIndex { library, index ->
+    def libraryDirectory = file("${library.sourceRoot}/platform/android")
+    if (libraryDirectory.isDirectory()) {
+        def buildScript = new File(libraryDirectory, "build.gradle")
+        def packageManifest = new File(libraryDirectory, "package.json")
+        def mavenDirectory = new File(libraryDirectory, "maven")
+        def archives = libraryDirectory.listFiles()?.findAll { it.isFile() && it.name.endsWith(".aar") }?.sort { it.name } ?: []
+        if (buildScript.isFile()) {
+            def projectPath = ":huxeruiLibrary${index}"
+            huxeruiLibraries.add([target: library.target, projectPath: projectPath, projectDir: libraryDirectory])
+        } else if (packageManifest.isFile() && mavenDirectory.isDirectory()) {
+            def manifest = new JsonSlurper().parse(packageManifest)
+            if (!(manifest.coordinate instanceof String) || manifest.coordinate.isBlank()) {
+                throw new GradleException("Android library package coordinate is invalid: ${packageManifest}")
+            }
+            huxeruiMavenRepositories.add(mavenDirectory)
+            huxeruiLibraries.add([target: library.target, coordinate: manifest.coordinate])
+        } else if (!archives.isEmpty()) {
+            huxeruiLibraries.add([target: library.target, archives: archives])
+        } else {
+            throw new GradleException("Android library package is missing build.gradle: ${libraryDirectory}")
+        }
+    }
+}
 
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        huxeruiMavenRepositories.each { repository ->
+            maven { url = uri(repository) }
+        }
         google()
         mavenCentral()
     }
@@ -72,17 +100,9 @@ if (huxeruiUsesSource) {
     include(":HuxerUI")
     project(":HuxerUI").projectDir = huxeruiLibrary
 }
-huxeruiLibraryGraph.libraries.eachWithIndex { library, index ->
-    def libraryDirectory = file("${library.sourceRoot}/platform/android")
-    if (libraryDirectory.isDirectory()) {
-        if (!new File(libraryDirectory, "build.gradle").isFile()) {
-            throw new GradleException("Android library package is missing build.gradle: ${libraryDirectory}")
-        }
-        def projectPath = ":huxeruiLibrary${index}"
-        include(projectPath)
-        project(projectPath).projectDir = libraryDirectory
-        huxeruiLibraries.add([target: library.target, projectPath: projectPath])
-    }
+huxeruiLibraries.findAll { it.projectPath != null }.each { library ->
+    include(library.projectPath)
+    project(library.projectPath).projectDir = library.projectDir
 }
 gradle.ext.huxeruiLibraries = huxeruiLibraries
 include(":app")

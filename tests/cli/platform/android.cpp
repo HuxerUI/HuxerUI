@@ -32,9 +32,12 @@ TEST_CASE("HuxerUICliCreatesAndroidPlatformShell") {
   REQUIRE(android_settings.find("library.sourceRoot") != std::string::npos);
   REQUIRE(android_settings.find("providers.environmentVariable(\"HUXERUI_HOME\")") != std::string::npos);
   REQUIRE(android_settings.find("mavenCentral()") != std::string::npos);
+  REQUIRE(android_settings.find("package.json") != std::string::npos);
   REQUIRE(android_app.find("implementation project(\":HuxerUI\")") != std::string::npos);
   REQUIRE(android_app.find("implementation files(rootProject.gradle.ext.huxeruiAndroidArchive)") != std::string::npos);
   REQUIRE(android_app.find("implementation project(library.projectPath)") != std::string::npos);
+  REQUIRE(android_app.find("implementation(library.coordinate)") != std::string::npos);
+  REQUIRE(android_app.find("implementation files(library.archives)") != std::string::npos);
   REQUIRE(android_app.find("path = file(\"../../../CMakeLists.txt\")") != std::string::npos);
   REQUIRE(android_app.find("-DHUXERUI_HOME=${huxeruiHome.absolutePath}") != std::string::npos);
   REQUIRE(android_app.find("compileSdk = huxeruiCompileSdk") != std::string::npos);
@@ -573,4 +576,11 @@ TEST_CASE("HuxerUICliPlansAndroidLibraryBuildCommands") {
   REQUIRE(termux.size() == 3);
   REQUIRE(termux[2].arguments ==
           std::vector<std::string>{"-Pandroid.aapt2FromMavenOverride=" + termux_aapt2.string(), "assembleRelease"});
+
+  // Library packaging builds C++ static archives first and defers Gradle Maven/AAR publication to the packaging step.
+  context.package = true;
+  const auto packaged_desktop = huxerui::cli::detail::AndroidLibraryBuildCommands(context, "linux", {}, sdk);
+  REQUIRE(packaged_desktop.size() == 2);
+  const auto packaged_termux = huxerui::cli::detail::AndroidLibraryBuildCommands(context, "android", termux_aapt2);
+  REQUIRE(packaged_termux.size() == 2);
 }

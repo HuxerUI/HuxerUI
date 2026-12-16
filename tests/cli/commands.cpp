@@ -749,9 +749,15 @@ TEST_CASE("HuxerUICliDispatchesLibraryBuildsAndExampleSelection") {
   REQUIRE(ambiguous_open.error.find("multiple example applications found (basic, showcase); specify --example <name>") !=
           std::string::npos);
 
-  const Invocation library_package = Invoke(library, {"package", "macos", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
-  REQUIRE(library_package.result == 2);
-  REQUIRE(library_package.error.find("library packaging is not yet supported; specify --example <name>") !=
+  const Invocation library_format =
+      Invoke(library, {"package", "linux", "--format", "deb", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
+  REQUIRE(library_format.result == 2);
+  REQUIRE(library_format.error.find("--format applies only to Linux application packaging") != std::string::npos);
+
+  const Invocation library_mcpp_package =
+      Invoke(library, {"package", "macos", "--build-system", "mcpp"});
+  REQUIRE(library_mcpp_package.result == 2);
+  REQUIRE(library_mcpp_package.error.find("library packaging requires a CMake library declaration") !=
           std::string::npos);
 
   const Invocation example_package =
@@ -792,8 +798,30 @@ TEST_CASE("HuxerUICliDispatchesLibraryBuildsAndExampleSelection") {
   {
     std::ofstream cmake_script(tools / "cmake");
     cmake_script << "#!/bin/sh\n"
+                 << "PATH=\"/usr/bin:/bin:$PATH\"\n"
                  << "if [ \"$1\" = \"--version\" ]; then echo 'cmake version 3.30.0'; exit 0; fi\n"
-                 << "printf 'cmake %s\\n' \"$*\" >> \"" << log.string() << "\"\n";
+                 << "printf 'cmake %s\\n' \"$*\" >> \"" << log.string() << "\"\n"
+                 << "if [ \"$1\" = \"-E\" ] && [ \"$2\" = \"tar\" ]; then touch \"$4\"; exit 0; fi\n"
+                 << "prev=''\n"
+                 << "build_dir=''\n"
+                 << "plan_out=''\n"
+                 << "for arg in \"$@\"; do\n"
+                 << "  if [ \"$prev\" = \"-B\" ]; then build_dir=\"$arg\"; fi\n"
+                 << "  case \"$arg\" in -DHUXERUI_PROJECT_PLAN_OUTPUT=*) plan_out=\"${arg#*=}\" ;; esac\n"
+                 << "  prev=\"$arg\"\n"
+                 << "done\n"
+                 << "if [ -n \"$plan_out\" ]; then\n"
+                 << "  mkdir -p \"$(dirname \"$plan_out\")\"\n"
+                 << "  printf '{\"schema\":1,\"kind\":\"library\",\"name\":\"chart-kit\",\"id\":\"com.example.chartkit\","
+                    "\"target\":\"chart_kit\",\"namespace\":\"chart_kit\",\"publicTarget\":\"ChartKit::ChartKit\"}\\n' > \"$plan_out\"\n"
+                 << "  exit 0\n"
+                 << "fi\n"
+                 << "if [ -n \"$build_dir\" ]; then\n"
+                 << "  mkdir -p \"$build_dir/huxerui-integration/chart_kit/Release\"\n"
+                 << "  printf 'archive' > \"$build_dir/libchart_kit.a\"\n"
+                 << "  printf 'schema=1\\ntarget=chart_kit\\nartifact=%s/libchart_kit.a\\n' \"$build_dir\" "
+                    "> \"$build_dir/huxerui-integration/chart_kit/Release/library.txt\"\n"
+                 << "fi\n";
     std::ofstream mcpp_script(tools / "mcpp");
     mcpp_script << "#!/bin/sh\n"
                 << "if [ \"$1\" = \"--version\" ]; then echo 'mcpp 2026.11.17.1'; exit 0; fi\n"
@@ -831,5 +859,16 @@ TEST_CASE("HuxerUICliDispatchesLibraryBuildsAndExampleSelection") {
   REQUIRE(mcpp_library_build.result == 0);
   REQUIRE(mcpp_library_build.output.find("Building library for " + host + " (release) with mcpp") != std::string::npos);
   REQUIRE(Read(log).find("mcpp build") != std::string::npos);
+
+  if (host != "android") {
+    std::filesystem::remove(log);
+    const Invocation cmake_library_package =
+        Invoke(library, {"package", host, "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
+    INFO(cmake_library_package.error);
+    REQUIRE(cmake_library_package.result == 0);
+    REQUIRE(std::filesystem::is_regular_file(library / "dist/chart-kit/CMakeLists.txt"));
+    REQUIRE(std::filesystem::is_regular_file(library / "dist/chart-kit/lib" / host / "target.cmake"));
+    REQUIRE(std::filesystem::is_regular_file(library / "dist/chart-kit.zip"));
+  }
 #endif
 }

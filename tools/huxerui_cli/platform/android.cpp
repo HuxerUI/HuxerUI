@@ -696,7 +696,7 @@ AndroidLibraryBuildCommands(const PlatformCommandContext& context, std::string_v
     if (!commands.empty()) {
       std::erase(commands.front().arguments, "-DHUXERUI_PACKAGE=OFF");
     }
-    if (has_gradle_library) {
+    if (has_gradle_library && !context.package) {
       if (aapt2.empty()) {
         throw std::runtime_error("HuxerUI Termux aapt2 is unavailable; run 'huxerui doctor android'");
       }
@@ -770,7 +770,7 @@ AndroidLibraryBuildCommands(const PlatformCommandContext& context, std::string_v
     commands.push_back({"cmake", {"--build", abi_build.string(), "--config", configuration}, context.project_root});
   }
 
-  if (has_gradle_library) {
+  if (has_gradle_library && !context.package) {
     const std::filesystem::path wrapper = shell / (host_id == "windows" ? "gradlew.bat" : "gradlew");
     commands.push_back({wrapper.string(), {"assemble" + configuration}, shell});
   }

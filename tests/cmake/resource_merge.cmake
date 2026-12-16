@@ -243,4 +243,73 @@ if (NOT "${OVERLAP_CONFIGURE_OUTPUT}${OVERLAP_CONFIGURE_ERROR}"
     )
 endif ()
 
+set(PREBUILT_RESOURCE_ROOT "${TEST_ROOT}/prebuilt-resource-source")
+set(PREBUILT_RESOURCE_BUILD "${TEST_ROOT}/prebuilt-resource-build")
+file(MAKE_DIRECTORY
+        "${PREBUILT_RESOURCE_ROOT}/prebuilt_pkg"
+        "${PREBUILT_RESOURCE_ROOT}/imported_raw/resources/raw"
+)
+file(WRITE "${PREBUILT_RESOURCE_ROOT}/main.cpp" "int main() { return 0; }\n")
+file(WRITE "${PREBUILT_RESOURCE_ROOT}/imported_raw/resources/raw/imported_raw.txt" "from_imported_root")
+file(WRITE "${PREBUILT_RESOURCE_ROOT}/prebuilt_pkg/CMakeLists.txt"
+        "add_library(prebuilt_pkg_lib INTERFACE IMPORTED GLOBAL)\n"
+        "add_library(PrebuiltPkg::PrebuiltPkg ALIAS prebuilt_pkg_lib)\n"
+        "huxerui_configure_library(prebuilt_pkg_lib)\n"
+        "huxerui_add_resources(prebuilt_pkg_lib PACKAGE \"${BUILD_ROOT}/plain_lib/huxerui-resources/plain_huxerui_lib/package\")\n"
+)
+file(WRITE "${PREBUILT_RESOURCE_ROOT}/imported_raw/CMakeLists.txt"
+        "add_library(imported_raw_lib INTERFACE IMPORTED GLOBAL)\n"
+        "add_library(ImportedRaw::ImportedRaw ALIAS imported_raw_lib)\n"
+        "huxerui_configure_library(imported_raw_lib)\n"
+        "huxerui_add_resources(imported_raw_lib ROOT resources NAMESPACE imported_raw)\n"
+)
+file(WRITE "${PREBUILT_RESOURCE_ROOT}/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 3.20)\n"
+        "project(huxerui_prebuilt_resources LANGUAGES CXX)\n"
+        "set(HUXERUI_HOST_TOOL_ROOT \"${SOURCE_DIRECTORY}/tools/prebuilt\")\n"
+        "include(\"${SOURCE_DIRECTORY}/cmake/HuxerUIBuild.cmake\")\n"
+        "include(\"${SOURCE_DIRECTORY}/cmake/HuxerUILibraries.cmake\")\n"
+        "add_library(framework INTERFACE)\n"
+        "add_library(HuxerUI::huxerui_static ALIAS framework)\n"
+        "add_executable(prebuilt_consumer main.cpp)\n"
+        "huxerui_use_library(prebuilt_consumer TARGET PrebuiltPkg::PrebuiltPkg PATH prebuilt_pkg)\n"
+        "huxerui_use_library(prebuilt_consumer TARGET ImportedRaw::ImportedRaw PATH imported_raw)\n"
+)
+execute_process(
+        COMMAND "${CMAKE_COMMAND}"
+                -S "${PREBUILT_RESOURCE_ROOT}"
+                -B "${PREBUILT_RESOURCE_BUILD}"
+                -G "${HOST_GENERATOR}"
+                -DCMAKE_BUILD_TYPE=Debug
+        RESULT_VARIABLE PREBUILT_RES_CONFIGURE_RESULT
+        OUTPUT_VARIABLE PREBUILT_RES_CONFIGURE_OUTPUT
+        ERROR_VARIABLE PREBUILT_RES_CONFIGURE_ERROR
+)
+if (NOT PREBUILT_RES_CONFIGURE_RESULT EQUAL 0)
+    message(FATAL_ERROR
+            "Prebuilt resource package configure failed:\n${PREBUILT_RES_CONFIGURE_OUTPUT}${PREBUILT_RES_CONFIGURE_ERROR}"
+    )
+endif ()
+execute_process(
+        COMMAND "${CMAKE_COMMAND}" --build "${PREBUILT_RESOURCE_BUILD}" --config Debug --target prebuilt_consumer
+        RESULT_VARIABLE PREBUILT_RES_BUILD_RESULT
+        OUTPUT_VARIABLE PREBUILT_RES_BUILD_OUTPUT
+        ERROR_VARIABLE PREBUILT_RES_BUILD_ERROR
+)
+if (NOT PREBUILT_RES_BUILD_RESULT EQUAL 0)
+    message(FATAL_ERROR
+            "Prebuilt resource package build failed:\n${PREBUILT_RES_BUILD_OUTPUT}${PREBUILT_RES_BUILD_ERROR}"
+    )
+endif ()
+file(READ "${PREBUILT_RESOURCE_BUILD}/huxerui-resources/prebuilt_consumer/package/huxerui/plain/raw/native_link.txt"
+        PREBUILT_PKG_PAYLOAD
+)
+file(READ "${PREBUILT_RESOURCE_BUILD}/huxerui-resources/prebuilt_consumer/package/huxerui/imported_raw/raw/imported_raw.txt"
+        IMPORTED_RAW_PAYLOAD
+)
+if (NOT PREBUILT_PKG_PAYLOAD STREQUAL "via_target_link_libraries"
+        OR NOT IMPORTED_RAW_PAYLOAD STREQUAL "from_imported_root")
+    message(FATAL_ERROR "Prebuilt library resource packages were not merged into consumer output")
+endif ()
+
 file(REMOVE_RECURSE "${TEST_ROOT}")

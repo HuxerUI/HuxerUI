@@ -216,6 +216,80 @@ function(_huxerui_write_library_graph target_name)
     )
 endfunction()
 
+function(_huxerui_write_library_integration_plan target_name)
+    get_target_property(target_type ${target_name} TYPE)
+    if (NOT target_type MATCHES "^(STATIC|SHARED|MODULE)_LIBRARY$")
+        return()
+    endif ()
+
+    get_property(resource_package TARGET ${target_name} PROPERTY HUXERUI_RESOURCE_PACKAGE)
+    get_property(link_libs TARGET ${target_name} PROPERTY LINK_LIBRARIES)
+    get_property(interface_link_libs TARGET ${target_name} PROPERTY INTERFACE_LINK_LIBRARIES)
+    get_property(interface_definitions TARGET ${target_name} PROPERTY INTERFACE_COMPILE_DEFINITIONS)
+    get_property(interface_link_options TARGET ${target_name} PROPERTY INTERFACE_LINK_OPTIONS)
+
+    # Resolve external link dependencies during DEFER rather than via $<TARGET_PROPERTY:...,INTERFACE_LINK_LIBRARIES>
+    # inside file(GENERATE): CMake wraps PRIVATE dependencies of static libraries in $<LINK_ONLY:...>, which fails
+    # generator-expression evaluation outside a link context.
+    set(exported_links)
+    foreach (raw_entry IN LISTS link_libs interface_link_libs)
+        set(entry "${raw_entry}")
+        if (entry MATCHES "^\\$<LINK_ONLY:([^<>]+)>$")
+            set(entry "${CMAKE_MATCH_1}")
+        endif ()
+        if (NOT entry OR entry MATCHES "\\$<" OR entry MATCHES "^::@"
+                OR entry STREQUAL "debug" OR entry STREQUAL "optimized" OR entry STREQUAL "general"
+                OR entry MATCHES "^(HuxerUI::|huxerui$|huxerui_static$|huxerui_testing$)")
+            continue()
+        endif ()
+        if (TARGET "${entry}")
+            _huxerui_resolve_library_target("${entry}" resolved_entry)
+            get_property(entry_is_huxerui_lib TARGET ${resolved_entry} PROPERTY HUXERUI_LIBRARY)
+            get_target_property(entry_is_imported ${resolved_entry} IMPORTED)
+            if (resolved_entry MATCHES "^(HuxerUI::|huxerui$|huxerui_static$|huxerui_testing$)"
+                    OR (NOT entry_is_imported AND NOT entry_is_huxerui_lib))
+                continue()
+            endif ()
+            if (entry_is_huxerui_lib)
+                continue()
+            endif ()
+        endif ()
+        if (NOT entry IN_LIST exported_links)
+            list(APPEND exported_links "${entry}")
+        endif ()
+    endforeach ()
+
+    set(exported_definitions)
+    foreach (definition IN LISTS interface_definitions)
+        if (definition AND NOT definition MATCHES "\\$<" AND NOT definition IN_LIST exported_definitions)
+            list(APPEND exported_definitions "${definition}")
+        endif ()
+    endforeach ()
+
+    set(exported_link_options)
+    foreach (option IN LISTS interface_link_options)
+        if (option AND NOT option MATCHES "\\$<" AND NOT option IN_LIST exported_link_options)
+            list(APPEND exported_link_options "${option}")
+        endif ()
+    endforeach ()
+
+    get_target_property(target_binary_dir ${target_name} BINARY_DIR)
+    set(integration_dir "${target_binary_dir}/huxerui-integration/${target_name}")
+    set(integration_plan "${integration_dir}/$<CONFIG>/library.txt")
+    file(MAKE_DIRECTORY "${integration_dir}")
+    file(GENERATE
+            OUTPUT "${integration_plan}"
+            CONTENT "schema=1\ntarget=${target_name}\nartifact=$<TARGET_FILE:${target_name}>\nresource_package=${resource_package}\nlink_libraries=${exported_links}\ncompile_definitions=${exported_definitions}\nlink_options=${exported_link_options}\n"
+    )
+endfunction()
+
+function(_huxerui_write_scheduled_library_integration_plans)
+    get_property(library_targets DIRECTORY PROPERTY HUXERUI_LIBRARY_INTEGRATION_TARGETS)
+    foreach (library_target IN LISTS library_targets)
+        _huxerui_write_library_integration_plan(${library_target})
+    endforeach ()
+endfunction()
+
 function(huxerui_configure_library target_name)
     if (NOT TARGET ${target_name})
         message(FATAL_ERROR
@@ -229,10 +303,12 @@ function(huxerui_configure_library target_name)
     endif ()
 
     get_target_property(HUXERUI_LIBRARY_TARGET_TYPE ${target_name} TYPE)
+    get_target_property(HUXERUI_LIBRARY_IS_IMPORTED ${target_name} IMPORTED)
     if (NOT HUXERUI_LIBRARY_GRAPH_ONLY
             AND (HUXERUI_LIBRARY_TARGET_TYPE STREQUAL "EXECUTABLE"
             OR HUXERUI_LIBRARY_TARGET_TYPE STREQUAL "UTILITY"
-            OR HUXERUI_LIBRARY_TARGET_TYPE STREQUAL "INTERFACE_LIBRARY"))
+            OR (HUXERUI_LIBRARY_TARGET_TYPE STREQUAL "INTERFACE_LIBRARY"
+            AND NOT HUXERUI_LIBRARY_IS_IMPORTED)))
         message(FATAL_ERROR
                 "huxerui_configure_library() requires a compiled library target: ${target_name}"
         )
@@ -248,17 +324,43 @@ function(huxerui_configure_library target_name)
             HUXERUI_LIBRARY_SOURCE_ROOT
             "${HUXERUI_LIBRARY_SOURCE_ROOT}"
     )
-    set_property(TARGET ${target_name} APPEND PROPERTY EXPORT_PROPERTIES
-            HUXERUI_LIBRARY
-    )
+    if (NOT HUXERUI_LIBRARY_IS_IMPORTED)
+        set_property(TARGET ${target_name} APPEND PROPERTY EXPORT_PROPERTIES
+                HUXERUI_LIBRARY
+        )
+    endif ()
     if (HUXERUI_LIBRARY_GRAPH_ONLY)
         set_property(TARGET ${target_name} PROPERTY HUXERUI_LIBRARY_GRAPH_ONLY TRUE)
         return()
     endif ()
 
-    set_target_properties(${target_name} PROPERTIES POSITION_INDEPENDENT_CODE ON)
     _huxerui_select_framework_target(HUXERUI_LIBRARY_FRAMEWORK_TARGET)
+    if (HUXERUI_LIBRARY_IS_IMPORTED)
+        target_compile_features(${target_name} INTERFACE cxx_std_20)
+        target_link_libraries(${target_name} INTERFACE ${HUXERUI_LIBRARY_FRAMEWORK_TARGET})
+        return()
+    endif ()
+
+    set_target_properties(${target_name} PROPERTIES POSITION_INDEPENDENT_CODE ON)
     _huxerui_configure_common_target(${target_name} ${HUXERUI_LIBRARY_FRAMEWORK_TARGET})
+
+    set_property(DIRECTORY "${HUXERUI_LIBRARY_TARGET_SOURCE_DIR}" APPEND PROPERTY
+            HUXERUI_LIBRARY_INTEGRATION_TARGETS
+            "${target_name}"
+    )
+    get_property(HUXERUI_LIBRARY_INTEGRATION_SCHEDULED
+            DIRECTORY "${HUXERUI_LIBRARY_TARGET_SOURCE_DIR}"
+            PROPERTY HUXERUI_LIBRARY_INTEGRATION_SCHEDULED
+    )
+    if (NOT HUXERUI_LIBRARY_INTEGRATION_SCHEDULED)
+        set_property(DIRECTORY "${HUXERUI_LIBRARY_TARGET_SOURCE_DIR}" PROPERTY
+                HUXERUI_LIBRARY_INTEGRATION_SCHEDULED TRUE
+        )
+        cmake_language(DEFER
+                DIRECTORY "${HUXERUI_LIBRARY_TARGET_SOURCE_DIR}"
+                CALL _huxerui_write_scheduled_library_integration_plans
+        )
+    endif ()
 endfunction()
 
 function(huxerui_add_library target_name)
@@ -503,7 +605,10 @@ function(huxerui_use_library target_name)
             "${HUXERUI_USE_LIBRARY_TARGET}"
     )
     if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
-        if (HUXERUI_USE_LIBRARY_PUBLIC)
+        get_target_property(consumer_is_imported ${target_name} IMPORTED)
+        if (consumer_is_imported)
+            set(link_scope INTERFACE)
+        elseif (HUXERUI_USE_LIBRARY_PUBLIC)
             set(link_scope PUBLIC)
         else ()
             set(link_scope PRIVATE)

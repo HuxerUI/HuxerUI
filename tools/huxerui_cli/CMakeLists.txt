@@ -38,6 +38,7 @@ cmrc_add_resource_library(huxerui_cli_installer_resources
 
 add_library(huxerui_cli_core STATIC
         cli.cpp
+        library_package.cpp
         platform.cpp
         platform/android.cpp
         platform/ios.cpp

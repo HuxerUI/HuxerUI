@@ -208,4 +208,139 @@ if (PLATFORM_ID STREQUAL "macos")
     endif ()
 endif ()
 
+# Verify closed-source prebuilt library packaging and huxerui_use_library consumption without source files.
+file(MAKE_DIRECTORY "${LIBRARY_SOURCE}/resources/raw")
+file(WRITE "${LIBRARY_SOURCE}/resources/raw/camera_payload.txt" "closed-source-camera")
+file(APPEND "${LIBRARY_SOURCE}/CMakeLists.txt"
+        "\ntarget_compile_definitions(huxerui_camera PUBLIC HUXERUI_CAMERA_CLOSED_SOURCE=1)\n"
+)
+set(PACKAGE_LIBRARY_COMMAND
+        "${CLI_EXECUTABLE}" package "${PLATFORM_ID}"
+        --sdk "${PREVIEW_HUXERUI_HOME}"
+)
+if (BUILD_CONFIG)
+    string(TOLOWER "${BUILD_CONFIG}" PACKAGE_PROFILE)
+    if (PACKAGE_PROFILE STREQUAL "debug" OR PACKAGE_PROFILE STREQUAL "release")
+        list(APPEND PACKAGE_LIBRARY_COMMAND --config "${PACKAGE_PROFILE}")
+    endif ()
+endif ()
+if (NOT HOST_GENERATOR MATCHES "^(Visual Studio|Xcode|Ninja Multi-Config)$" AND NOT PLATFORM_ID STREQUAL "windows")
+    list(APPEND PACKAGE_LIBRARY_COMMAND --generator "${HOST_GENERATOR}")
+endif ()
+execute_process(
+        COMMAND ${PACKAGE_LIBRARY_COMMAND}
+        WORKING_DIRECTORY "${LIBRARY_SOURCE}"
+        RESULT_VARIABLE PACKAGE_LIB_RESULT
+        OUTPUT_VARIABLE PACKAGE_LIB_OUTPUT
+        ERROR_VARIABLE PACKAGE_LIB_ERROR
+)
+if (NOT PACKAGE_LIB_RESULT EQUAL 0)
+    message(FATAL_ERROR "Generated library packaging failed:\n${PACKAGE_LIB_OUTPUT}${PACKAGE_LIB_ERROR}")
+endif ()
+if (NOT EXISTS "${LIBRARY_SOURCE}/dist/CameraKit/CMakeLists.txt"
+        OR NOT EXISTS "${LIBRARY_SOURCE}/dist/CameraKit.zip"
+        OR EXISTS "${LIBRARY_SOURCE}/dist/CameraKit/src")
+    message(FATAL_ERROR "Packaged closed-source library layout is invalid under ${LIBRARY_SOURCE}/dist")
+endif ()
+
+set(VENDOR_ROOT "${TEST_ROOT}/vendor")
+file(MAKE_DIRECTORY "${VENDOR_ROOT}")
+execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E tar xf "${LIBRARY_SOURCE}/dist/CameraKit.zip"
+        WORKING_DIRECTORY "${VENDOR_ROOT}"
+        RESULT_VARIABLE UNZIP_RESULT
+        OUTPUT_VARIABLE UNZIP_OUTPUT
+        ERROR_VARIABLE UNZIP_ERROR
+)
+if (NOT UNZIP_RESULT EQUAL 0 OR NOT EXISTS "${VENDOR_ROOT}/CameraKit/CMakeLists.txt")
+    message(FATAL_ERROR "Cannot extract packaged closed-source library zip:\n${UNZIP_OUTPUT}${UNZIP_ERROR}")
+endif ()
+file(REMOVE_RECURSE "${LIBRARY_SOURCE}")
+
+execute_process(
+        COMMAND "${CLI_EXECUTABLE}" create app ClosedConsumer
+                --platform "${PLATFORM_ID}"
+                --agent none
+        WORKING_DIRECTORY "${TEST_ROOT}"
+        RESULT_VARIABLE CREATE_CONSUMER_RESULT
+        OUTPUT_VARIABLE CREATE_CONSUMER_OUTPUT
+        ERROR_VARIABLE CREATE_CONSUMER_ERROR
+)
+if (NOT CREATE_CONSUMER_RESULT EQUAL 0)
+    message(FATAL_ERROR "Closed-source consumer app creation failed:\n${CREATE_CONSUMER_OUTPUT}${CREATE_CONSUMER_ERROR}")
+endif ()
+set(CONSUMER_SOURCE "${TEST_ROOT}/ClosedConsumer")
+set(CONSUMER_BUILD "${TEST_ROOT}/consumer-build")
+file(TO_CMAKE_PATH "${VENDOR_ROOT}/CameraKit" VENDOR_CAMERA_PATH)
+file(APPEND "${CONSUMER_SOURCE}/CMakeLists.txt"
+        "\nhuxerui_use_library(closedconsumer TARGET HuxerUI::Camera PATH \"${VENDOR_CAMERA_PATH}\")\n"
+)
+file(WRITE "${CONSUMER_SOURCE}/src/app.cpp" [=[
+#include <huxerui/huxerui.h>
+#include <huxerui/camera.h>
+#if !defined(HUXERUI_CAMERA_CLOSED_SOURCE)
+#error "Missing exported compile definition from closed-source prebuilt library"
+#endif
+
+using namespace huxerui;
+
+View App() {
+  return Text("Closed-source consumer");
+}
+
+const Application application{
+    App,
+    {.application_hooks = {huxerui::camera::Install}},
+};
+]=])
+
+set(CONSUMER_CONFIGURE_COMMAND
+        "${CMAKE_COMMAND}" -S "${CONSUMER_SOURCE}" -B "${CONSUMER_BUILD}"
+        -G "${HOST_GENERATOR}"
+        "-DHUXERUI_HOME=${PREVIEW_HUXERUI_HOME}"
+)
+if (HOST_CXX_COMPILER AND NOT HOST_GENERATOR MATCHES "^(Visual Studio|Xcode)")
+    list(APPEND CONSUMER_CONFIGURE_COMMAND "-DCMAKE_CXX_COMPILER=${HOST_CXX_COMPILER}")
+endif ()
+if (HOST_GENERATOR_PLATFORM)
+    list(APPEND CONSUMER_CONFIGURE_COMMAND -A "${HOST_GENERATOR_PLATFORM}")
+endif ()
+if (HOST_GENERATOR_TOOLSET)
+    list(APPEND CONSUMER_CONFIGURE_COMMAND -T "${HOST_GENERATOR_TOOLSET}")
+endif ()
+if (BUILD_CONFIG AND NOT HOST_GENERATOR MATCHES "^(Visual Studio|Xcode|Ninja Multi-Config)")
+    list(APPEND CONSUMER_CONFIGURE_COMMAND "-DCMAKE_BUILD_TYPE=${BUILD_CONFIG}")
+endif ()
+if (PLATFORM_ID STREQUAL "macos")
+    list(PREPEND CONSUMER_CONFIGURE_COMMAND "${CMAKE_COMMAND}" -E env --unset=MACOSX_DEPLOYMENT_TARGET)
+endif ()
+execute_process(
+        COMMAND ${CONSUMER_CONFIGURE_COMMAND}
+        RESULT_VARIABLE CONSUMER_CONF_RESULT
+        OUTPUT_VARIABLE CONSUMER_CONF_OUTPUT
+        ERROR_VARIABLE CONSUMER_CONF_ERROR
+)
+if (NOT CONSUMER_CONF_RESULT EQUAL 0)
+    message(FATAL_ERROR "Closed-source consumer configuration failed:\n${CONSUMER_CONF_OUTPUT}${CONSUMER_CONF_ERROR}")
+endif ()
+set(CONSUMER_BUILD_COMMAND "${CMAKE_COMMAND}" --build "${CONSUMER_BUILD}" --target closedconsumer --parallel 4)
+if (BUILD_CONFIG)
+    list(APPEND CONSUMER_BUILD_COMMAND --config "${BUILD_CONFIG}")
+endif ()
+execute_process(
+        COMMAND ${CONSUMER_BUILD_COMMAND}
+        RESULT_VARIABLE CONSUMER_BUILD_RESULT
+        OUTPUT_VARIABLE CONSUMER_BUILD_OUTPUT
+        ERROR_VARIABLE CONSUMER_BUILD_ERROR
+)
+if (NOT CONSUMER_BUILD_RESULT EQUAL 0)
+    message(FATAL_ERROR "Closed-source consumer build failed:\n${CONSUMER_BUILD_OUTPUT}${CONSUMER_BUILD_ERROR}")
+endif ()
+file(READ "${CONSUMER_BUILD}/huxerui-resources/closedconsumer/package/huxerui/huxerui_camera/raw/camera_payload.txt"
+        MERGED_CLOSED_PAYLOAD
+)
+if (NOT MERGED_CLOSED_PAYLOAD STREQUAL "closed-source-camera")
+    message(FATAL_ERROR "Closed-source library resource payload was not merged: ${MERGED_CLOSED_PAYLOAD}")
+endif ()
+
 file(REMOVE_RECURSE "${TEST_ROOT}")

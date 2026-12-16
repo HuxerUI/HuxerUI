@@ -68,9 +68,19 @@ function(_huxerui_configure_ios_app_core target_name)
         list(APPEND HUXERUI_IOS_CORE_INPUTS
                 "$<TARGET_FILE:${HUXERUI_IOS_LIBRARY_TARGET}>"
         )
-        list(APPEND HUXERUI_IOS_CORE_DEPENDENCIES
+        get_target_property(HUXERUI_IOS_LIBRARY_IMPORTED
                 ${HUXERUI_IOS_LIBRARY_TARGET}
+                IMPORTED
         )
+        if (HUXERUI_IOS_LIBRARY_IMPORTED)
+            list(APPEND HUXERUI_IOS_CORE_DEPENDENCIES
+                    "$<TARGET_FILE:${HUXERUI_IOS_LIBRARY_TARGET}>"
+            )
+        else ()
+            list(APPEND HUXERUI_IOS_CORE_DEPENDENCIES
+                    ${HUXERUI_IOS_LIBRARY_TARGET}
+            )
+        endif ()
     endforeach ()
 
     add_custom_command(

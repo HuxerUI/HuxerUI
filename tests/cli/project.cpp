@@ -2,6 +2,7 @@
 
 #include <set>
 
+#include "library_package.h"
 #include "prompt.h"
 
 using namespace huxerui::cli::test;
@@ -535,6 +536,8 @@ TEST_CASE("HuxerUICliCreatesLibraryAndPreviewProjects") {
   REQUIRE(std::filesystem::is_regular_file(library / "platform/android/src/main/AndroidManifest.xml"));
   const std::string android_library = Read(library / "platform/android/build.gradle");
   REQUIRE(android_library.find("id \"com.android.library\"") != std::string::npos);
+  REQUIRE(android_library.find("id \"maven-publish\"") != std::string::npos);
+  REQUIRE(android_library.find("huxeruiMavenRepo") != std::string::npos);
   REQUIRE(android_library.find("namespace = \"dev.example.camera.kit\"") != std::string::npos);
   REQUIRE(Read(library / "platform/android/settings.gradle").find("version \"8.13.2\"") != std::string::npos);
   const std::filesystem::path ios_package = library / "platform/ios/HuxerUICameraKit";
@@ -561,6 +564,7 @@ TEST_CASE("HuxerUICliCreatesLibraryAndPreviewProjects") {
   REQUIRE(library_cmake.find("platform/android/src/main/cpp/*.cpp") != std::string::npos);
   REQUIRE(library_cmake.find("platform/linux/src/*.cpp") != std::string::npos);
   REQUIRE(library_cmake.find("platform/macos/src/*.mm") != std::string::npos);
+  REQUIRE(library_cmake.find("platform/ios/src/*.mm") != std::string::npos);
   REQUIRE(library_cmake.find("platform/web/src/*.cpp") != std::string::npos);
   REQUIRE(library_cmake.find("platform/windows/src/*.cpp") != std::string::npos);
   REQUIRE(library_cmake.find("CMAKE_OSX_DEPLOYMENT_TARGET \"12.0\"") != std::string::npos);
@@ -985,4 +989,105 @@ TEST_CASE("HuxerUICliDiscoversAndSelectsMultipleLibraryExamples") {
   REQUIRE(headless_add.result == 0);
   REQUIRE(std::filesystem::is_regular_file(library / "platform/linux/src/.gitkeep"));
   REQUIRE_FALSE(std::filesystem::exists(library / "examples"));
+}
+
+TEST_CASE("HuxerUICliRendersAndPublishesPrebuiltLibraryPackages") {
+  using namespace huxerui::cli;
+  REQUIRE(LibraryImplementationTargetName(MakeLibraryTemplateContext("CameraKit", "scave::camera", "Scave::Camera")) ==
+          "scave_camera");
+  REQUIRE(LibraryImplementationTargetName(MakeLibraryTemplateContext("CameraKit")) == "camerakit");
+  REQUIRE(LibraryImplementationTargetName(MakeLibraryTemplateContext("CameraKit", "camera", "CameraKit")) ==
+          "CameraKit");
+  REQUIRE(LibrarySwiftProductName("Scave::Camera") == "Camera");
+  REQUIRE(LibrarySwiftProductName("CameraKit") == "CameraKit");
+
+  const BuiltLibraryMetadata parsed = ParseBuiltLibraryMetadata(
+      "schema=1\n"
+      "target=scave_camera\n"
+      "artifact=/build/libscave_camera.a\n"
+      "resource_package=/build/resources/package\n"
+      "link_libraries=-framework CoreMedia;camera2ndk\n"
+      "compile_definitions=SCAVE_CAMERA=1;SCAVE_FEATURE=2\n"
+      "link_options=-Wl,-dead_strip\n");
+  REQUIRE(parsed.target == "scave_camera");
+  REQUIRE(parsed.artifact == std::filesystem::path("/build/libscave_camera.a"));
+  REQUIRE(parsed.resource_package == std::filesystem::path("/build/resources/package"));
+  REQUIRE(parsed.link_libraries == std::vector<std::string>{"-framework CoreMedia", "camera2ndk"});
+  REQUIRE(parsed.compile_definitions == std::vector<std::string>{"SCAVE_CAMERA=1", "SCAVE_FEATURE=2"});
+  REQUIRE(parsed.link_options == std::vector<std::string>{"-Wl,-dead_strip"});
+  REQUIRE_THROWS(ParseBuiltLibraryMetadata("schema=2\ntarget=a\nartifact=b\n"));
+
+  const std::string qualified_root = RenderPrebuiltLibraryRootCMake("scave_camera", "Scave::Camera");
+  REQUIRE(qualified_root.find("add_library(scave_camera STATIC IMPORTED GLOBAL)") != std::string::npos);
+  REQUIRE(qualified_root.find("add_library(Scave::Camera ALIAS scave_camera)") != std::string::npos);
+  REQUIRE(qualified_root.find("huxerui_configure_library(scave_camera)") != std::string::npos);
+  REQUIRE(qualified_root.find("PACKAGE \"${CMAKE_CURRENT_SOURCE_DIR}/resources\"") != std::string::npos);
+
+  const std::string unqualified_root = RenderPrebuiltLibraryRootCMake("CameraKit", "CameraKit");
+  REQUIRE(unqualified_root.find("ALIAS") == std::string::npos);
+
+  for (const std::string_view platform_id : {"windows", "macos", "linux", "android", "ios", "web"}) {
+    const std::string target_cmake =
+        RenderPrebuiltPlatformTargetCMake(platform_id, "scave_camera", "Scave::Camera", "libscave_camera.a", parsed);
+    REQUIRE(target_cmake.find("IMPORTED_LOCATION") != std::string::npos);
+    REQUIRE(target_cmake.find("\"-framework CoreMedia\"") != std::string::npos);
+    REQUIRE(target_cmake.find("\"SCAVE_CAMERA=1\"") != std::string::npos);
+    REQUIRE(target_cmake.find("\"-Wl,-dead_strip\"") != std::string::npos);
+  }
+  REQUIRE(RenderPrebuiltPlatformTargetCMake("windows", "scave_camera", "Scave::Camera", "scave_camera.lib", parsed)
+              .find("IMPORTED_LOCATION_DEBUG") != std::string::npos);
+
+  TemporaryDirectory temporary;
+  const std::filesystem::path ios_pkg = temporary.Path() / "ios_pkg";
+  std::filesystem::create_directories(ios_pkg / "Sources/Camera");
+  std::ofstream(ios_pkg / "Package.swift") << "let package = Package(name: \"Camera-Pkg\", products: [], targets: [])\n";
+  std::ofstream(ios_pkg / "Sources/Camera/Camera.swift") << "   \n";
+  REQUIRE_FALSE(HasPackagableIosSwiftSources(ios_pkg));
+  REQUIRE(ParseIosSwiftPackageName(Read(ios_pkg / "Package.swift"), "Fallback") == "Camera-Pkg");
+  std::ofstream(ios_pkg / "Sources/Camera/Camera.swift") << "public struct Bridge {}\n";
+  REQUIRE(HasPackagableIosSwiftSources(ios_pkg));
+  const std::string binary_swift = RenderBinaryIosPackageSwift("Camera-Pkg", "Camera");
+  REQUIRE(binary_swift.find(".binaryTarget(") != std::string::npos);
+  REQUIRE(binary_swift.find("path: \"Camera.xcframework\"") != std::string::npos);
+
+  // Incremental multi-platform publication preserves earlier platform slices and produces dist/<name>.zip.
+  const std::filesystem::path project_root = temporary.Path() / "CameraKit";
+  std::filesystem::create_directories(project_root / "include/scave");
+  std::ofstream(project_root / "include/scave/camera.h") << "#pragma once\n";
+  const std::filesystem::path res_pkg = temporary.Path() / "built-res/package";
+  std::filesystem::create_directories(res_pkg / "huxerui");
+  std::ofstream(res_pkg / "huxerui/resources.bin") << "BIN";
+  const std::filesystem::path mac_archive = temporary.Path() / "mac/libscave_camera.a";
+  const std::filesystem::path web_archive = temporary.Path() / "web/libscave_camera.a";
+  std::filesystem::create_directories(mac_archive.parent_path());
+  std::filesystem::create_directories(web_archive.parent_path());
+  std::ofstream(mac_archive) << "mac-archive";
+  std::ofstream(web_archive) << "web-archive";
+
+  const LibraryTemplateContext identity =
+      MakeLibraryTemplateContext("CameraKit", "scave::camera", "Scave::Camera", "dev.example.camera");
+  BuiltLibraryMetadata mac_meta = parsed;
+  mac_meta.artifact = mac_archive;
+  mac_meta.resource_package = res_pkg;
+  const std::array first_batch{
+      PackagedPlatformLibrary{"macos", mac_meta, {{mac_archive, "arm64/libscave_camera.a"}}, std::nullopt},
+  };
+  const auto [dist_dir, dist_zip] = PublishPrebuiltLibraryPackage(project_root, identity, first_batch, {});
+  REQUIRE(std::filesystem::is_regular_file(dist_dir / "CMakeLists.txt"));
+  REQUIRE(std::filesystem::is_regular_file(dist_dir / "include/scave/camera.h"));
+  REQUIRE(std::filesystem::is_regular_file(dist_dir / "resources/huxerui/resources.bin"));
+  REQUIRE(std::filesystem::is_regular_file(dist_dir / "lib/macos/arm64/libscave_camera.a"));
+  REQUIRE(std::filesystem::is_regular_file(dist_dir / "lib/macos/target.cmake"));
+  REQUIRE(std::filesystem::is_regular_file(dist_zip));
+
+  BuiltLibraryMetadata web_meta = parsed;
+  web_meta.artifact = web_archive;
+  web_meta.resource_package = res_pkg;
+  const std::array second_batch{
+      PackagedPlatformLibrary{"web", web_meta, {{web_archive, "wasm32/libscave_camera.a"}}, std::nullopt},
+  };
+  PublishPrebuiltLibraryPackage(project_root, identity, second_batch, {});
+  REQUIRE(std::filesystem::is_regular_file(dist_dir / "lib/macos/arm64/libscave_camera.a"));
+  REQUIRE(std::filesystem::is_regular_file(dist_dir / "lib/web/wasm32/libscave_camera.a"));
+  REQUIRE(std::filesystem::is_regular_file(dist_dir / "lib/web/target.cmake"));
 }

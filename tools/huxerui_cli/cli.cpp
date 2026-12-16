@@ -16,6 +16,7 @@
 #include <variant>
 #include <vector>
 
+#include "library_package.h"
 #include "platform.h"
 #include "process_runner.h"
 #include "project.h"
@@ -79,8 +80,9 @@ void PrintBuildOptions(std::ostream& output) {
          << "--profile enables profiling in a source build selected with --sdk <path>.\n"
          << "Build, run, and package accept --abi <abi-list> for a single platform.\n"
          << "They also accept --optimization default|size|minsize and --lto on|off.\n"
-         << "In a library project, build targets the library itself unless -e or --example <name> selects an example\n"
-         << "under examples/; run selects a single example automatically or requires --example <name> when several exist.\n";
+         << "In a library project, build and package target the library itself unless -e or --example <name>\n"
+         << "selects an example under examples/; run selects a single example automatically or requires --example\n"
+         << "<name> when several exist.\n";
 }
 
 void PrintPackageOptions(std::ostream& output) {
@@ -2049,14 +2051,18 @@ BuildProject ResolveBuildProject(const std::filesystem::path& working_directory,
     } catch (const std::invalid_argument& error) {
       throw UsageError(error.what());
     }
-  } else if (options.package) {
-    throw UsageError("library packaging is not yet supported; specify --example <name> to package an example "
-                     "application");
   } else {
     is_library = true;
+    if (options.package && options.package_format) {
+      throw UsageError("--format applies only to Linux application packaging");
+    }
   }
   const BuildSystem build_system = SelectBuildSystem(project, options);
   if (build_system == BuildSystem::Mcpp) {
+    if (is_library && options.package) {
+      throw UsageError("library packaging requires a CMake library declaration; use --build-system cmake or "
+                       "specify --example <name>");
+    }
     return {std::move(project), build_system, {}, is_library};
   }
   if (!options.build_system && project.Declares(BuildSystem::Mcpp)) {
@@ -2498,6 +2504,308 @@ void PackagePlatform(const PlatformDriver& platform, std::span<const PlatformCom
   PublishPackageArtifacts(artifacts, contexts.front().project_root / "dist" / platform.Id(), output);
 }
 
+LibraryTemplateContext ResolvePackagedLibraryTemplate(const Project& project) {
+  try {
+    const ProjectTemplate loaded = LoadProjectTemplate(project);
+    if (const auto* library = std::get_if<LibraryTemplateContext>(&loaded)) {
+      return *library;
+    }
+  } catch (const std::exception&) {
+  }
+  const std::string fallback_name = project.root.filename().string();
+  ProjectTemplateContext fallback_project{fallback_name, fallback_name, "com.example.library"};
+  return LibraryTemplateContext{std::move(fallback_project), {}, {}};
+}
+
+std::filesystem::path StageAndroidLibraryCompanion(const Project& project, const PlatformDriver& platform,
+                                                   const PlatformCommandContext& context,
+                                                   const LibraryTemplateContext& library, std::string_view impl_target,
+                                                   std::ostream& output) {
+  const std::filesystem::path shell = project.root / "platform/android";
+  const std::filesystem::path build_script = shell / "build.gradle";
+  if (!std::filesystem::is_regular_file(build_script)) {
+    return {};
+  }
+  const std::filesystem::path stage_dir = context.build_directory / "huxerui-package-android";
+  std::error_code error;
+  std::filesystem::remove_all(stage_dir, error);
+  std::filesystem::create_directories(stage_dir);
+
+  const std::filesystem::path wrapper = shell / (CurrentHostId() == "windows" ? "gradlew.bat" : "gradlew");
+  std::vector<std::string> arguments;
+  if (CurrentHostId() == "android") {
+    const std::optional<std::filesystem::path> aapt2 = FindExecutable("aapt2", context.environment);
+    if (!aapt2) {
+      throw std::runtime_error("HuxerUI Termux aapt2 is unavailable; run 'huxerui doctor android'");
+    }
+    arguments.push_back("-Pandroid.aapt2FromMavenOverride=" + aapt2->string());
+  }
+
+  const std::string gradle_source = detail::ReadFile(build_script);
+  console.Step(output, "Packaging Android library companion for " + std::string(platform.Id()));
+  if (gradle_source.find("huxeruiMavenRepo") != std::string::npos) {
+    const std::filesystem::path maven_dir = stage_dir / "maven";
+    arguments.push_back("-PhuxeruiMavenRepo=" + maven_dir.string());
+    arguments.push_back("-PhuxeruiMavenVersion=0.1.0");
+    arguments.push_back("publishReleasePublicationToMavenRepository");
+    const ProcessCommand publish{wrapper.string(), std::move(arguments), shell};
+    ExecuteCommands(std::span(&publish, 1), output, context.environment);
+
+    const std::string coordinate = library.project.project_id + ":" + library.project.target_name + ":0.1.0";
+    std::ofstream manifest(stage_dir / "package.json", std::ios::binary | std::ios::trunc);
+    manifest << "{\n  \"schema\": 1,\n  \"coordinate\": " << JsonQuote(coordinate) << "\n}\n";
+    return stage_dir;
+  }
+
+  arguments.push_back("assembleRelease");
+  const ProcessCommand assemble{wrapper.string(), std::move(arguments), shell};
+  ExecuteCommands(std::span(&assemble, 1), output, context.environment);
+
+  const std::filesystem::path aar_dir = shell / "build/outputs/aar";
+  std::filesystem::path selected_aar;
+  if (std::filesystem::is_directory(aar_dir)) {
+    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(aar_dir)) {
+      if (!entry.is_regular_file() || entry.path().extension() != ".aar") {
+        continue;
+      }
+      if (selected_aar.empty() || entry.path().filename().string().find("release") != std::string::npos) {
+        selected_aar = entry.path();
+      }
+    }
+  }
+  if (selected_aar.empty()) {
+    throw std::runtime_error("Android library build produced no AAR under " + aar_dir.string());
+  }
+  std::filesystem::copy_file(selected_aar, stage_dir / (std::string(impl_target) + ".aar"),
+                             std::filesystem::copy_options::overwrite_existing);
+  return stage_dir;
+}
+
+std::filesystem::path StageIosSwiftLibraryCompanion(const Project& project, const PlatformCommandContext& context,
+                                                    const LibraryTemplateContext& library, std::string_view public_target,
+                                                    std::ostream& output) {
+  const std::string product_name = LibrarySwiftProductName(public_target);
+  const std::filesystem::path package_dir = project.root / "platform/ios" / product_name;
+  if (!HasPackagableIosSwiftSources(package_dir)) {
+    return {};
+  }
+  const std::string scheme =
+      ParseIosSwiftPackageName(detail::ReadFile(package_dir / "Package.swift"), library.project.project_name);
+  const std::filesystem::path work_dir = context.build_directory / "huxerui-package-ios-work";
+  const std::filesystem::path stage_dir = context.build_directory / "huxerui-package-ios";
+  std::error_code error;
+  std::filesystem::remove_all(work_dir, error);
+  std::filesystem::remove_all(stage_dir, error);
+  std::filesystem::create_directories(work_dir);
+  std::filesystem::create_directories(stage_dir / product_name);
+
+  console.Step(output, "Packaging iOS Swift XCFramework (" + product_name + ")");
+  const std::array slices{
+      std::tuple{std::string_view{"device"}, std::string_view{"generic/platform=iOS"},
+                 std::string_view{"Release-iphoneos"}},
+      std::tuple{std::string_view{"simulator"}, std::string_view{"generic/platform=iOS Simulator"},
+                 std::string_view{"Release-iphonesimulator"}},
+  };
+  std::vector<std::filesystem::path> frameworks;
+  for (const auto& [key, destination, product_subdir] : slices) {
+    const std::filesystem::path derived_data = work_dir / ("dd-" + std::string(key));
+    const ProcessCommand build{"xcodebuild",
+                               {"build", "-scheme", scheme, "-configuration", "Release", "-destination",
+                                std::string(destination), "-derivedDataPath", derived_data.string(),
+                                "BUILD_LIBRARY_FOR_DISTRIBUTION=YES", "-quiet"},
+                               package_dir};
+    ExecuteCommands(std::span(&build, 1), output, context.environment);
+
+    const std::filesystem::path products = derived_data / "Build/Products" / product_subdir;
+    const std::filesystem::path object_file = products / (product_name + ".o");
+    const std::filesystem::path swiftmodule = products / (product_name + ".swiftmodule");
+    if (!std::filesystem::is_regular_file(object_file) || !std::filesystem::is_directory(swiftmodule)) {
+      throw std::runtime_error("iOS Swift package build did not produce " + product_name +
+                               " module outputs under " + products.string());
+    }
+    const std::filesystem::path framework = work_dir / ("fw-" + std::string(key)) / (product_name + ".framework");
+    const std::filesystem::path target_module = framework / "Modules" / (product_name + ".swiftmodule");
+    std::filesystem::create_directories(target_module);
+    const ProcessCommand archive{"libtool",
+                                 {"-static", "-o", (framework / product_name).string(), object_file.string()},
+                                 package_dir};
+    ExecuteCommands(std::span(&archive, 1), output, context.environment);
+
+    // Keep only ABI-stable .swiftinterface and .swiftdoc files; omit private/package interfaces and compiler-bound
+    // binary .swiftmodule payloads from the distributed XCFramework.
+    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(swiftmodule)) {
+      if (!entry.is_regular_file()) {
+        continue;
+      }
+      const std::string filename = entry.path().filename().string();
+      if (filename.ends_with(".private.swiftinterface") || filename.ends_with(".package.swiftinterface") ||
+          entry.path().extension() == ".swiftmodule") {
+        continue;
+      }
+      std::filesystem::copy_file(entry.path(), target_module / filename,
+                                 std::filesystem::copy_options::overwrite_existing);
+    }
+    std::ofstream plist(framework / "Info.plist", std::ios::binary | std::ios::trunc);
+    plist << RenderIosFrameworkInfoPlist(product_name, library.project.project_id);
+    frameworks.push_back(framework);
+  }
+
+  const std::filesystem::path xcframework = stage_dir / product_name / (product_name + ".xcframework");
+  const ProcessCommand create_xcf{"xcodebuild",
+                                  {"-create-xcframework", "-framework", frameworks[0].string(), "-framework",
+                                   frameworks[1].string(), "-output", xcframework.string()},
+                                  package_dir};
+  ExecuteCommands(std::span(&create_xcf, 1), output, context.environment);
+
+  std::ofstream binary_manifest(stage_dir / product_name / "Package.swift", std::ios::binary | std::ios::trunc);
+  binary_manifest << RenderBinaryIosPackageSwift(scheme, product_name);
+  return stage_dir;
+}
+
+PackagedPlatformLibrary PackageLibraryPlatform(const Project& project, const PlatformDriver& platform,
+                                               const std::filesystem::path& huxerui_home, const BuildOptions& options,
+                                               const LibraryTemplateContext& library, std::string_view preferred_target,
+                                               ProcessEnvironment& out_cmake_environment, std::ostream& output) {
+  PackagedPlatformLibrary packaged;
+  packaged.platform_id = std::string(platform.Id());
+
+  if (platform.Id() == "windows") {
+    // MSVC Debug (/MDd) and Release (/MD) standard-library ABIs cannot cross-link, so package both configurations
+    // unless the caller explicitly pinned --config.
+    const std::vector<std::string> profiles =
+        options.profile_explicit ? std::vector<std::string>{options.profile}
+                                 : std::vector<std::string>{"debug", "release"};
+    for (const std::string& profile : profiles) {
+      BuildOptions profile_options = options;
+      profile_options.profile = profile;
+      profile_options.package = false;
+      const auto contexts = MakeBuildContexts(project, platform, huxerui_home, profile_options);
+      const PlatformCommandContext& context = contexts.front();
+      out_cmake_environment = context.environment;
+      BuildLibraryPlatform(platform, context, output);
+      const std::string configuration = detail::ProfileConfiguration(profile);
+      BuiltLibraryMetadata meta = ReadBuiltLibraryMetadata(context.build_directory, configuration, preferred_target);
+      packaged.archives.push_back(
+          {meta.artifact, std::filesystem::path("x86_64") / configuration / meta.artifact.filename()});
+      packaged.metadata = std::move(meta);
+    }
+    return packaged;
+  }
+
+  if (platform.Id() == "android") {
+    const auto contexts = MakeBuildContexts(project, platform, huxerui_home, options);
+    const PlatformCommandContext& context = contexts.front();
+    out_cmake_environment = context.environment;
+    BuildLibraryPlatform(platform, context, output);
+    const std::string configuration = detail::ProfileConfiguration(context.profile);
+    const std::vector<std::string> abis =
+        CurrentHostId() == "android"
+            ? std::vector<std::string>{"arm64-v8a"}
+            : (context.abis.empty() ? std::vector<std::string>{"arm64-v8a", "x86_64"} : context.abis);
+    for (const std::string& abi : abis) {
+      const std::filesystem::path abi_build =
+          (CurrentHostId() == "android" || context.abis.size() == 1) ? context.build_directory
+                                                                     : context.build_directory / abi;
+      BuiltLibraryMetadata meta = ReadBuiltLibraryMetadata(abi_build, configuration, preferred_target);
+      packaged.archives.push_back({meta.artifact, std::filesystem::path(abi) / meta.artifact.filename()});
+      packaged.metadata = std::move(meta);
+    }
+    const std::filesystem::path android_companion =
+        StageAndroidLibraryCompanion(project, platform, context, library, packaged.metadata.target, output);
+    if (!android_companion.empty()) {
+      packaged.staged_platform_directory = android_companion;
+    }
+    return packaged;
+  }
+
+  if (platform.Id() == "ios") {
+    struct IosSlicePlan {
+      std::string sdk_directory;
+      std::optional<PlatformDevice> device;
+      std::vector<std::string> abis;
+    };
+    std::vector<IosSlicePlan> plans;
+    if (!options.device.empty()) {
+      const bool physical = options.selected_device && options.selected_device->kind == DeviceKind::Physical;
+      plans.push_back({physical ? "iphoneos" : "iphonesimulator", options.selected_device, options.abis});
+    } else {
+      plans.push_back({"iphoneos",
+                       PlatformDevice{"ios-device", "iOS Device", DeviceState::Ready, DeviceKind::Physical, {}},
+                       {"arm64"}});
+      plans.push_back({"iphonesimulator", std::nullopt, options.abis});
+    }
+    std::optional<PlatformCommandContext> last_context;
+    for (const IosSlicePlan& plan : plans) {
+      BuildOptions slice_options = options;
+      slice_options.package = false;
+      slice_options.selected_device = plan.device;
+      slice_options.abis = plan.abis;
+      const auto contexts = MakeBuildContexts(project, platform, huxerui_home, slice_options);
+      const PlatformCommandContext& context = contexts.front();
+      out_cmake_environment = context.environment;
+      last_context = context;
+      BuildLibraryPlatform(platform, context, output);
+      const std::string configuration = detail::ProfileConfiguration(context.profile);
+      BuiltLibraryMetadata meta = ReadBuiltLibraryMetadata(context.build_directory, configuration, preferred_target);
+      packaged.archives.push_back({meta.artifact, std::filesystem::path(plan.sdk_directory) / meta.artifact.filename()});
+      packaged.metadata = std::move(meta);
+    }
+    const std::string public_target =
+        library.public_target.empty() ? packaged.metadata.target : library.public_target;
+    const std::filesystem::path ios_companion =
+        StageIosSwiftLibraryCompanion(project, *last_context, library, public_target, output);
+    if (!ios_companion.empty()) {
+      packaged.staged_platform_directory = ios_companion;
+    }
+    return packaged;
+  }
+
+  BuildOptions build_options = options;
+  build_options.package = false;
+  const auto contexts = MakeBuildContexts(project, platform, huxerui_home, build_options);
+  for (const PlatformCommandContext& context : contexts) {
+    out_cmake_environment = context.environment;
+    BuildLibraryPlatform(platform, context, output);
+    const std::string configuration = detail::ProfileConfiguration(context.profile);
+    BuiltLibraryMetadata meta = ReadBuiltLibraryMetadata(context.build_directory, configuration, preferred_target);
+    std::string slice;
+    if (platform.Id() == "web") {
+      slice = "wasm32";
+    } else if (platform.Id() == "macos") {
+      slice = context.abis.size() > 1
+                  ? std::string("universal")
+                  : (!context.abis.empty() ? context.abis.front() : std::string(detail::HostArchitecture()));
+    } else {
+      slice = !context.abis.empty()
+                  ? context.abis.front()
+                  : (detail::HostArchitecture() == "arm64" ? std::string("aarch64")
+                                                           : std::string(detail::HostArchitecture()));
+    }
+    packaged.archives.push_back({meta.artifact, std::filesystem::path(slice) / meta.artifact.filename()});
+    packaged.metadata = std::move(meta);
+  }
+  return packaged;
+}
+
+void PackageLibraryProject(const Project& project, std::span<const PlatformDriver* const> platforms,
+                           const std::filesystem::path& huxerui_home, const BuildOptions& options,
+                           std::ostream& output) {
+  const LibraryTemplateContext library = ResolvePackagedLibraryTemplate(project);
+  const std::string preferred_target =
+      library.public_target.empty() ? std::string{} : LibraryImplementationTargetName(library);
+  std::vector<PackagedPlatformLibrary> packaged_platforms;
+  packaged_platforms.reserve(platforms.size());
+  ProcessEnvironment cmake_environment;
+  for (const PlatformDriver* platform : platforms) {
+    packaged_platforms.push_back(PackageLibraryPlatform(project, *platform, huxerui_home, options, library,
+                                                        preferred_target, cmake_environment, output));
+  }
+  const auto [directory, zip_archive] =
+      PublishPrebuiltLibraryPackage(project.root, library, packaged_platforms, cmake_environment);
+  console.Done(output, "Packaged " + directory.string());
+  console.Done(output, "Packaged " + zip_archive.string());
+}
+
 int RunBuildCommand(std::string_view command, std::span<const std::string_view> arguments,
                     const std::filesystem::path& working_directory, const std::filesystem::path& sdk_home,
                     std::ostream& output, std::ostream& error) {
@@ -2525,6 +2833,10 @@ int RunBuildCommand(std::string_view command, std::span<const std::string_view> 
   }
   if (run) {
     return RunCMakeApplication(project, *platforms.front(), huxerui_home, options, output, error);
+  }
+  if (is_library && options.package) {
+    PackageLibraryProject(project, platforms, huxerui_home, options, output);
+    return 0;
   }
   for (const PlatformDriver* platform : platforms) {
     const auto contexts = MakeBuildContexts(project, *platform, huxerui_home, options);

@@ -49,6 +49,14 @@ if (APPLE AND NOT IOS)
             "${CMAKE_CURRENT_SOURCE_DIR}/platform/macos/src/*.mm"
     )
     list(APPEND LIBRARY_SOURCE_FILES ${LIBRARY_MACOS_SOURCE_FILES})
+elseif (IOS)
+    file(GLOB_RECURSE LIBRARY_IOS_SOURCE_FILES CONFIGURE_DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/platform/ios/src/*.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/platform/ios/src/*.cc"
+            "${CMAKE_CURRENT_SOURCE_DIR}/platform/ios/src/*.cxx"
+            "${CMAKE_CURRENT_SOURCE_DIR}/platform/ios/src/*.mm"
+    )
+    list(APPEND LIBRARY_SOURCE_FILES ${LIBRARY_IOS_SOURCE_FILES})
 endif ()
 if (EMSCRIPTEN)
     file(GLOB_RECURSE LIBRARY_WEB_SOURCE_FILES CONFIGURE_DEPENDS
