@@ -372,12 +372,15 @@ TEST_CASE("HuxerUICliRejectsInvalidOptimizationOverrides") {
   REQUIRE(Invoke(temporary.Path(), {"build", "android", "--lto", "off", "--lto", "on"}).result == 2);
 }
 
-TEST_CASE("HuxerUICliRestrictsPackageFormatToLinuxPackaging") {
+TEST_CASE("HuxerUICliRestrictsPackageFormatToLinuxAndIosPackaging") {
   TemporaryDirectory temporary;
   const auto help = Invoke(temporary.Path(), {"package", "--help"});
-  REQUIRE(help.output.find("[-f|--format appimage|deb|rpm]") != std::string::npos);
+  REQUIRE(help.output.find("[-f|--format appimage|deb|rpm|development|ad-hoc|app-store|enterprise|xcarchive|simulator]") !=
+          std::string::npos);
   REQUIRE(Invoke(temporary.Path(), {"package", "linux", "-f"}).result == 2);
   REQUIRE(Invoke(temporary.Path(), {"package", "linux", "--format", "zip"}).result == 2);
+  REQUIRE(Invoke(temporary.Path(), {"package", "linux", "--format", "simulator"}).result == 2);
+  REQUIRE(Invoke(temporary.Path(), {"package", "ios", "--format", "deb"}).result == 2);
   REQUIRE(Invoke(temporary.Path(), {"pkg", "linux", "-f", "deb", "--format", "rpm"}).result == 2);
   REQUIRE(Invoke(temporary.Path(), {"build", "linux", "--format", "deb"}).result == 2);
 
@@ -388,6 +391,11 @@ TEST_CASE("HuxerUICliRestrictsPackageFormatToLinuxPackaging") {
         Invoke(project, {"package", platforms, "--format", "rpm", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
     REQUIRE(rejected.result == 2);
     REQUIRE(rejected.error.find("--format requires Linux as the sole packaging platform") != std::string::npos);
+
+    const auto rejected_ios =
+        Invoke(project, {"package", platforms, "--format", "ad-hoc", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
+    REQUIRE(rejected_ios.result == 2);
+    REQUIRE(rejected_ios.error.find("requires iOS as the sole packaging platform") != std::string::npos);
   }
 }
 
@@ -752,7 +760,12 @@ TEST_CASE("HuxerUICliDispatchesLibraryBuildsAndExampleSelection") {
   const Invocation library_format =
       Invoke(library, {"package", "linux", "--format", "deb", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
   REQUIRE(library_format.result == 2);
-  REQUIRE(library_format.error.find("--format applies only to Linux application packaging") != std::string::npos);
+  REQUIRE(library_format.error.find("--format applies only to application packaging") != std::string::npos);
+
+  const Invocation library_team =
+      Invoke(library, {"package", "ios", "--team", "7FBWN97Q4S", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
+  REQUIRE(library_team.result == 2);
+  REQUIRE(library_team.error.find("iOS code-signing options apply only to application targets") != std::string::npos);
 
   const Invocation library_mcpp_package =
       Invoke(library, {"package", "macos", "--build-system", "mcpp"});
@@ -871,4 +884,47 @@ TEST_CASE("HuxerUICliDispatchesLibraryBuildsAndExampleSelection") {
     REQUIRE(std::filesystem::is_regular_file(library / "dist/chart-kit.zip"));
   }
 #endif
+}
+
+TEST_CASE("HuxerUICliValidatesIosSigningAndCommandArguments") {
+  TemporaryDirectory temporary;
+  const Invocation signing_help = Invoke(temporary.Path(), {"signing", "--help"});
+  REQUIRE(signing_help.result == 0);
+  REQUIRE(signing_help.output.find("huxerui signing [ios]") != std::string::npos);
+
+  REQUIRE(Invoke(temporary.Path(), {"signing", "ios,android"}).result == 2);
+  REQUIRE(Invoke(temporary.Path(), {"signing", "ios", "--unknown"}).result == 2);
+  const Invocation unsupported_signing = Invoke(temporary.Path(), {"signing", "windows"});
+  REQUIRE(unsupported_signing.result == 1);
+  REQUIRE(unsupported_signing.error.find("platform does not support code-signing discovery: windows") !=
+          std::string::npos);
+
+  REQUIRE(Invoke(temporary.Path(), {"build", "ios", "--team"}).result == 2);
+  REQUIRE(Invoke(temporary.Path(), {"build", "ios", "--team", "A", "--team", "B"}).result == 2);
+  REQUIRE(Invoke(temporary.Path(), {"build", "ios", "--sign-identity", "A", "--sign-identity", "B"}).result == 2);
+  REQUIRE(Invoke(temporary.Path(),
+                 {"build", "ios", "--provisioning-profile", "A", "--provisioning-profile", "B"})
+              .result == 2);
+  REQUIRE(Invoke(temporary.Path(), {"build", "ios", "--export-options", "ExportOptions.plist"}).result == 2);
+  REQUIRE(Invoke(temporary.Path(), {"package", "ios", "-f", "simulator", "--export-options", "ExportOptions.plist"})
+              .result == 2);
+  REQUIRE(Invoke(temporary.Path(), {"package", "ios", "-f", "xcarchive", "--export-options", "ExportOptions.plist"})
+              .result == 2);
+
+  REQUIRE(Invoke(temporary.Path(), {"create", "app", "sample", "--build-system", "cmake,mcpp"}).result == 0);
+  const std::filesystem::path project = temporary.Path() / "sample";
+  const Invocation non_ios_team =
+      Invoke(project, {"build", "macos", "--team", "7FBWN97Q4S", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
+  REQUIRE(non_ios_team.result == 2);
+  REQUIRE(non_ios_team.error.find("require ios as the sole target platform") != std::string::npos);
+
+  const Invocation no_shell_team =
+      Invoke(project, {"package", "ios", "--build-system", "mcpp", "--no-shell", "--team", "7FBWN97Q4S"});
+  REQUIRE(no_shell_team.result == 2);
+  REQUIRE(no_shell_team.error.find("not available without the standard shell") != std::string::npos);
+
+  const Invocation no_shell_format =
+      Invoke(project, {"package", "ios", "--build-system", "mcpp", "--no-shell", "--format", "ad-hoc"});
+  REQUIRE(no_shell_format.result == 2);
+  REQUIRE(no_shell_format.error.find("not available without the standard shell") != std::string::npos);
 }

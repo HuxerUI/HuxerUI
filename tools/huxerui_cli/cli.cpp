@@ -16,6 +16,7 @@
 #include <variant>
 #include <vector>
 
+#include "ios_signing.h"
 #include "library_package.h"
 #include "platform.h"
 #include "process_runner.h"
@@ -61,8 +62,11 @@ constexpr std::array agent_skill_mappings{
 
 constexpr std::string_view build_options =
     "[--build-system cmake|mcpp] [-d|--device <id>] [--config debug|release] [--generator <name>] [--sdk <path>] "
-    "[--java-home <path>] [--no-shell] [-e|--example <name>]";
-constexpr std::string_view package_format_option = " [-f|--format appimage|deb|rpm]";
+    "[--java-home <path>] [--team <id>] [--sign-identity <name|sha1>] [--provisioning-profile <name|uuid>] "
+    "[--no-shell] [-e|--example <name>]";
+constexpr std::string_view package_format_option =
+    " [-f|--format appimage|deb|rpm|development|ad-hoc|app-store|enterprise|xcarchive|simulator]"
+    " [--export-options <plist>]";
 constexpr std::string_view watch_option_help = "--watch rebuilds and relaunches the selected application after edits.\n";
 constexpr std::string_view sdk_option_help =
     "--sdk <path> selects an installed SDK or a HuxerUI source checkout for this invocation.\n";
@@ -80,19 +84,26 @@ void PrintBuildOptions(std::ostream& output) {
          << "--profile enables profiling in a source build selected with --sdk <path>.\n"
          << "Build, run, and package accept --abi <abi-list> for a single platform.\n"
          << "They also accept --optimization default|size|minsize and --lto on|off.\n"
+         << "For iOS applications, --team <id>, --sign-identity <name|sha1>, and --provisioning-profile <name|uuid>\n"
+         << "configure Xcode code signing (run 'huxerui signing ios' to list available teams, certificates, and profiles).\n"
          << "In a library project, build and package target the library itself unless -e or --example <name>\n"
          << "selects an example under examples/; run selects a single example automatically or requires --example\n"
          << "<name> when several exist.\n";
 }
 
 void PrintPackageOptions(std::ostream& output) {
-  output << "With Linux as the sole packaging platform, -f or --format selects appimage (default), deb, or rpm.\n";
+  output << "With Linux as the sole packaging platform, -f or --format selects appimage (default), deb, or rpm.\n"
+         << "With iOS as the sole packaging platform, package archives for physical devices and exports an .ipa by\n"
+         << "default; -f or --format selects development (default), ad-hoc, app-store, enterprise, xcarchive, or\n"
+         << "simulator, and --export-options <plist> supplies a custom ExportOptions.plist.\n";
 }
 
 void PrintBuildHelp(std::ostream& output, std::string_view command) {
   output << "Usage:\n  huxerui " << command;
   if (command == "open") {
-    output << " ios [--build-system cmake|mcpp] [--sdk <path>] [-e|--example <name>]\n\n" << sdk_option_help;
+    output << " ios [--build-system cmake|mcpp] [--sdk <path>] [--team <id>] [--sign-identity <name|sha1>] "
+              "[--provisioning-profile <name|uuid>] [-e|--example <name>]\n\n"
+           << sdk_option_help;
     return;
   }
   const auto platforms = command == "build" ? "[platform-list]" : command == "run" ? "<platform>" : "<platform-list>";
@@ -170,10 +181,12 @@ void PrintHelp(std::ostream& output) {
          << "  huxerui doctor [platform-list] [--operation build|run|package|devices] [-e|--example <name>] [--json]\n"
          << "  huxerui setup <platform-list> [--operation build|run|package|devices] [-e|--example <name>] [--yes]\n"
          << sdk_commands << "  huxerui devices [platform]\n"
+         << "  huxerui signing [ios] [-e|--example <name>] [--json]\n"
          << "  huxerui build [platform-list] " << build_options << '\n'
          << "  huxerui run <platform> " << build_options << " [--watch]\n"
          << "  huxerui package <platform-list> " << build_options << package_format_option << '\n'
-         << "  huxerui open ios [--build-system cmake|mcpp] [--sdk <path>] [-e|--example <name>]\n"
+         << "  huxerui open ios [--build-system cmake|mcpp] [--sdk <path>] [--team <id>] "
+            "[--sign-identity <name|sha1>] [--provisioning-profile <name|uuid>] [-e|--example <name>]\n"
          << "  huxerui --version\n\n";
   output << "Command aliases:\n";
   for (const auto& [alias, command] : command_aliases) {
@@ -822,6 +835,26 @@ struct EnvironmentOptions {
   std::vector<BuildSystem> declared;
 };
 
+bool IsLinuxPackageFormat(std::string_view format) noexcept {
+  return format == "appimage" || format == "deb" || format == "rpm";
+}
+
+void ValidatePackageFormatPlatform(std::string_view format, std::span<const PlatformDriver* const> platforms) {
+  if (IsLinuxPackageFormat(format)) {
+    if (platforms.size() != 1 || platforms.front()->Id() != "linux") {
+      throw UsageError("--format requires Linux as the sole packaging platform");
+    }
+    return;
+  }
+  if (IsIosPackageFormat(format)) {
+    if (platforms.size() != 1 || platforms.front()->Id() != "ios") {
+      throw UsageError("--format " + std::string(format) + " requires iOS as the sole packaging platform");
+    }
+    return;
+  }
+  throw UsageError("unknown package format: " + std::string(format));
+}
+
 constexpr std::array operation_names{"build", "run", "package", "devices"};
 
 EnvironmentOptions ParseEnvironmentOptions(std::span<const std::string_view> arguments, bool setup,
@@ -861,9 +894,9 @@ EnvironmentOptions ParseEnvironmentOptions(std::span<const std::string_view> arg
       options.request.device = value();
     } else if ((option == "--format" || option == "-f") && options.request.package_format.empty()) {
       options.request.package_format = value();
-      if (options.request.package_format != "appimage" && options.request.package_format != "deb" &&
-          options.request.package_format != "rpm")
-        throw UsageError("unknown Linux package format");
+      if (!IsLinuxPackageFormat(options.request.package_format) && !IsIosPackageFormat(options.request.package_format)) {
+        throw UsageError("unknown package format: " + options.request.package_format);
+      }
     } else if (option == "--abi" && options.abis.empty()) {
       options.abis = SplitList(value(), "ABI");
     } else if (!option.starts_with('-') && !options.platforms) {
@@ -1380,9 +1413,11 @@ int RunEnvironment(std::span<const std::string_view> arguments, const std::files
   }
   options.request.sdk_home = sdk.home;
   const auto platforms = EnvironmentPlatforms(options, project);
-  if (!options.request.package_format.empty() && (options.request.operation != EnvironmentOperation::Package ||
-                                                  platforms.size() != 1 || platforms.front()->Id() != "linux")) {
-    throw UsageError("--format requires Linux as the sole packaging platform");
+  if (!options.request.package_format.empty()) {
+    if (options.request.operation != EnvironmentOperation::Package) {
+      throw UsageError("--format applies only to --operation package");
+    }
+    ValidatePackageFormatPlatform(options.request.package_format, platforms);
   }
   if (options.request.operation == EnvironmentOperation::Devices &&
       (!options.abis.empty() || !options.request.device.empty() || !options.request.generator.empty())) {
@@ -1550,6 +1585,191 @@ int RunDevices(std::span<const std::string_view> arguments, const std::filesyste
   return 0;
 }
 
+void PrintIosSigningJson(const IosSigningCatalog& catalog, std::string_view project_bundle_id, std::ostream& output) {
+  output << "{\"schema\":1,\"platform\":\"ios\"";
+  if (!project_bundle_id.empty()) {
+    output << ",\"bundleIdentifier\":" << JsonQuote(project_bundle_id);
+  }
+  output << ",\"teams\":";
+  WriteJsonArray(output, catalog.teams, [&](const IosSigningTeam& team) {
+    output << "{\"id\":" << JsonQuote(team.id) << ",\"name\":" << JsonQuote(team.name);
+    if (!team.type.empty()) {
+      output << ",\"type\":" << JsonQuote(team.type);
+    }
+    output << ",\"freeProvisioning\":" << (team.free_provisioning ? "true" : "false") << '}';
+  });
+  output << ",\"certificates\":";
+  WriteJsonArray(output, catalog.certificates, [&](const IosSigningCertificate& cert) {
+    output << "{\"sha1\":" << JsonQuote(cert.sha1) << ",\"name\":" << JsonQuote(cert.name);
+    if (!cert.team_id.empty()) {
+      output << ",\"teamId\":" << JsonQuote(cert.team_id);
+    }
+    if (!cert.team_name.empty()) {
+      output << ",\"teamName\":" << JsonQuote(cert.team_name);
+    }
+    if (!cert.expires.empty()) {
+      output << ",\"expires\":" << JsonQuote(cert.expires);
+    }
+    output << '}';
+  });
+  output << ",\"profiles\":";
+  WriteJsonArray(output, catalog.profiles, [&](const IosProvisioningProfile& profile) {
+    const bool matches =
+        !project_bundle_id.empty() && IosBundleIdMatchesPattern(project_bundle_id, profile.bundle_id_pattern);
+    output << "{\"uuid\":" << JsonQuote(profile.uuid) << ",\"name\":" << JsonQuote(profile.name)
+           << ",\"teamId\":" << JsonQuote(profile.team_id) << ",\"teamName\":" << JsonQuote(profile.team_name)
+           << ",\"bundleIdPattern\":" << JsonQuote(profile.bundle_id_pattern)
+           << ",\"exportMethod\":" << JsonQuote(profile.export_method)
+           << ",\"expires\":" << JsonQuote(profile.expires)
+           << ",\"xcodeManaged\":" << (profile.xcode_managed ? "true" : "false");
+    if (!project_bundle_id.empty()) {
+      output << ",\"matchesProject\":" << (matches ? "true" : "false");
+    }
+    output << '}';
+  });
+  output << "}\n";
+}
+
+void PrintIosSigning(const IosSigningCatalog& catalog, std::string_view project_bundle_id, std::ostream& output) {
+  output << "Platform ios";
+  if (!project_bundle_id.empty()) {
+    output << " (bundle ID: " << project_bundle_id << ')';
+  }
+  output << ":\n";
+
+  output << "  Teams (--team <id>):\n";
+  if (catalog.teams.empty()) {
+    output << "    None found.\n";
+  } else {
+    for (const IosSigningTeam& team : catalog.teams) {
+      output << "    " << team.id;
+      if (!team.name.empty()) {
+        output << "  " << team.name;
+      }
+      if (team.free_provisioning) {
+        output << " [personal/free]";
+      } else if (!team.type.empty()) {
+        output << " [" << team.type << ']';
+      }
+      output << '\n';
+    }
+  }
+
+  output << "  Certificates (--sign-identity <name|sha1>):\n";
+  if (catalog.certificates.empty()) {
+    output << "    None found.\n";
+  } else {
+    for (const IosSigningCertificate& cert : catalog.certificates) {
+      output << "    " << cert.sha1 << "  \"" << cert.name << '"';
+      if (!cert.team_id.empty()) {
+        output << " (team " << cert.team_id << ')';
+      }
+      if (!cert.expires.empty()) {
+        output << " [expires " << cert.expires << ']';
+      }
+      output << '\n';
+    }
+  }
+
+  output << "  Provisioning profiles (--provisioning-profile <name|uuid>):\n";
+  if (catalog.profiles.empty()) {
+    output << "    None found.\n";
+  } else {
+    for (const IosProvisioningProfile& profile : catalog.profiles) {
+      output << "    " << profile.uuid << "  \"" << profile.name << "\" [" << profile.export_method << ']';
+      if (!profile.team_id.empty()) {
+        output << " (team " << profile.team_id << ')';
+      }
+      if (!profile.bundle_id_pattern.empty()) {
+        output << " app=" << profile.bundle_id_pattern;
+      }
+      if (!profile.expires.empty()) {
+        output << " [expires " << profile.expires << ']';
+      }
+      if (!project_bundle_id.empty() && IosBundleIdMatchesPattern(project_bundle_id, profile.bundle_id_pattern)) {
+        output << " [matches project]";
+      }
+      output << '\n';
+    }
+  }
+}
+
+int RunSigning(std::span<const std::string_view> arguments, const std::filesystem::path& directory,
+               std::ostream& output) {
+  if (arguments.size() == 2 && (arguments[1] == "--help" || arguments[1] == "-h")) {
+    output << "Inspect local code-signing teams, certificates, and provisioning profiles.\n\n"
+              "Usage:\n  huxerui signing [ios] [-e|--example <name>] [--json]\n";
+    return 0;
+  }
+
+  std::optional<std::string_view> platform_arg;
+  std::optional<std::string_view> example;
+  bool json = false;
+  for (std::size_t index = 1; index < arguments.size(); ++index) {
+    const std::string_view arg = arguments[index];
+    if (arg == "--json" && !json) {
+      json = true;
+    } else if (arg == "-e" || arg == "--example") {
+      if (example) {
+        throw UsageError("--example may be specified only once");
+      }
+      if (++index >= arguments.size() || arguments[index].empty() || arguments[index].starts_with('-')) {
+        throw UsageError(std::string(arg) + " requires a value");
+      }
+      example = arguments[index];
+    } else if (!arg.starts_with('-') && !platform_arg) {
+      platform_arg = arg;
+    } else {
+      throw UsageError("signing usage: huxerui signing [ios] [-e|--example <name>] [--json]");
+    }
+  }
+
+  if (platform_arg) {
+    const std::vector<const PlatformDriver*> platforms = ResolvePlatforms(*platform_arg);
+    if (platforms.size() != 1) {
+      throw UsageError("signing accepts exactly one platform or no platform");
+    }
+    if (platforms.front()->Id() != "ios") {
+      throw std::runtime_error("platform does not support code-signing discovery: " +
+                               std::string(platforms.front()->Id()));
+    }
+  }
+  if (CurrentHostId() != "macos") {
+    throw std::runtime_error("platform ios is unavailable from host " + std::string(CurrentHostId()));
+  }
+
+  std::string project_bundle_id;
+  if (std::optional<Project> project =
+          example ? std::optional<Project>{DiscoverProject(directory)} : TryDiscoverProject(directory)) {
+    if (!IsLibraryProject(*project)) {
+      if (example) {
+        throw UsageError("--example applies only to library projects");
+      }
+      project_bundle_id = ReadIosProjectSigningConfig(project->root).bundle_identifier;
+    } else if (example) {
+      try {
+        project = ResolveApplicationProject(*project, *example);
+      } catch (const std::invalid_argument& error) {
+        throw UsageError(error.what());
+      }
+      project_bundle_id = ReadIosProjectSigningConfig(project->root).bundle_identifier;
+    } else {
+      const std::vector<Project> examples = DiscoverExampleProjects(*project);
+      if (examples.size() == 1) {
+        project_bundle_id = ReadIosProjectSigningConfig(examples.front().root).bundle_identifier;
+      }
+    }
+  }
+
+  const IosSigningCatalog catalog = DiscoverIosSigning();
+  if (json) {
+    PrintIosSigningJson(catalog, project_bundle_id, output);
+  } else {
+    PrintIosSigning(catalog, project_bundle_id, output);
+  }
+  return 0;
+}
+
 struct BuildOptions {
   std::optional<std::string_view> platforms;
   std::optional<std::string> example;
@@ -1569,6 +1789,7 @@ struct BuildOptions {
   std::optional<std::string> package_format;
   std::optional<BuildSystem> build_system;
   bool no_shell = false;
+  IosSigningOptions ios_signing = {};
 };
 
 BuildOptions ParseBuildOptions(std::span<const std::string_view> arguments, std::string_view command) {
@@ -1606,10 +1827,31 @@ BuildOptions ParseBuildOptions(std::span<const std::string_view> arguments, std:
         throw UsageError("--format may be specified only once");
       }
       const auto format = read_value();
-      if (format != "appimage" && format != "deb" && format != "rpm") {
-        throw UsageError("Linux package format must be appimage, deb, or rpm");
+      if (!IsLinuxPackageFormat(format) && !IsIosPackageFormat(format)) {
+        throw UsageError("package format must be appimage, deb, or rpm on Linux, or development, ad-hoc, app-store, "
+                         "enterprise, xcarchive, or simulator on iOS");
       }
       options.package_format = format;
+    } else if (command == "package" && option == "--export-options") {
+      if (options.ios_signing.export_options_plist) {
+        throw UsageError("--export-options may be specified only once");
+      }
+      options.ios_signing.export_options_plist = std::filesystem::path(read_value());
+    } else if (option == "--team") {
+      if (options.ios_signing.team_id) {
+        throw UsageError("--team may be specified only once");
+      }
+      options.ios_signing.team_id = std::string(read_value());
+    } else if (option == "--sign-identity") {
+      if (options.ios_signing.sign_identity) {
+        throw UsageError("--sign-identity may be specified only once");
+      }
+      options.ios_signing.sign_identity = std::string(read_value());
+    } else if (option == "--provisioning-profile") {
+      if (options.ios_signing.provisioning_profile) {
+        throw UsageError("--provisioning-profile may be specified only once");
+      }
+      options.ios_signing.provisioning_profile = std::string(read_value());
     } else if (option == "--optimization") {
       if (options.optimization) {
         throw UsageError("--optimization may be specified only once");
@@ -1674,6 +1916,13 @@ BuildOptions ParseBuildOptions(std::span<const std::string_view> arguments, std:
   }
   if (command != "build" && !options.platforms) {
     throw UsageError(std::string(command) + " requires one platform");
+  }
+  if (options.package_format && options.platforms && *options.platforms != "all") {
+    ValidatePackageFormatPlatform(*options.package_format, ResolvePlatforms(*options.platforms));
+  }
+  if (options.ios_signing.export_options_plist && options.package_format &&
+      (*options.package_format == "simulator" || *options.package_format == "xcarchive")) {
+    throw UsageError("--export-options applies only to iOS .ipa archive exports");
   }
   return options;
 }
@@ -1742,8 +1991,17 @@ std::vector<const PlatformDriver*> ResolveBuildPlatforms(const Project& project,
   if (!command.empty() && platforms.size() != 1) {
     throw UsageError(std::string(command) + " accepts exactly one platform");
   }
-  if (options.package_format && (platforms.size() != 1 || platforms.front()->Id() != "linux")) {
-    throw UsageError("--format requires Linux as the sole packaging platform");
+  if (options.package_format) {
+    ValidatePackageFormatPlatform(*options.package_format, platforms);
+  }
+  if (options.ios_signing.HasAny()) {
+    if (shells == ShellUse::Library) {
+      throw UsageError("iOS code-signing options apply only to application targets; specify --example <name>");
+    }
+    if (platforms.size() != 1 || platforms.front()->Id() != "ios") {
+      throw UsageError("iOS code-signing options (--team, --sign-identity, --provisioning-profile, --export-options) "
+                       "require ios as the sole target platform");
+    }
   }
   if (!options.abis.empty()) {
     if (platforms.size() != 1) {
@@ -1821,6 +2079,21 @@ void ResolveJavaHome(BuildOptions& options, const std::filesystem::path& working
   options.java_home = java_home;
 }
 
+void ResolveIosExportOptions(BuildOptions& options, const std::filesystem::path& working_directory) {
+  if (!options.ios_signing.export_options_plist) {
+    return;
+  }
+  const std::filesystem::path plist =
+      (options.ios_signing.export_options_plist->is_absolute()
+           ? *options.ios_signing.export_options_plist
+           : working_directory / *options.ios_signing.export_options_plist)
+          .lexically_normal();
+  if (!std::filesystem::is_regular_file(plist)) {
+    throw std::runtime_error("iOS export options plist is missing: " + plist.string());
+  }
+  options.ios_signing.export_options_plist = plist;
+}
+
 /// The context of one platform build. The platform's own environment, such as the JDK and the Android SDK, is
 /// resolved for either integration; CMake and the framework location only for the CMake path, since an mcpp build
 /// takes its engine from PATH and the framework from its manifest.
@@ -1830,8 +2103,10 @@ PlatformCommandContext MakeCommandContext(const Project& project, const Platform
                                           BuildSystem build_system = BuildSystem::CMake) {
   std::string build_variant(platform.Id());
   if (platform.Id() == "ios") {
-    build_variant +=
-        options.selected_device && options.selected_device->kind == DeviceKind::Physical ? "-device" : "-simulator";
+    const bool physical_device =
+        (options.selected_device && options.selected_device->kind == DeviceKind::Physical) ||
+        (options.package && (!options.package_format || *options.package_format != "simulator"));
+    build_variant += physical_device ? "-device" : "-simulator";
   }
   if (!abis.empty()) {
     build_variant += "-" + detail::JoinTargetAbis(abis, '+');
@@ -1903,6 +2178,8 @@ PlatformCommandContext MakeCommandContext(const Project& project, const Platform
       options.watch,
       build_system,
       std::move(environment),
+      std::nullopt,
+      options.ios_signing,
   };
 }
 
@@ -2054,7 +2331,10 @@ BuildProject ResolveBuildProject(const std::filesystem::path& working_directory,
   } else {
     is_library = true;
     if (options.package && options.package_format) {
-      throw UsageError("--format applies only to Linux application packaging");
+      throw UsageError("--format applies only to application packaging");
+    }
+    if (options.ios_signing.HasAny()) {
+      throw UsageError("iOS code-signing options apply only to application targets; specify --example <name>");
     }
   }
   const BuildSystem build_system = SelectBuildSystem(project, options);
@@ -2093,6 +2373,13 @@ void ApplyMcppOptionRules(BuildOptions& options, bool through_shell, std::ostrea
   }
   if (options.watch && options.no_shell) {
     refuse("--watch", "is not available without the standard shell");
+  }
+  if (options.ios_signing.HasAny() && !through_shell) {
+    refuse("iOS code-signing options", "are not available without the standard shell");
+  }
+  if (options.no_shell && options.package_format && options.platforms == "ios" &&
+      *options.package_format != "simulator") {
+    refuse("--format " + *options.package_format, "is not available without the standard shell");
   }
   if (options.java_home && !through_shell) {
     error << "huxerui: warning: --java-home selects the JDK of the Gradle shell, which this command does not run; "
@@ -2162,6 +2449,7 @@ McppBuild PrepareMcppBuild(const Project& project, BuildOptions& options, std::s
   }
   ApplyMcppOptionRules(options, through_shell, error);
   ResolveJavaHome(options, working_directory);
+  ResolveIosExportOptions(options, working_directory);
   mcpp_options.abis = options.abis;
   return {std::move(platforms), std::move(mcpp_options)};
 }
@@ -2252,6 +2540,7 @@ int RunMcppLibraryBuild(const Project& project, BuildOptions& options, const std
       std::ranges::any_of(platforms, [](const PlatformDriver* platform) { return platform->Id() == "android"; });
   ApplyMcppOptionRules(options, builds_android_gradle, error);
   ResolveJavaHome(options, working_directory);
+  ResolveIosExportOptions(options, working_directory);
   mcpp_options.abis = options.abis;
   RequireMcpp(platforms);
 
@@ -2828,6 +3117,7 @@ int RunBuildCommand(std::string_view command, std::span<const std::string_view> 
       ResolveBuildPlatforms(project, options, run ? command : std::string_view{},
                             is_library ? ShellUse::Library : ShellUse::Required);
   ResolveJavaHome(options, working_directory);
+  ResolveIosExportOptions(options, working_directory);
   if (run || !options.device.empty()) {
     options.selected_device = SelectDevice(*platforms.front(), options.device, project.root);
   }
@@ -2859,11 +3149,12 @@ int RunOpen(std::span<const std::string_view> arguments, const std::filesystem::
             const std::filesystem::path& sdk_home, std::ostream& output) {
   BuildOptions options = ParseBuildOptions(arguments, "open");
   if (!options.platforms || *options.platforms != "ios") {
-    throw UsageError("open usage: huxerui open ios [--build-system cmake|mcpp] [--sdk <path>] [-e|--example <name>]");
+    throw UsageError("open usage: huxerui open ios [--build-system cmake|mcpp] [--sdk <path>] [--team <id>] "
+                     "[--sign-identity <name|sha1>] [--provisioning-profile <name|uuid>] [-e|--example <name>]");
   }
   if (options.profile_explicit || !options.device.empty() || !options.cmake_generator.empty() || options.java_home ||
       options.optimization || options.lto || !options.abis.empty()) {
-    throw UsageError("open accepts only --sdk <path>, --build-system, and --example <name>");
+    throw UsageError("open accepts only --sdk <path>, --build-system, --example <name>, and iOS signing options");
   }
   const auto [project, build_system, huxerui_home, is_library] =
       ResolveBuildProject(working_directory, sdk_home, options, true, output);
@@ -2978,6 +3269,9 @@ int Run(std::span<const std::string_view> arguments, const std::filesystem::path
     }
     if (command == "devices") {
       return RunDevices(arguments, working_directory, output);
+    }
+    if (command == "signing") {
+      return RunSigning(arguments, working_directory, output);
     }
     if (command == "build" || command == "run" || command == "package") {
       return RunBuildCommand(command, arguments, working_directory, sdk.home, output, error);

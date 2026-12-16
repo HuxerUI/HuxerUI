@@ -2,6 +2,8 @@
 
 #include <cstdlib>
 
+#include "ios_signing.h"
+
 using namespace huxerui::cli::test;
 
 TEST_CASE("HuxerUICliCreatesIosBuildAndRunCommands") {
@@ -550,3 +552,400 @@ TEST_CASE("HuxerUICliPlansIosLibraryBuildCommands") {
   REQUIRE_THROWS_WITH(ios->LibraryBuildCommands(context),
                       "HuxerUI iOS library uses the old Swift package layout under platform/ios");
 }
+
+TEST_CASE("HuxerUICliParsesIosSigningCatalogAndExportOptions") {
+  using namespace huxerui::cli;
+
+  const std::vector<IosSigningCertificate> certs = ParseIosCodesignIdentities(
+      "  1) 0123456789abcdef0123456789abcdef01234567 \"Apple Development: dev@acme.com (54ZLQUXXJN)\"\n"
+      "  2) 0123456789ABCDEF0123456789ABCDEF01234567 \"Apple Development: dev@acme.com (54ZLQUXXJN)\"\n"
+      "  3) FEDCBA9876543210FEDCBA9876543210FEDCBA98 \"Apple Distribution: Acme, Inc. (7FBWN97Q4S)\"\n"
+      "  4) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA \"Apple Development: expired@acme.com\" (CSSMERR_TP_CERT_EXPIRED)\n"
+      "     3 valid identities found\n");
+  REQUIRE(certs.size() == 2);
+  REQUIRE(certs[0].sha1 == "0123456789ABCDEF0123456789ABCDEF01234567");
+  REQUIRE(certs[0].name == "Apple Development: dev@acme.com (54ZLQUXXJN)");
+  REQUIRE(certs[1].sha1 == "FEDCBA9876543210FEDCBA9876543210FEDCBA98");
+
+  IosSigningCertificate enriched = certs[1];
+  ParseOpensslRfc2253Metadata(
+      "subject= C=US,O=Acme\\, Inc.,OU=7FBWN97Q4S,CN=Apple Distribution: Acme\\, Inc. (7FBWN97Q4S)\n"
+      "notAfter=Dec 25 08:23:27 2027 GMT\n",
+      enriched);
+  REQUIRE(enriched.team_id == "7FBWN97Q4S");
+  REQUIRE(enriched.team_name == "Acme, Inc.");
+  REQUIRE(enriched.expires == "Dec 25 08:23:27 2027 GMT");
+
+  const std::vector<IosSigningTeam> teams = ParseXcodeProvisioningTeamsPlist(R"(<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>dev@acme.com</key>
+  <array>
+    <dict>
+      <key>isFreeProvisioningTeam</key>
+      <true/>
+      <key>teamID</key>
+      <string>FREE123456</string>
+      <key>teamName</key>
+      <string>Personal &amp; Sandbox</string>
+      <key>teamType</key>
+      <string>Personal Team</string>
+    </dict>
+    <dict>
+      <key>isFreeProvisioningTeam</key>
+      <false/>
+      <key>teamID</key>
+      <string>7FBWN97Q4S</string>
+      <key>teamName</key>
+      <string>Acme, Inc.</string>
+      <key>teamType</key>
+      <string>Company/Organization</string>
+    </dict>
+  </array>
+</dict>
+</plist>)");
+  REQUIRE(teams.size() == 2);
+  REQUIRE(teams[0] == IosSigningTeam{"7FBWN97Q4S", "Acme, Inc.", "Company/Organization", false});
+  REQUIRE(teams[1] == IosSigningTeam{"FREE123456", "Personal & Sandbox", "Personal Team", true});
+
+  const auto make_profile_xml = [](std::string_view platform, bool get_task_allow, bool has_devices, bool all_devices) {
+    std::string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>"
+                      "<key>UUID</key><string>320d9e10-0317-4239-b7af-bd4e20f813f6</string>"
+                      "<key>Name</key><string>Acme &amp; Friends Profile</string>"
+                      "<key>TeamName</key><string>Acme, Inc.</string>"
+                      "<key>TeamIdentifier</key><array><string>7FBWN97Q4S</string></array>"
+                      "<key>Platform</key><array><string>" +
+                      std::string(platform) +
+                      "</string></array>"
+                      "<key>ExpirationDate</key><date>2027-04-29T03:00:56Z</date>"
+                      "<key>DeveloperCertificates</key><array><data>AAAA</data></array>"
+                      "<key>Entitlements</key><dict>"
+                      "<key>application-identifier</key><string>7FBWN97Q4S.com.acme.*</string>"
+                      "<key>get-task-allow</key>" +
+                      std::string(get_task_allow ? "<true/>" : "<false/>") + "</dict>";
+    if (has_devices) {
+      xml += "<key>ProvisionedDevices</key><array><string>00008130-000C048A1A90001C</string></array>";
+    }
+    if (all_devices) {
+      xml += "<key>ProvisionsAllDevices</key><true/>";
+    }
+    xml += "</dict></plist>";
+    return xml;
+  };
+
+  REQUIRE_FALSE(ParseIosProvisioningProfilePlist(make_profile_xml("OSX", true, true, false)).has_value());
+
+  const auto dev_profile = ParseIosProvisioningProfilePlist(make_profile_xml("iOS", true, true, false));
+  REQUIRE(dev_profile.has_value());
+  REQUIRE(dev_profile->name == "Acme & Friends Profile");
+  REQUIRE(dev_profile->team_id == "7FBWN97Q4S");
+  REQUIRE(dev_profile->bundle_id_pattern == "com.acme.*");
+  REQUIRE(dev_profile->export_method == "development");
+
+  const auto adhoc_profile = ParseIosProvisioningProfilePlist(make_profile_xml("iOS", false, true, false));
+  REQUIRE(adhoc_profile.has_value());
+  REQUIRE(adhoc_profile->export_method == "ad-hoc");
+
+  const auto appstore_profile = ParseIosProvisioningProfilePlist(make_profile_xml("iOS", false, false, false));
+  REQUIRE(appstore_profile.has_value());
+  REQUIRE(appstore_profile->export_method == "app-store-connect");
+
+  const auto enterprise_profile = ParseIosProvisioningProfilePlist(make_profile_xml("iOS", false, false, true));
+  REQUIRE(enterprise_profile.has_value());
+  REQUIRE(enterprise_profile->export_method == "enterprise");
+
+  REQUIRE(IosBundleIdMatchesPattern("com.acme.badge", "*"));
+  REQUIRE(IosBundleIdMatchesPattern("com.acme.badge", "com.acme.badge"));
+  REQUIRE(IosBundleIdMatchesPattern("com.acme.badge.pro", "com.acme.*"));
+  REQUIRE_FALSE(IosBundleIdMatchesPattern("com.acme", "com.acme.*"));
+  REQUIRE_FALSE(IosBundleIdMatchesPattern("com.other.badge", "com.acme.*"));
+
+  const std::string manual_plist =
+      RenderIosExportOptionsPlist("ad-hoc", "7FBWN97Q4S", true, "com.acme.badge", "Acme & Friends Profile",
+                                  "Apple Distribution");
+  REQUIRE(manual_plist.find("<string>ad-hoc</string>") != std::string::npos);
+  REQUIRE(manual_plist.find("<string>manual</string>") != std::string::npos);
+  REQUIRE(manual_plist.find("<string>7FBWN97Q4S</string>") != std::string::npos);
+  REQUIRE(manual_plist.find("<string>Apple Distribution</string>") != std::string::npos);
+  REQUIRE(manual_plist.find("<key>com.acme.badge</key>") != std::string::npos);
+  REQUIRE(manual_plist.find("<string>Acme &amp; Friends Profile</string>") != std::string::npos);
+
+  TemporaryDirectory temporary;
+  const std::filesystem::path project = temporary.Path() / "app";
+  std::filesystem::create_directories(project / "platform/ios/Config");
+  std::filesystem::create_directories(project / "platform/ios/app.xcodeproj");
+  std::ofstream(project / "platform/ios/Config/Base.xcconfig")
+      << "PRODUCT_BUNDLE_IDENTIFIER = com.acme.base\nDEVELOPMENT_TEAM = YOUR_TEAM_ID\n";
+  std::ofstream(project / "platform/ios/app.xcodeproj/project.pbxproj") << "DEVELOPMENT_TEAM = PBXTEAM999;\n";
+  IosProjectSigningConfig parsed_config = ReadIosProjectSigningConfig(project);
+  REQUIRE(parsed_config.bundle_identifier == "com.acme.base");
+  REQUIRE(parsed_config.team_id == "PBXTEAM999");
+
+  std::ofstream(project / "platform/ios/Config/Local.xcconfig")
+      << "PRODUCT_BUNDLE_IDENTIFIER = com.acme.override // comment\nDEVELOPMENT_TEAM = LOCAL12345\n";
+  parsed_config = ReadIosProjectSigningConfig(project);
+  REQUIRE(parsed_config.bundle_identifier == "com.acme.override");
+  REQUIRE(parsed_config.team_id == "LOCAL12345");
+}
+
+TEST_CASE("HuxerUICliPlansIosArchiveAndIpaPackaging") {
+  using namespace huxerui::cli;
+  TemporaryDirectory temporary;
+  const PlatformDriver* ios = FindPlatformDriver("ios");
+  REQUIRE(ios != nullptr);
+
+  const std::filesystem::path project = temporary.Path() / "sample";
+  std::filesystem::create_directories(project / "platform/ios/Config");
+  std::filesystem::create_directories(project / "platform/ios/sample.xcodeproj");
+  std::ofstream(project / "platform/ios/Config/Base.xcconfig") << "PRODUCT_BUNDLE_IDENTIFIER = com.acme.sample\n";
+
+  PlatformCommandContext package_context;
+  package_context.project_root = project;
+  package_context.huxerui_home = temporary.Path() / "sdk";
+  package_context.build_directory = project / ".huxerui/build/ios-device/release";
+  package_context.profile = "release";
+  package_context.package = true;
+
+  // Unsigned device packaging fails fast before running CMake or xcodebuild.
+  REQUIRE_THROWS_WITH(ios->BuildCommands(package_context),
+                      Catch::Matchers::ContainsSubstring("iOS device packaging requires code signing"));
+  auto x86_device_pkg = package_context;
+  x86_device_pkg.abis = {"x86_64"};
+  REQUIRE_THROWS_AS(ios->ValidateBuildAbis(x86_device_pkg), std::invalid_argument);
+
+  // Explicit --format simulator packages an unsigned Simulator .app bundle without signing credentials.
+  auto simulator_pkg = package_context;
+  simulator_pkg.build_directory = project / ".huxerui/build/ios-simulator/release";
+  simulator_pkg.package_format = "simulator";
+  simulator_pkg.abis = {"x86_64"};
+  REQUIRE_NOTHROW(ios->ValidateBuildAbis(simulator_pkg));
+  const auto sim_build = ios->BuildCommands(simulator_pkg);
+  REQUIRE(std::ranges::find(sim_build[0].arguments, "generic/platform=iOS Simulator") != sim_build[0].arguments.end());
+  REQUIRE(sim_build[0].arguments.back() == "build");
+  REQUIRE(ios->PackageCommands(simulator_pkg).empty());
+  const std::filesystem::path sim_bundle = simulator_pkg.build_directory / "DerivedData/sample.app";
+  const std::filesystem::path sim_plan = simulator_pkg.build_directory / "huxerui-integration/app.json";
+  std::filesystem::create_directories(sim_bundle);
+  std::filesystem::create_directories(sim_plan.parent_path());
+  std::ofstream(sim_plan) << "{\"bundle\":\"" << sim_bundle.generic_string()
+                          << "\",\"bundleIdentifier\":\"com.acme.sample\"}\n";
+  REQUIRE(ios->PackageArtifacts(simulator_pkg) == std::vector<PackageArtifact>{{sim_bundle, "sample.app"}});
+
+  // Automatic signing with --team archives for generic/platform=iOS and exports an .ipa.
+  auto auto_pkg = package_context;
+  auto_pkg.ios_signing.team_id = "7FBWN97Q4S";
+  const auto auto_archive = ios->BuildCommands(auto_pkg);
+  const std::filesystem::path expected_archive = auto_pkg.build_directory / "package/sample.xcarchive";
+  REQUIRE(std::ranges::find(auto_archive[0].arguments, "generic/platform=iOS") != auto_archive[0].arguments.end());
+  REQUIRE(std::ranges::find(auto_archive[0].arguments, "DEVELOPMENT_TEAM=7FBWN97Q4S") !=
+          auto_archive[0].arguments.end());
+  REQUIRE(std::ranges::find(auto_archive[0].arguments, "-allowProvisioningUpdates") !=
+          auto_archive[0].arguments.end());
+  REQUIRE(std::ranges::find(auto_archive[0].arguments, expected_archive.string()) != auto_archive[0].arguments.end());
+  REQUIRE(auto_archive[0].arguments.back() == "archive");
+
+  const auto auto_export = ios->PackageCommands(auto_pkg);
+  REQUIRE(auto_export.size() == 1);
+  REQUIRE(auto_export[0].executable == "xcodebuild");
+  REQUIRE(std::ranges::find(auto_export[0].arguments, "-exportArchive") != auto_export[0].arguments.end());
+  REQUIRE(std::ranges::find(auto_export[0].arguments, "-allowProvisioningUpdates") != auto_export[0].arguments.end());
+  const std::string generated_auto_plist = Read(auto_pkg.build_directory / "package/ExportOptions.plist");
+  REQUIRE(generated_auto_plist.find("<string>development</string>") != std::string::npos);
+  REQUIRE(generated_auto_plist.find("<string>automatic</string>") != std::string::npos);
+  REQUIRE(generated_auto_plist.find("<string>7FBWN97Q4S</string>") != std::string::npos);
+
+  const std::filesystem::path exported_ipa = auto_pkg.build_directory / "package/export/Sample-App.ipa";
+  std::filesystem::create_directories(exported_ipa.parent_path());
+  std::ofstream(exported_ipa) << "ipa";
+  REQUIRE(ios->PackageArtifacts(auto_pkg) == std::vector<PackageArtifact>{{exported_ipa, "Sample-App.ipa"}});
+
+  // Manual CI signing (--provisioning-profile) disables -allowProvisioningUpdates and maps bundle ID -> profile.
+  auto manual_pkg = package_context;
+  manual_pkg.package_format = "app-store";
+  manual_pkg.ios_signing.team_id = "7FBWN97Q4S";
+  manual_pkg.ios_signing.sign_identity = "Apple Distribution";
+  manual_pkg.ios_signing.provisioning_profile = "Acme AppStore Profile";
+  const auto manual_archive = ios->BuildCommands(manual_pkg);
+  REQUIRE(std::ranges::find(manual_archive[0].arguments, "CODE_SIGN_STYLE=Manual") !=
+          manual_archive[0].arguments.end());
+  REQUIRE(std::ranges::find(manual_archive[0].arguments, "PROVISIONING_PROFILE_SPECIFIER=Acme AppStore Profile") !=
+          manual_archive[0].arguments.end());
+  REQUIRE(std::ranges::find(manual_archive[0].arguments, "CODE_SIGN_IDENTITY=Apple Distribution") !=
+          manual_archive[0].arguments.end());
+  REQUIRE(std::ranges::find(manual_archive[0].arguments, "-allowProvisioningUpdates") ==
+          manual_archive[0].arguments.end());
+
+  const auto manual_export = ios->PackageCommands(manual_pkg);
+  REQUIRE(manual_export.size() == 1);
+  REQUIRE(std::ranges::find(manual_export[0].arguments, "-allowProvisioningUpdates") ==
+          manual_export[0].arguments.end());
+  const std::string generated_manual_plist = Read(manual_pkg.build_directory / "package/ExportOptions.plist");
+  REQUIRE(generated_manual_plist.find("<string>app-store-connect</string>") != std::string::npos);
+  REQUIRE(generated_manual_plist.find("<string>manual</string>") != std::string::npos);
+  REQUIRE(generated_manual_plist.find("<key>com.acme.sample</key>") != std::string::npos);
+  REQUIRE(generated_manual_plist.find("<string>Acme AppStore Profile</string>") != std::string::npos);
+
+  // Archive-only format skips -exportArchive and publishes the .xcarchive directory.
+  auto xcarchive_pkg = auto_pkg;
+  xcarchive_pkg.package_format = "xcarchive";
+  REQUIRE(ios->PackageCommands(xcarchive_pkg).empty());
+  REQUIRE(ios->PackageArtifacts(xcarchive_pkg) ==
+          std::vector<PackageArtifact>{{expected_archive, "sample.xcarchive"}});
+
+  // UpdateProjectIntegration records explicit CLI signing settings in integration.xcconfig without touching Local.
+  std::filesystem::create_directories(project / ".huxerui/generated");
+  std::ofstream(project / ".huxerui/generated/libraries.json") << "{\"schema\":1,\"libraries\":[]}";
+  ios->UpdateProjectIntegration(manual_pkg);
+  const std::string integration_xcconfig = Read(project / ".huxerui/generated/ios/integration.xcconfig");
+  REQUIRE(integration_xcconfig.find("CODE_SIGN_STYLE = Manual") != std::string::npos);
+  REQUIRE(integration_xcconfig.find("DEVELOPMENT_TEAM = 7FBWN97Q4S") != std::string::npos);
+  REQUIRE(integration_xcconfig.find("CODE_SIGN_IDENTITY = Apple Distribution") != std::string::npos);
+  REQUIRE(integration_xcconfig.find("PROVISIONING_PROFILE_SPECIFIER = Acme AppStore Profile") != std::string::npos);
+  REQUIRE_FALSE(std::filesystem::exists(project / "platform/ios/Config/Local.xcconfig"));
+}
+
+#if defined(__APPLE__)
+TEST_CASE("HuxerUICliDiscoversIosSigningAndForwardsAppStoreConnectKeys") {
+  TemporaryDirectory temporary;
+  const std::filesystem::path fake_home = temporary.Path() / "home";
+  const std::filesystem::path tools = temporary.Path() / "tools";
+  std::filesystem::create_directories(fake_home / "Library/Preferences");
+  std::filesystem::create_directories(fake_home / "Library/Developer/Xcode/UserData/Provisioning Profiles");
+  std::filesystem::create_directories(tools);
+  std::ofstream(fake_home / "Library/Preferences/com.apple.dt.Xcode.plist") << "plist";
+  std::ofstream(fake_home /
+                "Library/Developer/Xcode/UserData/Provisioning Profiles/320d9e10-0317-4239-b7af-bd4e20f813f6.mobileprovision")
+      << "profile";
+
+  const auto make_tool = [&](std::string_view name, std::string_view body) {
+    const std::filesystem::path script_path = tools / name;
+    std::ofstream script(script_path);
+    script << "#!/bin/sh\n" << body;
+    script.close();
+    std::filesystem::permissions(script_path, std::filesystem::perms::owner_exec, std::filesystem::perm_options::add);
+  };
+
+  make_tool("plutil", R"(cat <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>ci@acme.com</key>
+  <array><dict>
+    <key>isFreeProvisioningTeam</key><false/>
+    <key>teamID</key><string>7FBWN97Q4S</string>
+    <key>teamName</key><string>Acme CI Team</string>
+    <key>teamType</key><string>Company/Organization</string>
+  </dict></array>
+</dict></plist>
+EOF
+)");
+
+  make_tool("security", R"SH(case "$1" in
+  find-identity)
+    printf '  1) 0123456789ABCDEF0123456789ABCDEF01234567 "Apple Distribution: Acme CI Team (7FBWN97Q4S)"\n'
+    printf '     1 valid identities found\n'
+    ;;
+  find-certificate)
+    printf 'SHA-1 hash: 0123456789ABCDEF0123456789ABCDEF01234567\n'
+    printf -- '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n'
+    ;;
+  cms)
+    cat <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>UUID</key><string>320d9e10-0317-4239-b7af-bd4e20f813f6</string>
+  <key>Name</key><string>Acme AdHoc CI</string>
+  <key>TeamName</key><string>Acme CI Team</string>
+  <key>TeamIdentifier</key><array><string>7FBWN97Q4S</string></array>
+  <key>Platform</key><array><string>iOS</string></array>
+  <key>ExpirationDate</key><date>2027-08-01T00:00:00Z</date>
+  <key>ProvisionedDevices</key><array><string>UDID1</string></array>
+  <key>Entitlements</key><dict>
+    <key>application-identifier</key><string>7FBWN97Q4S.com.example.*</string>
+    <key>get-task-allow</key><false/>
+  </dict>
+</dict></plist>
+EOF
+    ;;
+  *) exit 1 ;;
+esac
+)SH");
+
+  make_tool("openssl", R"(printf 'subject= C=US,O=Acme CI Team,OU=7FBWN97Q4S,CN=Apple Distribution\nnotAfter=Aug  1 00:00:00 2027 GMT\n'
+)");
+
+  struct EnvGuard {
+    std::string key;
+    std::optional<std::string> old_value;
+    EnvGuard(std::string k, std::string_view v) : key(std::move(k)), old_value(huxerui::cli::ReadEnvironmentVariable(key)) {
+      setenv(key.c_str(), std::string(v).c_str(), 1);
+    }
+    ~EnvGuard() {
+      if (old_value) {
+        setenv(key.c_str(), old_value->c_str(), 1);
+      } else {
+        unsetenv(key.c_str());
+      }
+    }
+  };
+
+  const std::string old_path = huxerui::cli::ReadEnvironmentVariable("PATH").value_or("");
+  EnvGuard home_guard("HOME", fake_home.string());
+  EnvGuard path_guard("PATH", tools.string() + ":" + old_path);
+
+  REQUIRE(Invoke(temporary.Path(), {"create", "app", "sample", "--id", "com.example.sample"}).result == 0);
+  const std::filesystem::path project = temporary.Path() / "sample";
+
+  const Invocation human_signing = Invoke(project, {"signing", "ios"});
+  REQUIRE(human_signing.result == 0);
+  REQUIRE(human_signing.output.find("Platform ios (bundle ID: com.example.sample):") != std::string::npos);
+  REQUIRE(human_signing.output.find("7FBWN97Q4S  Acme CI Team") != std::string::npos);
+  REQUIRE(human_signing.output.find("0123456789ABCDEF0123456789ABCDEF01234567") != std::string::npos);
+  REQUIRE(human_signing.output.find("320d9e10-0317-4239-b7af-bd4e20f813f6  \"Acme AdHoc CI\" [ad-hoc]") !=
+          std::string::npos);
+  REQUIRE(human_signing.output.find("[matches project]") != std::string::npos);
+
+  const Invocation json_signing = Invoke(project, {"signing", "ios", "--json"});
+  REQUIRE(json_signing.result == 0);
+  REQUIRE(json_signing.output.find("\"bundleIdentifier\":\"com.example.sample\"") != std::string::npos);
+  REQUIRE(json_signing.output.find("\"exportMethod\":\"ad-hoc\"") != std::string::npos);
+  REQUIRE(json_signing.output.find("\"matchesProject\":true") != std::string::npos);
+
+  // Passing a profile UUID automatically resolves its canonical Name, Team ID, and ad-hoc export method.
+  const huxerui::cli::PlatformDriver* ios = huxerui::cli::FindPlatformDriver("ios");
+  huxerui::cli::PlatformCommandContext uuid_pkg;
+  uuid_pkg.project_root = project;
+  uuid_pkg.huxerui_home = temporary.Path() / "sdk";
+  uuid_pkg.build_directory = project / ".huxerui/build/ios-device/release";
+  uuid_pkg.profile = "release";
+  uuid_pkg.package = true;
+  uuid_pkg.ios_signing.provisioning_profile = "320d9e10-0317-4239-b7af-bd4e20f813f6";
+  const auto uuid_build = ios->BuildCommands(uuid_pkg);
+  REQUIRE(std::ranges::find(uuid_build[0].arguments, "DEVELOPMENT_TEAM=7FBWN97Q4S") != uuid_build[0].arguments.end());
+  REQUIRE(std::ranges::find(uuid_build[0].arguments, "PROVISIONING_PROFILE_SPECIFIER=Acme AdHoc CI") !=
+          uuid_build[0].arguments.end());
+  const auto uuid_export = ios->PackageCommands(uuid_pkg);
+  REQUIRE(uuid_export.size() == 1);
+  const std::string inferred_plist = Read(uuid_pkg.build_directory / "package/ExportOptions.plist");
+  REQUIRE(inferred_plist.find("<string>ad-hoc</string>") != std::string::npos);
+  REQUIRE(inferred_plist.find("<string>7FBWN97Q4S</string>") != std::string::npos);
+  REQUIRE(inferred_plist.find("<string>Acme AdHoc CI</string>") != std::string::npos);
+
+  // Headless App Store Connect API key environment variables forward -authenticationKey* flags on automatic signing.
+  const std::filesystem::path p8_file = temporary.Path() / "AuthKey_2X9R4HXF34.p8";
+  std::ofstream(p8_file) << "PRIVATE KEY";
+  EnvGuard asc_path("APP_STORE_CONNECT_API_KEY_PATH", p8_file.string());
+  EnvGuard asc_id("APP_STORE_CONNECT_API_KEY_ID", "2X9R4HXF34");
+  EnvGuard asc_issuer("APP_STORE_CONNECT_API_ISSUER_ID", "69a6de7e-0000-47e3-e053-5b8c7c11a4d1");
+
+  huxerui::cli::PlatformCommandContext asc_pkg = uuid_pkg;
+  asc_pkg.ios_signing = {};
+  asc_pkg.ios_signing.team_id = "7FBWN97Q4S";
+  asc_pkg.package_format = "app-store";
+  const auto asc_archive = ios->BuildCommands(asc_pkg);
+  REQUIRE(std::ranges::find(asc_archive[0].arguments, "-authenticationKeyPath") != asc_archive[0].arguments.end());
+  REQUIRE(std::ranges::find(asc_archive[0].arguments, p8_file.string()) != asc_archive[0].arguments.end());
+  REQUIRE(std::ranges::find(asc_archive[0].arguments, "2X9R4HXF34") != asc_archive[0].arguments.end());
+  const auto asc_export = ios->PackageCommands(asc_pkg);
+  REQUIRE(std::ranges::find(asc_export[0].arguments, "-authenticationKeyIssuerID") != asc_export[0].arguments.end());
+}
+#endif

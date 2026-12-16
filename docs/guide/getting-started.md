@@ -74,11 +74,12 @@ Without `--sdk`, the CLI uses `HUXERUI_HOME` or the SDK containing the CLI binar
 ```bash
 huxerui devices android
 huxerui devices ios
+huxerui signing ios
 huxerui run android --device <id>
-huxerui run ios --device <id>
+huxerui run ios --device <id> --team <team-id>
 ```
 
-Supply `--device` when multiple Android devices or emulators are ready, and `--java-home <path>` to choose the JDK for Gradle. On Termux, `run android` opens the APK in the system installer. On macOS, `build ios` targets the generic Simulator while `run ios` targets a booted Simulator or paired device.
+Supply `--device` when multiple Android devices or emulators are ready, and `--java-home <path>` to choose the JDK for Gradle. On Termux, `run android` opens the APK in the system installer. On macOS, `build ios` targets the generic Simulator while `run ios` targets a booted Simulator or paired device (use `huxerui signing ios` to list available 10-character Apple Developer Team IDs, certificates, and provisioning profiles, and pass `--team <team-id>` or configure `platform/ios/Config/Local.xcconfig` for physical devices).
 
 ### Open a platform project in an IDE
 
@@ -155,7 +156,7 @@ Run `huxerui --help` (or `huxerui <command> --help` for `build`, `run`, `package
 | --- | --- |
 | Create a project or add shells | `huxerui create app <name>`, `huxerui create library <name>`, `huxerui platform add <platform-list> [-e|--example <name>]` |
 | Check or install toolchains | `huxerui doctor [platform-list]`, `huxerui setup <platform-list>` |
-| List mobile destinations | `huxerui devices [platform]` |
+| List mobile destinations or iOS signing | `huxerui devices [platform]`, `huxerui signing [ios] [--json]` |
 | Build, run, or package | `huxerui build [platform-list] [-e|--example <name>]`, `huxerui run <platform> [-e|--example <name>]`, `huxerui package <platform-list> [-e|--example <name>]` |
 | Open the iOS workspace | `huxerui open ios [-e|--example <name>]` |
 

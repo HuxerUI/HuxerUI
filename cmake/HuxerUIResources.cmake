@@ -79,6 +79,14 @@ function(_huxerui_compile_builtin_resources target_name output_variable)
     target_include_directories(${target_name} PRIVATE
             "${HUXERUI_BUILTIN_RESOURCE_OUTPUT}/include"
     )
+    if (NOT TARGET huxerui_builtin_resources)
+        add_custom_target(huxerui_builtin_resources
+                DEPENDS
+                        "${HUXERUI_BUILTIN_RESOURCE_HEADER}"
+                        "${HUXERUI_BUILTIN_RESOURCE_INDEX}"
+        )
+    endif ()
+    add_dependencies(${target_name} huxerui_builtin_resources)
     set(${output_variable} "${HUXERUI_BUILTIN_RESOURCE_PACKAGE}" PARENT_SCOPE)
 endfunction()
 
@@ -109,6 +117,12 @@ function(_huxerui_configure_resources target_name)
     )
 
     set(HUXERUI_RESOURCE_LIBRARY_TARGETS)
+    # Makefile generators resolve add_custom_command OUTPUT dependencies only within the defining directory, while
+    # _huxerui_append_resource_package_input records a path rather than a target. Attach the in-tree built-in resource
+    # target explicitly so parallel cross-directory builds generate it before consumer resource merging runs.
+    if (NOT HUXERUI_RESOURCE_IS_LIBRARY AND TARGET huxerui_builtin_resources)
+        list(APPEND HUXERUI_RESOURCE_LIBRARY_TARGETS huxerui_builtin_resources)
+    endif ()
     if (NOT HUXERUI_RESOURCE_IS_LIBRARY AND COMMAND _huxerui_collect_library_dependencies)
         set(HUXERUI_TRANSITIVE_LIBRARIES "")
         set(HUXERUI_TRANSITIVE_REQUESTED "")

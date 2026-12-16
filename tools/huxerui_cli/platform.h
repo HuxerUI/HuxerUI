@@ -130,6 +130,30 @@ struct PlatformDevice {
   bool operator==(const PlatformDevice&) const = default;
 };
 
+/// Explicit iOS code-signing and archive export overrides passed on the CLI.
+struct IosSigningOptions {
+  /// Apple Developer `DEVELOPMENT_TEAM` identifier (`--team`).
+  std::optional<std::string> team_id = std::nullopt;
+  /// Code-signing certificate common name or SHA-1 fingerprint (`--sign-identity`).
+  std::optional<std::string> sign_identity = std::nullopt;
+  /// Provisioning profile name or UUID (`--provisioning-profile`), selecting manual signing when present.
+  std::optional<std::string> provisioning_profile = std::nullopt;
+  /// Custom `ExportOptions.plist` path for `xcodebuild -exportArchive` (`--export-options`).
+  std::optional<std::filesystem::path> export_options_plist = std::nullopt;
+
+  /// Returns whether any `xcodebuild` signing build setting override was supplied.
+  bool HasBuildSettings() const noexcept {
+    return team_id.has_value() || sign_identity.has_value() || provisioning_profile.has_value();
+  }
+
+  /// Returns whether any signing or export option was supplied.
+  bool HasAny() const noexcept {
+    return HasBuildSettings() || export_options_plist.has_value();
+  }
+
+  bool operator==(const IosSigningOptions&) const = default;
+};
+
 /// Inputs shared by platform build, run, package, and open command planning.
 struct PlatformCommandContext {
   /// Application project root.
@@ -152,7 +176,7 @@ struct PlatformCommandContext {
   std::optional<bool> lto;
   /// Canonical target ABI names, or an empty list to preserve the native build defaults.
   std::vector<std::string> abis = {};
-  /// Explicit Linux package format, or no override to use AppImage.
+  /// Explicit Linux or iOS package format override.
   std::optional<std::string> package_format = std::nullopt;
   /// Whether to compile profiling support into the selected HuxerUI source build.
   bool profiling = false;
@@ -164,6 +188,8 @@ struct PlatformCommandContext {
   ProcessEnvironment environment = {};
   /// mcpp options shared by the library graph and the shell for one build, when the shell uses mcpp.
   std::optional<mcpp::CommandOptions> mcpp_options = std::nullopt;
+  /// Explicit iOS code-signing and archive export options.
+  IosSigningOptions ios_signing = {};
 };
 
 /// One file or directory published by the `package` command.

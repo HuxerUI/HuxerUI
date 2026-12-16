@@ -15,6 +15,7 @@
 #include <string_view>
 #include <utility>
 
+#include "ios_signing.h"
 #include "mcpp/mcpp.h"
 #include "project.h"
 #include "template.h"
@@ -63,6 +64,14 @@ std::vector<std::filesystem::path> IosProjects(const std::filesystem::path& shel
   return projects;
 }
 
+bool IsIosSimulatorPackage(const PlatformCommandContext& context) noexcept {
+  return context.package && context.package_format && *context.package_format == "simulator";
+}
+
+bool IsIosDeviceArchivePackage(const PlatformCommandContext& context) noexcept {
+  return context.package && !IsIosSimulatorPackage(context);
+}
+
 bool IsIosPhysicalDevice(const PlatformCommandContext& context) {
   if (!context.device) {
     return false;
@@ -76,6 +85,23 @@ bool IsIosPhysicalDevice(const PlatformCommandContext& context) {
   throw std::invalid_argument("iOS device kind is unspecified");
 }
 
+bool IsIosPhysicalTarget(const PlatformCommandContext& context) {
+  if (IsIosDeviceArchivePackage(context)) {
+    if (context.device && context.device->kind == DeviceKind::Simulator) {
+      throw std::invalid_argument(
+          "iOS device packaging cannot target an iOS Simulator destination; omit --device or pass --format simulator");
+    }
+    return true;
+  }
+  if (IsIosSimulatorPackage(context)) {
+    if (context.device && context.device->kind == DeviceKind::Physical) {
+      throw std::invalid_argument("iOS simulator packaging cannot target a physical iOS device");
+    }
+    return false;
+  }
+  return IsIosPhysicalDevice(context);
+}
+
 std::filesystem::path IosProjectPath(const PlatformCommandContext& context) {
   std::vector<std::filesystem::path> projects = IosProjects(context.project_root / "platform" / "ios");
   if (projects.size() != 1) {
@@ -84,11 +110,99 @@ std::filesystem::path IosProjectPath(const PlatformCommandContext& context) {
   return std::move(projects.front());
 }
 
+std::filesystem::path IosArchivePath(const PlatformCommandContext& context) {
+  return context.build_directory / "package" / (IosProjectPath(context).stem().string() + ".xcarchive");
+}
+
+std::filesystem::path IosExportDirectory(const PlatformCommandContext& context) {
+  return context.build_directory / "package/export";
+}
+
 std::string IosDestination(const PlatformCommandContext& context) {
-  if (!context.device) {
-    return "generic/platform=iOS Simulator";
+  if (context.device) {
+    return "id=" + context.device->destination_id;
   }
-  return "id=" + context.device->destination_id;
+  if (IsIosDeviceArchivePackage(context)) {
+    return "generic/platform=iOS";
+  }
+  return "generic/platform=iOS Simulator";
+}
+
+struct EffectiveIosSigning {
+  IosProjectSigningConfig project_config;
+  std::string team_id;
+  std::string sign_identity;
+  std::string profile_specifier;
+  std::string inferred_export_method;
+  bool manual_signing = false;
+};
+
+EffectiveIosSigning ResolveEffectiveIosSigning(const PlatformCommandContext& context) {
+  EffectiveIosSigning effective;
+  effective.project_config = ReadIosProjectSigningConfig(context.project_root);
+  effective.team_id = context.ios_signing.team_id.value_or(effective.project_config.team_id);
+  effective.sign_identity = context.ios_signing.sign_identity.value_or(std::string{});
+  effective.profile_specifier = context.ios_signing.provisioning_profile.value_or(std::string{});
+  effective.manual_signing = context.ios_signing.provisioning_profile.has_value();
+
+  if (context.ios_signing.export_options_plist) {
+    if (!std::filesystem::is_regular_file(*context.ios_signing.export_options_plist)) {
+      throw std::runtime_error("iOS export options plist is missing: " +
+                               context.ios_signing.export_options_plist->string());
+    }
+    const std::string custom_plist = detail::ReadFile(*context.ios_signing.export_options_plist);
+    if (custom_plist.find("<string>manual</string>") != std::string::npos) {
+      effective.manual_signing = true;
+    }
+  } else if (!effective.manual_signing && !context.ios_signing.team_id &&
+             !effective.project_config.provisioning_profile.empty() &&
+             effective.project_config.code_sign_style == "Manual") {
+    effective.manual_signing = true;
+  }
+
+  if (!effective.profile_specifier.empty() && CurrentHostId() == "macos") {
+    const std::vector<IosProvisioningProfile> profiles = DiscoverIosProvisioningProfiles(context.environment);
+    const auto matched = std::ranges::find_if(profiles, [&](const IosProvisioningProfile& candidate) {
+      return candidate.uuid == effective.profile_specifier || candidate.name == effective.profile_specifier;
+    });
+    if (matched != profiles.end()) {
+      effective.profile_specifier = matched->name;
+      if (effective.team_id.empty()) {
+        effective.team_id = matched->team_id;
+      }
+      effective.inferred_export_method = matched->export_method;
+    }
+  }
+
+  if (IsIosDeviceArchivePackage(context)) {
+    const bool has_signing = !effective.team_id.empty() || !effective.profile_specifier.empty() ||
+                             !effective.project_config.provisioning_profile.empty() ||
+                             context.ios_signing.export_options_plist.has_value();
+    if (!has_signing) {
+      std::string available_hint;
+      if (CurrentHostId() == "macos") {
+        try {
+          const IosSigningCatalog catalog = DiscoverIosSigning(context.environment);
+          if (!catalog.teams.empty()) {
+            available_hint = " (available:";
+            for (const IosSigningTeam& team : catalog.teams) {
+              available_hint += " " + team.id;
+              if (!team.name.empty()) {
+                available_hint += " \"" + team.name + "\"";
+              }
+            }
+            available_hint += ")";
+          }
+        } catch (const std::exception&) {
+        }
+      }
+      throw std::runtime_error("iOS device packaging requires code signing; pass --team <id>" + available_hint +
+                               ", --provisioning-profile <name|uuid>, or --export-options <plist>, configure "
+                               "platform/ios/Config/Local.xcconfig, or pass --format simulator for an unsigned "
+                               "Simulator bundle");
+    }
+  }
+  return effective;
 }
 
 void SkipJsonWhitespace(std::string_view json, std::size_t& offset) {
@@ -355,6 +469,16 @@ void WriteIosIntegrationSettings(const PlatformCommandContext& context) {
       settings += "HUXERUI_MCPP = " + engine->generic_string() + "\n";
     }
   }
+  if (context.ios_signing.provisioning_profile) {
+    settings += "CODE_SIGN_STYLE = Manual\n";
+    settings += "PROVISIONING_PROFILE_SPECIFIER = " + *context.ios_signing.provisioning_profile + "\n";
+  }
+  if (context.ios_signing.team_id) {
+    settings += "DEVELOPMENT_TEAM = " + *context.ios_signing.team_id + "\n";
+  }
+  if (context.ios_signing.sign_identity) {
+    settings += "CODE_SIGN_IDENTITY = " + *context.ios_signing.sign_identity + "\n";
+  }
   WriteIosIntegrationFile(context.project_root / ".huxerui/generated/ios/integration.xcconfig", settings);
 }
 
@@ -408,9 +532,11 @@ public:
       return device.kind == DeviceKind::Physical &&
              (request.device.empty() ? device.state == DeviceState::Ready : device.id == request.device);
     });
+    const bool device_package =
+        request.operation == EnvironmentOperation::Package && request.package_format != "simulator";
     if (!devices) {
-      // Build-only checks default to the simulator SDK unless a physical destination was selected.
-      const auto sdk = physical ? "iphoneos" : "iphonesimulator";
+      // Build-only checks default to the simulator SDK unless a physical destination or device package was selected.
+      const auto sdk = (physical || device_package) ? "iphoneos" : "iphonesimulator";
       const auto result = RunProcessCapture({xcrun.string(), {"--sdk", sdk, "--show-sdk-path"}, {}});
       const std::filesystem::path path(Trim(result.output));
       checks.push_back({result.exit_code == 0 && std::filesystem::is_directory(path)
@@ -611,7 +737,7 @@ public:
       // The build program writes the library graph and the framework record the shell's integration reads, so the
       // core is built before Xcode runs; the shell's own build then finds it current.
       std::vector<std::string> arguments{"build", "--target",
-                                         IsIosPhysicalDevice(context) ? "aarch64-ios" : "aarch64-ios-sim"};
+                                         IsIosPhysicalTarget(context) ? "aarch64-ios" : "aarch64-ios-sim"};
       const std::vector<std::string> profile = mcpp::ProfileArguments(context.mcpp_options.value());
       arguments.insert(arguments.end(), profile.begin(), profile.end());
       return {{"mcpp", std::move(arguments), context.project_root}};
@@ -625,7 +751,7 @@ public:
   }
 
   void ValidateBuildAbis(const PlatformCommandContext& context) const override {
-    if (!context.abis.empty() && IsIosPhysicalDevice(context) &&
+    if (!context.abis.empty() && IsIosPhysicalTarget(context) &&
         (context.abis.size() != 1 || context.abis.front() != "arm64")) {
       throw std::invalid_argument("HuxerUI iOS device builds only support the arm64 ABI");
     }
@@ -641,6 +767,8 @@ public:
     if (!context.cmake_generator.empty()) {
       throw std::invalid_argument("iOS native builds do not use a CMake generator option");
     }
+    const bool physical_target = IsIosPhysicalTarget(context);
+    const EffectiveIosSigning effective = ResolveEffectiveIosSigning(context);
     const std::string configuration = detail::ProfileConfiguration(context.profile);
     const std::filesystem::path project = IosProjectPath(context);
     std::vector<std::string> build_arguments{
@@ -658,8 +786,28 @@ public:
         std::string("HUXERUI_BUILD_SYSTEM=") + (context.build_system == BuildSystem::Mcpp ? "mcpp" : "cmake"),
         "HUXERUI_INTEGRATION_PLAN=" + (context.build_directory / "huxerui-integration/app.json").string(),
     };
-    if (IsIosPhysicalDevice(context)) {
-      build_arguments.push_back("-allowProvisioningUpdates");
+    if (context.ios_signing.provisioning_profile) {
+      build_arguments.push_back("CODE_SIGN_STYLE=Manual");
+      if (!effective.team_id.empty()) {
+        build_arguments.push_back("DEVELOPMENT_TEAM=" + effective.team_id);
+      }
+      if (!effective.sign_identity.empty()) {
+        build_arguments.push_back("CODE_SIGN_IDENTITY=" + effective.sign_identity);
+      }
+      build_arguments.push_back("PROVISIONING_PROFILE_SPECIFIER=" + effective.profile_specifier);
+    } else {
+      if (context.ios_signing.team_id) {
+        build_arguments.push_back("DEVELOPMENT_TEAM=" + *context.ios_signing.team_id);
+      }
+      if (context.ios_signing.sign_identity) {
+        build_arguments.push_back("CODE_SIGN_IDENTITY=" + *context.ios_signing.sign_identity);
+      }
+      if (physical_target && !effective.manual_signing) {
+        build_arguments.push_back("-allowProvisioningUpdates");
+        if (const auto api_key = ResolveAppStoreConnectApiKey()) {
+          AppendAppStoreConnectApiKeyArguments(build_arguments, *api_key);
+        }
+      }
     }
     if (!context.abis.empty()) {
       build_arguments.push_back("ARCHS=" + detail::JoinTargetAbis(context.abis, ' '));
@@ -688,7 +836,13 @@ public:
     if (context.profiling) {
       build_arguments.push_back("HUXERUI_ENABLE_PROFILING=ON");
     }
-    build_arguments.push_back("build");
+    if (IsIosDeviceArchivePackage(context)) {
+      build_arguments.push_back("-archivePath");
+      build_arguments.push_back(IosArchivePath(context).string());
+      build_arguments.push_back("archive");
+    } else {
+      build_arguments.push_back("build");
+    }
     return {{"xcodebuild", std::move(build_arguments), context.project_root}};
   }
 
@@ -769,10 +923,84 @@ public:
     };
   }
 
+  std::vector<ProcessCommand> PackageCommands(const PlatformCommandContext& context) const override {
+    if (!IsIosDeviceArchivePackage(context) || (context.package_format && *context.package_format == "xcarchive")) {
+      return {};
+    }
+    const EffectiveIosSigning effective = ResolveEffectiveIosSigning(context);
+    const std::filesystem::path export_dir = IosExportDirectory(context);
+    std::error_code ec;
+    std::filesystem::remove_all(export_dir, ec);
+    std::filesystem::create_directories(export_dir.parent_path());
+
+    std::filesystem::path export_options_path;
+    if (context.ios_signing.export_options_plist) {
+      export_options_path = *context.ios_signing.export_options_plist;
+    } else {
+      std::string bundle_identifier = effective.project_config.bundle_identifier;
+      try {
+        const std::string plan = detail::ReadFile(detail::AppIntegrationPlan(context));
+        if (const std::string resolved_id = detail::JsonString(plan, "bundleIdentifier"); !resolved_id.empty()) {
+          bundle_identifier = resolved_id;
+        }
+      } catch (const std::exception&) {
+      }
+      const std::string export_method =
+          context.package_format ? NormalizeIosExportMethod(*context.package_format)
+                                 : (!effective.inferred_export_method.empty() ? effective.inferred_export_method
+                                                                              : std::string("development"));
+      const std::string profile_for_export = !effective.profile_specifier.empty()
+                                                 ? effective.profile_specifier
+                                                 : effective.project_config.provisioning_profile;
+      export_options_path = context.build_directory / "package/ExportOptions.plist";
+      WriteIosIntegrationFile(export_options_path,
+                              RenderIosExportOptionsPlist(export_method, effective.team_id, effective.manual_signing,
+                                                          bundle_identifier, profile_for_export,
+                                                          effective.sign_identity));
+    }
+
+    std::vector<std::string> export_arguments{
+        "-exportArchive",
+        "-archivePath",
+        IosArchivePath(context).string(),
+        "-exportPath",
+        export_dir.string(),
+        "-exportOptionsPlist",
+        export_options_path.string(),
+    };
+    if (!effective.manual_signing) {
+      export_arguments.push_back("-allowProvisioningUpdates");
+      if (const auto api_key = ResolveAppStoreConnectApiKey()) {
+        AppendAppStoreConnectApiKeyArguments(export_arguments, *api_key);
+      }
+    }
+    return {{"xcodebuild", std::move(export_arguments), context.project_root}};
+  }
+
   std::vector<PackageArtifact> PackageArtifacts(const PlatformCommandContext& context) const override {
-    const std::filesystem::path bundle =
-        detail::JsonString(detail::ReadFile(detail::AppIntegrationPlan(context)), "bundle");
-    return {{bundle, bundle.filename()}};
+    if (!IsIosDeviceArchivePackage(context)) {
+      const std::filesystem::path bundle =
+          detail::JsonString(detail::ReadFile(detail::AppIntegrationPlan(context)), "bundle");
+      return {{bundle, bundle.filename()}};
+    }
+    if (context.package_format && *context.package_format == "xcarchive") {
+      const std::filesystem::path archive = IosArchivePath(context);
+      return {{archive, archive.filename()}};
+    }
+    const std::filesystem::path export_dir = IosExportDirectory(context);
+    std::vector<std::filesystem::path> ipas;
+    if (std::filesystem::is_directory(export_dir)) {
+      for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(export_dir)) {
+        if (entry.is_regular_file() && entry.path().extension() == ".ipa") {
+          ipas.push_back(entry.path());
+        }
+      }
+    }
+    if (ipas.empty()) {
+      throw std::runtime_error("iOS archive export produced no .ipa under " + export_dir.string());
+    }
+    std::ranges::sort(ipas);
+    return {{ipas.front(), ipas.front().filename()}};
   }
 
   std::vector<ProcessCommand> OpenCommands(const PlatformCommandContext& context) const override {

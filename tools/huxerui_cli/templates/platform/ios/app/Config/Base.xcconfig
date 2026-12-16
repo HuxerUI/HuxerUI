@@ -23,5 +23,3 @@ HEADER_SEARCH_PATHS = $(inherited) "$(HUXERUI_HOME)/include"
 OTHER_LDFLAGS = $(inherited) @"$(HUXERUI_LINK_OPTIONS_FILE)"
 
 #include? "Local.xcconfig"
-
-#include? "Local.xcconfig"

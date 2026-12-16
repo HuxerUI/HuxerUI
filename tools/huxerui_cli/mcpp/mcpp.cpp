@@ -244,6 +244,9 @@ std::string PackageFormat(std::string_view platform, std::string_view requested)
     return "apk";
   }
   if (platform == "ios") {
+    if (!requested.empty() && requested != "simulator" && requested != "app") {
+      throw std::runtime_error("mcpp without the standard Xcode shell packages iOS Simulator bundles only");
+    }
     return "app";
   }
   throw std::runtime_error("mcpp has no package format for " + std::string(platform) +

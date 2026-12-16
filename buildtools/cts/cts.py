@@ -968,9 +968,9 @@ def package_facts(cli: str | None, integration: str, target: str, project: Path,
         selected = android_device_abi() or "arm64-v8a"
         command += ["--abi", selected]
     elif target == "ios":
-        # A generic Simulator build compiles the core for every architecture; the launch checkpoint needs only the
-        # Simulator's, which is the host's.
-        command += ["--abi", "arm64" if host_platform.machine() == "arm64" else "x86_64"]
+        # Default `package ios` archives a signed physical-device .ipa; conformance runs without Apple signing
+        # credentials explicitly select the unsigned Simulator bundle that `ios_launch_facts` boots in `simctl`.
+        command += ["--format", "simulator", "--abi", "arm64" if host_platform.machine() == "arm64" else "x86_64"]
     log("  $ " + " ".join(command))
     try:
         completed = subprocess.run(command, cwd=project, capture_output=True, text=True, timeout=timeout)
