@@ -96,43 +96,58 @@ public:
       right = std::max(right, pixel(std::ceil(bounds.x + bounds.width) + 1, desc.Width));
       bottom = std::max(bottom, pixel(std::ceil(bounds.y + bounds.height) + 1, desc.Height));
     }
-    if (right <= left || bottom <= top) return {};
+    if (right <= left || bottom <= top) {
+      return {};
+    }
     const UINT width = right - left;
     const UINT height = bottom - top;
-    if (!PrepareTextures(device, width, height, desc.Format)) return {};
-    const D3D11_BOX copy{left, top, 0, right, bottom, 1};
-    deferred_->CopySubresourceRegion(sharp_.texture.Get(), 0, 0, 0, 0, source.Get(), 0, &copy);
-
     const auto& filter = batch.front().command->filter;
     const auto& sampling = BackdropAccess::Sampling(filter);
-    Texture* input = &sharp_;
+    const auto* shader = BackdropAccess::Shader(filter);
+    const bool has_shader = shader != nullptr;
+    BackdropBlurPlan blur_plan{};
+    if (sampling.blur_sigma > 0.0F) {
+      const auto matrix = ComposeTransform(to_pixels, batch.front().transform);
+      const float sigma_x = sampling.blur_sigma * std::hypot(matrix.m11, matrix.m21);
+      const float sigma_y = sampling.blur_sigma * std::hypot(matrix.m12, matrix.m22);
+      blur_plan = PlanBackdropBlur(static_cast<int>(width), static_cast<int>(height), sigma_x, sigma_y);
+    }
+    const bool need_full_blur = sampling.blur_sigma > 0.0F && (!has_shader || blur_plan.downsample.empty());
+    TextureSlot* slot = AcquireTextureSlot(device, width, height, desc.Format, need_full_blur, has_shader);
+    if (slot == nullptr) {
+      return {};
+    }
+    const D3D11_BOX copy{left, top, 0, right, bottom, 1};
+    deferred_->CopySubresourceRegion(slot->sharp.texture.Get(), 0, 0, 0, 0, source.Get(), 0, &copy);
+
+    Texture* input = &slot->sharp;
     if (sampling.blur_sigma > 0.0F) {
       if (!blur_) {
         blur_ = PixelShader(device, BlurShader(), 0);
       }
       if (blur_) {
-        const auto matrix = ComposeTransform(to_pixels, batch.front().transform);
-        const float sigma_x = sampling.blur_sigma * std::hypot(matrix.m11, matrix.m21);
-        const float sigma_y = sampling.blur_sigma * std::hypot(matrix.m12, matrix.m22);
-        if (RunBlur(device, width, height, desc.Format, sigma_x, sigma_y)) {
-          input = &second_blur_;
+        Texture* blurred_target = nullptr;
+        if (RunBlur(device, *slot, width, height, desc.Format, blur_plan, !has_shader, blurred_target)) {
+          input = blurred_target;
         }
       }
     }
 
     Texture* result = input;
-    if (const auto* shader = BackdropAccess::Shader(filter)) {
+    if (has_shader) {
       const auto parameter_count = BackdropAccess::Parameters(filter).size();
       if (ID3D11PixelShader* program = ProgramFor(device, *shader, parameter_count)) {
-        result = &result_;
+        result = &slot->result;
         for (const auto& draw : batch) {
           const auto& cmd = *draw.command;
           const auto matrix = ComposeTransform(to_pixels, draw.transform);
           const auto inverse = InverseTransform(matrix);
-          if (!inverse) continue;
+          if (!inverse) {
+            continue;
+          }
           const Rect output = TransformBounds(matrix, cmd.rect);
           const auto limit = [](float value, UINT bound) {
-            return static_cast<LONG>(std::clamp(value, 0.0F, float(bound)));
+            return static_cast<LONG>(std::clamp(value, 0.0F, static_cast<float>(bound)));
           };
           const D3D11_RECT scissor{
               limit(std::floor(output.x - left), width),
@@ -140,7 +155,9 @@ public:
               limit(std::ceil(output.x + output.width - left), width),
               limit(std::ceil(output.y + output.height - top), height),
           };
-          if (scissor.left >= scissor.right || scissor.top >= scissor.bottom) continue;
+          if (scissor.left >= scissor.right || scissor.top >= scissor.bottom) {
+            continue;
+          }
           Constants data = ForTexture(width, height);
           const Point offset = matrix.Apply({cmd.rect.x, cmd.rect.y});
           const auto& radii = cmd.corner_radii;
@@ -150,7 +167,8 @@ public:
           data.backward = {inverse->m11, inverse->m12, inverse->m21, inverse->m22};
           data.radii = {radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left};
           data.bounds = {-outsets.left, -outsets.top, cmd.rect.width + outsets.right, cmd.rect.height + outsets.bottom};
-          if (!Draw(device, *program, sharp_, *input, result_, data, BackdropAccess::Parameters(cmd.filter), scissor)) {
+          if (!Draw(device, *program, slot->sharp, *input, slot->result, data, BackdropAccess::Parameters(cmd.filter),
+                    scissor)) {
             result = input;
             break;
           }
@@ -158,7 +176,9 @@ public:
       }
     }
     ComPtr<ID3D11CommandList> commands;
-    if (FAILED(deferred_->FinishCommandList(FALSE, commands.GetAddressOf())) || result == &sharp_) return {};
+    if (FAILED(deferred_->FinishCommandList(FALSE, commands.GetAddressOf())) || result == &slot->sharp) {
+      return {};
+    }
     ComPtr<ID3D11DeviceContext> immediate;
     device.GetImmediateContext(immediate.GetAddressOf());
     immediate->ExecuteCommandList(commands.Get(), TRUE);
@@ -180,6 +200,17 @@ private:
     UINT width = 0;
     UINT height = 0;
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+  };
+
+  struct TextureSlot {
+    UINT width = 0;
+    UINT height = 0;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+    std::size_t bytes = 0;
+    Texture sharp;
+    Texture first_blur;
+    Texture second_blur;
+    Texture result;
   };
 
   using Vector = std::array<float, 4>;
@@ -262,57 +293,133 @@ float4 main(uint index : SV_VertexID) : SV_POSITION {
     return true;
   }
 
-  bool PrepareTextures(ID3D11Device& device, UINT width, UINT height, DXGI_FORMAT format) {
-    if (width == width_ && height == height_ && format == format_) return true;
-    width_ = height_ = 0;
-    for (auto* texture : {&sharp_, &first_blur_, &second_blur_, &result_}) {
-      if (!EnsureTexture(device, *texture, width, height, format)) return false;
+  TextureSlot* AcquireTextureSlot(
+      ID3D11Device& device, UINT width, UINT height, DXGI_FORMAT format, bool need_full_blur, bool need_result) {
+    const auto ensure_slot = [&](TextureSlot& slot) {
+      const std::size_t plane_bytes = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4U;
+      std::size_t allocated_bytes = 0;
+      if (!EnsureTexture(device, slot.sharp, width, height, format)) {
+        return false;
+      }
+      allocated_bytes += plane_bytes;
+      if (need_full_blur) {
+        if (!EnsureTexture(device, slot.first_blur, width, height, format) ||
+            !EnsureTexture(device, slot.second_blur, width, height, format)) {
+          return false;
+        }
+      }
+      if (slot.first_blur.texture) {
+        allocated_bytes += plane_bytes;
+      }
+      if (slot.second_blur.texture) {
+        allocated_bytes += plane_bytes;
+      }
+      if (need_result && !EnsureTexture(device, slot.result, width, height, format)) {
+        return false;
+      }
+      if (slot.result.texture) {
+        allocated_bytes += plane_bytes;
+      }
+      texture_pool_bytes_ += allocated_bytes;
+      texture_pool_bytes_ -= slot.bytes;
+      slot.bytes = allocated_bytes;
+      return true;
+    };
+
+    const auto cached = std::ranges::find_if(texture_pool_, [width, height, format](const TextureSlot& entry) {
+      return entry.width == width && entry.height == height && entry.format == format;
+    });
+    if (cached != texture_pool_.end()) {
+      std::rotate(cached, cached + 1, texture_pool_.end());
+      return ensure_slot(texture_pool_.back()) ? &texture_pool_.back() : nullptr;
     }
-    width_ = width;
-    height_ = height;
-    format_ = format;
-    return true;
+
+    TextureSlot created{width, height, format, 0, {}, {}, {}, {}};
+    if (!ensure_slot(created)) {
+      return nullptr;
+    }
+    constexpr std::size_t kMaxTextureSlots = 32;
+    constexpr std::size_t kTexturePoolBudget = 64U * 1024U * 1024U;
+    if (created.bytes > kTexturePoolBudget) {
+      const std::size_t bytes = created.bytes;
+      texture_pool_.clear();
+      texture_pool_bytes_ = bytes;
+      texture_pool_.push_back(std::move(created));
+      return &texture_pool_.back();
+    }
+    while (!texture_pool_.empty() &&
+           (texture_pool_.size() >= kMaxTextureSlots || texture_pool_bytes_ > kTexturePoolBudget)) {
+      texture_pool_bytes_ -= texture_pool_.front().bytes;
+      texture_pool_.erase(texture_pool_.begin());
+    }
+    texture_pool_.push_back(std::move(created));
+    return &texture_pool_.back();
   }
 
-  bool RunBlur(ID3D11Device& device, UINT width, UINT height, DXGI_FORMAT format, float sigma_x, float sigma_y) {
-    const BackdropBlurPlan plan =
-        PlanBackdropBlur(static_cast<int>(width), static_cast<int>(height), sigma_x, sigma_y);
+  bool RunBlur(ID3D11Device& device, TextureSlot& slot, UINT width, UINT height, DXGI_FORMAT format,
+               const BackdropBlurPlan& plan, bool upsample_to_full, Texture*& out_texture) {
     if (plan.downsample.empty()) {
       Constants geometry = ForTexture(width, height);
       geometry.blur = {1.0F, 0.0F, plan.blur_sigma_x, 0.0F};
-      if (!Draw(device, *blur_.Get(), sharp_, sharp_, first_blur_, geometry, {}, {})) return false;
+      if (!Draw(device, *blur_.Get(), slot.sharp, slot.sharp, slot.first_blur, geometry, {}, {})) {
+        return false;
+      }
       geometry.blur = {0.0F, 1.0F, plan.blur_sigma_y, 0.0F};
-      return Draw(device, *blur_.Get(), first_blur_, first_blur_, second_blur_, geometry, {}, {});
+      if (!Draw(device, *blur_.Get(), slot.first_blur, slot.first_blur, slot.second_blur, geometry, {}, {})) {
+        return false;
+      }
+      out_texture = &slot.second_blur;
+      return true;
     }
     if (!resample_) {
       resample_ = PixelShader(device, ResampleShader(), 0);
     }
-    if (!resample_) return false;
-    if (pyramid_.size() < plan.downsample.size()) pyramid_.resize(plan.downsample.size());
-    Texture* current = &sharp_;
+    if (!resample_) {
+      return false;
+    }
+    if (pyramid_.size() < plan.downsample.size()) {
+      pyramid_.resize(plan.downsample.size());
+    }
+    Texture* current = &slot.sharp;
     for (std::size_t i = 0; i < plan.downsample.size(); ++i) {
       const auto& step = plan.downsample[i];
       const UINT dst_width = static_cast<UINT>(step.width);
       const UINT dst_height = static_cast<UINT>(step.height);
-      if (!EnsureTexture(device, pyramid_[i], dst_width, dst_height, format)) return false;
+      if (!EnsureTexture(device, pyramid_[i], dst_width, dst_height, format)) {
+        return false;
+      }
       Constants geometry = ForTexture(dst_width, dst_height);
       geometry.blur = {step.offset_u, step.offset_v, 0.0F, 0.0F};
-      if (!Draw(device, *resample_.Get(), *current, *current, pyramid_[i], geometry, {}, {})) return false;
+      if (!Draw(device, *resample_.Get(), *current, *current, pyramid_[i], geometry, {}, {})) {
+        return false;
+      }
       current = &pyramid_[i];
     }
     const UINT blur_width = static_cast<UINT>(plan.blur_width);
     const UINT blur_height = static_cast<UINT>(plan.blur_height);
-    if (!EnsureTexture(device, pyramid_scratch_, blur_width, blur_height, format)) return false;
+    if (!EnsureTexture(device, pyramid_scratch_, blur_width, blur_height, format)) {
+      return false;
+    }
     Constants blur_geometry = ForTexture(blur_width, blur_height);
     blur_geometry.blur = {1.0F, 0.0F, plan.blur_sigma_x, 0.0F};
-    if (!Draw(device, *blur_.Get(), *current, *current, pyramid_scratch_, blur_geometry, {}, {})) return false;
+    if (!Draw(device, *blur_.Get(), *current, *current, pyramid_scratch_, blur_geometry, {}, {})) {
+      return false;
+    }
     blur_geometry.blur = {0.0F, 1.0F, plan.blur_sigma_y, 0.0F};
     if (!Draw(device, *blur_.Get(), pyramid_scratch_, pyramid_scratch_, *current, blur_geometry, {}, {})) {
       return false;
     }
+    if (!upsample_to_full) {
+      out_texture = current;
+      return true;
+    }
     Constants upsample = ForTexture(width, height);
     upsample.blur = {0.0F, 0.0F, 0.0F, 0.0F};
-    return Draw(device, *resample_.Get(), *current, *current, second_blur_, upsample, {}, {});
+    if (!Draw(device, *resample_.Get(), *current, *current, slot.second_blur, upsample, {}, {})) {
+      return false;
+    }
+    out_texture = &slot.second_blur;
+    return true;
   }
 
   static std::string_view BlurShader() {
@@ -412,27 +519,58 @@ float4 main(float4 pixel : SV_POSITION) : SV_TARGET {
     return programs_.emplace_back(shader, std::move(program)).second.Get();
   }
 
+  bool UpdateDynamicBuffer(
+      ID3D11Device& device, ComPtr<ID3D11Buffer>& target, UINT& capacity, const void* source, UINT size) {
+    if (!target || capacity < size) {
+      target.Reset();
+      capacity = 0;
+      const D3D11_BUFFER_DESC desc{
+          size, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0};
+      if (FAILED(device.CreateBuffer(&desc, nullptr, target.GetAddressOf()))) {
+        return false;
+      }
+      capacity = size;
+    }
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(deferred_->Map(target.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+      return false;
+    }
+    std::memcpy(mapped.pData, source, size);
+    deferred_->Unmap(target.Get(), 0);
+    return true;
+  }
+
   bool Draw(ID3D11Device& device, ID3D11PixelShader& program, Texture& sharp, Texture& blurred, Texture& output,
             const Constants& geometry, std::span<const float> parameters, std::optional<D3D11_RECT> scissor) {
-    const auto buffer = [&](const void* source, UINT size) {
-      const D3D11_BUFFER_DESC desc{size, D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
-      const D3D11_SUBRESOURCE_DATA init{source, 0, 0};
-      ComPtr<ID3D11Buffer> result;
-      device.CreateBuffer(&desc, &init, result.GetAddressOf());
-      return result;
-    };
-    const auto uniform = buffer(&geometry, sizeof(geometry));
-    ComPtr<ID3D11Buffer> arguments;
-    if (!parameters.empty()) {
-      std::vector<float> values((parameters.size() + 3) / 4 * 4);
-      std::ranges::copy(parameters, values.begin());
-      arguments = buffer(values.data(), static_cast<UINT>(values.size() * sizeof(float)));
-    } else if (!zero_parameters_) {
-      constexpr Vector zero{};
-      zero_parameters_ = buffer(zero.data(), sizeof(zero));
+    if (!UpdateDynamicBuffer(device, geometry_cb_, geometry_cb_capacity_, &geometry, sizeof(geometry))) {
+      return false;
     }
-    ID3D11Buffer* constants[]{uniform.Get(), parameters.empty() ? zero_parameters_.Get() : arguments.Get()};
-    if (!constants[0] || !constants[1]) return false;
+    ID3D11Buffer* param_buffer = nullptr;
+    if (!parameters.empty()) {
+      const std::size_t aligned_floats = (parameters.size() + 3U) / 4U * 4U;
+      parameter_staging_.assign(aligned_floats, 0.0F);
+      std::ranges::copy(parameters, parameter_staging_.begin());
+      const auto param_bytes = static_cast<UINT>(aligned_floats * sizeof(float));
+      if (!UpdateDynamicBuffer(
+              device, parameters_cb_, parameters_cb_capacity_, parameter_staging_.data(), param_bytes)) {
+        return false;
+      }
+      param_buffer = parameters_cb_.Get();
+    } else {
+      if (!zero_parameters_) {
+        constexpr Vector zero{};
+        const D3D11_BUFFER_DESC desc{sizeof(zero), D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+        const D3D11_SUBRESOURCE_DATA init{zero.data(), 0, 0};
+        if (FAILED(device.CreateBuffer(&desc, &init, zero_parameters_.GetAddressOf()))) {
+          return false;
+        }
+      }
+      param_buffer = zero_parameters_.Get();
+    }
+    ID3D11Buffer* constants[]{geometry_cb_.Get(), param_buffer};
+    if (!constants[0] || !constants[1]) {
+      return false;
+    }
     ID3D11RenderTargetView* draw_target = output.render_target.Get();
     ID3D11ShaderResourceView* images[]{sharp.shader_view.Get(), blurred.shader_view.Get()};
     const D3D11_VIEWPORT viewport{0, 0, float(output.width), float(output.height), 0, 1};
@@ -462,19 +600,19 @@ float4 main(float4 pixel : SV_POSITION) : SV_TARGET {
   ComPtr<ID3D11PixelShader> resample_;
   ComPtr<ID3D11RasterizerState> raster_;
   ComPtr<ID3D11SamplerState> sampler_;
+  ComPtr<ID3D11Buffer> geometry_cb_;
+  ComPtr<ID3D11Buffer> parameters_cb_;
   ComPtr<ID3D11Buffer> zero_parameters_;
+  UINT geometry_cb_capacity_ = 0;
+  UINT parameters_cb_capacity_ = 0;
+  std::vector<float> parameter_staging_;
   std::vector<std::pair<BackdropShader, ComPtr<ID3D11PixelShader>>> programs_;
 
-  // Separate textures let each pass sample the preceding output while writing its own.
-  Texture sharp_;
-  Texture first_blur_;
-  Texture second_blur_;
-  Texture result_;
+  // Bounded LRU pool of exact-size texture slots so multi-batch scenes reuse targets without reallocation.
+  std::vector<TextureSlot> texture_pool_;
+  std::size_t texture_pool_bytes_ = 0;
   std::vector<Texture> pyramid_;
   Texture pyramid_scratch_;
-  UINT width_ = 0;
-  UINT height_ = 0;
-  DXGI_FORMAT format_ = DXGI_FORMAT_UNKNOWN;
 };
 
 ComPtr<IWICImagingFactory> CreateWicFactory() {
@@ -1154,6 +1292,15 @@ struct Win32Renderer::Impl {
     ComPtr<ID2D1Bitmap1> filtered{};
     Point origin{};
     bool capture_attempted = false;
+  };
+
+  struct BackdropTargetSlot {
+    UINT width = 0;
+    UINT height = 0;
+    float dpi = 0.0F;
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID2D1DeviceContext> context;
+    ComPtr<ID2D1Bitmap1> bitmap;
   };
 
   struct ShadowMask {
@@ -2153,6 +2300,7 @@ struct Win32Renderer::Impl {
     if (device_context_) {
       device_context_->SetTarget(nullptr);
     }
+    backdrop_targets_.clear();
     scene_target_.Reset();
     swap_chain_target_.Reset();
   }
@@ -2269,9 +2417,13 @@ struct Win32Renderer::Impl {
     }
   }
 
-  Win32RenderResult DrawScene(const RenderFrame& frame, Rect paint_bounds, Rect client_bounds, bool has_backdrop) {
+  Win32RenderResult DrawScene(
+      const RenderFrame& frame, Rect paint_bounds, Rect client_bounds, bool has_backdrop,
+      const RenderComposition* prebuilt_composition = nullptr,
+      std::vector<std::vector<BackdropBatch>>* planned_slices = nullptr) {
     clip_stack_.clear();
     transform_stack_.clear();
+    active_paint_bounds_ = paint_bounds;
     BeginExternalTextureFrame();
     if (frame.scene.root != nullptr && !PrepareD3D11Textures(*frame.scene.root)) {
       return Win32RenderResult::Retry;
@@ -2292,7 +2444,7 @@ struct Win32Renderer::Impl {
 
       if (frame.scene.root != nullptr) {
         if (has_backdrop) {
-          RenderBackdropComposition(*frame.scene.root);
+          RenderBackdropComposition(*frame.scene.root, prebuilt_composition, planned_slices);
         } else {
           RenderSceneNode(*frame.scene.root);
         }
@@ -2336,12 +2488,44 @@ struct Win32Renderer::Impl {
 
     RECT client{};
     GetClientRect(window_, &client);
-    const bool has_backdrop = RenderSceneHasBackdrop(frame.scene.root);
-    RECT render_rect = force_full_repaint_ || has_backdrop ? client : paint_rect;
-    const Rect paint_bounds = Win32PixelRectToDips(render_rect, DpiScale());
-    const Rect client_bounds = Win32PixelRectToDips(client, DpiScale());
-    const Win32RenderResult scene_result = DrawScene(frame, paint_bounds, client_bounds, has_backdrop);
-    if (scene_result != Win32RenderResult::Presented) return scene_result;
+    const float scale = DpiScale();
+    const Rect client_bounds = Win32PixelRectToDips(client, scale);
+    const bool scene_has_backdrop = RenderSceneHasBackdrop(frame.scene.root);
+    bool use_backdrop = scene_has_backdrop;
+    RECT render_rect = force_full_repaint_ ? client : paint_rect;
+    std::optional<RenderComposition> planned_composition;
+    std::vector<std::vector<BackdropBatch>> planned_slices;
+    if (!force_full_repaint_ && scene_has_backdrop && frame.scene.root != nullptr) {
+      planned_composition = BuildRenderComposition(frame.scene);
+      for (const auto& layer : planned_composition->layers) {
+        if (const auto* slice = std::get_if<RenderSlice>(&layer)) {
+          planned_slices.push_back(
+              PlanBackdropBatches(*frame.scene.root, slice->first_command, slice->command_count, 1.0F / scale));
+        }
+      }
+      if (const auto repaint =
+              PlanBackdropRepaint(planned_slices, Win32PixelRectToDips(render_rect, scale), client_bounds, scale)) {
+        render_rect.left = std::min(render_rect.left,
+            std::max(client.left, static_cast<LONG>(std::floor(repaint->x * scale + 1e-3F))));
+        render_rect.top = std::min(render_rect.top,
+            std::max(client.top, static_cast<LONG>(std::floor(repaint->y * scale + 1e-3F))));
+        render_rect.right = std::max(render_rect.right,
+            std::min(client.right, static_cast<LONG>(std::ceil((repaint->x + repaint->width) * scale - 1e-3F))));
+        render_rect.bottom = std::max(render_rect.bottom,
+            std::min(client.bottom, static_cast<LONG>(std::ceil((repaint->y + repaint->height) * scale - 1e-3F))));
+        use_backdrop = true;
+      } else {
+        use_backdrop = false;
+      }
+    }
+    const Rect paint_bounds = Win32PixelRectToDips(render_rect, scale);
+    const Win32RenderResult scene_result = DrawScene(
+        frame, paint_bounds, client_bounds, use_backdrop,
+        planned_composition ? &*planned_composition : nullptr,
+        planned_composition ? &planned_slices : nullptr);
+    if (scene_result != Win32RenderResult::Presented) {
+      return scene_result;
+    }
 
     HRESULT result = S_OK;
     device_context_->SetTarget(swap_chain_target_.Get());
@@ -2376,26 +2560,46 @@ struct Win32Renderer::Impl {
     return Win32RenderResult::Presented;
   }
 
-  template<class Draw>
-  bool DrawBackdropSurface(float opacity, bool background, Draw draw) {
-    const D2D1_SIZE_U size = scene_target_->GetPixelSize();
+  BackdropTargetSlot* AcquireBackdropTargetSlot(UINT width, UINT height) {
+    if (backdrop_targets_.size() <= backdrop_target_depth_) {
+      backdrop_targets_.resize(backdrop_target_depth_ + 1);
+    }
+    BackdropTargetSlot& slot = backdrop_targets_[backdrop_target_depth_];
+    if (slot.bitmap && slot.width == width && slot.height == height && slot.dpi == dpi_) {
+      return &slot;
+    }
+    slot = {};
     const D3D11_TEXTURE2D_DESC texture_desc{
-        size.width, size.height, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
+        width, height, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
         D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0,
     };
     const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
         D2D1::PixelFormat(texture_desc.Format, D2D1_ALPHA_MODE_PREMULTIPLIED), dpi_, dpi_);
-    ComPtr<ID3D11Texture2D> texture;
     ComPtr<IDXGISurface> dxgi;
-    ComPtr<ID2D1DeviceContext> layer;
-    ComPtr<ID2D1Bitmap1> bitmap;
-    if (FAILED(d3d_device_->CreateTexture2D(&texture_desc, nullptr, texture.GetAddressOf())) ||
-        FAILED(texture.As(&dxgi)) ||
-        FAILED(d2d_device_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, layer.GetAddressOf())) ||
-        FAILED(layer->CreateBitmapFromDxgiSurface(dxgi.Get(), &props, bitmap.GetAddressOf()))) {
+    if (FAILED(d3d_device_->CreateTexture2D(&texture_desc, nullptr, slot.texture.GetAddressOf())) ||
+        FAILED(slot.texture.As(&dxgi)) ||
+        FAILED(d2d_device_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, slot.context.GetAddressOf())) ||
+        FAILED(slot.context->CreateBitmapFromDxgiSurface(dxgi.Get(), &props, slot.bitmap.GetAddressOf()))) {
+      slot = {};
+      return nullptr;
+    }
+    slot.context->SetDpi(dpi_, dpi_);
+    slot.width = width;
+    slot.height = height;
+    slot.dpi = dpi_;
+    return &slot;
+  }
+
+  template<class Draw>
+  bool DrawBackdropSurface(float opacity, bool background, Draw draw) {
+    const D2D1_SIZE_U size = scene_target_->GetPixelSize();
+    BackdropTargetSlot* slot = AcquireBackdropTargetSlot(size.width, size.height);
+    if (slot == nullptr) {
       return false;
     }
-    layer->SetDpi(dpi_, dpi_);
+    ComPtr<ID2D1Bitmap1> bitmap = slot->bitmap;
+    ComPtr<ID2D1DeviceContext> layer = slot->context;
+    ++backdrop_target_depth_;
     auto saved = std::move(device_context_);
     auto clip = std::move(clip_stack_);
     auto transforms = std::move(transform_stack_);
@@ -2407,37 +2611,53 @@ struct Win32Renderer::Impl {
     backdrop_target_ = bitmap.Get();
     device_context_->SetTarget(bitmap.Get());
     device_context_->BeginDraw();
-    device_context_->Clear(background ? D2D1::ColorF(247.0F / 255, 248.0F / 255, 250.0F / 255) :
-                                       D2D1::ColorF(0.0F, 0.0F));
+    device_context_->SetTransform(D2D1::Matrix3x2F::Identity());
+    device_context_->PushAxisAlignedClip(ToD2DRect(active_paint_bounds_), D2D1_ANTIALIAS_MODE_ALIASED);
+    device_context_->Clear(background ? D2D1::ColorF(247.0F / 255.0F, 248.0F / 255.0F, 250.0F / 255.0F)
+                                      : D2D1::ColorF(0.0F, 0.0F));
     device_context_->SetTransform(transform);
     HRESULT result = S_OK;
     const auto restore = [&] {
+      device_context_->SetTarget(nullptr);
       device_context_ = std::move(saved);
       clip_stack_ = std::move(clip);
       transform_stack_ = std::move(transforms);
       backdrop_target_ = previous_target;
+      --backdrop_target_depth_;
     };
     try {
       draw();
-      while (!clip_stack_.empty()) PopClip();
+      while (!clip_stack_.empty()) {
+        PopClip();
+      }
+      device_context_->SetTransform(D2D1::Matrix3x2F::Identity());
+      device_context_->PopAxisAlignedClip();
       result = device_context_->EndDraw();
-      device_context_->SetTarget(nullptr);
     } catch (...) {
       HUXERUI_DISCARD(device_context_->EndDraw());
       restore();
       throw;
     }
     restore();
-    if (FAILED(result)) return false;
+    if (FAILED(result)) {
+      return false;
+    }
     device_context_->SetTransform(D2D1::Matrix3x2F::Identity());
     device_context_->DrawBitmap(bitmap.Get(), nullptr, opacity, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
     device_context_->SetTransform(transform);
     return true;
   }
 
-  void RenderBackdropComposition(const RenderNode& node) {
-    const auto composition = BuildRenderComposition({&node});
-    for (const auto& layer : composition.layers) {
+  void RenderBackdropComposition(
+      const RenderNode& node, const RenderComposition* prebuilt_composition = nullptr,
+      std::vector<std::vector<BackdropBatch>>* planned_slices = nullptr) {
+    std::optional<RenderComposition> local_composition;
+    if (prebuilt_composition == nullptr) {
+      local_composition = BuildRenderComposition({&node});
+      prebuilt_composition = &*local_composition;
+    }
+    std::size_t slice_index = 0;
+    for (const auto& layer : prebuilt_composition->layers) {
       if (const auto* placement = std::get_if<PlatformViewPlacement>(&layer)) {
         if (placement->visible) {
           const auto rect = placement->clip ? placement->world_bounds.Intersection(*placement->clip)
@@ -2447,8 +2667,12 @@ struct Win32Renderer::Impl {
         continue;
       }
       const auto& slice = std::get<RenderSlice>(layer);
-      BackdropSlice paint{slice.first_command, slice.command_count, 0,
-                          PlanBackdropBatches(node, slice.first_command, slice.command_count, 1.0F / DpiScale())};
+      std::vector<BackdropBatch> batches =
+          planned_slices != nullptr && slice_index < planned_slices->size()
+              ? std::move((*planned_slices)[slice_index])
+              : PlanBackdropBatches(node, slice.first_command, slice.command_count, 1.0F / DpiScale());
+      ++slice_index;
+      BackdropSlice paint{slice.first_command, slice.command_count, 0, std::move(batches)};
       backdrop_slice_ = &paint;
       try {
         if (paint.batches.empty() ||
@@ -2498,10 +2722,14 @@ struct Win32Renderer::Impl {
     }
 
     if (apply_opacity && opacity < 1.0F && backdrop_slice_ != nullptr && backdrop_target_ != nullptr &&
-        RenderSceneHasBackdrop(&node)) {
+        backdrop_slice_->batch_index < backdrop_slice_->batches.size() && RenderSceneHasBackdrop(&node)) {
       const auto before = backdrop_slice_->cursor;
-      if (DrawBackdropSurface(opacity, false, [&] { RenderSceneNode(node, false); })) return;
-      if (backdrop_slice_->cursor != before) return;
+      if (DrawBackdropSurface(opacity, false, [&] { RenderSceneNode(node, false); })) {
+        return;
+      }
+      if (backdrop_slice_->cursor != before) {
+        return;
+      }
     }
 
     Transform2D transform = node.transform;
@@ -3716,6 +3944,9 @@ struct Win32Renderer::Impl {
 
   // The filter cache follows the graphics device. The slice and target are borrowed during replay.
   std::unique_ptr<D3DBackdrop> backdrop_;
+  std::vector<BackdropTargetSlot> backdrop_targets_;
+  std::size_t backdrop_target_depth_ = 0;
+  Rect active_paint_bounds_{};
   BackdropSlice* backdrop_slice_ = nullptr;
   ID2D1Bitmap1* backdrop_target_ = nullptr;
 

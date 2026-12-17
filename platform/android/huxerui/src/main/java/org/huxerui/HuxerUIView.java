@@ -190,14 +190,10 @@ public final class HuxerUIView extends ViewGroup {
 
     // Keep a complete base slice visible until the TextureView consumes this activation's first output buffer.
     private HuxerUIBackdropLayer backdropLayer;
+    private HuxerUIBackdropFallback backdropFallback;
     private boolean backdropActive;
     private boolean captureBackdropBootstrap;
     private Bitmap backdropBootstrap;
-
-    // Reuse the pixel buffer and paints when a slice uses the bitmap fallback.
-    private ByteBuffer backdropBuffer;
-    private final Paint backdropPaint = new Paint();
-    private final Paint backdropReplace = new Paint();
 
     private final SparseIntArray pointerButtons = new SparseIntArray();
     private float density;
@@ -2267,17 +2263,11 @@ public final class HuxerUIView extends ViewGroup {
                 nativeCompleteBackdropCapture(nativeHandle, revision, generation, texture, transform);
     }
 
-    private static final class BackdropCanvas extends Canvas {
-        final Bitmap bitmap;
-
-        BackdropCanvas(int width, int height) {
-            this(Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888));
+    private HuxerUIBackdropFallback ensureBackdropFallback() {
+        if (backdropFallback == null) {
+            backdropFallback = new HuxerUIBackdropFallback();
         }
-
-        private BackdropCanvas(Bitmap bitmap) {
-            super(bitmap);
-            this.bitmap = bitmap;
-        }
+        return backdropFallback;
     }
 
     private float backdropDensity() {
@@ -2285,66 +2275,28 @@ public final class HuxerUIView extends ViewGroup {
     }
 
     private Canvas beginBackdropCanvas(Canvas parent, int layer) {
-        final boolean group = layer == 0;
-        final BackdropCanvas capture = new BackdropCanvas(getWidth(), getHeight());
-        if (group) {
-            capture.setMatrix(parent.getMatrix());
-            capture.clipRect(parent.getClipBounds());
-        } else {
-            if (layer == 1) capture.drawColor(0xFFF7F8FA);
-            capture.scale(density, density);
-        }
-        return capture;
+        return ensureBackdropFallback().beginCanvas(
+                parent, getWidth(), getHeight(), density, layer, captureBackdropBootstrap);
     }
 
     private void finishBackdropCanvas(Canvas parent, Canvas capture, float opacity) {
-        final Bitmap result = ((BackdropCanvas) capture).bitmap;
-        if (captureBackdropBootstrap && !(parent instanceof BackdropCanvas)) {
+        final Bitmap result = ensureBackdropFallback().finishCanvas(parent, capture, density, opacity);
+        if (captureBackdropBootstrap && !HuxerUIBackdropFallback.isBackdropCanvas(parent)) {
             backdropBootstrap = result;
             if (backdropLayer.maximumTextureSize(getWidth(), getHeight()) > 0) postInvalidateOnAnimation();
         }
-        final int saved = parent.save();
-        if (parent instanceof BackdropCanvas) {
-            parent.setMatrix(null);
-        } else {
-            parent.scale(1.0f / density, 1.0f / density);
-        }
-        backdropPaint.setAlpha(Math.round(opacity * 255.0f));
-        parent.drawBitmap(result, 0.0f, 0.0f, backdropPaint);
-        parent.restoreToCount(saved);
     }
 
-    private ByteBuffer backdropPixels(Canvas canvas) {
-        if (!(canvas instanceof BackdropCanvas)) return null;
-        final Bitmap bitmap = ((BackdropCanvas) canvas).bitmap;
-        final int bytes = bitmap.getByteCount();
-        if (backdropBuffer == null || backdropBuffer.capacity() < bytes) {
-            backdropBuffer = ByteBuffer.allocateDirect(bytes);
-        }
-        backdropBuffer.clear();
-        bitmap.copyPixelsToBuffer(backdropBuffer);
-        backdropBuffer.rewind();
-        return backdropBuffer;
-    }
-
-    private int backdropStride(Canvas canvas) {
-        return ((BackdropCanvas) canvas).bitmap.getRowBytes();
+    private ByteBuffer backdropCropPixels(Canvas canvas, int left, int top, int width, int height) {
+        return backdropFallback == null ? null : backdropFallback.cropPixels(canvas, left, top, width, height);
     }
 
     private Bitmap makeBackdropBitmap(int width, int height, ByteBuffer pixels) {
-        final Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        bitmap.copyPixelsFromBuffer(pixels);
-        return bitmap;
+        return ensureBackdropFallback().makeBitmap(width, height, pixels);
     }
 
     private void drawBackdropBitmap(Canvas canvas, Bitmap bitmap, float left, float top) {
-        final int saved = canvas.save();
-        canvas.setMatrix(null);
-        if (backdropReplace.getXfermode() == null) {
-            backdropReplace.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC));
-        }
-        canvas.drawBitmap(bitmap, left, top, backdropReplace);
-        canvas.restoreToCount(saved);
+        ensureBackdropFallback().drawBitmap(canvas, bitmap, left, top);
     }
 
     private void pushOpacity(Canvas canvas, float opacity) {
@@ -2354,6 +2306,11 @@ public final class HuxerUIView extends ViewGroup {
 
     private void popOpacity(Canvas canvas) {
         canvas.restore();
+    }
+
+    private void pushTranslate(Canvas canvas, float translateX, float translateY) {
+        canvas.save();
+        canvas.translate(translateX, translateY);
     }
 
     private void pushTransform(

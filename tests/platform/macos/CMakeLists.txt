@@ -16,12 +16,14 @@ target_sources(huxerui_macos_tests PRIVATE
         platform_view.mm
         external_texture.mm
         file_picker.mm
+        renderer.mm
         text_input.mm
         window_chrome.cpp
 )
 set_source_files_properties(
         "${HUXERUI_PROJECT_DIR}/examples/platform_module/apple_timer.mm"
         platform_bridge.mm
+        renderer.mm
         PROPERTIES COMPILE_OPTIONS "-fobjc-arc"
 )
 target_include_directories(huxerui_macos_tests PRIVATE

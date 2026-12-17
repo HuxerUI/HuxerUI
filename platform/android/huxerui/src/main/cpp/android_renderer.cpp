@@ -192,9 +192,9 @@ public:
   GlBackdrop& operator=(const GlBackdrop&) = delete;
   ~GlBackdrop() {
     if (abandoned_) return;
-    for (const auto& item : programs_) glDeleteProgram(item.name);
-    glDeleteProgram(blur_program_);
-    glDeleteProgram(resample_program_);
+    for (const auto& item : programs_) glDeleteProgram(item.compiled.name);
+    glDeleteProgram(blur_program_.name);
+    glDeleteProgram(resample_program_.name);
     glDeleteFramebuffers(1, &framebuffer_);
     glDeleteTextures(3, textures_.data());
     for (const auto& entry : pyramid_) {
@@ -213,15 +213,18 @@ public:
     if (width <= 0 || height <= 0 || batch.empty() || !Prepare(width, height, scratch == nullptr)) return 0;
     auto& textures = scratch ? *scratch : textures_;
     const auto& filter = batch.front().command->filter;
+    const auto* shader = BackdropAccess::Shader(filter);
+    const CompiledProgram* custom = shader ? ProgramFor(*shader, BackdropAccess::Parameters(filter).size()) : nullptr;
+    const bool direct_shader_sample = (shader != nullptr && custom != nullptr && custom->name != 0);
     const auto& sampling = BackdropAccess::Sampling(filter);
     GLuint blurred = source;
     if (sampling.blur_sigma > 0.0F) {
-      if (!blur_program_) blur_program_ = Compile(BlurShader(), 0, language_);
+      if (!blur_program_.name) blur_program_ = CompileProgram(BlurShader(), 0, language_);
       const auto scale = [](float x, float y) { return std::hypot(x, y); };
       const auto transform = ComposeTransform(to_pixels, batch.front().transform);
       const float sigma_x = sampling.blur_sigma * scale(transform.m11, transform.m21);
       const float sigma_y = sampling.blur_sigma * scale(transform.m12, transform.m22);
-      if (blur_program_) {
+      if (blur_program_.name) {
         const BackdropBlurPlan plan = PlanBackdropBlur(width, height, sigma_x, sigma_y);
         if (plan.downsample.empty()) {
           if (scratch && (!PrepareScratch(textures[0], width, height) || !PrepareScratch(textures[1], width, height))) {
@@ -230,6 +233,12 @@ public:
           if (DrawBlur(source, textures[0], width, height, 1.0F, 0.0F, plan.blur_sigma_x) &&
               DrawBlur(textures[0], textures[1], width, height, 0.0F, 1.0F, plan.blur_sigma_y)) {
             blurred = textures[1];
+          }
+        } else if (direct_shader_sample) {
+          // Custom shaders sample normalized capture UVs with linear filtering, so upsampling into a full-size
+          // intermediate target is redundant.
+          if (const GLuint low_res = RunPyramidBlurLowRes(source, plan)) {
+            blurred = low_res;
           }
         } else {
           if (scratch && !PrepareScratch(textures[1], width, height)) {
@@ -242,16 +251,13 @@ public:
       }
     }
 
-    const auto* shader = BackdropAccess::Shader(filter);
-    if (shader == nullptr) return blurred;
-    const GLuint program = ProgramFor(*shader, BackdropAccess::Parameters(filter).size());
-    if (!program) return blurred;
+    if (shader == nullptr || custom == nullptr || !custom->name) return blurred;
     if (scratch && !PrepareScratch(textures[2], width, height)) return 0;
     if (!Target(textures[2], width, height)) return blurred;
-    Use(program);
-    Bind(program, "hui_sharp", source, 0);
-    Bind(program, "hui_blurred", blurred, 1);
-    glUniform2f(glGetUniformLocation(program, "hui_capture_size"), width, height);
+    Use(custom->name);
+    Bind(custom->sharp, source, 0);
+    Bind(custom->blurred, blurred, 1);
+    glUniform2f(custom->capture_size, width, height);
 
     glEnable(GL_SCISSOR_TEST);
     for (const auto& draw : batch) {
@@ -271,20 +277,18 @@ public:
       const auto origin = matrix.Apply({command.rect.x, command.rect.y});
       const auto& radii = command.corner_radii;
       const auto& outsets = BackdropAccess::Sampling(command.filter).outsets;
-      glUniform2f(glGetUniformLocation(program, "hui_origin"),
-                  origin.x - capture_origin.x, origin.y - capture_origin.y);
-      glUniform2f(glGetUniformLocation(program, "hui_size"), command.rect.width, command.rect.height);
-      glUniform4f(glGetUniformLocation(program, "hui_radii"), radii.top_left, radii.top_right, radii.bottom_right,
-                  radii.bottom_left);
-      glUniform4f(glGetUniformLocation(program, "hui_bounds"), -outsets.left, -outsets.top,
-                  command.rect.width + outsets.right, command.rect.height + outsets.bottom);
+      glUniform2f(custom->origin, origin.x - capture_origin.x, origin.y - capture_origin.y);
+      glUniform2f(custom->size, command.rect.width, command.rect.height);
+      glUniform4f(custom->radii, radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left);
+      glUniform4f(custom->bounds, -outsets.left, -outsets.top, command.rect.width + outsets.right,
+                  command.rect.height + outsets.bottom);
       const float forward[]{matrix.m11, matrix.m12, matrix.m21, matrix.m22};
       const float backward[]{inverse->m11, inverse->m12, inverse->m21, inverse->m22};
-      glUniformMatrix2fv(glGetUniformLocation(program, "hui_forward"), 1, GL_FALSE, forward);
-      glUniformMatrix2fv(glGetUniformLocation(program, "hui_backward"), 1, GL_FALSE, backward);
+      glUniformMatrix2fv(custom->forward, 1, GL_FALSE, forward);
+      glUniformMatrix2fv(custom->backward, 1, GL_FALSE, backward);
       const auto parameters = BackdropAccess::Parameters(command.filter);
       if (!parameters.empty()) {
-        glUniform1fv(glGetUniformLocation(program, "hui_parameters[0]"), parameters.size(), parameters.data());
+        glUniform1fv(custom->parameters, parameters.size(), parameters.data());
       }
       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
@@ -326,9 +330,26 @@ public:
   }
 
 private:
+  struct CompiledProgram {
+    GLuint name = 0;
+    GLint sharp = -1;
+    GLint blurred = -1;
+    GLint capture_size = -1;
+    GLint origin = -1;
+    GLint size = -1;
+    GLint radii = -1;
+    GLint bounds = -1;
+    GLint forward = -1;
+    GLint backward = -1;
+    GLint parameters = -1;
+    GLint axis = -1;
+    GLint sigma = -1;
+    GLint offset = -1;
+  };
+
   struct Program {
     BackdropShader shader;
-    GLuint name;
+    CompiledProgram compiled;
   };
 
   struct PyramidTexture {
@@ -337,23 +358,23 @@ private:
     int height = 0;
   };
 
-  GLuint ProgramFor(const BackdropShader& shader, std::size_t parameter_count) {
+  const CompiledProgram* ProgramFor(const BackdropShader& shader, std::size_t parameter_count) {
     for (const auto& item : programs_) {
-      if (item.shader == shader) return item.name;
+      if (item.shader == shader) return &item.compiled;
     }
     const auto source = BackdropAccess::Source(shader, language_);
-    GLuint name = source.empty() ? 0 : Compile(source, parameter_count, language_);
-    if (!name && language_ == BackdropShader::Language::GlslEs300) {
+    CompiledProgram compiled = source.empty() ? CompiledProgram{} : CompileProgram(source, parameter_count, language_);
+    if (!compiled.name && language_ == BackdropShader::Language::GlslEs300) {
       constexpr auto legacy = BackdropShader::Language::GlslEs100;
       const auto fallback = BackdropAccess::Source(shader, legacy);
-      if (!fallback.empty()) name = Compile(fallback, parameter_count, legacy);
+      if (!fallback.empty()) compiled = CompileProgram(fallback, parameter_count, legacy);
     }
     if (programs_.size() == 32) {
-      glDeleteProgram(programs_.front().name);
+      glDeleteProgram(programs_.front().compiled.name);
       programs_.erase(programs_.begin());
     }
-    programs_.push_back({shader, name});
-    return name;
+    programs_.push_back({shader, compiled});
+    return &programs_.back().compiled;
   }
 
   bool Prepare(int width, int height, bool use_owned_textures) {
@@ -407,61 +428,68 @@ private:
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
   }
 
-  static void Bind(GLuint program, const char* name, GLuint texture, GLint unit) {
+  static void Bind(GLint location, GLuint texture, GLint unit) {
     glActiveTexture(GL_TEXTURE0 + unit);
     glBindTexture(GL_TEXTURE_2D, texture);
-    glUniform1i(glGetUniformLocation(program, name), unit);
+    glUniform1i(location, unit);
   }
 
-  void DrawTexture(GLuint program, GLuint source, int width, int height) const {
-    Use(program);
-    Bind(program, "hui_sharp", source, 0);
-    glUniform2f(glGetUniformLocation(program, "hui_capture_size"), width, height);
-    glUniform2f(glGetUniformLocation(program, "hui_size"), width, height);
-    glUniform4f(glGetUniformLocation(program, "hui_bounds"), 0, 0, width, height);
+  void DrawTexture(const CompiledProgram& program, GLuint source, int width, int height) const {
+    Use(program.name);
+    Bind(program.sharp, source, 0);
+    glUniform2f(program.capture_size, width, height);
+    glUniform2f(program.size, width, height);
+    glUniform4f(program.bounds, 0, 0, width, height);
     constexpr float identity[]{1, 0, 0, 1};
-    glUniformMatrix2fv(glGetUniformLocation(program, "hui_forward"), 1, GL_FALSE, identity);
-    glUniformMatrix2fv(glGetUniformLocation(program, "hui_backward"), 1, GL_FALSE, identity);
-    glUniform2f(glGetUniformLocation(program, "hui_origin"), 0, 0);
+    glUniformMatrix2fv(program.forward, 1, GL_FALSE, identity);
+    glUniformMatrix2fv(program.backward, 1, GL_FALSE, identity);
+    glUniform2f(program.origin, 0, 0);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   }
 
   bool DrawResample(GLuint source, GLuint target, int dst_width, int dst_height, float offset_u, float offset_v) {
     if (!Target(target, dst_width, dst_height)) return false;
-    glUseProgram(resample_program_);
-    glUniform2f(glGetUniformLocation(resample_program_, "hui_offset"), offset_u, offset_v);
+    glUseProgram(resample_program_.name);
+    glUniform2f(resample_program_.offset, offset_u, offset_v);
     DrawTexture(resample_program_, source, dst_width, dst_height);
     return glGetError() == GL_NO_ERROR;
   }
 
   bool DrawBlur(GLuint source, GLuint target, int width, int height, float x, float y, float sigma) {
     if (!Target(target, width, height)) return false;
-    glUseProgram(blur_program_);
-    glUniform2f(glGetUniformLocation(blur_program_, "hui_axis"), x, y);
-    glUniform1f(glGetUniformLocation(blur_program_, "hui_sigma"), sigma);
+    glUseProgram(blur_program_.name);
+    glUniform2f(blur_program_.axis, x, y);
+    glUniform1f(blur_program_.sigma, sigma);
     DrawTexture(blur_program_, source, width, height);
     return glGetError() == GL_NO_ERROR;
   }
 
-  bool RunPyramidBlur(GLuint source, GLuint target, int width, int height, const BackdropBlurPlan& plan) {
-    if (!resample_program_) resample_program_ = Compile(ResampleShader(), 0, language_);
-    if (!resample_program_) return false;
+  GLuint RunPyramidBlurLowRes(GLuint source, const BackdropBlurPlan& plan) {
+    if (!resample_program_.name) resample_program_ = CompileProgram(ResampleShader(), 0, language_);
+    if (!resample_program_.name) return 0;
     if (pyramid_.size() < plan.downsample.size()) pyramid_.resize(plan.downsample.size());
     GLuint current = source;
     for (std::size_t i = 0; i < plan.downsample.size(); ++i) {
       const auto& step = plan.downsample[i];
       if (!EnsurePyramidTexture(pyramid_[i], step.width, step.height) ||
           !DrawResample(current, pyramid_[i].texture, step.width, step.height, step.offset_u, step.offset_v)) {
-        return false;
+        return 0;
       }
       current = pyramid_[i].texture;
     }
-    if (!EnsurePyramidTexture(pyramid_scratch_, plan.blur_width, plan.blur_height)) return false;
-    return DrawBlur(current, pyramid_scratch_.texture, plan.blur_width, plan.blur_height, 1.0F, 0.0F,
-                    plan.blur_sigma_x) &&
-           DrawBlur(pyramid_scratch_.texture, current, plan.blur_width, plan.blur_height, 0.0F, 1.0F,
-                    plan.blur_sigma_y) &&
-           DrawResample(current, target, width, height, 0.0F, 0.0F);
+    if (!EnsurePyramidTexture(pyramid_scratch_, plan.blur_width, plan.blur_height)) return 0;
+    if (DrawBlur(current, pyramid_scratch_.texture, plan.blur_width, plan.blur_height, 1.0F, 0.0F,
+                 plan.blur_sigma_x) &&
+        DrawBlur(pyramid_scratch_.texture, current, plan.blur_width, plan.blur_height, 0.0F, 1.0F,
+                 plan.blur_sigma_y)) {
+      return current;
+    }
+    return 0;
+  }
+
+  bool RunPyramidBlur(GLuint source, GLuint target, int width, int height, const BackdropBlurPlan& plan) {
+    const GLuint current = RunPyramidBlurLowRes(source, plan);
+    return current != 0 && DrawResample(current, target, width, height, 0.0F, 0.0F);
   }
 
   static std::string_view BlurShader() {
@@ -584,14 +612,35 @@ void main() {
     return program;
   }
 
+  CompiledProgram CompileProgram(std::string_view body, std::size_t parameter_count,
+                                 BackdropShader::Language language) const {
+    CompiledProgram compiled;
+    compiled.name = Compile(body, parameter_count, language);
+    if (!compiled.name) return compiled;
+    compiled.sharp = glGetUniformLocation(compiled.name, "hui_sharp");
+    compiled.blurred = glGetUniformLocation(compiled.name, "hui_blurred");
+    compiled.capture_size = glGetUniformLocation(compiled.name, "hui_capture_size");
+    compiled.origin = glGetUniformLocation(compiled.name, "hui_origin");
+    compiled.size = glGetUniformLocation(compiled.name, "hui_size");
+    compiled.radii = glGetUniformLocation(compiled.name, "hui_radii");
+    compiled.bounds = glGetUniformLocation(compiled.name, "hui_bounds");
+    compiled.forward = glGetUniformLocation(compiled.name, "hui_forward");
+    compiled.backward = glGetUniformLocation(compiled.name, "hui_backward");
+    compiled.parameters = glGetUniformLocation(compiled.name, "hui_parameters[0]");
+    compiled.axis = glGetUniformLocation(compiled.name, "hui_axis");
+    compiled.sigma = glGetUniformLocation(compiled.name, "hui_sigma");
+    compiled.offset = glGetUniformLocation(compiled.name, "hui_offset");
+    return compiled;
+  }
+
   BackdropShader::Language language_;
   GLuint framebuffer_ = 0;
   GLuint vertices_ = 0;
   std::array<GLuint, 3> textures_{};
   std::vector<PyramidTexture> pyramid_;
   PyramidTexture pyramid_scratch_{};
-  GLuint blur_program_ = 0;
-  GLuint resample_program_ = 0;
+  CompiledProgram blur_program_{};
+  CompiledProgram resample_program_{};
   int width_ = 0;
   int height_ = 0;
   std::vector<Program> programs_;
@@ -615,6 +664,15 @@ struct AndroidRenderer::BackdropRenderer {
         eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
       }
     }
+  };
+
+  struct CropBounds {
+    int left = 0;
+    int top = 0;
+    int width = 0;
+    int height = 0;
+
+    bool Empty() const noexcept { return width <= 0 || height <= 0; }
   };
 
   ~BackdropRenderer() {
@@ -663,13 +721,13 @@ struct AndroidRenderer::BackdropRenderer {
     return false;
   }
 
-  bool Filter(std::span<const std::byte> source, int width, int height, int stride, float scale,
-              const BackdropBatch& batch, Rect& result) {
-    if (stride < width * 4 || source.size() < std::size_t(stride) * height) return false;
-    Binding restore{.display = display};
-    if (!Prepare() || !filter) return false;
+  static CropBounds ComputeCropBounds(int width, int height, float scale, const BackdropBatch& batch) {
+    if (width <= 0 || height <= 0 || !(scale > 0.0F)) return {};
     const Transform2D to_pixels{scale, 0, 0, scale, 0, 0};
-    int left = width, top = height, right = 0, bottom = 0;
+    int left = width;
+    int top = height;
+    int right = 0;
+    int bottom = 0;
     for (const auto& draw : batch) {
       const auto transform = ComposeTransform(to_pixels, draw.transform);
       const Rect read = TransformBounds(transform, BackdropAccess::SampleBounds(*draw.command));
@@ -681,19 +739,22 @@ struct AndroidRenderer::BackdropRenderer {
       right = std::max(right, pixel(std::ceil(read.x + read.width) + 1, width));
       bottom = std::max(bottom, pixel(std::ceil(read.y + read.height) + 1, height));
     }
-    const int w = right - left;
-    const int h = bottom - top;
-    if (w <= 0 || h <= 0) return false;
-    pixels.resize(std::size_t(w) * h * 4);
-    for (int y = 0; y < h; ++y) {
-      std::memcpy(pixels.data() + std::size_t(y) * w * 4, source.data() + std::size_t(top + y) * stride + left * 4,
-                  std::size_t(w) * 4);
-    }
-    if (!GlBackdrop::Upload(input, w, h, pixels.data())) return false;
-    const Point origin{static_cast<float>(left), static_cast<float>(top)};
-    const GLuint output = filter->Filter(input, w, h, origin, to_pixels, batch);
-    if (!output || output == input || !filter->Read(output, w, h, pixels.data())) return false;
-    result = {origin.x, origin.y, static_cast<float>(w), static_cast<float>(h)};
+    return {left, top, right - left, bottom - top};
+  }
+
+  bool FilterCrop(std::span<const std::byte> crop_pixels, const CropBounds& crop, float scale,
+                  const BackdropBatch& batch, Rect& result) {
+    const std::size_t byte_count = static_cast<std::size_t>(crop.width) * crop.height * 4;
+    if (crop.Empty() || crop_pixels.size() < byte_count) return false;
+    Binding restore{.display = display};
+    if (!Prepare() || !filter) return false;
+    if (!GlBackdrop::Upload(input, crop.width, crop.height, crop_pixels.data())) return false;
+    const Transform2D to_pixels{scale, 0, 0, scale, 0, 0};
+    const Point origin{static_cast<float>(crop.left), static_cast<float>(crop.top)};
+    const GLuint output = filter->Filter(input, crop.width, crop.height, origin, to_pixels, batch);
+    pixels.resize(byte_count);
+    if (!output || output == input || !filter->Read(output, crop.width, crop.height, pixels.data())) return false;
+    result = {origin.x, origin.y, static_cast<float>(crop.width), static_cast<float>(crop.height)};
     return true;
   }
 
@@ -783,6 +844,31 @@ struct AndroidRenderer::GpuBackdropRenderer {
       }
       batches = std::move(source);
     }
+  };
+
+  struct ReplaceUniforms {
+    GLint sharp = -1;
+    GLint filtered = -1;
+    GLint capture = -1;
+    GLint clip = -1;
+    GLint rect = -1;
+    GLint radii = -1;
+    GLint rclip0 = -1;
+    GLint rclip1 = -1;
+    GLint rclip_radii = -1;
+    GLint alpha = -1;
+  };
+
+  struct AtlasUniforms {
+    GLint image = -1;
+    GLint transform = -1;
+    GLint size = -1;
+    GLint offset = -1;
+  };
+
+  struct BlitUniforms {
+    GLint image = -1;
+    GLint size = -1;
   };
 
   ~GpuBackdropRenderer() {
@@ -931,10 +1017,10 @@ struct AndroidRenderer::GpuBackdropRenderer {
         glScissor(bounds.x, bounds.y, bounds.width, bounds.height);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_EXTERNAL_OES, texture);
-        glUniform1i(glGetUniformLocation(atlas_program, "image"), 0);
-        glUniformMatrix4fv(glGetUniformLocation(atlas_program, "transform"), 1, GL_FALSE, transform.data());
-        glUniform2f(glGetUniformLocation(atlas_program, "size"), atlas.width, atlas.height);
-        glUniform2f(glGetUniformLocation(atlas_program, "offset"), tile.atlas_x - bounds.x, tile.atlas_y - bounds.y);
+        glUniform1i(atlas_uniforms.image, 0);
+        glUniformMatrix4fv(atlas_uniforms.transform, 1, GL_FALSE, transform.data());
+        glUniform2f(atlas_uniforms.size, atlas.width, atlas.height);
+        glUniform2f(atlas_uniforms.offset, tile.atlas_x - bounds.x, tile.atlas_y - bounds.y);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         glDisable(GL_BLEND);
         glDisable(GL_SCISSOR_TEST);
@@ -950,8 +1036,8 @@ struct AndroidRenderer::GpuBackdropRenderer {
     Use(blit_program);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, composite);
-    glUniform1i(glGetUniformLocation(blit_program, "image"), 0);
-    glUniform2f(glGetUniformLocation(blit_program, "size"), width, height);
+    glUniform1i(blit_uniforms.image, 0);
+    glUniform2f(blit_uniforms.size, width, height);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     return glGetError() == GL_NO_ERROR;
   }
@@ -1149,13 +1235,13 @@ private:
     if (!filtered || filtered == storage.snapshot) return false;
 
     Use(replace_program);
-    glUniform4f(glGetUniformLocation(replace_program, "capture"), crop.x, crop.y, crop.width, crop.height);
+    glUniform4f(replace_uniforms.capture, crop.x, crop.y, crop.width, crop.height);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, storage.snapshot);
-    glUniform1i(glGetUniformLocation(replace_program, "sharp"), 0);
+    glUniform1i(replace_uniforms.sharp, 0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, filtered);
-    glUniform1i(glGetUniformLocation(replace_program, "filtered"), 1);
+    glUniform1i(replace_uniforms.filtered, 1);
     glEnable(GL_SCISSOR_TEST);
     for (const auto& draw : batch) {
       const Rect bounds = TransformBounds(ComposeTransform(to_pixels, draw.transform), draw.command->rect);
@@ -1164,12 +1250,25 @@ private:
       const Pixels output = ToPixels(bounds.Intersection(clip), width, height);
       if (output.Empty()) continue;
       glScissor(output.x, output.y, output.width, output.height);
-      glUniform4f(glGetUniformLocation(replace_program, "clip"), clip.x, clip.y, clip.x + clip.width,
-                  clip.y + clip.height);
-      glUniform4f(glGetUniformLocation(replace_program, "rect"), bounds.x, bounds.y, bounds.width, bounds.height);
+      glUniform4f(replace_uniforms.clip, clip.x, clip.y, clip.x + clip.width, clip.y + clip.height);
+      glUniform4f(replace_uniforms.rect, bounds.x, bounds.y, bounds.width, bounds.height);
+      float rounded_r0 = -1.0F;
+      float rounded_r1 = -1.0F;
+      if (draw.rounded_clip_count > 0) {
+        const Rect rc0 = TransformBounds(to_pixels, draw.rounded_clips[0].rect);
+        rounded_r0 = draw.rounded_clips[0].corner_radius * to_pixels.m11;
+        glUniform4f(replace_uniforms.rclip0, rc0.x, rc0.y, rc0.width, rc0.height);
+      }
+      if (draw.rounded_clip_count > 1) {
+        const Rect rc1 = TransformBounds(to_pixels, draw.rounded_clips[1].rect);
+        rounded_r1 = draw.rounded_clips[1].corner_radius * to_pixels.m11;
+        glUniform4f(replace_uniforms.rclip1, rc1.x, rc1.y, rc1.width, rc1.height);
+      }
+      glUniform2f(replace_uniforms.rclip_radii, rounded_r0, rounded_r1);
+      glUniform1f(replace_uniforms.alpha, draw.opacity);
       const auto& radii = draw.command->corner_radii;
       const float density = to_pixels.m11 * draw.transform.m11;
-      glUniform4f(glGetUniformLocation(replace_program, "radii"), radii.top_left * density, radii.top_right * density,
+      glUniform4f(replace_uniforms.radii, radii.top_left * density, radii.top_right * density,
                   radii.bottom_right * density, radii.bottom_left * density);
       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
@@ -1189,7 +1288,14 @@ private:
       replace_program = Program(R"(
 precision highp float;
 uniform sampler2D sharp, filtered;
-uniform vec4 rect, radii, capture, clip;
+uniform vec4 rect, radii, capture, clip, rclip0, rclip1;
+uniform vec2 rclip_radii;
+uniform float alpha;
+float rbox_sdf(vec2 p, vec4 b, float r) {
+  vec2 h = b.zw * 0.5;
+  vec2 e = abs(p - b.xy - h) - h + r;
+  return length(max(e, vec2(0.0))) + min(max(e.x, e.y), 0.0) - r;
+}
 void main() {
   vec2 p = gl_FragCoord.xy;
   if (any(lessThan(p, clip.xy)) || any(greaterThanEqual(p, clip.zw))) discard;
@@ -1198,7 +1304,9 @@ void main() {
                                 : (offset.x < 0.0 ? radii.w : radii.z);
   vec2 edge = abs(offset) - rect.zw * 0.5 + radius;
   float distance = length(max(edge, vec2(0.0))) + min(max(edge.x, edge.y), 0.0) - radius;
-  float coverage = clamp(0.5 - distance, 0.0, 1.0);
+  if (rclip_radii.x >= 0.0) distance = max(distance, rbox_sdf(p, rclip0, rclip_radii.x));
+  if (rclip_radii.y >= 0.0) distance = max(distance, rbox_sdf(p, rclip1, rclip_radii.y));
+  float coverage = clamp(0.5 - distance, 0.0, 1.0) * clamp(alpha, 0.0, 1.0);
   vec2 uv = (p - capture.xy) / capture.zw;
   gl_FragColor = mix(texture2D(sharp, uv), texture2D(filtered, uv), coverage);
 }
@@ -1222,6 +1330,28 @@ void main() {
   gl_FragColor = texture2D(image, vec2(gl_FragCoord.x, size.y - gl_FragCoord.y) / size);
 }
 )");
+      replace_uniforms = {
+          glGetUniformLocation(replace_program, "sharp"),
+          glGetUniformLocation(replace_program, "filtered"),
+          glGetUniformLocation(replace_program, "capture"),
+          glGetUniformLocation(replace_program, "clip"),
+          glGetUniformLocation(replace_program, "rect"),
+          glGetUniformLocation(replace_program, "radii"),
+          glGetUniformLocation(replace_program, "rclip0"),
+          glGetUniformLocation(replace_program, "rclip1"),
+          glGetUniformLocation(replace_program, "rclip_radii"),
+          glGetUniformLocation(replace_program, "alpha"),
+      };
+      atlas_uniforms = {
+          glGetUniformLocation(atlas_program, "image"),
+          glGetUniformLocation(atlas_program, "transform"),
+          glGetUniformLocation(atlas_program, "size"),
+          glGetUniformLocation(atlas_program, "offset"),
+      };
+      blit_uniforms = {
+          glGetUniformLocation(blit_program, "image"),
+          glGetUniformLocation(blit_program, "size"),
+      };
       glGenFramebuffers(1, &framebuffer);
       glGenTextures(1, &composite);
       scratch.clear();
@@ -1287,6 +1417,9 @@ void main() {
   GLuint replace_program = 0;
   GLuint atlas_program = 0;
   GLuint blit_program = 0;
+  ReplaceUniforms replace_uniforms{};
+  AtlasUniforms atlas_uniforms{};
+  BlitUniforms blit_uniforms{};
   GLuint framebuffer = 0;
   GLuint composite = 0;
   GLuint quad = 0;
@@ -1339,6 +1472,7 @@ void AndroidRenderer::Initialize(JNIEnv* environment, jclass view_class) {
   pop_clip_ = environment->GetMethodID(view_class, "popClip", "(Landroid/graphics/Canvas;)V");
   push_opacity_ = environment->GetMethodID(view_class, "pushOpacity", "(Landroid/graphics/Canvas;F)V");
   pop_opacity_ = environment->GetMethodID(view_class, "popOpacity", "(Landroid/graphics/Canvas;)V");
+  push_translate_ = environment->GetMethodID(view_class, "pushTranslate", "(Landroid/graphics/Canvas;FF)V");
   push_transform_ = environment->GetMethodID(view_class, "pushTransform", "(Landroid/graphics/Canvas;FFFFFF)V");
   pop_transform_ = environment->GetMethodID(view_class, "popTransform", "(Landroid/graphics/Canvas;)V");
 
@@ -1346,9 +1480,8 @@ void AndroidRenderer::Initialize(JNIEnv* environment, jclass view_class) {
       view_class, "beginBackdropCanvas", "(Landroid/graphics/Canvas;I)Landroid/graphics/Canvas;");
   finish_backdrop_ = environment->GetMethodID(
       view_class, "finishBackdropCanvas", "(Landroid/graphics/Canvas;Landroid/graphics/Canvas;F)V");
-  backdrop_pixels_ = environment->GetMethodID(
-      view_class, "backdropPixels", "(Landroid/graphics/Canvas;)Ljava/nio/ByteBuffer;");
-  backdrop_stride_ = environment->GetMethodID(view_class, "backdropStride", "(Landroid/graphics/Canvas;)I");
+  backdrop_crop_pixels_ = environment->GetMethodID(
+      view_class, "backdropCropPixels", "(Landroid/graphics/Canvas;IIII)Ljava/nio/ByteBuffer;");
   make_backdrop_bitmap_ = environment->GetMethodID(
       view_class, "makeBackdropBitmap", "(IILjava/nio/ByteBuffer;)Landroid/graphics/Bitmap;");
   draw_backdrop_ = environment->GetMethodID(
@@ -1369,7 +1502,7 @@ void AndroidRenderer::Initialize(JNIEnv* environment, jclass view_class) {
       !push_gpu_backdrop_tile_ || !end_gpu_backdrop_) {
     throw std::runtime_error("HuxerUI Android GPU backdrop methods do not match the platform backend");
   }
-  if (!begin_backdrop_ || !finish_backdrop_ || !backdrop_pixels_ || !backdrop_stride_ || !make_backdrop_bitmap_ ||
+  if (!begin_backdrop_ || !finish_backdrop_ || !backdrop_crop_pixels_ || !make_backdrop_bitmap_ ||
       !draw_backdrop_ || !get_width_ || !get_height_ || !backdrop_density_) {
     throw std::runtime_error("HuxerUI Android backdrop methods do not match the platform backend");
   }
@@ -1379,7 +1512,8 @@ void AndroidRenderer::Initialize(JNIEnv* environment, jclass view_class) {
       draw_border_ == nullptr || draw_shadow_ == nullptr || fill_brush_path_ == nullptr ||
       stroke_brush_path_ == nullptr || draw_path_shadow_ == nullptr || push_clip_ == nullptr ||
       push_path_clip_ == nullptr || pop_clip_ == nullptr ||
-      push_opacity_ == nullptr || pop_opacity_ == nullptr || push_transform_ == nullptr || pop_transform_ == nullptr) {
+      push_opacity_ == nullptr || pop_opacity_ == nullptr || push_translate_ == nullptr ||
+      push_transform_ == nullptr || pop_transform_ == nullptr) {
     throw std::runtime_error("HuxerUI Android renderer methods do not match the platform backend");
   }
 }
@@ -1995,23 +2129,29 @@ void AndroidRenderer::RenderBackdrop(JNIEnv* environment, jobject view, jobject 
   const auto& batch = range.batches[range.batch_index];
   if (batch[range.draw_index].command_index != range.cursor - 1) return;
   if (range.draw_index == 0) {
-    auto pixels = android::LocalRef<jobject>(
-        environment, environment->CallObjectMethod(view, backdrop_pixels_, canvas));
-    if (pixels && !environment->ExceptionCheck()) {
-      const auto stride = environment->CallIntMethod(view, backdrop_stride_, canvas);
-      auto* buffer = static_cast<const std::byte*>(environment->GetDirectBufferAddress(pixels.Get()));
-      const auto size = environment->GetDirectBufferCapacity(pixels.Get());
-      if (buffer && size > 0 && !environment->ExceptionCheck()) {
-        if (!backdrop_) backdrop_ = std::make_unique<BackdropRenderer>();
-        if (backdrop_->Filter({buffer, static_cast<std::size_t>(size)}, range.width, range.height, stride,
-                              range.scale, batch, range.filtered_bounds)) {
-          // This buffer borrows the filter's storage. makeBackdropBitmap copies the pixels before returning.
-          auto output = android::LocalRef<jobject>(
-              environment, environment->NewDirectByteBuffer(backdrop_->pixels.data(), backdrop_->pixels.size()));
-          if (output && !environment->ExceptionCheck()) {
-            range.filtered = android::LocalRef<jobject>(environment, environment->CallObjectMethod(
-                view, make_backdrop_bitmap_, static_cast<jint>(range.filtered_bounds.width),
-                static_cast<jint>(range.filtered_bounds.height), output.Get()));
+    const auto crop = BackdropRenderer::ComputeCropBounds(range.width, range.height, range.scale, batch);
+    if (!crop.Empty()) {
+      auto pixels = android::LocalRef<jobject>(
+          environment,
+          environment->CallObjectMethod(
+              view, backdrop_crop_pixels_, canvas, crop.left, crop.top, crop.width, crop.height));
+      if (pixels && !environment->ExceptionCheck()) {
+        auto* buffer = static_cast<const std::byte*>(environment->GetDirectBufferAddress(pixels.Get()));
+        const auto size = environment->GetDirectBufferCapacity(pixels.Get());
+        if (buffer && size > 0 && !environment->ExceptionCheck()) {
+          if (!backdrop_) backdrop_ = std::make_unique<BackdropRenderer>();
+          if (backdrop_->FilterCrop({buffer, static_cast<std::size_t>(size)}, crop, range.scale, batch,
+                                    range.filtered_bounds)) {
+            // This buffer borrows the filter's storage. makeBackdropBitmap copies the pixels before returning.
+            auto output = android::LocalRef<jobject>(
+                environment, environment->NewDirectByteBuffer(backdrop_->pixels.data(), backdrop_->pixels.size()));
+            if (output && !environment->ExceptionCheck()) {
+              range.filtered = android::LocalRef<jobject>(
+                  environment,
+                  environment->CallObjectMethod(
+                      view, make_backdrop_bitmap_, static_cast<jint>(range.filtered_bounds.width),
+                      static_cast<jint>(range.filtered_bounds.height), output.Get()));
+            }
           }
         }
       }
@@ -2061,20 +2201,16 @@ void AndroidRenderer::RenderCommand(JNIEnv* environment, jobject view, jobject c
   environment->CallVoidMethod(view, pop_clip_, canvas);
 }
 
-void AndroidRenderer::RenderCommand(
-    JNIEnv* environment, jobject view, jobject canvas, const PushTransformCommand& command
-) {
+void AndroidRenderer::RenderCommand(JNIEnv* environment, jobject view, jobject canvas,
+                                    const PushTransformCommand& command) {
+  const auto& transform = command.transform;
+  if (transform.m11 == 1.0F && transform.m12 == 0.0F && transform.m21 == 0.0F && transform.m22 == 1.0F) {
+    environment->CallVoidMethod(view, push_translate_, canvas, transform.translate_x, transform.translate_y);
+    return;
+  }
   environment->CallVoidMethod(
-      view,
-      push_transform_,
-      canvas,
-      command.transform.m11,
-      command.transform.m12,
-      command.transform.m21,
-      command.transform.m22,
-      command.transform.translate_x,
-      command.transform.translate_y
-  );
+      view, push_transform_, canvas, transform.m11, transform.m12, transform.m21, transform.m22,
+      transform.translate_x, transform.translate_y);
 }
 
 void AndroidRenderer::RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const PopTransformCommand&) {

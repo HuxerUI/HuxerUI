@@ -1090,6 +1090,11 @@ bool RenderSceneHasBackdrop(const RenderNode* root) {
 
 std::vector<BackdropBatch> PlanBackdropBatches(
     const RenderNode& root, std::size_t first, std::size_t count, float pixel_padding, BackdropReplayBounds* replay) {
+  struct RoundedClipStack {
+    std::array<BackdropRoundedClip, 2> items{};
+    std::uint8_t count = 0;
+  };
+
   struct Planner {
     std::size_t first;
     std::size_t count;
@@ -1106,12 +1111,68 @@ std::vector<BackdropBatch> PlanBackdropBatches(
       return transform.m12 == 0.0F && transform.m21 == 0.0F;
     }
 
+    static bool IsUniformPositiveAxisAligned(Transform2D transform) {
+      return transform.m11 > 0.0F && transform.m11 == transform.m22 && IsAxisAligned(transform);
+    }
+
     static bool IsRectangular(const PushClipCommand& clip, Transform2D transform) {
       return clip.corner_radius == 0.0F && IsAxisAligned(transform);
     }
 
     static bool IsRectangular(const PushPathClipCommand&, Transform2D) {
       return false;
+    }
+
+    bool TryAddRoundedClip(const PushClipCommand& clip, Transform2D transform, RoundedClipStack& rounded_clips) const {
+      if (clip.corner_radius <= 0.0F || !IsUniformPositiveAxisAligned(transform) ||
+          rounded_clips.count >= rounded_clips.items.size()) {
+        return false;
+      }
+      const Rect world = TransformBounds(transform, clip.rect);
+      const float max_radius = 0.5F * std::min(world.width, world.height);
+      if (max_radius <= 0.0F) {
+        return true;
+      }
+      if (replay != nullptr) {
+        rounded_clips.items[rounded_clips.count] = {world, std::min(clip.corner_radius * transform.m11, max_radius)};
+      }
+      ++rounded_clips.count;
+      return true;
+    }
+
+    bool TryAddRoundedClip(const PushPathClipCommand&, Transform2D, RoundedClipStack&) const {
+      return false;
+    }
+
+    static std::size_t CountSubtreeBackdrops(const RenderNode& node, std::size_t limit = 2) {
+      if (!node.visible || node.opacity <= 0.0F) {
+        return 0;
+      }
+      std::size_t total = 0;
+      const auto count_drawing = [&](const Drawing& drawing) {
+        if (!BackdropAccess::HasCommands(drawing)) {
+          return;
+        }
+        for (const auto& command : drawing.Commands()) {
+          if (std::holds_alternative<DrawBackdropCommand>(command) && ++total >= limit) {
+            return;
+          }
+        }
+      };
+      count_drawing(node.content);
+      if (total >= limit) {
+        return total;
+      }
+      for (const RenderNode* child : node.children) {
+        if (child != nullptr) {
+          total += CountSubtreeBackdrops(*child, limit - total);
+          if (total >= limit) {
+            return total;
+          }
+        }
+      }
+      count_drawing(node.foreground);
+      return total;
     }
 
     static double Area(Rect rect) {
@@ -1125,7 +1186,8 @@ std::vector<BackdropBatch> PlanBackdropBatches(
     }
 
     void Add(const DrawBackdropCommand& command, std::size_t index, Transform2D transform,
-             const std::optional<Rect>& clip, bool complex_clip_or_isolated) {
+             const std::optional<Rect>& clip, bool complex_clip_or_isolated, float opacity,
+             const RoundedClipStack& rounded_clips) {
       Rect output = TransformBounds(transform, command.rect);
       if (clip) output = output.Intersection(*clip);
       if (output.IsEmpty() || !InverseTransform(transform)) {
@@ -1148,7 +1210,8 @@ std::vector<BackdropBatch> PlanBackdropBatches(
              initial.m21 == transform.m21 && initial.m22 == transform.m22);
         // The batch captures at its first draw. If intervening paint touches a later read, start a new capture.
         // Limit the union area to avoid capturing mostly empty space between widely separated draws.
-        compatible = (shader == nullptr) == (anchor_shader == nullptr) && (!shader || *shader == *anchor_shader) &&
+        compatible = anchor.opacity == 1.0F && opacity == 1.0F &&
+            (shader == nullptr) == (anchor_shader == nullptr) && (!shader || *shader == *anchor_shader) &&
             settings.blur_sigma == BackdropAccess::Sampling(anchor.command->filter).blur_sigma && same_scale &&
             Area(united) <= (capture_area + Area(read)) * 2.0 &&
             std::ranges::none_of(writes, [&](Rect write) { return TouchesOrIntersects(write, read); });
@@ -1158,7 +1221,8 @@ std::vector<BackdropBatch> PlanBackdropBatches(
         batches.emplace_back();
         united = read;
       }
-      batches.back().push_back({index, &command, transform, clip, complex_clip_or_isolated});
+      batches.back().push_back({index, &command, transform, clip, complex_clip_or_isolated, opacity,
+                                rounded_clips.items, rounded_clips.count});
       capture = united;
       capture_area += Area(read);
       Write(output);
@@ -1172,10 +1236,15 @@ std::vector<BackdropBatch> PlanBackdropBatches(
     }
 
     void VisitDrawing(const Drawing& drawing, Transform2D transform, std::optional<Rect> clip, bool isolated,
-                      bool complex_clip) {
+                      bool complex_clip, float opacity, bool in_opacity_group, RoundedClipStack rounded_clips) {
       const Rect drawing_bounds = TransformBounds(transform, drawing.Bounds());
+      struct SavedClip {
+        std::optional<Rect> clip;
+        bool complex = false;
+        std::uint8_t rounded_count = 0;
+      };
       std::vector<Transform2D> transforms;
-      std::vector<std::pair<std::optional<Rect>, bool>> clips;
+      std::vector<SavedClip> clips;
       for (const auto& command : drawing.Commands()) {
         if (std::holds_alternative<PlacePlatformViewCommand>(command)) {
           leading = false;
@@ -1193,18 +1262,21 @@ std::vector<BackdropBatch> PlanBackdropBatches(
             transform = transforms.back();
             transforms.pop_back();
           } else if constexpr (std::same_as<Command, PushClipCommand> || std::same_as<Command, PushPathClipCommand>) {
-            clips.emplace_back(clip, complex_clip);
-            complex_clip |= !IsRectangular(value, transform);
+            clips.push_back({clip, complex_clip, rounded_clips.count});
+            if (!IsRectangular(value, transform) && !TryAddRoundedClip(value, transform, rounded_clips)) {
+              complex_clip = true;
+            }
             const Rect bounds = TransformBounds(transform, RenderClipBounds(value));
             clip = clip ? clip->Intersection(bounds) : bounds;
           } else if constexpr (std::same_as<Command, PopClipCommand>) {
-            clip = clips.back().first;
-            complex_clip = clips.back().second;
+            clip = clips.back().clip;
+            complex_clip = clips.back().complex;
+            rounded_clips.count = clips.back().rounded_count;
             clips.pop_back();
           } else if (in_slice) {
             if constexpr (std::same_as<Command, DrawBackdropCommand>) {
               leading = false;
-              Add(value, index, transform, clip, isolated || complex_clip);
+              Add(value, index, transform, clip, isolated || complex_clip, opacity, rounded_clips);
             } else {
               Rect bounds = drawing_bounds;
               if constexpr (std::same_as<Command, DrawRectCommand> || std::same_as<Command, DrawTextCommand>) {
@@ -1217,11 +1289,12 @@ std::vector<BackdropBatch> PlanBackdropBatches(
                 const Rect replay_bounds = std::same_as<Command, DrawRectCommand> ? bounds : drawing_bounds;
                 const auto slot = index - first;
                 if (replay->ordinary.size() <= slot) replay->ordinary.resize(slot + 1);
-                replay->ordinary[slot] = {clip ? replay_bounds.Intersection(*clip) : replay_bounds, isolated};
+                replay->ordinary[slot] = {clip ? replay_bounds.Intersection(*clip) : replay_bounds, in_opacity_group};
                 if constexpr (std::same_as<Command, DrawRectCommand>) {
                   const auto* color = std::get_if<Color>(&value.brush.Get());
-                  leading = leading && replay->leading_fills.size() < 4 && !isolated && !complex_clip &&
-                            value.corner_radius == 0.0F && IsAxisAligned(transform) && color && color->alpha == 1.0F;
+                  leading = leading && replay->leading_fills.size() < 4 && !in_opacity_group && !complex_clip &&
+                            rounded_clips.count == 0 && value.corner_radius == 0.0F && IsAxisAligned(transform) &&
+                            color && color->alpha == 1.0F;
                   if (leading) {
                     replay->leading_fills.push_back({index, replay->ordinary[slot].bounds, *color});
                   }
@@ -1241,24 +1314,42 @@ std::vector<BackdropBatch> PlanBackdropBatches(
     }
 
     void Node(const RenderNode& node, Transform2D transform, const std::optional<Rect>& clip, bool isolated = false,
-              bool complex_clip = false) {
+              bool complex_clip = false, float opacity = 1.0F, RoundedClipStack rounded_clips = {}) {
       if (!node.visible || node.opacity <= 0.0F || (cursor >= first && cursor - first >= count)) {
         return;
       }
-      if (node.opacity < 1.0F) Barrier();
-      isolated |= node.opacity < 1.0F;
+      const float local_opacity = std::clamp(node.opacity, 0.0F, 1.0F);
+      if (local_opacity < 1.0F) {
+        Barrier();
+        // A translucent subtree with multiple backdrops or nested fractional opacity requires an isolated group target.
+        if (opacity < 1.0F || CountSubtreeBackdrops(node, 2) > 1) {
+          isolated = true;
+        }
+      }
+      const float resolved_opacity = opacity * local_opacity;
+      const bool in_opacity_group = isolated || resolved_opacity < 1.0F;
       transform = ComposeTransform(transform, ComposeTransform(TranslationTransform(node.offset), node.transform));
-      VisitDrawing(node.content, transform, clip, isolated, complex_clip);
+      VisitDrawing(node.content, transform, clip, isolated, complex_clip, resolved_opacity, in_opacity_group,
+                   rounded_clips);
       const auto child_clip = ResolveClip(clip, transform, node.child_clips);
-      const bool complex_child_clip = complex_clip || std::ranges::any_of(node.child_clips, [&](const RenderClip& local) {
-        return std::visit([&](const auto& command) { return !IsRectangular(command, transform); }, local);
-      });
+      bool complex_child_clip = complex_clip;
+      auto child_rounded = rounded_clips;
+      for (const RenderClip& local : node.child_clips) {
+        std::visit([&](const auto& command) {
+          if (!IsRectangular(command, transform) && !TryAddRoundedClip(command, transform, child_rounded)) {
+            complex_child_clip = true;
+          }
+        }, local);
+      }
       const auto child_transform = ComposeTransform(transform, node.children_transform);
       for (const RenderNode* child : node.children) {
-        if (child != nullptr) Node(*child, child_transform, child_clip, isolated, complex_child_clip);
+        if (child != nullptr) {
+          Node(*child, child_transform, child_clip, isolated, complex_child_clip, resolved_opacity, child_rounded);
+        }
       }
-      VisitDrawing(node.foreground, transform, clip, isolated, complex_clip);
-      if (node.opacity < 1.0F) Barrier();
+      VisitDrawing(node.foreground, transform, clip, isolated, complex_clip, resolved_opacity, in_opacity_group,
+                   rounded_clips);
+      if (local_opacity < 1.0F) Barrier();
     }
   };
 
@@ -1266,6 +1357,117 @@ std::vector<BackdropBatch> PlanBackdropBatches(
   Planner planner{first, count, pixel_padding, replay, 0, {}, {}, {}, 0.0, true};
   planner.Node(root, Transform2D{}, std::nullopt);
   return std::move(planner.batches);
+}
+
+std::optional<Rect> PlanBackdropRepaint(
+    std::span<std::vector<BackdropBatch>> slice_batches, Rect dirty_bounds, Rect viewport, float scale) {
+  const auto clear_all = [&] {
+    for (auto& batches : slice_batches) {
+      batches.clear();
+    }
+  };
+  if (viewport.IsEmpty() || !(scale > 0.0F)) {
+    clear_all();
+    return std::nullopt;
+  }
+  const auto snap = [&](Rect rect) -> Rect {
+    const Rect clamped = rect.Intersection(viewport);
+    if (clamped.IsEmpty()) {
+      return {};
+    }
+    const double left = std::floor(static_cast<double>(clamped.x) * scale) / scale;
+    const double top = std::floor(static_cast<double>(clamped.y) * scale) / scale;
+    const double right = std::ceil(static_cast<double>(clamped.x + clamped.width) * scale) / scale;
+    const double bottom = std::ceil(static_cast<double>(clamped.y + clamped.height) * scale) / scale;
+    return Rect{
+        static_cast<float>(left),
+        static_cast<float>(top),
+        static_cast<float>(std::max(0.0, right - left)),
+        static_cast<float>(std::max(0.0, bottom - top)),
+    }.Intersection(viewport);
+  };
+  Rect required = snap(dirty_bounds);
+  if (required.IsEmpty()) {
+    clear_all();
+    return std::nullopt;
+  }
+
+  struct BatchEnvelope {
+    std::optional<Rect> output;
+    std::optional<Rect> sample;
+    bool active = false;
+  };
+  const float sample_padding = 2.0F / scale;
+  std::vector<std::vector<BatchEnvelope>> envelopes(slice_batches.size());
+  for (std::size_t s = 0; s < slice_batches.size(); ++s) {
+    const auto& batches = slice_batches[s];
+    envelopes[s].resize(batches.size());
+    for (std::size_t b = 0; b < batches.size(); ++b) {
+      BatchEnvelope& env = envelopes[s][b];
+      for (const BackdropDraw& draw : batches[b]) {
+        Rect output = TransformBounds(draw.transform, draw.command->rect);
+        if (draw.clip) {
+          output = output.Intersection(*draw.clip);
+        }
+        if (!output.IsEmpty()) {
+          env.output = UnionBounds(env.output, output);
+        }
+        const Rect sample = TransformBounds(draw.transform, BackdropAccess::SampleBounds(*draw.command));
+        if (!sample.IsEmpty()) {
+          env.sample = UnionBounds(env.sample, Rect{
+              sample.x - sample_padding, sample.y - sample_padding,
+              sample.width + 2.0F * sample_padding, sample.height + 2.0F * sample_padding});
+        }
+      }
+    }
+  }
+
+  bool any_active = false;
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (std::size_t s = slice_batches.size(); s > 0; --s) {
+      auto& slice_env = envelopes[s - 1];
+      for (std::size_t b = slice_env.size(); b > 0; --b) {
+        BatchEnvelope& env = slice_env[b - 1];
+        if (!env.active && env.output.has_value() && TouchesOrIntersects(required, *env.output)) {
+          env.active = true;
+          any_active = true;
+          changed = true;
+          if (env.sample.has_value()) {
+            const Rect next = snap(*UnionBounds(required, *env.sample));
+            if (!next.IsEmpty()) {
+              required = next;
+            }
+          }
+        }
+      }
+    }
+  }
+  if (!any_active) {
+    clear_all();
+    return std::nullopt;
+  }
+  for (std::size_t s = 0; s < slice_batches.size(); ++s) {
+    auto& batches = slice_batches[s];
+    const auto& slice_env = envelopes[s];
+    std::size_t write = 0;
+    for (std::size_t b = 0; b < batches.size(); ++b) {
+      if (slice_env[b].active) {
+        if (write != b) {
+          batches[write] = std::move(batches[b]);
+        }
+        ++write;
+      }
+    }
+    batches.resize(write);
+  }
+  return required;
+}
+
+std::optional<Rect> PlanBackdropRepaint(
+    std::vector<BackdropBatch>& batches, Rect dirty_bounds, Rect viewport, float scale) {
+  return PlanBackdropRepaint(std::span<std::vector<BackdropBatch>>{&batches, 1}, dirty_bounds, viewport, scale);
 }
 
 DamageRegion ComputeDamageRegion(

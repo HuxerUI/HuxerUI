@@ -118,8 +118,7 @@ private:
   // Bitmap-backed Canvas capture, pixel access, and replacement.
   jmethodID begin_backdrop_ = nullptr;
   jmethodID finish_backdrop_ = nullptr;
-  jmethodID backdrop_pixels_ = nullptr;
-  jmethodID backdrop_stride_ = nullptr;
+  jmethodID backdrop_crop_pixels_ = nullptr;
   jmethodID make_backdrop_bitmap_ = nullptr;
   jmethodID draw_backdrop_ = nullptr;
 
@@ -159,6 +158,7 @@ private:
   jmethodID pop_clip_ = nullptr;
   jmethodID push_opacity_ = nullptr;
   jmethodID pop_opacity_ = nullptr;
+  jmethodID push_translate_ = nullptr;
   jmethodID push_transform_ = nullptr;
   jmethodID pop_transform_ = nullptr;
   std::vector<CachedExternalTexture> external_textures_;

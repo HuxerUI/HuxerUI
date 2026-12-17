@@ -41,11 +41,68 @@ using emscripten::val;
 // clang-format off
 EM_JS(emscripten::EM_VAL, CreateWebBackdrop, (), {
   const canvas = document.createElement("canvas");
-  const capture = document.createElement("canvas");
-  const captureContext = capture.getContext("2d");
-  if (!captureContext) return Emval.toHandle(null);
-  const blur = document.createElement("canvas");
-  const blurContext = blur.getContext("2d");
+  const probe = document.createElement("canvas");
+  const probeContext = probe.getContext("2d");
+  if (!probeContext) return Emval.toHandle(null);
+  const supportsFilter = typeof probeContext.filter === "string";
+
+  const surfacePool = new Map();
+  let surfacePoolBytes = 0;
+  const maxSurfaceEntries = 32;
+  const maxSurfaceBytes = 64 * 1024 * 1024;
+
+  function acquireSurfacePair(w, h, needBlur) {
+    const key = w + "x" + h;
+    let entry = surfacePool.get(key);
+    if (entry) {
+      surfacePool.delete(key);
+      if (needBlur && !entry.blurContext) {
+        const blur = document.createElement("canvas");
+        blur.width = w;
+        blur.height = h;
+        const blurContext = blur.getContext("2d");
+        if (blurContext) {
+          entry.blur = blur;
+          entry.blurContext = blurContext;
+          const added = w * h * 4;
+          entry.bytes += added;
+          surfacePoolBytes += added;
+        }
+      }
+      surfacePool.set(key, entry);
+      return entry;
+    }
+    const capture = document.createElement("canvas");
+    capture.width = w;
+    capture.height = h;
+    const captureContext = capture.getContext("2d");
+    if (!captureContext) return null;
+    let blur = null;
+    let blurContext = null;
+    let bytes = w * h * 4;
+    if (needBlur) {
+      blur = document.createElement("canvas");
+      blur.width = w;
+      blur.height = h;
+      blurContext = blur.getContext("2d");
+      if (blurContext) bytes += w * h * 4;
+    }
+    if (bytes > maxSurfaceBytes) {
+      surfacePool.clear();
+      surfacePoolBytes = 0;
+    } else {
+      while (surfacePool.size > 0 &&
+             (surfacePool.size >= maxSurfaceEntries || surfacePoolBytes + bytes > maxSurfaceBytes)) {
+        const [oldKey, oldEntry] = surfacePool.entries().next().value;
+        surfacePoolBytes -= oldEntry.bytes;
+        surfacePool.delete(oldKey);
+      }
+    }
+    entry = { capture, captureContext, blur, blurContext, bytes };
+    surfacePool.set(key, entry);
+    surfacePoolBytes += bytes;
+    return entry;
+  }
 
   let gl, sharp, blurred, maxWidth, maxHeight;
   const programs = new Map();
@@ -165,7 +222,7 @@ void main() {
   const state = {
     capture(context, code, es300, data, count, sigma) {
       output = null;
-      const canBlur = sigma > 0 && blurContext && typeof blurContext.filter === "string";
+      const canBlur = sigma > 0 && supportsFilter;
       if (!canBlur && (!code || gl === null)) return;
       const stride = 22 + count;
       const matrix = index => new DOMMatrix(Array.from(data.subarray(index + 16, index + 22)));
@@ -189,16 +246,14 @@ void main() {
       if (!(w > 0 && h > 0)) return;
 
       try {
-        if (capture.width !== w || capture.height !== h) {
-          capture.width = w;
-          capture.height = h;
-        }
+        const surfaces = acquireSurfacePair(w, h, canBlur);
+        if (!surfaces) return;
+        const { capture, captureContext, blur, blurContext } = surfaces;
         captureContext.globalCompositeOperation = "copy";
         captureContext.drawImage(context.canvas, left, top, w, h, 0, 0, w, h);
 
         let blurredInput = capture;
-        if (canBlur) {
-          if (blur.width !== w || blur.height !== h) { blur.width = w; blur.height = h; }
+        if (canBlur && blurContext) {
           blurContext.globalCompositeOperation = "copy";
           const transform = transforms[0];
           blurContext.filter = "blur(" + sigma * Math.max(Math.hypot(transform.a, transform.b),
@@ -1507,7 +1562,7 @@ void WebRenderer::RenderSceneNode(const RenderNode& node, CommandRange* range, b
     return;
   }
 
-  if (apply_opacity && opacity < 1.0F && range != nullptr && !range->batches.empty() &&
+  if (apply_opacity && opacity < 1.0F && range != nullptr && range->batch_index < range->batches.size() &&
       RenderSceneHasBackdrop(&node)) {
     val canvas = val::global("document").call<val>("createElement", std::string("canvas"));
     canvas.set("width", context_["canvas"]["width"]);
@@ -2021,17 +2076,43 @@ void WebRenderer::DrawTarget(
     context_ = std::move(previous_context);
     return;
   }
-  // Pixels outside a dirty region still include last frame's foreground and cannot serve as the backdrop.
+  // Pixels outside a dirty region still include last frame's foreground and cannot serve as the backdrop unless the
+  // dirty region is expanded across every overlapping backdrop batch's sample bounds.
   CommandRange whole{0, std::numeric_limits<std::size_t>::max(), 0};
   if (RenderSceneHasBackdrop(frame.scene.root)) {
-    if (range == nullptr) range = &whole;
+    if (range == nullptr) {
+      range = &whole;
+    }
     range->batches = PlanBackdropBatches(*frame.scene.root, range->first, range->end - range->first,
-                                         1.0F / display_scale_);
+        1.0F / display_scale_);
   }
-  const bool full_redraw = force_redraw || frame.damage.full || (range != nullptr && !range->batches.empty());
+  const Rect viewport_bounds{0.0F, 0.0F, viewport_.width, viewport_.height};
+  const bool full_redraw = force_redraw || frame.damage.full;
   std::vector<Rect> regions = frame.damage.rects;
   if (full_redraw) {
-    regions = {{0.0F, 0.0F, viewport_.width, viewport_.height}};
+    regions = {viewport_bounds};
+  } else if (range != nullptr && !range->batches.empty()) {
+    std::optional<Rect> damage_union;
+    for (const Rect& rect : frame.damage.rects) {
+      const Rect clamped = rect.Intersection(viewport_bounds);
+      if (!clamped.IsEmpty()) {
+        if (!damage_union.has_value()) {
+          damage_union = clamped;
+        } else {
+          const float left = std::min(damage_union->x, clamped.x);
+          const float top = std::min(damage_union->y, clamped.y);
+          const float right = std::max(damage_union->x + damage_union->width, clamped.x + clamped.width);
+          const float bottom = std::max(damage_union->y + damage_union->height, clamped.y + clamped.height);
+          damage_union = Rect{left, top, right - left, bottom - top};
+        }
+      }
+    }
+    if (!damage_union.has_value()) {
+      range->batches.clear();
+    } else if (const auto repaint =
+                   PlanBackdropRepaint(range->batches, *damage_union, viewport_bounds, display_scale_)) {
+      regions = {*repaint};
+    }
   }
   std::erase_if(regions, [](const Rect& region) { return region.IsEmpty(); });
   if (regions.empty()) {

@@ -294,10 +294,105 @@ TEST_CASE("BackdropReplayRetainsRectangularClipsAndMarksIsolation") {
   CHECK(replay.leading_fills[0].bounds == bounds);
 
   root.child_clips = {PushClipCommand{clip, 3.0F}};
+  detail::BackdropReplayBounds rounded_replay;
+  batches = detail::PlanBackdropBatches(root, 0, 2, 1.0F, &rounded_replay);
+  REQUIRE(batches.size() == 1);
+  CHECK_FALSE(batches[0][0].complex_clip_or_isolated);
+  REQUIRE(batches[0][0].rounded_clip_count == 1);
+  CHECK(batches[0][0].rounded_clips[0] == detail::BackdropRoundedClip{clip, 3.0F});
+  // Callers that omit replay skip rounded-clip geometry recording without changing fallback classification.
+  const auto without_replay = detail::PlanBackdropBatches(root, 0, 2, 1.0F);
+  REQUIRE(without_replay.size() == 1);
+  CHECK_FALSE(without_replay[0][0].complex_clip_or_isolated);
+  CHECK(without_replay[0][0].rounded_clips[0] == detail::BackdropRoundedClip{});
+  // Solid fills behind the root clip remain eligible, while fills inside a rounded clip are excluded.
+  CHECK(rounded_replay.leading_fills.size() == 1);
+  {
+    RenderNode rounded_root;
+    rounded_root.child_clips = {PushClipCommand{clip, 3.0F}};
+    RenderNode inner_bg;
+    PaintContext inner_paint(inner_bg.content, bounds);
+    inner_paint.DrawRect(bounds, Color::White());
+    inner_paint.Finish();
+    rounded_root.children = {&inner_bg, &child};
+    detail::BackdropReplayBounds inner_replay;
+    const auto inner_batches = detail::PlanBackdropBatches(rounded_root, 0, 2, 1.0F, &inner_replay);
+    REQUIRE(inner_batches.size() == 1);
+    CHECK(inner_replay.leading_fills.empty());
+  }
+
+  // More than two nested rounded clips or an arbitrary path clip falls back to complex_clip_or_isolated.
+  root.child_clips = {
+      PushClipCommand{clip, 3.0F},
+      PushClipCommand{clip, 4.0F},
+      PushClipCommand{clip, 5.0F},
+  };
   CHECK(detail::PlanBackdropBatches(root, 0, 2, 1.0F)[0][0].complex_clip_or_isolated);
+  root.child_clips = {PushPathClipCommand{Path::RoundedRect(clip, {2.0F, 6.0F, 2.0F, 6.0F})}};
+  CHECK(detail::PlanBackdropBatches(root, 0, 2, 1.0F)[0][0].complex_clip_or_isolated);
+
+  // A single-backdrop translucent subtree preserves its resolved opacity without forcing software isolation, whereas
+  // multi-backdrop or nested translucent subtrees mark complex_clip_or_isolated.
   root.child_clips.clear();
   child.opacity = 0.5F;
-  CHECK(detail::PlanBackdropBatches(root, 0, 2, 1.0F)[0][0].complex_clip_or_isolated);
+  batches = detail::PlanBackdropBatches(root, 0, 2, 1.0F);
+  REQUIRE(batches.size() == 1);
+  CHECK_FALSE(batches[0][0].complex_clip_or_isolated);
+  CHECK(batches[0][0].opacity == Catch::Approx(0.5F));
+
+  RenderNode second_effect;
+  {
+    PaintContext second_paint(second_effect.content, bounds);
+    second_paint.DrawBackdrop({8.0F, 8.0F, 16.0F, 16.0F}, BackdropFilter::GaussianBlur(4.0F));
+    second_paint.Finish();
+  }
+  child.children = {&second_effect};
+  batches = detail::PlanBackdropBatches(root, 0, 3, 1.0F);
+  REQUIRE(batches.size() == 2);
+  CHECK(batches[0][0].complex_clip_or_isolated);
+  CHECK(batches[1][0].complex_clip_or_isolated);
+}
+
+TEST_CASE("PlanBackdropRepaintPrunesInactiveBatchesAndExpandsTransitiveSamples") {
+  constexpr Rect viewport{0.0F, 0.0F, 400.0F, 300.0F};
+  RenderNode root;
+  RenderNode top_bar;
+  RenderNode bottom_bar;
+  RenderNode bottom_pill;
+  {
+    PaintContext p(top_bar.content, {0.0F, 0.0F, 400.0F, 48.0F});
+    p.DrawBackdrop({16.0F, 8.0F, 160.0F, 36.0F}, BackdropFilter::GaussianBlur(4.0F));
+    p.Finish();
+  }
+  {
+    PaintContext p(bottom_bar.content, {0.0F, 0.0F, 400.0F, 300.0F});
+    p.DrawBackdrop({20.0F, 220.0F, 360.0F, 56.0F}, BackdropFilter::GaussianBlur(6.0F));
+    p.DrawRect({20.0F, 220.0F, 360.0F, 56.0F}, Color::Rgb(20, 24, 36, 0.25F));
+    p.Finish();
+  }
+  {
+    PaintContext p(bottom_pill.content, {0.0F, 0.0F, 400.0F, 300.0F});
+    p.DrawBackdrop({40.0F, 228.0F, 96.0F, 40.0F}, BackdropFilter::GaussianBlur(4.0F));
+    p.Finish();
+  }
+  root.children = {&top_bar, &bottom_bar, &bottom_pill};
+  const auto planned = detail::PlanBackdropBatches(root, 0, 10, 0.5F);
+  REQUIRE(planned.size() == 3);
+
+  // Damage outside all backdrop outputs prunes every batch and returns nullopt.
+  auto idle_batches = planned;
+  CHECK_FALSE(detail::PlanBackdropRepaint(idle_batches, {100.0F, 100.0F, 40.0F, 40.0F}, viewport, 2.0F).has_value());
+  CHECK(idle_batches.empty());
+
+  // Damage touching only the stacked pill transitively retains bottom_bar and bottom_pill while pruning top_bar.
+  auto stacked_batches = planned;
+  const auto repaint = detail::PlanBackdropRepaint(stacked_batches, {50.0F, 232.0F, 20.0F, 20.0F}, viewport, 2.0F);
+  REQUIRE(repaint.has_value());
+  REQUIRE(stacked_batches.size() == 2);
+  CHECK(stacked_batches[0][0].command_index == planned[1][0].command_index);
+  CHECK(stacked_batches[1][0].command_index == planned[2][0].command_index);
+  CHECK(repaint->x <= 2.0F);
+  CHECK(repaint->y >= 200.0F);
 }
 
 TEST_CASE("PlanBackdropBlurUsesCompactPassForSmallSigmaAndDownsamplesLargeRadius") {

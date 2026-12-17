@@ -1,7 +1,12 @@
 #pragma once
 
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <span>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <huxerui/paint.h>
 
@@ -95,12 +100,22 @@ struct BackdropAccess {
 
 bool RenderSceneHasBackdrop(const RenderNode* root);
 
+struct BackdropRoundedClip {
+  Rect rect;
+  float corner_radius = 0.0F;
+
+  bool operator==(const BackdropRoundedClip&) const = default;
+};
+
 struct BackdropDraw {
   std::size_t command_index;
   const DrawBackdropCommand* command;
   Transform2D transform;
   std::optional<Rect> clip;
   bool complex_clip_or_isolated = false;
+  float opacity = 1.0F;
+  std::array<BackdropRoundedClip, 2> rounded_clips{};
+  std::uint8_t rounded_clip_count = 0;
 };
 
 using BackdropBatch = std::vector<BackdropDraw>;
@@ -126,6 +141,13 @@ struct BackdropReplayBounds {
 std::vector<BackdropBatch> PlanBackdropBatches(
     const RenderNode& root, std::size_t first, std::size_t count, float pixel_padding,
     BackdropReplayBounds* replay = nullptr);
+
+// Prunes batches that do not contribute to dirty_bounds and returns the pixel-aligned repaint bounds within viewport.
+std::optional<Rect> PlanBackdropRepaint(
+    std::span<std::vector<BackdropBatch>> slice_batches, Rect dirty_bounds, Rect viewport, float scale);
+
+std::optional<Rect> PlanBackdropRepaint(
+    std::vector<BackdropBatch>& batches, Rect dirty_bounds, Rect viewport, float scale);
 
 struct BackdropBlurStep {
   int width = 0;

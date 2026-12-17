@@ -878,18 +878,32 @@ public:
   LinuxBackdrop(const LinuxBackdrop&) = delete;
   LinuxBackdrop& operator=(const LinuxBackdrop&) = delete;
   ~LinuxBackdrop() {
-    if (context_ == nullptr) return;
+    if (context_ == nullptr) {
+      return;
+    }
     auto* previous = gdk_gl_context_get_current();
     gdk_gl_context_make_current(context_);
-    for (const auto& program : programs_) glDeleteProgram(program.name);
-    glDeleteProgram(blur_program_);
-    glDeleteProgram(resample_program_);
+    for (const auto& item : programs_) {
+      if (item.program.id) {
+        glDeleteProgram(item.program.id);
+      }
+    }
+    if (blur_program_.id) {
+      glDeleteProgram(blur_program_.id);
+    }
+    if (resample_program_.id) {
+      glDeleteProgram(resample_program_.id);
+    }
     glDeleteFramebuffers(1, &framebuffer_);
     glDeleteTextures(3, textures_.data());
     for (const auto& entry : pyramid_) {
-      if (entry.texture) glDeleteTextures(1, &entry.texture);
+      if (entry.texture) {
+        glDeleteTextures(1, &entry.texture);
+      }
     }
-    if (pyramid_scratch_.texture) glDeleteTextures(1, &pyramid_scratch_.texture);
+    if (pyramid_scratch_.texture) {
+      glDeleteTextures(1, &pyramid_scratch_.texture);
+    }
     glDeleteBuffers(1, &vertices_);
     glDeleteVertexArrays(1, &vertex_array_);
     glDeleteTextures(1, &input_);
@@ -902,79 +916,119 @@ public:
   }
 
   cairo_surface_t* Filter(cairo_surface_t* surface, Transform2D to_pixels, const BackdropBatch& batch, Point& origin) {
-    if (cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE) return nullptr;
+    if (cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE) {
+      return nullptr;
+    }
     struct CurrentContext {
       GdkGLContext* previous = gdk_gl_context_get_current();
       ~CurrentContext() {
-        if (previous) gdk_gl_context_make_current(previous);
-        else gdk_gl_context_clear_current();
+        if (previous) {
+          gdk_gl_context_make_current(previous);
+        } else {
+          gdk_gl_context_clear_current();
+        }
       }
     } restore;
-    if (!Prepare()) return nullptr;
+    if (!Prepare()) {
+      return nullptr;
+    }
 
-    double offset_x = 0;
-    double offset_y = 0;
+    double offset_x = 0.0;
+    double offset_y = 0.0;
     cairo_surface_get_device_offset(surface, &offset_x, &offset_y);
     to_pixels.translate_x += static_cast<float>(offset_x);
     to_pixels.translate_y += static_cast<float>(offset_y);
     const int width = cairo_image_surface_get_width(surface);
     const int height = cairo_image_surface_get_height(surface);
-    int left = width, top = height, right = 0, bottom = 0;
+    int left = width;
+    int top = height;
+    int right = 0;
+    int bottom = 0;
     for (const auto& draw : batch) {
       const auto transform = ComposeTransform(to_pixels, draw.transform);
       const Rect read = TransformBounds(transform, BackdropAccess::SampleBounds(*draw.command));
       const auto pixel = [](double value, int limit) {
-        return static_cast<int>(std::clamp(value, 0.0, double(limit)));
+        return static_cast<int>(std::clamp(value, 0.0, static_cast<double>(limit)));
       };
-      left = std::min(left, pixel(std::floor(read.x) - 1, width));
-      top = std::min(top, pixel(std::floor(read.y) - 1, height));
-      right = std::max(right, pixel(std::ceil(read.x + read.width) + 1, width));
-      bottom = std::max(bottom, pixel(std::ceil(read.y + read.height) + 1, height));
+      left = std::min(left, pixel(std::floor(read.x) - 1.0, width));
+      top = std::min(top, pixel(std::floor(read.y) - 1.0, height));
+      right = std::max(right, pixel(std::ceil(read.x + read.width) + 1.0, width));
+      bottom = std::max(bottom, pixel(std::ceil(read.y + read.height) + 1.0, height));
     }
-    if (right <= left || bottom <= top) return nullptr;
-    const int capture_width = right - left, capture_height = bottom - top;
+    if (right <= left || bottom <= top) {
+      return nullptr;
+    }
+    const int capture_width = right - left;
+    const int capture_height = bottom - top;
     const Point capture{static_cast<float>(left), static_cast<float>(top)};
-    pixels_.resize(std::size_t(capture_width) * capture_height * 4);
+    pixels_.resize(static_cast<std::size_t>(capture_width) * static_cast<std::size_t>(capture_height) * 4U);
     cairo_surface_flush(surface);
     const int stride = cairo_image_surface_get_stride(surface);
     const auto* data = cairo_image_surface_get_data(surface);
     for (int y = 0; y < capture_height; ++y) {
       const auto* input = reinterpret_cast<const std::uint32_t*>(data + (top + y) * stride) + left;
-      auto* rgba = pixels_.data() + std::size_t(y) * capture_width * 4;
+      auto* rgba = pixels_.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(capture_width) * 4U;
       for (int x = 0; x < capture_width; ++x) {
-        auto value = input[x];
-        rgba[4 * x] = value >> 16;
-        rgba[4 * x + 1] = value >> 8;
-        rgba[4 * x + 2] = value;
-        rgba[4 * x + 3] = value >> 24;
+        const auto value = input[x];
+        rgba[4 * x] = static_cast<unsigned char>(value >> 16);
+        rgba[4 * x + 1] = static_cast<unsigned char>(value >> 8);
+        rgba[4 * x + 2] = static_cast<unsigned char>(value);
+        rgba[4 * x + 3] = static_cast<unsigned char>(value >> 24);
       }
     }
-    if (!Upload(input_, capture_width, capture_height, pixels_.data())) return nullptr;
+    if (!Upload(input_, capture_width, capture_height, pixels_.data())) {
+      return nullptr;
+    }
     const GLuint output = FilterTexture(input_, capture_width, capture_height, capture, to_pixels, batch);
     if (!output || output == input_ || !Read(output, capture_width, capture_height, pixels_.data())) {
       return nullptr;
     }
-    CairoSurfaceHandle result{cairo_image_surface_create(CAIRO_FORMAT_ARGB32, capture_width, capture_height)};
-    if (cairo_surface_status(result.surface) != CAIRO_STATUS_SUCCESS) return nullptr;
-    const int result_stride = cairo_image_surface_get_stride(result.surface);
-    auto* output_data = cairo_image_surface_get_data(result.surface);
+    const int result_stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, capture_width);
+    const std::size_t result_bytes = static_cast<std::size_t>(result_stride) * static_cast<std::size_t>(capture_height);
+    if (result_pixels_.size() < result_bytes) {
+      result_pixels_.resize(result_bytes);
+    }
     for (int y = 0; y < capture_height; ++y) {
-      const auto* rgba = pixels_.data() + std::size_t(y) * capture_width * 4;
-      auto* row = reinterpret_cast<std::uint32_t*>(output_data + y * result_stride);
+      const auto* rgba = pixels_.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(capture_width) * 4U;
+      auto* row = reinterpret_cast<std::uint32_t*>(result_pixels_.data() + y * result_stride);
       for (int x = 0; x < capture_width; ++x) {
-        row[x] = (std::uint32_t(rgba[4 * x + 3]) << 24) | (std::uint32_t(rgba[4 * x]) << 16) |
-                 (std::uint32_t(rgba[4 * x + 1]) << 8) | rgba[4 * x + 2];
+        row[x] = (static_cast<std::uint32_t>(rgba[4 * x + 3]) << 24) |
+                 (static_cast<std::uint32_t>(rgba[4 * x]) << 16) |
+                 (static_cast<std::uint32_t>(rgba[4 * x + 1]) << 8) | rgba[4 * x + 2];
       }
     }
-    cairo_surface_mark_dirty(result.surface);
+    cairo_surface_t* result = cairo_image_surface_create_for_data(
+        result_pixels_.data(), CAIRO_FORMAT_ARGB32, capture_width, capture_height, result_stride);
+    if (cairo_surface_status(result) != CAIRO_STATUS_SUCCESS) {
+      cairo_surface_destroy(result);
+      return nullptr;
+    }
+    cairo_surface_mark_dirty(result);
     origin = {static_cast<float>(left - offset_x), static_cast<float>(top - offset_y)};
-    return cairo_surface_reference(result.surface);
+    return result;
   }
 
 private:
+  struct CompiledProgram {
+    GLuint id = 0;
+    GLint sharp = -1;
+    GLint blurred = -1;
+    GLint capture_size = -1;
+    GLint origin = -1;
+    GLint size = -1;
+    GLint radii = -1;
+    GLint bounds = -1;
+    GLint forward = -1;
+    GLint backward = -1;
+    GLint parameters = -1;
+    GLint axis = -1;
+    GLint sigma = -1;
+    GLint offset = -1;
+  };
+
   struct Program {
     BackdropShader shader;
-    GLuint name;
+    CompiledProgram program;
   };
 
   struct PyramidTexture {
@@ -1016,62 +1070,89 @@ private:
   // Row zero contains the top of the premultiplied sRGB capture.
   GLuint FilterTexture(GLuint source, int width, int height, Point capture_origin, Transform2D to_pixels,
                        const BackdropBatch& batch) {
-    if (width <= 0 || height <= 0 || batch.empty() || !PrepareTextures(width, height)) return 0;
+    if (width <= 0 || height <= 0 || batch.empty() || !EnsurePipelineObjects()) {
+      return 0;
+    }
     const auto& filter = batch.front().command->filter;
     const auto& sampling = BackdropAccess::Sampling(filter);
+    const auto* shader = BackdropAccess::Shader(filter);
     GLuint blurred = source;
     if (sampling.blur_sigma > 0.0F) {
-      if (!blur_program_) blur_program_ = Compile(BlurShader(), 0);
+      if (!blur_program_.id) {
+        blur_program_ = Compile(BlurShader(), 0);
+      }
       const auto scale = [](float x, float y) { return std::hypot(x, y); };
       const auto transform = ComposeTransform(to_pixels, batch.front().transform);
       const float sigma_x = sampling.blur_sigma * scale(transform.m11, transform.m21);
       const float sigma_y = sampling.blur_sigma * scale(transform.m12, transform.m22);
-      if (RunBlur(source, textures_[0], textures_[1], width, height, sigma_x, sigma_y)) {
-        blurred = textures_[1];
+      GLuint candidate = 0;
+      if (RunBlur(source, width, height, sigma_x, sigma_y, shader == nullptr, candidate)) {
+        blurred = candidate;
       }
     }
 
-    const auto* shader = BackdropAccess::Shader(filter);
-    if (shader == nullptr) return blurred;
-    const GLuint program = ProgramFor(*shader, BackdropAccess::Parameters(filter).size());
-    if (!program || !Target(textures_[2], width, height)) return blurred;
+    if (shader == nullptr) {
+      return blurred;
+    }
+    const CompiledProgram& program = ProgramFor(*shader, BackdropAccess::Parameters(filter).size());
+    if (!program.id || !EnsureOutputTexture(width, height) || !Target(textures_[2], width, height)) {
+      return blurred;
+    }
     Use(program);
-    Bind(program, "hui_sharp", source, 0);
-    Bind(program, "hui_blurred", blurred, 1);
-    glUniform2f(glGetUniformLocation(program, "hui_capture_size"), width, height);
+    Bind(program.sharp, source, 0);
+    Bind(program.blurred, blurred, 1);
+    if (program.capture_size >= 0) {
+      glUniform2f(program.capture_size, static_cast<float>(width), static_cast<float>(height));
+    }
 
     glEnable(GL_SCISSOR_TEST);
     for (const auto& draw : batch) {
       const Transform2D matrix = ComposeTransform(to_pixels, draw.transform);
       const auto inverse = InverseTransform(matrix);
-      if (!inverse.has_value()) continue;
+      if (!inverse.has_value()) {
+        continue;
+      }
       const auto& command = *draw.command;
       const Rect output = TransformBounds(matrix, command.rect);
-      const auto pixel = [](float value, int limit) { return static_cast<int>(std::clamp(value, 0.0F, float(limit))); };
+      const auto pixel = [](float value, int limit) {
+        return static_cast<int>(std::clamp(value, 0.0F, static_cast<float>(limit)));
+      };
       const int left = pixel(std::floor(output.x - capture_origin.x), width);
       const int top = pixel(std::floor(output.y - capture_origin.y), height);
       const int right = pixel(std::ceil(output.x + output.width - capture_origin.x), width);
       const int bottom = pixel(std::ceil(output.y + output.height - capture_origin.y), height);
-      if (left >= right || top >= bottom) continue;
+      if (left >= right || top >= bottom) {
+        continue;
+      }
       glScissor(left, top, right - left, bottom - top);
 
-      const auto origin = matrix.Apply({command.rect.x, command.rect.y});
+      const auto draw_origin = matrix.Apply({command.rect.x, command.rect.y});
       const auto& radii = command.corner_radii;
       const auto& outsets = BackdropAccess::Sampling(command.filter).outsets;
-      glUniform2f(glGetUniformLocation(program, "hui_origin"),
-                  origin.x - capture_origin.x, origin.y - capture_origin.y);
-      glUniform2f(glGetUniformLocation(program, "hui_size"), command.rect.width, command.rect.height);
-      glUniform4f(glGetUniformLocation(program, "hui_radii"), radii.top_left, radii.top_right, radii.bottom_right,
-                  radii.bottom_left);
-      glUniform4f(glGetUniformLocation(program, "hui_bounds"), -outsets.left, -outsets.top,
-                  command.rect.width + outsets.right, command.rect.height + outsets.bottom);
+      if (program.origin >= 0) {
+        glUniform2f(program.origin, draw_origin.x - capture_origin.x, draw_origin.y - capture_origin.y);
+      }
+      if (program.size >= 0) {
+        glUniform2f(program.size, command.rect.width, command.rect.height);
+      }
+      if (program.radii >= 0) {
+        glUniform4f(program.radii, radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left);
+      }
+      if (program.bounds >= 0) {
+        glUniform4f(program.bounds, -outsets.left, -outsets.top,
+            command.rect.width + outsets.right, command.rect.height + outsets.bottom);
+      }
       const float forward[]{matrix.m11, matrix.m12, matrix.m21, matrix.m22};
       const float backward[]{inverse->m11, inverse->m12, inverse->m21, inverse->m22};
-      glUniformMatrix2fv(glGetUniformLocation(program, "hui_forward"), 1, GL_FALSE, forward);
-      glUniformMatrix2fv(glGetUniformLocation(program, "hui_backward"), 1, GL_FALSE, backward);
+      if (program.forward >= 0) {
+        glUniformMatrix2fv(program.forward, 1, GL_FALSE, forward);
+      }
+      if (program.backward >= 0) {
+        glUniformMatrix2fv(program.backward, 1, GL_FALSE, backward);
+      }
       const auto parameters = BackdropAccess::Parameters(command.filter);
-      if (!parameters.empty()) {
-        glUniform1fv(glGetUniformLocation(program, "hui_parameters[0]"), parameters.size(), parameters.data());
+      if (!parameters.empty() && program.parameters >= 0) {
+        glUniform1fv(program.parameters, static_cast<GLsizei>(parameters.size()), parameters.data());
       }
       glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
@@ -1080,7 +1161,9 @@ private:
   }
 
   bool Read(GLuint texture, int width, int height, void* rgba) {
-    if (!Target(texture, width, height)) return false;
+    if (!Target(texture, width, height)) {
+      return false;
+    }
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     return glGetError() == GL_NO_ERROR;
@@ -1097,36 +1180,60 @@ private:
     return glGetError() == GL_NO_ERROR;
   }
 
-  GLuint ProgramFor(const BackdropShader& shader, std::size_t parameter_count) {
+  const CompiledProgram& ProgramFor(const BackdropShader& shader, std::size_t parameter_count) {
     for (const auto& item : programs_) {
-      if (item.shader == shader) return item.name;
+      if (item.shader == shader) {
+        return item.program;
+      }
     }
     const auto source = BackdropAccess::Source(shader, BackdropShader::Language::Glsl);
-    const GLuint name = source.empty() ? 0 : Compile(source, parameter_count);
+    const CompiledProgram compiled = source.empty() ? CompiledProgram{} : Compile(source, parameter_count);
     if (programs_.size() == 32) {
-      glDeleteProgram(programs_.front().name);
+      if (programs_.front().program.id) {
+        glDeleteProgram(programs_.front().program.id);
+      }
       programs_.erase(programs_.begin());
     }
-    programs_.push_back({shader, name});
-    return name;
+    programs_.push_back({shader, compiled});
+    return programs_.back().program;
   }
 
-  bool PrepareTextures(int width, int height) {
+  bool EnsurePipelineObjects() {
     if (!framebuffer_) {
       glGenFramebuffers(1, &framebuffer_);
-      glGenTextures(textures_.size(), textures_.data());
+      glGenTextures(static_cast<GLsizei>(textures_.size()), textures_.data());
       glGenBuffers(1, &vertices_);
       glBindBuffer(GL_ARRAY_BUFFER, vertices_);
-      const float strip[]{-1, -1, 1, -1, -1, 1, 1, 1};
+      const float strip[]{-1.0F, -1.0F, 1.0F, -1.0F, -1.0F, 1.0F, 1.0F, 1.0F};
       glBufferData(GL_ARRAY_BUFFER, sizeof(strip), strip, GL_STATIC_DRAW);
     }
-    if (width != width_ || height != height_) {
-      width_ = height_ = 0;
-      for (GLuint texture : textures_) {
-        if (!Upload(texture, width, height, nullptr)) return false;
+    return framebuffer_ != 0;
+  }
+
+  bool EnsureBlurTextures(int width, int height) {
+    if (width != blur_width_ || height != blur_height_) {
+      blur_width_ = blur_height_ = 0;
+      glActiveTexture(GL_TEXTURE0);
+      if (!Upload(textures_[0], width, height, nullptr) || !Upload(textures_[1], width, height, nullptr)) {
+        return false;
       }
-      width_ = width;
-      height_ = height;
+      blur_width_ = width;
+      blur_height_ = height;
+    }
+    return true;
+  }
+
+  bool EnsureOutputTexture(int width, int height) {
+    if (width > out_width_ || height > out_height_) {
+      const int alloc_width = std::max(width, out_width_);
+      const int alloc_height = std::max(height, out_height_);
+      out_width_ = out_height_ = 0;
+      glActiveTexture(GL_TEXTURE0);
+      if (!Upload(textures_[2], alloc_width, alloc_height, nullptr)) {
+        return false;
+      }
+      out_width_ = alloc_width;
+      out_height_ = alloc_height;
     }
     return true;
   }
@@ -1134,12 +1241,16 @@ private:
   bool EnsurePyramidTexture(PyramidTexture& slot, int width, int height) {
     if (!slot.texture) {
       glGenTextures(1, &slot.texture);
-      if (!slot.texture) return false;
+      if (!slot.texture) {
+        return false;
+      }
     }
     if (slot.width != width || slot.height != height) {
       slot.width = slot.height = 0;
       glActiveTexture(GL_TEXTURE0);
-      if (!Upload(slot.texture, width, height, nullptr)) return false;
+      if (!Upload(slot.texture, width, height, nullptr)) {
+        return false;
+      }
       slot.width = width;
       slot.height = height;
     }
@@ -1153,61 +1264,101 @@ private:
     return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
   }
 
-  void Use(GLuint program) const {
+  void Use(const CompiledProgram& program) const {
     glDisable(GL_BLEND);
     glDisable(GL_DITHER);
-    glUseProgram(program);
+    glUseProgram(program.id);
     glBindBuffer(GL_ARRAY_BUFFER, vertices_);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
   }
 
-  static void Bind(GLuint program, const char* name, GLuint texture, GLint unit) {
+  static void Bind(GLint location, GLuint texture, GLint unit) {
     glActiveTexture(GL_TEXTURE0 + unit);
     glBindTexture(GL_TEXTURE_2D, texture);
-    glUniform1i(glGetUniformLocation(program, name), unit);
+    if (location >= 0) {
+      glUniform1i(location, unit);
+    }
   }
 
-  void DrawTexture(GLuint program, GLuint source, int width, int height) const {
+  void DrawTexture(const CompiledProgram& program, GLuint source, int width, int height) const {
     Use(program);
-    Bind(program, "hui_sharp", source, 0);
-    glUniform2f(glGetUniformLocation(program, "hui_capture_size"), width, height);
-    glUniform2f(glGetUniformLocation(program, "hui_size"), width, height);
-    glUniform4f(glGetUniformLocation(program, "hui_bounds"), 0, 0, width, height);
-    constexpr float identity[]{1, 0, 0, 1};
-    glUniformMatrix2fv(glGetUniformLocation(program, "hui_forward"), 1, GL_FALSE, identity);
-    glUniformMatrix2fv(glGetUniformLocation(program, "hui_backward"), 1, GL_FALSE, identity);
-    glUniform2f(glGetUniformLocation(program, "hui_origin"), 0, 0);
+    Bind(program.sharp, source, 0);
+    const auto w = static_cast<float>(width);
+    const auto h = static_cast<float>(height);
+    if (program.capture_size >= 0) {
+      glUniform2f(program.capture_size, w, h);
+    }
+    if (program.size >= 0) {
+      glUniform2f(program.size, w, h);
+    }
+    if (program.bounds >= 0) {
+      glUniform4f(program.bounds, 0.0F, 0.0F, w, h);
+    }
+    constexpr float identity[]{1.0F, 0.0F, 0.0F, 1.0F};
+    if (program.forward >= 0) {
+      glUniformMatrix2fv(program.forward, 1, GL_FALSE, identity);
+    }
+    if (program.backward >= 0) {
+      glUniformMatrix2fv(program.backward, 1, GL_FALSE, identity);
+    }
+    if (program.origin >= 0) {
+      glUniform2f(program.origin, 0.0F, 0.0F);
+    }
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   }
 
   bool DrawResample(GLuint source, GLuint target, int dst_width, int dst_height, float offset_u, float offset_v) {
-    if (!Target(target, dst_width, dst_height)) return false;
-    glUseProgram(resample_program_);
-    glUniform2f(glGetUniformLocation(resample_program_, "hui_offset"), offset_u, offset_v);
+    if (!Target(target, dst_width, dst_height)) {
+      return false;
+    }
+    glUseProgram(resample_program_.id);
+    if (resample_program_.offset >= 0) {
+      glUniform2f(resample_program_.offset, offset_u, offset_v);
+    }
     DrawTexture(resample_program_, source, dst_width, dst_height);
     return glGetError() == GL_NO_ERROR;
   }
 
   bool DrawBlur(GLuint source, GLuint target, int width, int height, float x, float y, float sigma) {
-    if (!Target(target, width, height)) return false;
-    glUseProgram(blur_program_);
-    glUniform2f(glGetUniformLocation(blur_program_, "hui_axis"), x, y);
-    glUniform1f(glGetUniformLocation(blur_program_, "hui_sigma"), sigma);
+    if (!Target(target, width, height)) {
+      return false;
+    }
+    glUseProgram(blur_program_.id);
+    if (blur_program_.axis >= 0) {
+      glUniform2f(blur_program_.axis, x, y);
+    }
+    if (blur_program_.sigma >= 0) {
+      glUniform1f(blur_program_.sigma, sigma);
+    }
     DrawTexture(blur_program_, source, width, height);
     return glGetError() == GL_NO_ERROR;
   }
 
-  bool RunBlur(GLuint source, GLuint target0, GLuint target1, int width, int height, float sigma_x, float sigma_y) {
-    if (!blur_program_) return false;
+  bool RunBlur(
+      GLuint source, int width, int height, float sigma_x, float sigma_y, bool upsample_to_full, GLuint& out_texture) {
+    if (!blur_program_.id) {
+      return false;
+    }
     const BackdropBlurPlan plan = PlanBackdropBlur(width, height, sigma_x, sigma_y);
     if (plan.downsample.empty()) {
-      return DrawBlur(source, target0, width, height, 1.0F, 0.0F, plan.blur_sigma_x) &&
-             DrawBlur(target0, target1, width, height, 0.0F, 1.0F, plan.blur_sigma_y);
+      if (!EnsureBlurTextures(width, height) ||
+          !DrawBlur(source, textures_[0], width, height, 1.0F, 0.0F, plan.blur_sigma_x) ||
+          !DrawBlur(textures_[0], textures_[1], width, height, 0.0F, 1.0F, plan.blur_sigma_y)) {
+        return false;
+      }
+      out_texture = textures_[1];
+      return true;
     }
-    if (!resample_program_) resample_program_ = Compile(ResampleShader(), 0);
-    if (!resample_program_) return false;
-    if (pyramid_.size() < plan.downsample.size()) pyramid_.resize(plan.downsample.size());
+    if (!resample_program_.id) {
+      resample_program_ = Compile(ResampleShader(), 0);
+    }
+    if (!resample_program_.id) {
+      return false;
+    }
+    if (pyramid_.size() < plan.downsample.size()) {
+      pyramid_.resize(plan.downsample.size());
+    }
     GLuint current = source;
     for (std::size_t i = 0; i < plan.downsample.size(); ++i) {
       const auto& step = plan.downsample[i];
@@ -1217,12 +1368,22 @@ private:
       }
       current = pyramid_[i].texture;
     }
-    if (!EnsurePyramidTexture(pyramid_scratch_, plan.blur_width, plan.blur_height)) return false;
-    return DrawBlur(current, pyramid_scratch_.texture, plan.blur_width, plan.blur_height, 1.0F, 0.0F,
-                    plan.blur_sigma_x) &&
-           DrawBlur(pyramid_scratch_.texture, current, plan.blur_width, plan.blur_height, 0.0F, 1.0F,
-                    plan.blur_sigma_y) &&
-           DrawResample(current, target1, width, height, 0.0F, 0.0F);
+    if (!EnsurePyramidTexture(pyramid_scratch_, plan.blur_width, plan.blur_height) ||
+        !DrawBlur(current, pyramid_scratch_.texture, plan.blur_width, plan.blur_height, 1.0F, 0.0F,
+            plan.blur_sigma_x) ||
+        !DrawBlur(pyramid_scratch_.texture, current, plan.blur_width, plan.blur_height, 0.0F, 1.0F,
+            plan.blur_sigma_y)) {
+      return false;
+    }
+    if (!upsample_to_full) {
+      out_texture = current;
+      return true;
+    }
+    if (!EnsureBlurTextures(width, height) || !DrawResample(current, textures_[1], width, height, 0.0F, 0.0F)) {
+      return false;
+    }
+    out_texture = textures_[1];
+    return true;
   }
 
   static std::string_view BlurShader() {
@@ -1270,7 +1431,7 @@ vec4 huxerui_backdrop(HuxerUIBackdropInput data) {
 )";
   }
 
-  static GLuint Compile(std::string_view body, std::size_t parameter_count) {
+  static CompiledProgram Compile(std::string_view body, std::size_t parameter_count) {
     const std::string vertex = "#version 150\n"
         "in vec2 point; void main() { gl_Position = vec4(point, 0., 1.); }";
     std::string fragment = R"(#version 150
@@ -1338,7 +1499,24 @@ void main() {
     }
     glDeleteShader(vs);
     glDeleteShader(fs);
-    return program;
+    CompiledProgram compiled{};
+    compiled.id = program;
+    if (program) {
+      compiled.sharp = glGetUniformLocation(program, "hui_sharp");
+      compiled.blurred = glGetUniformLocation(program, "hui_blurred");
+      compiled.capture_size = glGetUniformLocation(program, "hui_capture_size");
+      compiled.origin = glGetUniformLocation(program, "hui_origin");
+      compiled.size = glGetUniformLocation(program, "hui_size");
+      compiled.radii = glGetUniformLocation(program, "hui_radii");
+      compiled.bounds = glGetUniformLocation(program, "hui_bounds");
+      compiled.forward = glGetUniformLocation(program, "hui_forward");
+      compiled.backward = glGetUniformLocation(program, "hui_backward");
+      compiled.parameters = glGetUniformLocation(program, "hui_parameters[0]");
+      compiled.axis = glGetUniformLocation(program, "hui_axis");
+      compiled.sigma = glGetUniformLocation(program, "hui_sigma");
+      compiled.offset = glGetUniformLocation(program, "hui_offset");
+    }
+    return compiled;
   }
 
   GdkGLContext* context_ = nullptr;
@@ -1348,15 +1526,18 @@ void main() {
   std::array<GLuint, 3> textures_{};
   std::vector<PyramidTexture> pyramid_;
   PyramidTexture pyramid_scratch_{};
-  GLuint blur_program_ = 0;
-  GLuint resample_program_ = 0;
-  int width_ = 0;
-  int height_ = 0;
+  CompiledProgram blur_program_{};
+  CompiledProgram resample_program_{};
+  int blur_width_ = 0;
+  int blur_height_ = 0;
+  int out_width_ = 0;
+  int out_height_ = 0;
   std::vector<Program> programs_;
   GLuint vertex_array_ = 0;
   GLuint input_ = 0;
-  // Reused staging storage for pixel transfers between Cairo and GL.
+  // Reused staging storage for pixel transfers and synchronously blitted filtered surfaces.
   std::vector<unsigned char> pixels_;
+  std::vector<unsigned char> result_pixels_;
   bool failed_ = false;
 };
 
@@ -1458,8 +1639,43 @@ struct LinuxRenderer::Impl {
     for (PathShadowMaskEntry& shadow : path_shadow_masks) {
       cairo_surface_destroy(shadow.surface);
     }
+    for (cairo_surface_t* surface : snapshot_surfaces) {
+      if (surface != nullptr) {
+        cairo_surface_destroy(surface);
+      }
+    }
     ClearTextLayouts();
     g_object_unref(context);
+  }
+
+  cairo_surface_t* AcquireSnapshotSurface(int width, int height) {
+    for (cairo_surface_t*& slot : snapshot_surfaces) {
+      if (slot != nullptr && cairo_surface_get_reference_count(slot) == 1 &&
+          cairo_image_surface_get_width(slot) == width && cairo_image_surface_get_height(slot) == height) {
+        const int stride = cairo_image_surface_get_stride(slot);
+        cairo_surface_flush(slot);
+        std::memset(
+            cairo_image_surface_get_data(slot), 0, static_cast<std::size_t>(stride) * static_cast<std::size_t>(height));
+        cairo_surface_mark_dirty(slot);
+        return cairo_surface_reference(slot);
+      }
+    }
+    cairo_surface_t* created = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+    if (cairo_surface_status(created) != CAIRO_STATUS_SUCCESS) {
+      return created;
+    }
+    for (cairo_surface_t*& slot : snapshot_surfaces) {
+      if (slot == nullptr) {
+        slot = created;
+        return cairo_surface_reference(slot);
+      }
+      if (cairo_surface_get_reference_count(slot) == 1) {
+        cairo_surface_destroy(slot);
+        slot = created;
+        return cairo_surface_reference(slot);
+      }
+    }
+    return created;
   }
 
   void ClearTextLayouts() {
@@ -1733,6 +1949,7 @@ struct LinuxRenderer::Impl {
   LinuxBackdrop backdrop;
   std::vector<ShadowMaskEntry> shadow_masks;
   std::vector<PathShadowMaskEntry> path_shadow_masks;
+  std::array<cairo_surface_t*, 4> snapshot_surfaces{};
   std::vector<unsigned char> blur_scratch;
   std::vector<TextLayoutCacheEntry> text_layouts;
   std::list<CachedTextRun> text_runs;
@@ -2937,7 +3154,7 @@ void LinuxRenderer::Snapshot(GtkSnapshot* snapshot, const RenderFrame& frame, co
     const RasterRange range{first, end};
     const auto batches = PlanBackdropBatches(*frame.scene.root, first, end - first, 1.0F / scale);
     if (batches.empty()) return;
-    CairoSurfaceHandle image{cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height)};
+    CairoSurfaceHandle image{impl_->AcquireSnapshotSurface(width, height)};
     if (cairo_surface_status(image.surface) != CAIRO_STATUS_SUCCESS) return;
     // Replay ordinary paint and intervening textures together until a readable surface is needed.
     if (snapshot_start < first) {
