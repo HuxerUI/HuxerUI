@@ -208,11 +208,113 @@ if (PLATFORM_ID STREQUAL "macos")
     endif ()
 endif ()
 
-# Verify closed-source prebuilt library packaging and huxerui_use_library consumption without source files.
-file(MAKE_DIRECTORY "${LIBRARY_SOURCE}/resources/raw")
+# Verify closed-source prebuilt library packaging with transitive HuxerUI libraries (PUBLIC + PRIVATE + resources),
+# bundled in-project STATIC and SHARED companion targets, and consumption without source files.
+set(OPEN_DEP_SOURCE "${TEST_ROOT}/OpenLens")
+file(MAKE_DIRECTORY "${OPEN_DEP_SOURCE}/include/openlens" "${OPEN_DEP_SOURCE}/src" "${OPEN_DEP_SOURCE}/resources/raw")
+file(WRITE "${OPEN_DEP_SOURCE}/include/openlens/lens.h" "#pragma once\nnamespace openlens {\nint FocalLength();\n}\n")
+file(WRITE "${OPEN_DEP_SOURCE}/src/lens.cpp"
+        "#include <openlens/lens.h>\nnamespace openlens {\nint FocalLength() { return 35; }\n}\n"
+)
+file(WRITE "${OPEN_DEP_SOURCE}/resources/raw/lens_spec.txt" "open-lens-35mm")
+file(WRITE "${OPEN_DEP_SOURCE}/resources/raw/shared_key.txt" "from-open-lens")
+file(WRITE "${OPEN_DEP_SOURCE}/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 3.20)\n"
+        "huxerui_add_library(open_lens SOURCES src/lens.cpp PUBLIC_INCLUDES \"\${CMAKE_CURRENT_SOURCE_DIR}/include\")\n"
+        "add_library(OpenLens::OpenLens ALIAS open_lens)\n"
+        "huxerui_add_resources(open_lens ROOT resources NAMESPACE camera_shared)\n"
+)
+
+set(PRIVATE_DEP_SOURCE "${TEST_ROOT}/PrivateIsp")
+file(MAKE_DIRECTORY
+        "${PRIVATE_DEP_SOURCE}/include/private_isp"
+        "${PRIVATE_DEP_SOURCE}/src"
+        "${PRIVATE_DEP_SOURCE}/resources/raw"
+)
+file(WRITE "${PRIVATE_DEP_SOURCE}/include/private_isp/isp_secret.h"
+        "#pragma once\nnamespace private_isp {\nint GainBoost();\n}\n"
+)
+file(WRITE "${PRIVATE_DEP_SOURCE}/src/isp.cpp"
+        "#include <private_isp/isp_secret.h>\nnamespace private_isp {\nint GainBoost() { return 7; }\n}\n"
+)
+file(WRITE "${PRIVATE_DEP_SOURCE}/resources/raw/isp_lut.txt" "private-isp-lut")
+file(WRITE "${PRIVATE_DEP_SOURCE}/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 3.20)\n"
+        "huxerui_add_library(private_isp SOURCES src/isp.cpp PUBLIC_INCLUDES \"\${CMAKE_CURRENT_SOURCE_DIR}/include\")\n"
+        "add_library(PrivateIsp::PrivateIsp ALIAS private_isp)\n"
+        "huxerui_add_resources(private_isp ROOT resources NAMESPACE private_isp)\n"
+)
+
+file(MAKE_DIRECTORY "${LIBRARY_SOURCE}/native_helpers" "${LIBRARY_SOURCE}/resources/raw" "${LIBRARY_SOURCE}/override/raw")
+file(WRITE "${LIBRARY_SOURCE}/native_helpers/math_helper.cpp" "int camera_native_math_bias() { return 100; }\n")
+file(WRITE "${LIBRARY_SOURCE}/native_helpers/dsp_inner.cpp" "int camera_dsp_inner_seed() { return 8; }\n")
+file(WRITE "${LIBRARY_SOURCE}/native_helpers/dsp_engine.cpp" [=[
+int camera_dsp_inner_seed();
+#if defined(_WIN32)
+__declspec(dllexport)
+#endif
+int camera_dsp_compute(int base) {
+  return base + camera_dsp_inner_seed();
+}
+]=])
 file(WRITE "${LIBRARY_SOURCE}/resources/raw/camera_payload.txt" "closed-source-camera")
+file(WRITE "${LIBRARY_SOURCE}/override/raw/shared_key.txt" "overridden-by-closed-camera")
+file(WRITE "${LIBRARY_SOURCE}/include/huxerui/camera.h" [=[
+#pragma once
+
+#include <huxerui/huxerui.h>
+#include <openlens/lens.h>
+
+namespace huxerui::camera {
+
+void Install(ApplicationContext& app);
+int PipelineScore();
+
+} // namespace huxerui::camera
+]=])
+file(WRITE "${LIBRARY_SOURCE}/src/huxerui_camera.cpp" [=[
+#include <huxerui/camera.h>
+#include <private_isp/isp_secret.h>
+
+int camera_native_math_bias();
+#if defined(_WIN32)
+__declspec(dllimport)
+#endif
+int camera_dsp_compute(int base);
+
+namespace huxerui::camera {
+
+void Install(ApplicationContext&) {}
+
+int PipelineScore() {
+  return openlens::FocalLength() + private_isp::GainBoost() + camera_dsp_compute(camera_native_math_bias());
+}
+
+} // namespace huxerui::camera
+]=])
+
+file(TO_CMAKE_PATH "${OPEN_DEP_SOURCE}" OPEN_DEP_CMAKE_PATH)
+file(TO_CMAKE_PATH "${PRIVATE_DEP_SOURCE}" PRIVATE_DEP_CMAKE_PATH)
 file(APPEND "${LIBRARY_SOURCE}/CMakeLists.txt"
-        "\ntarget_compile_definitions(huxerui_camera PUBLIC HUXERUI_CAMERA_CLOSED_SOURCE=1)\n"
+        "\nhuxerui_add_resources(huxerui_camera ROOT override NAMESPACE camera_shared)\n"
+        "huxerui_use_library(huxerui_camera PUBLIC TARGET OpenLens::OpenLens PATH \"${OPEN_DEP_CMAKE_PATH}\")\n"
+        "huxerui_use_library(huxerui_camera TARGET PrivateIsp::PrivateIsp PATH \"${PRIVATE_DEP_CMAKE_PATH}\")\n"
+        "if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)\n"
+        "    target_compile_definitions(huxerui_camera PUBLIC HUXERUI_CAMERA_CLOSED_SOURCE=1)\n"
+        "    add_library(camera_math_helper STATIC native_helpers/math_helper.cpp)\n"
+        "    set_target_properties(camera_math_helper PROPERTIES POSITION_INDEPENDENT_CODE ON)\n"
+        "    add_library(camera_dsp_inner STATIC native_helpers/dsp_inner.cpp)\n"
+        "    set_target_properties(camera_dsp_inner PROPERTIES POSITION_INDEPENDENT_CODE ON)\n"
+        "    add_library(camera_dsp_engine SHARED native_helpers/dsp_engine.cpp)\n"
+        "    set_target_properties(camera_dsp_engine PROPERTIES VERSION 1.2.0 SOVERSION 1)\n"
+        "    if (WIN32 AND MSVC AND HUXERUI_SDK_STATIC_CRT AND NOT CMAKE_MSVC_RUNTIME_LIBRARY)\n"
+        "        set_target_properties(camera_math_helper camera_dsp_inner camera_dsp_engine PROPERTIES\n"
+        "                MSVC_RUNTIME_LIBRARY \"MultiThreaded$<$<CONFIG:Debug>:Debug>\"\n"
+        "        )\n"
+        "    endif ()\n"
+        "    target_link_libraries(camera_dsp_engine PRIVATE camera_dsp_inner)\n"
+        "    target_link_libraries(huxerui_camera PRIVATE camera_math_helper camera_dsp_engine)\n"
+        "endif ()\n"
 )
 set(PACKAGE_LIBRARY_COMMAND
         "${CLI_EXECUTABLE}" package "${PLATFORM_ID}"
@@ -237,10 +339,26 @@ execute_process(
 if (NOT PACKAGE_LIB_RESULT EQUAL 0)
     message(FATAL_ERROR "Generated library packaging failed:\n${PACKAGE_LIB_OUTPUT}${PACKAGE_LIB_ERROR}")
 endif ()
+if (NOT PACKAGE_LIB_ERROR MATCHES "HuxerUI library dependency 'OpenLens::OpenLens' uses a local path")
+    message(FATAL_ERROR "Expected local PATH dependency warning during packaging, got:\n${PACKAGE_LIB_ERROR}")
+endif ()
 if (NOT EXISTS "${LIBRARY_SOURCE}/dist/CameraKit/CMakeLists.txt"
         OR NOT EXISTS "${LIBRARY_SOURCE}/dist/CameraKit.zip"
         OR EXISTS "${LIBRARY_SOURCE}/dist/CameraKit/src")
     message(FATAL_ERROR "Packaged closed-source library layout is invalid under ${LIBRARY_SOURCE}/dist")
+endif ()
+file(GLOB_RECURSE PACKAGED_LIB_FILES LIST_DIRECTORIES FALSE "${LIBRARY_SOURCE}/dist/CameraKit/lib/*")
+set(FOUND_PACKAGED_DSP FALSE)
+foreach (PACKAGED_FILE IN LISTS PACKAGED_LIB_FILES)
+    if (PACKAGED_FILE MATCHES "camera_dsp_inner")
+        message(FATAL_ERROR "Private static dependency of a bundled SHARED library must not be packaged: ${PACKAGED_FILE}")
+    endif ()
+    if (PACKAGED_FILE MATCHES "camera_dsp_engine")
+        set(FOUND_PACKAGED_DSP TRUE)
+    endif ()
+endforeach ()
+if (NOT FOUND_PACKAGED_DSP)
+    message(FATAL_ERROR "Bundled SHARED library camera_dsp_engine was not staged into dist/CameraKit/lib")
 endif ()
 
 set(VENDOR_ROOT "${TEST_ROOT}/vendor")
@@ -273,7 +391,9 @@ set(CONSUMER_SOURCE "${TEST_ROOT}/ClosedConsumer")
 set(CONSUMER_BUILD "${TEST_ROOT}/consumer-build")
 file(TO_CMAKE_PATH "${VENDOR_ROOT}/CameraKit" VENDOR_CAMERA_PATH)
 file(APPEND "${CONSUMER_SOURCE}/CMakeLists.txt"
-        "\nhuxerui_use_library(closedconsumer TARGET HuxerUI::Camera PATH \"${VENDOR_CAMERA_PATH}\")\n"
+        "\nadd_subdirectory(\"${OPEN_DEP_CMAKE_PATH}\" \"\${CMAKE_CURRENT_BINARY_DIR}/open-lens\" EXCLUDE_FROM_ALL)\n"
+        "add_subdirectory(\"${PRIVATE_DEP_CMAKE_PATH}\" \"\${CMAKE_CURRENT_BINARY_DIR}/private-isp\" EXCLUDE_FROM_ALL)\n"
+        "huxerui_use_library(closedconsumer TARGET HuxerUI::Camera PATH \"${VENDOR_CAMERA_PATH}\")\n"
 )
 file(WRITE "${CONSUMER_SOURCE}/src/app.cpp" [=[
 #include <huxerui/huxerui.h>
@@ -281,11 +401,14 @@ file(WRITE "${CONSUMER_SOURCE}/src/app.cpp" [=[
 #if !defined(HUXERUI_CAMERA_CLOSED_SOURCE)
 #error "Missing exported compile definition from closed-source prebuilt library"
 #endif
+#if __has_include(<private_isp/isp_secret.h>)
+#error "PRIVATE HuxerUI library dependency leaked its headers through closed-source library"
+#endif
 
 using namespace huxerui;
 
 View App() {
-  return Text("Closed-source consumer");
+  return Text(huxerui::camera::PipelineScore() == 150 ? "Score 150" : "Mismatch");
 }
 
 const Application application{
@@ -339,8 +462,24 @@ endif ()
 file(READ "${CONSUMER_BUILD}/huxerui-resources/closedconsumer/package/huxerui/huxerui_camera/raw/camera_payload.txt"
         MERGED_CLOSED_PAYLOAD
 )
-if (NOT MERGED_CLOSED_PAYLOAD STREQUAL "closed-source-camera")
-    message(FATAL_ERROR "Closed-source library resource payload was not merged: ${MERGED_CLOSED_PAYLOAD}")
+file(READ "${CONSUMER_BUILD}/huxerui-resources/closedconsumer/package/huxerui/camera_shared/raw/lens_spec.txt"
+        MERGED_OPEN_LENS_SPEC
+)
+file(READ "${CONSUMER_BUILD}/huxerui-resources/closedconsumer/package/huxerui/camera_shared/raw/shared_key.txt"
+        MERGED_SHARED_OVERRIDE
+)
+file(READ "${CONSUMER_BUILD}/huxerui-resources/closedconsumer/package/huxerui/private_isp/raw/isp_lut.txt"
+        MERGED_PRIVATE_ISP_LUT
+)
+if (NOT MERGED_CLOSED_PAYLOAD STREQUAL "closed-source-camera"
+        OR NOT MERGED_OPEN_LENS_SPEC STREQUAL "open-lens-35mm"
+        OR NOT MERGED_SHARED_OVERRIDE STREQUAL "overridden-by-closed-camera"
+        OR NOT MERGED_PRIVATE_ISP_LUT STREQUAL "private-isp-lut")
+    message(FATAL_ERROR
+            "Closed-source transitive resource merge produced unexpected payloads: "
+            "camera='${MERGED_CLOSED_PAYLOAD}', lens='${MERGED_OPEN_LENS_SPEC}', "
+            "shared='${MERGED_SHARED_OVERRIDE}', isp='${MERGED_PRIVATE_ISP_LUT}'"
+    )
 endif ()
 
 file(REMOVE_RECURSE "${TEST_ROOT}")

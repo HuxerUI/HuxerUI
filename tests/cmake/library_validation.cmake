@@ -353,31 +353,55 @@ endif ()
 
 set(IMPORTED_LIBRARY_TEST_ROOT "${TEST_ROOT}/imported-library")
 set(IMPORTED_LEAF_ROOT "${IMPORTED_LIBRARY_TEST_ROOT}/leaf")
+set(IMPORTED_HIDDEN_ROOT "${IMPORTED_LIBRARY_TEST_ROOT}/hidden")
 set(IMPORTED_PREBUILT_ROOT "${IMPORTED_LIBRARY_TEST_ROOT}/prebuilt")
 set(IMPORTED_APP_ROOT "${IMPORTED_LIBRARY_TEST_ROOT}/app")
 set(IMPORTED_GRAPH_BUILD "${IMPORTED_LIBRARY_TEST_ROOT}/graph-build")
 set(IMPORTED_NATIVE_BUILD "${IMPORTED_LIBRARY_TEST_ROOT}/native-build")
 set(IMPORTED_GRAPH_JSON "${IMPORTED_LIBRARY_TEST_ROOT}/libraries.json")
 file(MAKE_DIRECTORY
-        "${IMPORTED_LEAF_ROOT}"
+        "${IMPORTED_LEAF_ROOT}/include"
+        "${IMPORTED_LEAF_ROOT}/resources/raw"
+        "${IMPORTED_HIDDEN_ROOT}/include"
+        "${IMPORTED_HIDDEN_ROOT}/resources/raw"
         "${IMPORTED_PREBUILT_ROOT}/include"
         "${IMPORTED_APP_ROOT}"
 )
-file(WRITE "${IMPORTED_LEAF_ROOT}/leaf.cpp" "int imported_leaf_value() { return 11; }\n")
+file(WRITE "${IMPORTED_LEAF_ROOT}/include/public_leaf.h" "#pragma once\nint imported_leaf_value();\n")
+file(WRITE "${IMPORTED_LEAF_ROOT}/leaf.cpp" "#include <public_leaf.h>\nint imported_leaf_value() { return 11; }\n")
+file(WRITE "${IMPORTED_LEAF_ROOT}/resources/raw/public_leaf.txt" "public-leaf-res")
 file(WRITE "${IMPORTED_LEAF_ROOT}/CMakeLists.txt"
-        "huxerui_add_library(imported_leaf SOURCES leaf.cpp)\n"
+        "huxerui_add_library(imported_leaf SOURCES leaf.cpp PUBLIC_INCLUDES \"\${CMAKE_CURRENT_SOURCE_DIR}/include\")\n"
+        "huxerui_add_resources(imported_leaf ROOT resources NAMESPACE public_leaf)\n"
         "add_library(ImportedLeaf::ImportedLeaf ALIAS imported_leaf)\n"
 )
-file(WRITE "${IMPORTED_PREBUILT_ROOT}/include/prebuilt_widget.h" "#pragma once\nint imported_leaf_value();\n")
+file(WRITE "${IMPORTED_HIDDEN_ROOT}/include/hidden_private_leaf.h" "#pragma once\nint hidden_leaf_value();\n")
+file(WRITE "${IMPORTED_HIDDEN_ROOT}/hidden.cpp"
+        "#include <hidden_private_leaf.h>\nint hidden_leaf_value() { return 31; }\n"
+)
+file(WRITE "${IMPORTED_HIDDEN_ROOT}/resources/raw/hidden_leaf.txt" "hidden-leaf-res")
+file(WRITE "${IMPORTED_HIDDEN_ROOT}/CMakeLists.txt"
+        "huxerui_add_library(hidden_leaf SOURCES hidden.cpp PUBLIC_INCLUDES \"\${CMAKE_CURRENT_SOURCE_DIR}/include\")\n"
+        "huxerui_add_resources(hidden_leaf ROOT resources NAMESPACE hidden_leaf)\n"
+        "add_library(HiddenLeaf::HiddenLeaf ALIAS hidden_leaf)\n"
+)
+file(WRITE "${IMPORTED_PREBUILT_ROOT}/include/prebuilt_widget.h"
+        "#pragma once\n#include <public_leaf.h>\nint hidden_leaf_value();\n"
+)
 file(WRITE "${IMPORTED_PREBUILT_ROOT}/CMakeLists.txt"
         "add_library(prebuilt_widget INTERFACE IMPORTED GLOBAL)\n"
         "add_library(PrebuiltWidget::PrebuiltWidget ALIAS prebuilt_widget)\n"
         "target_include_directories(prebuilt_widget INTERFACE \"\${CMAKE_CURRENT_SOURCE_DIR}/include\")\n"
         "huxerui_configure_library(prebuilt_widget)\n"
         "huxerui_use_library(prebuilt_widget PUBLIC TARGET ImportedLeaf::ImportedLeaf PATH \"${IMPORTED_LEAF_ROOT}\")\n"
+        "huxerui_use_library(prebuilt_widget TARGET HiddenLeaf::HiddenLeaf PATH \"${IMPORTED_HIDDEN_ROOT}\")\n"
 )
 file(WRITE "${IMPORTED_APP_ROOT}/main.cpp"
-        "#include <prebuilt_widget.h>\nint main() { return imported_leaf_value() == 11 ? 0 : 1; }\n"
+        "#include <prebuilt_widget.h>\n"
+        "#if __has_include(<hidden_private_leaf.h>)\n"
+        "#error \"PRIVATE huxerui_use_library on an IMPORTED library leaked its headers to the consumer\"\n"
+        "#endif\n"
+        "int main() { return (imported_leaf_value() + hidden_leaf_value()) == 42 ? 0 : 1; }\n"
 )
 file(WRITE "${IMPORTED_APP_ROOT}/CMakeLists.txt"
         "cmake_minimum_required(VERSION 3.20)\n"
@@ -420,9 +444,11 @@ file(READ "${IMPORTED_GRAPH_JSON}" IMPORTED_GRAPH_CONTENT)
 string(JSON IMPORTED_GRAPH_COUNT LENGTH "${IMPORTED_GRAPH_CONTENT}" libraries)
 string(JSON IMPORTED_FIRST_TARGET GET "${IMPORTED_GRAPH_CONTENT}" libraries 0 target)
 string(JSON IMPORTED_SECOND_TARGET GET "${IMPORTED_GRAPH_CONTENT}" libraries 1 target)
-if (NOT IMPORTED_GRAPH_COUNT EQUAL 2
+string(JSON IMPORTED_THIRD_TARGET GET "${IMPORTED_GRAPH_CONTENT}" libraries 2 target)
+if (NOT IMPORTED_GRAPH_COUNT EQUAL 3
         OR NOT IMPORTED_FIRST_TARGET STREQUAL "PrebuiltWidget::PrebuiltWidget"
-        OR NOT IMPORTED_SECOND_TARGET STREQUAL "ImportedLeaf::ImportedLeaf")
+        OR NOT IMPORTED_SECOND_TARGET STREQUAL "ImportedLeaf::ImportedLeaf"
+        OR NOT IMPORTED_THIRD_TARGET STREQUAL "HiddenLeaf::HiddenLeaf")
     message(FATAL_ERROR "Imported library graph did not record transitive dependencies:\n${IMPORTED_GRAPH_CONTENT}")
 endif ()
 
@@ -451,6 +477,15 @@ if (NOT IMPORTED_BUILD_RESULT EQUAL 0)
     message(FATAL_ERROR
             "Imported prebuilt library native build failed:\n${IMPORTED_BUILD_OUTPUT}${IMPORTED_BUILD_ERROR}"
     )
+endif ()
+file(READ "${IMPORTED_NATIVE_BUILD}/huxerui-resources/imported_consumer/package/huxerui/public_leaf/raw/public_leaf.txt"
+        PUBLIC_LEAF_RESOURCE
+)
+file(READ "${IMPORTED_NATIVE_BUILD}/huxerui-resources/imported_consumer/package/huxerui/hidden_leaf/raw/hidden_leaf.txt"
+        HIDDEN_LEAF_RESOURCE
+)
+if (NOT PUBLIC_LEAF_RESOURCE STREQUAL "public-leaf-res" OR NOT HIDDEN_LEAF_RESOURCE STREQUAL "hidden-leaf-res")
+    message(FATAL_ERROR "Transitive resources from IMPORTED library dependencies were not merged")
 endif ()
 
 file(REMOVE_RECURSE "${TEST_ROOT}")

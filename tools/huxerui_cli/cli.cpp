@@ -9,6 +9,7 @@
 #include <iterator>
 #include <optional>
 #include <ostream>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -2988,8 +2989,8 @@ PackagedPlatformLibrary PackageLibraryPlatform(const Project& project, const Pla
       BuildLibraryPlatform(platform, context, output);
       const std::string configuration = detail::ProfileConfiguration(profile);
       BuiltLibraryMetadata meta = ReadBuiltLibraryMetadata(context.build_directory, configuration, preferred_target);
-      packaged.archives.push_back(
-          {meta.artifact, std::filesystem::path("x86_64") / configuration / meta.artifact.filename()});
+      StageLibrarySliceBinaries(packaged, project.root, std::filesystem::path("x86_64") / configuration, meta,
+                                profile == "debug");
       packaged.metadata = std::move(meta);
     }
     return packaged;
@@ -3010,7 +3011,7 @@ PackagedPlatformLibrary PackageLibraryPlatform(const Project& project, const Pla
           (CurrentHostId() == "android" || context.abis.size() == 1) ? context.build_directory
                                                                      : context.build_directory / abi;
       BuiltLibraryMetadata meta = ReadBuiltLibraryMetadata(abi_build, configuration, preferred_target);
-      packaged.archives.push_back({meta.artifact, std::filesystem::path(abi) / meta.artifact.filename()});
+      StageLibrarySliceBinaries(packaged, project.root, std::filesystem::path(abi), meta);
       packaged.metadata = std::move(meta);
     }
     const std::filesystem::path android_companion =
@@ -3050,7 +3051,7 @@ PackagedPlatformLibrary PackageLibraryPlatform(const Project& project, const Pla
       BuildLibraryPlatform(platform, context, output);
       const std::string configuration = detail::ProfileConfiguration(context.profile);
       BuiltLibraryMetadata meta = ReadBuiltLibraryMetadata(context.build_directory, configuration, preferred_target);
-      packaged.archives.push_back({meta.artifact, std::filesystem::path(plan.sdk_directory) / meta.artifact.filename()});
+      StageLibrarySliceBinaries(packaged, project.root, std::filesystem::path(plan.sdk_directory), meta);
       packaged.metadata = std::move(meta);
     }
     const std::string public_target =
@@ -3084,7 +3085,7 @@ PackagedPlatformLibrary PackageLibraryPlatform(const Project& project, const Pla
                   : (detail::HostArchitecture() == "arm64" ? std::string("aarch64")
                                                            : std::string(detail::HostArchitecture()));
     }
-    packaged.archives.push_back({meta.artifact, std::filesystem::path(slice) / meta.artifact.filename()});
+    StageLibrarySliceBinaries(packaged, project.root, std::filesystem::path(slice), meta);
     packaged.metadata = std::move(meta);
   }
   return packaged;
@@ -3092,7 +3093,7 @@ PackagedPlatformLibrary PackageLibraryPlatform(const Project& project, const Pla
 
 void PackageLibraryProject(const Project& project, std::span<const PlatformDriver* const> platforms,
                            const std::filesystem::path& huxerui_home, const BuildOptions& options,
-                           std::ostream& output) {
+                           std::ostream& output, std::ostream& error) {
   const LibraryTemplateContext library = ResolvePackagedLibraryTemplate(project);
   const std::string preferred_target =
       library.public_target.empty() ? std::string{} : LibraryImplementationTargetName(library);
@@ -3102,6 +3103,21 @@ void PackageLibraryProject(const Project& project, std::span<const PlatformDrive
   for (const PlatformDriver* platform : platforms) {
     packaged_platforms.push_back(PackageLibraryPlatform(project, *platform, huxerui_home, options, library,
                                                         preferred_target, cmake_environment, output));
+  }
+  if (!packaged_platforms.empty()) {
+    const std::string public_target = library.public_target.empty() ? packaged_platforms.front().metadata.target
+                                                                    : library.public_target;
+    std::set<std::string> warned_local_targets;
+    for (const PackagedPlatformLibrary& packaged : packaged_platforms) {
+      for (const ExportedHuxerUILibraryDependency& dep : packaged.metadata.huxerui_libraries) {
+        if (!dep.origin.starts_with("URL:") && warned_local_targets.insert(dep.target).second) {
+          error << "huxerui: warning: HuxerUI library dependency '" << dep.target
+                << "' uses a local path; consumers must declare '" << dep.target
+                << "' with huxerui_use_library() before '" << public_target
+                << "', or switch it to URL before packaging\n";
+        }
+      }
+    }
   }
   const auto [directory, zip_archive] =
       PublishPrebuiltLibraryPackage(project.root, library, packaged_platforms, cmake_environment);
@@ -3139,7 +3155,7 @@ int RunBuildCommand(std::string_view command, std::span<const std::string_view> 
     return RunCMakeApplication(project, *platforms.front(), huxerui_home, options, output, error);
   }
   if (is_library && options.package) {
-    PackageLibraryProject(project, platforms, huxerui_home, options, output);
+    PackageLibraryProject(project, platforms, huxerui_home, options, output, error);
     return 0;
   }
   for (const PlatformDriver* platform : platforms) {

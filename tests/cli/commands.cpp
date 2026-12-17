@@ -832,8 +832,15 @@ TEST_CASE("HuxerUICliDispatchesLibraryBuildsAndExampleSelection") {
                  << "if [ -n \"$build_dir\" ]; then\n"
                  << "  mkdir -p \"$build_dir/huxerui-integration/chart_kit/Release\"\n"
                  << "  printf 'archive' > \"$build_dir/libchart_kit.a\"\n"
-                 << "  printf 'schema=1\\ntarget=chart_kit\\nartifact=%s/libchart_kit.a\\n' \"$build_dir\" "
-                    "> \"$build_dir/huxerui-integration/chart_kit/Release/library.txt\"\n"
+                 << "  printf 'shared' > \"$build_dir/libchart_dsp.1.0.so\"\n"
+                 << "  {\n"
+                 << "    printf 'schema=1\\ntarget=chart_kit\\nartifact=%s/libchart_kit.a\\n' \"$build_dir\"\n"
+                 << "    printf 'huxerui_library=PUBLIC|OpenUi::OpenUi|"
+                    "URL:https://github.com/acme/open-ui.git@TAG:v1.0.0\\n'\n"
+                 << "    printf 'huxerui_library=PRIVATE|LocalCore::LocalCore|PATH:/workspace/local-core\\n'\n"
+                 << "    printf 'bundled_target=SHARED\\tchart_dsp\\t0\\t%s/libchart_dsp.1.0.so\\tlibchart_dsp.so.1\\t"
+                    "%s/libchart_dsp.1.0.so\\n' \"$build_dir\" \"$build_dir\"\n"
+                 << "  } > \"$build_dir/huxerui-integration/chart_kit/Release/library.txt\"\n"
                  << "fi\n";
     std::ofstream mcpp_script(tools / "mcpp");
     mcpp_script << "#!/bin/sh\n"
@@ -879,8 +886,15 @@ TEST_CASE("HuxerUICliDispatchesLibraryBuildsAndExampleSelection") {
         Invoke(library, {"package", host, "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
     INFO(cmake_library_package.error);
     REQUIRE(cmake_library_package.result == 0);
-    REQUIRE(std::filesystem::is_regular_file(library / "dist/chart-kit/CMakeLists.txt"));
-    REQUIRE(std::filesystem::is_regular_file(library / "dist/chart-kit/lib" / host / "target.cmake"));
+    REQUIRE(cmake_library_package.error.find("HuxerUI library dependency 'LocalCore::LocalCore' uses a local path") !=
+            std::string::npos);
+    const std::string packaged_root_cmake = Read(library / "dist/chart-kit/CMakeLists.txt");
+    REQUIRE(packaged_root_cmake.find("TARGET OpenUi::OpenUi") != std::string::npos);
+    REQUIRE(packaged_root_cmake.find("URL \"https://github.com/acme/open-ui.git\"") != std::string::npos);
+    REQUIRE(packaged_root_cmake.find("if (NOT TARGET LocalCore::LocalCore)") != std::string::npos);
+    const std::string packaged_target_cmake = Read(library / "dist/chart-kit/lib" / host / "target.cmake");
+    REQUIRE(packaged_target_cmake.find("SHARED IMPORTED GLOBAL") != std::string::npos);
+    REQUIRE(packaged_target_cmake.find("libchart_dsp.so.1") != std::string::npos);
     REQUIRE(std::filesystem::is_regular_file(library / "dist/chart-kit.zip"));
   }
 #endif

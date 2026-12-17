@@ -1,3 +1,7 @@
+# Windows WiX Burn/MSI installer target helper (huxerui_add_windows_installer).
+# Downloads and verifies pinned WiX 5 NuGet packages on demand, compiles the out-of-process HuxerUI bootstrapper UI
+# executable (wWinMainCRTStartup + mbanative.dll), and emits installer.json for CLI package assembly.
+
 include_guard(GLOBAL)
 
 function(_huxerui_restore_wix_package package_name archive_sha256 destination)

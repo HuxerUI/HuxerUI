@@ -39,6 +39,7 @@ These documents record the current implementation's ownership, invariants, platf
 ## SDK, build systems, and platforms
 
 - [SDK, CLI, Platform Shell, and Library](sdk-cli.md): SDK layout, project scaffolding, `doctor`/`setup`, watch mode, packaging, and library integration.
+- [CMake Build System](cmake-architecture.md): module layering, `DEFER`/`file(GENERATE)` execution phases, CLI handshake files, and custom target properties.
 - [mcpp Build System](mcpp-build-system.md): C++ modules, `huxerui.rules`, dual-mode libraries, platform toolchains, and packaging.
 - [Build System Integration](../../buildtools/specs/build-system-integration.md): cross-build-system contract checked by the [conformance suite](../../buildtools/cts/README.md).
 - [Web Platform](web.md): browser lifecycle, Canvas 2D rendering, input, IME, storage, `PlatformView`, and platform limits.

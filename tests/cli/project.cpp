@@ -1091,3 +1091,219 @@ TEST_CASE("HuxerUICliRendersAndPublishesPrebuiltLibraryPackages") {
   REQUIRE(std::filesystem::is_regular_file(dist_dir / "lib/web/wasm32/libscave_camera.a"));
   REQUIRE(std::filesystem::is_regular_file(dist_dir / "lib/web/target.cmake"));
 }
+
+TEST_CASE("HuxerUICliStagesTransitiveHuxerUILibrariesAndBundledBinaries") {
+  using namespace huxerui::cli;
+
+  const BuiltLibraryMetadata complex_meta = ParseBuiltLibraryMetadata(
+      "schema=1\n"
+      "target=media_suite\n"
+      "artifact=/build/libmedia_suite.a\n"
+      "resource_package=/build/resources/package\n"
+      "link_libraries=-framework CoreMedia;z\n"
+      "compile_definitions=MEDIA_SUITE=1\n"
+      "link_options=-Wl,-dead_strip\n"
+      "huxerui_library=PUBLIC|OpenUi::OpenUi|URL:https://github.com/acme/open-ui.git@TAG:v1.4.0\n"
+      "huxerui_library=PRIVATE|CoreMath::CoreMath|"
+      "URL:https://github.com/acme/core-math.git@COMMIT:0123456789abcdef0123456789abcdef01234567\n"
+      "huxerui_library=PRIVATE|LocalBase::LocalBase|PATH:/workspace/local-base\n"
+      "bundled_target=STATIC\tinternal_helper\t0\t/build/libinternal_helper.a\t\t/build/libinternal_helper.a\n"
+      "bundled_target=SHARED\tdsp_engine\t0\t/build/libdsp_engine.1.2.0.dylib\tlibdsp_engine.1.dylib\t"
+      "/build/libdsp_engine.dylib\n");
+  REQUIRE(complex_meta.huxerui_libraries.size() == 3);
+  REQUIRE(complex_meta.huxerui_libraries[0] ==
+          ExportedHuxerUILibraryDependency{true, "OpenUi::OpenUi",
+                                           "URL:https://github.com/acme/open-ui.git@TAG:v1.4.0"});
+  REQUIRE(complex_meta.huxerui_libraries[1] ==
+          ExportedHuxerUILibraryDependency{
+              false, "CoreMath::CoreMath",
+              "URL:https://github.com/acme/core-math.git@COMMIT:0123456789abcdef0123456789abcdef01234567"});
+  REQUIRE(complex_meta.huxerui_libraries[2] ==
+          ExportedHuxerUILibraryDependency{false, "LocalBase::LocalBase", "PATH:/workspace/local-base"});
+  REQUIRE(complex_meta.bundled_targets.size() == 2);
+  REQUIRE(complex_meta.bundled_targets[0].kind == BundledLibraryTargetKind::Static);
+  REQUIRE_FALSE(complex_meta.bundled_targets[0].imported);
+  REQUIRE(complex_meta.bundled_targets[1].kind == BundledLibraryTargetKind::Shared);
+  REQUIRE(complex_meta.bundled_targets[1].soname == "libdsp_engine.1.dylib");
+
+  // Reject malformed huxerui_library and bundled_target lines.
+  REQUIRE_THROWS(ParseBuiltLibraryMetadata("schema=1\ntarget=a\nartifact=b\nhuxerui_library=INVALID\n"));
+  REQUIRE_THROWS(ParseBuiltLibraryMetadata("schema=1\ntarget=a\nartifact=b\nhuxerui_library=INTERFACE|X::Y|\n"));
+  REQUIRE_THROWS(ParseBuiltLibraryMetadata("schema=1\ntarget=a\nartifact=b\nbundled_target=STATIC\tonly_two\n"));
+  REQUIRE_THROWS(ParseBuiltLibraryMetadata("schema=1\ntarget=a\nartifact=b\nbundled_target=MODULE\tx\t0\tf\t\tf\n"));
+  REQUIRE_THROWS(ParseBuiltLibraryMetadata("schema=1\ntarget=a\nartifact=b\nbundled_target=SHARED\tx\t2\tf\t\tf\n"));
+
+  // Root CMakeLists.txt renders URL+TAG, URL+COMMIT, and pre-declared local target checks after configure_library.
+  const std::string root_cmake =
+      RenderPrebuiltLibraryRootCMake("media_suite", "Acme::MediaSuite", complex_meta.huxerui_libraries);
+  const std::size_t configure_pos = root_cmake.find("huxerui_configure_library(media_suite)");
+  const std::size_t open_ui_pos = root_cmake.find(
+      "huxerui_use_library(media_suite PUBLIC\n"
+      "        TARGET OpenUi::OpenUi\n"
+      "        URL \"https://github.com/acme/open-ui.git\"\n"
+      "        TAG \"v1.4.0\"\n"
+      ")");
+  const std::size_t core_math_pos = root_cmake.find(
+      "huxerui_use_library(media_suite\n"
+      "        TARGET CoreMath::CoreMath\n"
+      "        URL \"https://github.com/acme/core-math.git\"\n"
+      "        COMMIT \"0123456789abcdef0123456789abcdef01234567\"\n"
+      ")");
+  const std::size_t local_guard_pos = root_cmake.find("if (NOT TARGET LocalBase::LocalBase)");
+  const std::size_t local_use_pos =
+      root_cmake.find("huxerui_use_library(media_suite\n        TARGET LocalBase::LocalBase\n)");
+  REQUIRE(configure_pos != std::string::npos);
+  REQUIRE(open_ui_pos != std::string::npos);
+  REQUIRE(core_math_pos != std::string::npos);
+  REQUIRE(local_guard_pos != std::string::npos);
+  REQUIRE(local_use_pos != std::string::npos);
+  REQUIRE(configure_pos < open_ui_pos);
+  REQUIRE(open_ui_pos < core_math_pos);
+  REQUIRE(core_math_pos < local_guard_pos);
+
+  // Stage slice binaries with project-root ownership checks, SONAME naming, and Windows Debug/Release DLL+import-lib.
+  TemporaryDirectory temporary;
+  const std::filesystem::path project_root = temporary.Path() / "MediaSuite";
+  const std::filesystem::path vendor_dir = project_root / "3rdparty/macos";
+  const std::filesystem::path external_dir = temporary.Path() / "outside-homebrew";
+  std::filesystem::create_directories(vendor_dir);
+  std::filesystem::create_directories(external_dir);
+  const std::filesystem::path vendored_dylib = vendor_dir / "libvendor_codec.dylib";
+  const std::filesystem::path external_dylib = external_dir / "libssl.3.dylib";
+  std::ofstream(vendored_dylib) << "vendored";
+  std::ofstream(external_dylib) << "external";
+
+  BuiltLibraryMetadata mac_slice_meta = complex_meta;
+  mac_slice_meta.bundled_targets.push_back({BundledLibraryTargetKind::Shared, "vendor_codec", true, vendored_dylib,
+                                            "libvendor_codec.dylib", vendored_dylib});
+  PackagedPlatformLibrary mac_packaged{"macos", mac_slice_meta, {}, std::nullopt};
+  StageLibrarySliceBinaries(mac_packaged, project_root, "universal", mac_slice_meta);
+  REQUIRE(mac_packaged.archives.size() == 4);
+  REQUIRE(mac_packaged.archives[0].relative_destination == std::filesystem::path("universal/libmedia_suite.a"));
+  REQUIRE(mac_packaged.archives[1].relative_destination == std::filesystem::path("universal/libinternal_helper.a"));
+  REQUIRE(mac_packaged.archives[2].relative_destination == std::filesystem::path("universal/libdsp_engine.1.dylib"));
+  REQUIRE(mac_packaged.archives[3].relative_destination == std::filesystem::path("universal/libvendor_codec.dylib"));
+  REQUIRE(mac_packaged.bundled_dependencies.size() == 3);
+
+  const std::string mac_target_cmake = RenderPrebuiltPlatformTargetCMake(
+      "macos", "media_suite", "Acme::MediaSuite", mac_packaged.archive_filename, mac_slice_meta,
+      mac_packaged.bundled_dependencies);
+  REQUIRE(mac_target_cmake.find("add_library(_huxerui_prebuilt_media_suite_dep_0_internal_helper STATIC IMPORTED "
+                                "GLOBAL)") != std::string::npos);
+  REQUIRE(mac_target_cmake.find("add_library(_huxerui_prebuilt_media_suite_dep_1_dsp_engine SHARED IMPORTED GLOBAL)") !=
+          std::string::npos);
+  REQUIRE(mac_target_cmake.find("\"$<LINK_ONLY:_huxerui_prebuilt_media_suite_dep_1_dsp_engine>\"") !=
+          std::string::npos);
+
+  const std::string linux_target_cmake = RenderPrebuiltPlatformTargetCMake(
+      "linux", "media_suite", "Acme::MediaSuite", "libmedia_suite.a", mac_slice_meta,
+      mac_packaged.bundled_dependencies);
+  REQUIRE(linux_target_cmake.find("IMPORTED_SONAME \"libdsp_engine.1.dylib\"") != std::string::npos);
+
+  // Windows Debug + Release staging preserves distinct Debug/Release DLL and import .lib names.
+  const std::filesystem::path win_build = temporary.Path() / "win-build";
+  std::filesystem::create_directories(win_build / "Debug");
+  std::filesystem::create_directories(win_build / "Release");
+  const std::filesystem::path dbg_main = win_build / "Debug/media_suite_d.lib";
+  const std::filesystem::path rel_main = win_build / "Release/media_suite.lib";
+  const std::filesystem::path dbg_dll = win_build / "Debug/dsp_engine_d.dll";
+  const std::filesystem::path dbg_imp = win_build / "Debug/dsp_engine_d.lib";
+  const std::filesystem::path rel_dll = win_build / "Release/dsp_engine.dll";
+  const std::filesystem::path rel_imp = win_build / "Release/dsp_engine.lib";
+  for (const auto& file : {dbg_main, rel_main, dbg_dll, dbg_imp, rel_dll, rel_imp}) {
+    std::ofstream(file) << "bin";
+  }
+  BuiltLibraryMetadata win_dbg_meta;
+  win_dbg_meta.target = "media_suite";
+  win_dbg_meta.artifact = dbg_main;
+  win_dbg_meta.bundled_targets = {{BundledLibraryTargetKind::Shared, "dsp_engine", false, dbg_dll, {}, dbg_imp}};
+  BuiltLibraryMetadata win_rel_meta;
+  win_rel_meta.target = "media_suite";
+  win_rel_meta.artifact = rel_main;
+  win_rel_meta.bundled_targets = {{BundledLibraryTargetKind::Shared, "dsp_engine", false, rel_dll, {}, rel_imp}};
+
+  PackagedPlatformLibrary win_packaged{"windows", win_rel_meta, {}, std::nullopt};
+  StageLibrarySliceBinaries(win_packaged, project_root, "x86_64/Debug", win_dbg_meta, true);
+  StageLibrarySliceBinaries(win_packaged, project_root, "x86_64/Release", win_rel_meta, false);
+  REQUIRE(win_packaged.archives.size() == 6);
+  REQUIRE(win_packaged.bundled_dependencies.size() == 1);
+  const std::string win_target_cmake = RenderPrebuiltPlatformTargetCMake(
+      "windows", "media_suite", "Acme::MediaSuite", win_packaged.archive_filename, win_rel_meta,
+      win_packaged.bundled_dependencies, win_packaged.debug_archive_filename);
+  REQUIRE(win_target_cmake.find("IMPORTED_CONFIGURATIONS \"RELEASE;DEBUG\"") != std::string::npos);
+  REQUIRE(win_target_cmake.find("x86_64/Debug/media_suite_d.lib") != std::string::npos);
+  REQUIRE(win_target_cmake.find("x86_64/Release/media_suite.lib") != std::string::npos);
+  REQUIRE(win_target_cmake.find("IMPORTED_LOCATION_DEBUG \"${_huxerui_dep_dbg}\"") != std::string::npos);
+  REQUIRE(win_target_cmake.find("IMPORTED_IMPLIB_DEBUG \"${_huxerui_dep_dbg_lib}\"") != std::string::npos);
+  REQUIRE(win_target_cmake.find("x86_64/Debug/dsp_engine_d.dll") != std::string::npos);
+  REQUIRE(win_target_cmake.find("x86_64/Debug/dsp_engine_d.lib") != std::string::npos);
+
+  // Reject external IMPORTED targets outside project_root.
+  BuiltLibraryMetadata external_imported_meta = win_rel_meta;
+  external_imported_meta.bundled_targets = {
+      {BundledLibraryTargetKind::Shared, "OpenSSL::SSL", true, external_dylib, {}, external_dylib}};
+  PackagedPlatformLibrary bad_ext{"macos", external_imported_meta, {}, std::nullopt};
+  REQUIRE_THROWS_WITH(StageLibrarySliceBinaries(bad_ext, project_root, "arm64", external_imported_meta),
+                      Catch::Matchers::ContainsSubstring("cannot package external target 'OpenSSL::SSL'"));
+
+  // Reject raw file paths in link_libraries (including Windows backslash paths).
+  const BuiltLibraryMetadata win_backslash_meta = ParseBuiltLibraryMetadata(
+      "schema=1\n"
+      "target=media_suite\n"
+      "artifact=C:\\build\\media_suite.lib\n"
+      "link_libraries=3rdparty\\foo.lib;escaped\\;item\n");
+  REQUIRE(win_backslash_meta.link_libraries == std::vector<std::string>{"3rdparty\\foo.lib", "escaped;item"});
+  PackagedPlatformLibrary bad_win_raw{"windows", win_backslash_meta, {}, std::nullopt};
+  REQUIRE_THROWS_WITH(StageLibrarySliceBinaries(bad_win_raw, project_root, "x86_64/Release", win_backslash_meta),
+                      Catch::Matchers::ContainsSubstring("cannot package raw library path '3rdparty\\foo.lib'"));
+
+  BuiltLibraryMetadata raw_path_meta;
+  raw_path_meta.target = "media_suite";
+  raw_path_meta.artifact = rel_main;
+  raw_path_meta.link_libraries = {"/opt/homebrew/lib/libfoo.dylib"};
+  PackagedPlatformLibrary bad_raw{"macos", raw_path_meta, {}, std::nullopt};
+  REQUIRE_THROWS_WITH(StageLibrarySliceBinaries(bad_raw, project_root, "arm64", raw_path_meta),
+                      Catch::Matchers::ContainsSubstring("cannot package raw library path"));
+
+  // Reject UNKNOWN IMPORTED targets (such as find_package Find* modules) instead of silently dropping them.
+  const BuiltLibraryMetadata unknown_imported_meta = ParseBuiltLibraryMetadata(
+      "schema=1\n"
+      "target=media_suite\n"
+      "artifact=/build/libmedia_suite.a\n"
+      "bundled_target=UNKNOWN\tZLIB::ZLIB\t1\t/usr/lib/libz.so\t\t/usr/lib/libz.so\n");
+  REQUIRE(unknown_imported_meta.bundled_targets.size() == 1);
+  REQUIRE(unknown_imported_meta.bundled_targets[0].kind == BundledLibraryTargetKind::Unknown);
+  PackagedPlatformLibrary bad_unknown{"linux", unknown_imported_meta, {}, std::nullopt};
+  REQUIRE_THROWS_WITH(StageLibrarySliceBinaries(bad_unknown, project_root, "x86_64", unknown_imported_meta),
+                      Catch::Matchers::ContainsSubstring("cannot package UNKNOWN IMPORTED target 'ZLIB::ZLIB'"));
+
+  // Reject dynamic libraries on iOS and Web, while allowing bundled STATIC helpers on both.
+  for (const std::string_view static_only_platform : {"ios", "web"}) {
+    BuiltLibraryMetadata shared_on_static_only;
+    shared_on_static_only.target = "media_suite";
+    shared_on_static_only.artifact = rel_main;
+    shared_on_static_only.bundled_targets = {
+        {BundledLibraryTargetKind::Shared, "dsp_engine", false, vendored_dylib, {}, vendored_dylib}};
+    PackagedPlatformLibrary bad_platform{std::string(static_only_platform), shared_on_static_only, {}, std::nullopt};
+    REQUIRE_THROWS_WITH(StageLibrarySliceBinaries(bad_platform, project_root, "slice", shared_on_static_only),
+                        Catch::Matchers::ContainsSubstring("do not support"));
+
+    BuiltLibraryMetadata static_helper_meta;
+    static_helper_meta.target = "media_suite";
+    static_helper_meta.artifact = rel_main;
+    static_helper_meta.bundled_targets = {
+        {BundledLibraryTargetKind::Static, "helper_math", false, dbg_main, {}, dbg_main}};
+    PackagedPlatformLibrary ok_platform{std::string(static_only_platform), static_helper_meta, {}, std::nullopt};
+    REQUIRE_NOTHROW(StageLibrarySliceBinaries(ok_platform, project_root, "slice", static_helper_meta));
+    REQUIRE(ok_platform.archives.size() == 2);
+  }
+
+  // Reject Windows shared libraries missing a .lib import library.
+  BuiltLibraryMetadata missing_implib;
+  missing_implib.target = "media_suite";
+  missing_implib.artifact = rel_main;
+  missing_implib.bundled_targets = {{BundledLibraryTargetKind::Shared, "no_exports", false, rel_dll, {}, rel_dll}};
+  PackagedPlatformLibrary bad_win{"windows", missing_implib, {}, std::nullopt};
+  REQUIRE_THROWS_WITH(StageLibrarySliceBinaries(bad_win, project_root, "x86_64/Release", missing_implib),
+                      Catch::Matchers::ContainsSubstring("missing its import library (.lib)"));
+}

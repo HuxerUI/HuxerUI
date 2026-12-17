@@ -1,3 +1,8 @@
+# Framework source-build target assembly (huxerui_configure_targets, huxerui_install_libraries).
+# Used only by root CMakeLists.txt to select cmake/platform/<OS>.cmake sources, compile built-in resources, create
+# HuxerUI::huxerui and HuxerUI::huxerui_static, and delegate SDK installation to HuxerUISdk.cmake.
+# Architecture overview: docs/design/cmake-architecture.md
+
 include_guard(GLOBAL)
 
 include("${CMAKE_CURRENT_LIST_DIR}/HuxerUILibraries.cmake")

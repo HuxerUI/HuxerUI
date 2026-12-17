@@ -1,3 +1,7 @@
+# SDK installation layout and CPack archive configuration (included from HuxerUIBuild.cmake for root source builds).
+# Installs headers, CMake modules, host tools, built-in resources, skills, and prebuilt Android/iOS/Web platform
+# artifacts, generates HuxerUIConfig.cmake, and configures ZIP/TGZ release archives.
+
 include_guard(GLOBAL)
 
 include(GNUInstallDirs)

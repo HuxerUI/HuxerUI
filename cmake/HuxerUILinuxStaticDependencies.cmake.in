@@ -1,3 +1,6 @@
+# Resolves distribution GTK 4, libepoxy, GIO, Pango/Fontconfig, and libsoup 3 targets via pkg-config before loading
+# HuxerUI::huxerui_static from an installed Linux SDK.
+
 include(CMakeFindDependencyMacro)
 
 find_dependency(PkgConfig)

@@ -1,5 +1,9 @@
 @PACKAGE_INIT@
 
+# Installed SDK CMake package entry point (find_package(HuxerUI CONFIG)).
+# Imports HuxerUI::huxerui, HuxerUI::huxerui_static, and optional HuxerUI::testing for the active target platform
+# (desktop exported targets, Android per-ABI archives, iOS XCFramework slices, or Emscripten static archives).
+
 include("${CMAKE_CURRENT_LIST_DIR}/HuxerUIApp.cmake")
 
 if (HUXERUI_LIBRARY_GRAPH_ONLY)

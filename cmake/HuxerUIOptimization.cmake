@@ -1,3 +1,7 @@
+# Release size/speed optimization and LTO configuration (_huxerui_configure_optimization).
+# Applies HUXERUI_OPTIMIZATION (default, size, minsize) and HUXERUI_ENABLE_LTO across MSVC, Clang/AppleClang, GCC,
+# Android NDK (-flto=thin), and Emscripten for source targets in release configurations.
+
 include_guard(GLOBAL)
 
 set(HUXERUI_OPTIMIZATION default CACHE STRING "HuxerUI release optimization: default, size, or minsize")

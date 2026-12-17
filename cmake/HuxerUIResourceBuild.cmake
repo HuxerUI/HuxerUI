@@ -1,3 +1,7 @@
+# Build-time cmake -P worker script invoked by HuxerUIResources.cmake custom commands.
+# Compiles each source resource root with hrc under its target namespace and runs a single flat `hrc merge` combining
+# precompiled library/framework packages and compiled roots into <HUXERUI_RESOURCE_OUTPUT>/package/huxerui/resources.bin.
+
 foreach (required_variable IN ITEMS
         HUXERUI_HRC HUXERUI_RESOURCE_OUTPUT
 )

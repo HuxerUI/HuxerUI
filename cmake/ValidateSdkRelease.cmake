@@ -1,3 +1,6 @@
+# Release-pipeline cmake -P script verifying that v<major>.<minor>.<patch> matches root CMakeLists.txt project(VERSION)
+# and that all expected host SDK archives, installers, and SHA-256 files exist before publishing a GitHub Release.
+
 foreach (required_variable IN ITEMS SOURCE_DIRECTORY RELEASE_TAG)
     if (NOT DEFINED ${required_variable} OR "${${required_variable}}" STREQUAL "")
         message(FATAL_ERROR "${required_variable} is required")

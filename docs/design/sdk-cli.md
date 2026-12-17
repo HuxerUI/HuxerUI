@@ -2,7 +2,7 @@
 
 ## Ownership
 
-A project's build-system integration owns common C++ targets, dependency graphs, code generation, and resources across all enabled platforms. CMake and [mcpp](mcpp-build-system.md) both implement the [Build System Integration contract](../../buildtools/specs/build-system-integration.md) verified by the [conformance suite](../../buildtools/cts/README.md). Source-controlled platform shells own native lifecycle, configuration, signing, and distribution metadata for every integration.
+A project's build-system integration owns common C++ targets, dependency graphs, code generation, and resources across all enabled platforms. [CMake](cmake-architecture.md) and [mcpp](mcpp-build-system.md) both implement the [Build System Integration contract](../../buildtools/specs/build-system-integration.md) verified by the [conformance suite](../../buildtools/cts/README.md). Source-controlled platform shells own native lifecycle, configuration, signing, and distribution metadata for every integration.
 
 The CLI creates projects and shells, resolves the SDK and host tools, and coordinates build, run, watch, and packaging commands, storing generated metadata and caches under `.huxerui`. An installed SDK bundles the CLI, host tools, CMake helpers, framework artifacts, and built-in resources under one release version, separate from external toolchains. For usage, see [Getting Started](../guide/getting-started.md), [Installation](../guide/installation.md), and [Packaging Applications](../guide/packaging.md).
 

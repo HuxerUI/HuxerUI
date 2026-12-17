@@ -1,3 +1,9 @@
+# Composable C++ source transformation (huxerui_enable_codegen) and host tool lookup (huxerui_resolve_host_tool).
+# Defers source inspection until directory end, pre-filters .cpp/.cc/.cxx files for [[huxerui::composable]] or Use*
+# calls, replaces matching sources with hcg custom-command outputs under <binary_dir>/hcg/<target>/<hash>/, and mutes
+# unknown-attribute compiler diagnostics.
+# Architecture overview: docs/design/cmake-architecture.md
+
 include_guard(GLOBAL)
 
 function(_huxerui_resolve_host output_platform output_architecture)

@@ -1,3 +1,6 @@
+# Repository example target helper (huxerui_add_example) used by examples/*/CMakeLists.txt.
+# Wraps huxerui_add_app with shared examples/main.cpp on desktop and example.html.in entry generation on Emscripten.
+
 include_guard(GLOBAL)
 
 include("${CMAKE_CURRENT_LIST_DIR}/HuxerUIApp.cmake")

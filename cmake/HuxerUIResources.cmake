@@ -1,3 +1,9 @@
+# Resource registration and deferred compilation/merging (huxerui_add_resources).
+# Records source ROOT+NAMESPACE pairs and precompiled PACKAGE directories on targets, then at directory end compiles
+# library packages or invokes HuxerUIResourceBuild.cmake (hrc merge) in POST_ORDER for applications, staging desktop
+# .resources directories, macOS bundle resources, or Emscripten --preload-file flags.
+# Architecture overview: docs/design/cmake-architecture.md
+
 include_guard(GLOBAL)
 
 include("${CMAKE_CURRENT_LIST_DIR}/HuxerUICodegen.cmake")

@@ -1,3 +1,5 @@
+# Windowless UI testing library target (HuxerUI::testing / huxerui_testing) included by root CMakeLists.txt.
+
 include_guard(GLOBAL)
 
 add_library(huxerui_testing STATIC

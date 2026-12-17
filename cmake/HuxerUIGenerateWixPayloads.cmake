@@ -1,3 +1,6 @@
+# Packaging-time cmake -P script invoked by the CLI Windows driver during `huxerui package windows`.
+# Enumerates staged bootstrapper runtime files and writes installer-payloads.wxs (<PayloadGroup>) for WiX Burn.
+
 if (NOT HUXERUI_WIX_PAYLOAD_DIRECTORY)
     message(FATAL_ERROR "HUXERUI_WIX_PAYLOAD_DIRECTORY is required")
 endif ()
