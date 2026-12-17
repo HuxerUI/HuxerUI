@@ -95,9 +95,25 @@ BUILD_INPUT_FILES = {"CMakeLists.txt", "mcpp.toml", "build.mcpp", "src/resources
                      "src/resources/vector_format.h"}
 HOST_TOOL_SCRIPT_HOSTS = {"scripts/build_tools.ps1": ("windows",), "scripts/build_tools.sh": ("linux", "macos")}
 
+# CLI files for interactive prompts, dev watch loops, and closed-source library packaging;
+# CTS drives non-interactive create/build/package/doctor on apps and does not exercise them.
+CLI_NON_CTS_FILES = {
+    "tools/huxerui_cli/watch.h",
+    "tools/huxerui_cli/watch.cpp",
+    "tools/huxerui_cli/prompt.h",
+    "tools/huxerui_cli/prompt.cpp",
+    "tools/huxerui_cli/prompt_terminal.cpp",
+    "tools/huxerui_cli/library_package.h",
+    "tools/huxerui_cli/library_package.cpp",
+}
+
 # Paths below these prefixes are inputs of every integration even where a file name below says otherwise:
 # the CLI's own CMakeLists.txt builds the tool both integrations are driven through.
 SHARED_PREFIXES = ("tools/", ".github/")
+
+OWNED_TOOL_PREFIXES = {
+    "mcpp": ("tools/huxerui_cli/mcpp/",),
+}
 
 OWNED_PREFIXES = {
     "cmake": ("cmake/", "buildtools/cmake/"),
@@ -110,9 +126,10 @@ OWNED_NAMES = {
     "mcpp": ("mcpp.toml", "build.mcpp", "*.cppm"),
 }
 
-# A target owns its CLI driver, shell templates, project fixtures and CMake platform file.
+# A target owns its CLI driver, target-only helpers, shell templates, project fixtures and CMake platform file.
 TARGET_PATTERNS = (
     "tools/huxerui_cli/platform/{target}.cpp",
+    "tools/huxerui_cli/{target}_signing.*",
     "tools/huxerui_cli/templates/platform/{target}/*",
     "buildtools/cts/projects/*/platform/{target}/*",
 )
@@ -122,6 +139,9 @@ EVERY_PROJECT = None
 
 def owner(path):
     """The integration that alone consumes a path, or None when the path is shared."""
+    for integration, prefixes in OWNED_TOOL_PREFIXES.items():
+        if path.startswith(prefixes):
+            return integration
     if path.startswith(SHARED_PREFIXES):
         return None
     for integration, prefixes in OWNED_PREFIXES.items():
@@ -216,7 +236,7 @@ def filter_version_only_paths(paths, git_range, root=REPOSITORY):
 
 def impact(path, root=REPOSITORY):
     """The jobs a changed path can affect, as (integration, target, host) keys, and the projects it is confined to."""
-    if path in PLAN or path.lower().endswith(".md") or path == "cmake/ValidateSdkRelease.cmake":
+    if path in PLAN or path in CLI_NON_CTS_FILES or path.lower().endswith(".md") or path == "cmake/ValidateSdkRelease.cmake":
         return set(), set()
     if path in SUITE:
         return every_job(), EVERY_PROJECT

@@ -37,8 +37,10 @@ permissions:
   contents: read
 
 env:
-  # Pin mcpp and the Linux Clang toolchain for reproducible validation.
+  # Pin mcpp, xlings, and the Linux Clang toolchain for reproducible validation.
+  # xlings 2026.12.17.1 breaks `xlings self init` inside mcpp 2026.12.13.2's sandbox; bump together once verified.
   MCPP_VERSION: '2026.12.13.2'
+  XLINGS_VERSION: '2026.12.5.3'
   MCPP_LLVM: 'llvm@22.1.8'
   XLINGS_NON_INTERACTIVE: '1'
 
@@ -84,14 +86,15 @@ jobs:
           path: |
             ~/.xlings
             ~/.mcpp
-          key: mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ hashFiles('mcpp.toml') }}
+          key: mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-${{ hashFiles('mcpp.toml') }}
           restore-keys: |
-            mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-
+            mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-
 
       - name: Install the pinned mcpp
         uses: mcpp-community/setup-mcpp@5c65c7d7258af3182188eda8aa070269475e3f32 # v1.0.1
         with:
           version: ${{ env.MCPP_VERSION }}
+          xlings-version: ${{ env.XLINGS_VERSION }}
 
       # The tooling is built by mcpp rather than written in Python: a
       # repository that offers mcpp as a first-class build system should not
@@ -135,14 +138,15 @@ jobs:
             ~/.mcpp
           # The payload store holds the whole GTK closure (36 packages), so
           # the key names the manifest that selects them.
-          key: mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ hashFiles('mcpp.toml') }}
+          key: mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-${{ hashFiles('mcpp.toml') }}
           restore-keys: |
-            mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-
+            mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-
 
       - name: Install the pinned mcpp
         uses: mcpp-community/setup-mcpp@5c65c7d7258af3182188eda8aa070269475e3f32 # v1.0.1
         with:
           version: ${{ env.MCPP_VERSION }}
+          xlings-version: ${{ env.XLINGS_VERSION }}
 
       # The framework: 67 core sources, platform/linux, the builtin resource
       # header (hrc) and the C++20 module shell. mcpp provisions the GTK
@@ -270,14 +274,15 @@ jobs:
           path: |
             ~/.xlings
             ~/.mcpp
-          key: mcpp-llvm-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.MCPP_LLVM }}-${{ hashFiles('mcpp.toml') }}
+          key: mcpp-llvm-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-${{ env.MCPP_LLVM }}-${{ hashFiles('mcpp.toml') }}
           restore-keys: |
-            mcpp-llvm-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.MCPP_LLVM }}-
+            mcpp-llvm-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-${{ env.MCPP_LLVM }}-
 
       - name: Install the pinned mcpp and clang
         uses: mcpp-community/setup-mcpp@5c65c7d7258af3182188eda8aa070269475e3f32 # v1.0.1
         with:
           version: ${{ env.MCPP_VERSION }}
+          xlings-version: ${{ env.XLINGS_VERSION }}
           toolchains: ${{ env.MCPP_LLVM }}
 
       # `mcpp toolchain default` once, rather than --toolchain on each command.
@@ -347,14 +352,15 @@ jobs:
           path: |
             ~/.xlings
             ~/.mcpp
-          key: mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ hashFiles('mcpp.toml') }}
+          key: mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-${{ hashFiles('mcpp.toml') }}
           restore-keys: |
-            mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-
+            mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-
 
       - name: Install the pinned mcpp
         uses: mcpp-community/setup-mcpp@5c65c7d7258af3182188eda8aa070269475e3f32 # v1.0.1
         with:
           version: ${{ env.MCPP_VERSION }}
+          xlings-version: ${{ env.XLINGS_VERSION }}
 
       # 25 Objective-C++ sources compiled with -fobjc-arc, and the frameworks
       # from the top-level [runtime] table -- which the engine renders only for
@@ -470,14 +476,15 @@ jobs:
           path: |
             ~/.xlings
             ~/.mcpp
-          key: mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ hashFiles('mcpp.toml') }}
+          key: mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-${{ hashFiles('mcpp.toml') }}
           restore-keys: |
-            mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-
+            mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-
 
       - name: Install the pinned mcpp
         uses: mcpp-community/setup-mcpp@5c65c7d7258af3182188eda8aa070269475e3f32 # v1.0.1
         with:
           version: ${{ env.MCPP_VERSION }}
+          xlings-version: ${{ env.XLINGS_VERSION }}
 
       - name: Build the framework
         shell: pwsh
@@ -587,14 +594,15 @@ jobs:
           path: |
             ~/.xlings
             ~/.mcpp
-          key: mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ hashFiles('mcpp.toml') }}
+          key: mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-${{ hashFiles('mcpp.toml') }}
           restore-keys: |
-            mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-
+            mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-
 
       - name: Install the pinned mcpp
         uses: mcpp-community/setup-mcpp@5c65c7d7258af3182188eda8aa070269475e3f32 # v1.0.1
         with:
           version: ${{ env.MCPP_VERSION }}
+          xlings-version: ${{ env.XLINGS_VERSION }}
 
       # The CLI is a CMake artifact; only its dependencies are needed here, not
       # the framework's.

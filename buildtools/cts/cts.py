@@ -687,6 +687,16 @@ def ios_simulator(timeout: float) -> tuple[str, bool]:
     for _, device in devices:
         if device.get("state") == "Booted":
             return device["udid"], False
+    booting = [device for _, device in devices if device.get("state") == "Booting"]
+    if booting:
+        udid = booting[0]["udid"]
+        log(f"  $ xcrun simctl bootstatus {udid}  ({booting[0].get('name', 'iOS Simulator')})")
+        try:
+            subprocess.run(["xcrun", "simctl", "bootstatus", udid, "-b"], capture_output=True, text=True,
+                           timeout=max(timeout, 600), check=True)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as failure:
+            raise Unavailable(f"the iOS Simulator did not finish booting: {failure}")
+        return udid, False
     phones = [device for _, device in sorted(devices, key=lambda entry: entry[0], reverse=True)
               if device.get("name", "").startswith("iPhone")]
     if not phones:
@@ -702,7 +712,8 @@ def ios_simulator(timeout: float) -> tuple[str, bool]:
     return udid, True
 
 
-def ios_launch_facts(expected: dict, work: Path, timeout: float) -> dict:
+def ios_launch_facts(expected: dict, work: Path, timeout: float,
+                     simulator_session: list[tuple[str, bool]] | None = None) -> dict:
     """Installs the application bundle the package checkpoint published on a Simulator and reads the probe lines the
     application writes to its standard output."""
     import plistlib
@@ -713,7 +724,12 @@ def ios_launch_facts(expected: dict, work: Path, timeout: float) -> dict:
         raise Unavailable("xcrun is not available")
     with (bundle / "Info.plist").open("rb") as stream:
         identifier = plistlib.load(stream)["CFBundleIdentifier"]
-    udid, booted_here = ios_simulator(timeout)
+    if simulator_session is not None:
+        if not simulator_session:
+            simulator_session.append(ios_simulator(timeout))
+        udid, booted_here = simulator_session[0][0], False
+    else:
+        udid, booted_here = ios_simulator(timeout)
     log_path = work / "launch.log"
     log_path.unlink(missing_ok=True)
 
@@ -1196,7 +1212,8 @@ def summarize(title: str, rows: list[tuple[str, str, str]]) -> None:
         stream.write("\n")
 
 
-def check_project(check: str, integration: str, target: str, host: str, project: Path, out: Path, arguments) -> tuple[str, str]:
+def check_project(check: str, integration: str, target: str, host: str, project: Path, out: Path, arguments,
+                  simulator_session: list[tuple[str, bool]] | None = None) -> tuple[str, str]:
     name = project_name(project)
     path = result_path(out, integration, target, name)
     if not path.is_file():
@@ -1234,7 +1251,7 @@ def check_project(check: str, integration: str, target: str, host: str, project:
                 if shutil.which("xcrun") is None:
                     raise Unavailable("xcrun is not available")
                 ensure_published(arguments, integration, target, project, result["facts"], work)
-                result["facts"].update(ios_launch_facts(launch, work, arguments.launch_timeout))
+                result["facts"].update(ios_launch_facts(launch, work, arguments.launch_timeout, simulator_session))
             else:
                 result["facts"].update(launch_facts(result["record"], launch, work, arguments.launch_timeout))
         except Unavailable as unavailable:
@@ -1303,11 +1320,18 @@ def command_check(arguments) -> int:
     for check in checks:
         log(f"== check  {check}: {CHECKS[check]['title']}  ({arguments.integration} / {arguments.target})")
         rows = []
-        for project in selected_projects(arguments.project, out, arguments.integration, arguments.target):
-            status, detail = check_project(check, arguments.integration, arguments.target, arguments.host, project, out, arguments)
-            rows.append((project_name(project), status, detail))
-            log(f"   {status.upper():<12}{project_name(project)}" + (f"\n                {detail}" if detail else ""))
-            failed = failed or status == "fail"
+        simulator_session: list[tuple[str, bool]] | None = [] if check == "launch" and arguments.target == "ios" else None
+        try:
+            for project in selected_projects(arguments.project, out, arguments.integration, arguments.target):
+                status, detail = check_project(check, arguments.integration, arguments.target, arguments.host, project,
+                                               out, arguments, simulator_session)
+                rows.append((project_name(project), status, detail))
+                log(f"   {status.upper():<12}{project_name(project)}" + (f"\n                {detail}" if detail else ""))
+                failed = failed or status == "fail"
+        finally:
+            if simulator_session and simulator_session[0][1]:
+                subprocess.run(["xcrun", "simctl", "shutdown", simulator_session[0][0]],
+                               capture_output=True, timeout=120)
         summarize(f"{check}: {CHECKS[check]['title']} ({arguments.integration}, {arguments.target})", rows)
     return 1 if failed else 0
 

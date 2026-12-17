@@ -81,7 +81,7 @@ class IntegrationTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(every([path]), primary("cmake"))
         for path in ("mcpp.toml", "build.mcpp", "modules/extra.cppm", "templates/app/src/app.cppm.in",
-                     "buildtools/mcpp/huxerui-build-rules/src/rules.cppm"):
+                     "buildtools/mcpp/huxerui-build-rules/src/rules.cppm", "tools/huxerui_cli/mcpp/mcpp.cpp"):
             with self.subTest(path=path):
                 self.assertEqual(every([path]), primary("mcpp"))
 
@@ -132,11 +132,22 @@ class IntegrationTests(unittest.TestCase):
                                       event="pull_request")["run_sequence"], "true")
 
     def test_shared_tools_select_every_integration_whatever_their_name(self):
-        for path in ("tools/huxerui_cli/cli.cpp", "tools/huxerui_cli/CMakeLists.txt", "tools/codegen/transform.cpp",
-                     "tools/resource_compiler/compiler.cpp", "src/resources/resource_format.h",
-                     "src/resources/vector_format.h"):
+        for path in ("tools/huxerui_cli/cli.cpp", "tools/huxerui_cli/CMakeLists.txt", "tools/huxerui_cli/sdk.cpp",
+                     "tools/codegen/transform.cpp", "tools/resource_compiler/compiler.cpp",
+                     "src/resources/resource_format.h", "src/resources/vector_format.h"):
             with self.subTest(path=path):
                 self.assertEqual(every([path]), primary("cmake", "mcpp"))
+
+    def test_non_cts_cli_modules_run_no_jobs(self):
+        non_cts = [
+            "tools/huxerui_cli/watch.cpp",
+            "tools/huxerui_cli/prompt.cpp",
+            "tools/huxerui_cli/prompt_terminal.cpp",
+            "tools/huxerui_cli/library_package.cpp",
+        ]
+        self.assertEqual(every(non_cts), [])
+        self.assertEqual(plan.outputs(non_cts)["run_jobs"], "false")
+        self.assertEqual(plan.outputs(non_cts)["run_macos_jobs"], "false")
 
     def test_the_root_lock_file_is_no_input(self):
         self.assertEqual(plan.owner("mcpp.lock"), None)
@@ -162,6 +173,7 @@ class TargetTests(unittest.TestCase):
                 self.assertEqual(every([path]), ["cmake/android@linux", "mcpp/android@linux"])
         self.assertEqual(every(["cmake/platform/Android.cmake"]), ["cmake/android@linux"])
         self.assertEqual(every(["cmake/platform/IOS.cmake"]), ["cmake/ios@macos"])
+        self.assertEqual(every(["tools/huxerui_cli/ios_signing.cpp"]), ["cmake/ios@macos", "mcpp/ios@macos"])
 
     def test_a_target_outside_the_sequence_runs_no_sequence(self):
         outputs = plan.outputs(["tools/huxerui_cli/platform/ios.cpp"])

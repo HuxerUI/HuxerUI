@@ -39,6 +39,10 @@ on:
       - 'tools/codegen/**'
       - 'tools/resource_compiler/**'
       - 'tools/huxerui_cli/**'
+      - '!tools/huxerui_cli/watch.*'
+      - '!tools/huxerui_cli/prompt.*'
+      - '!tools/huxerui_cli/prompt_terminal.cpp'
+      - '!tools/huxerui_cli/library_package.*'
       - 'src/resources/resource_format.h'
       - 'src/resources/vector_format.h'
       - 'scripts/build_tools.sh'
@@ -59,6 +63,10 @@ on:
       - 'tools/codegen/**'
       - 'tools/resource_compiler/**'
       - 'tools/huxerui_cli/**'
+      - '!tools/huxerui_cli/watch.*'
+      - '!tools/huxerui_cli/prompt.*'
+      - '!tools/huxerui_cli/prompt_terminal.cpp'
+      - '!tools/huxerui_cli/library_package.*'
       - 'src/resources/resource_format.h'
       - 'src/resources/vector_format.h'
       - 'scripts/build_tools.sh'
@@ -83,6 +91,9 @@ permissions:
 
 env:
   MCPP_VERSION: '2026.12.13.2'
+  # Pin xlings to the last release compatible with MCPP_VERSION: xlings 2026.12.17.1 breaks `xlings self init`
+  # inside mcpp 2026.12.13.2's sandbox on Windows and macOS. Bump alongside MCPP_VERSION once verified.
+  XLINGS_VERSION: '2026.12.5.3'
   XLINGS_NON_INTERACTIVE: '1'
 
 defaults:
@@ -220,6 +231,8 @@ jobs:
         uses: mymindstorm/setup-emsdk@v14
         with:
           version: ${{ needs.plan.outputs.emscripten }}
+          actions-cache-folder: ../emsdk-cache
+          cache-key: conformance-emsdk-${{ needs.plan.outputs.emscripten }}-${{ runner.os }}-${{ runner.arch }}
 
       # The NDK the HuxerUI CLI and its Android shell pin; an older one lacks parts of the C++20 library.
       - name: Install the Android NDK
@@ -255,30 +268,32 @@ jobs:
           fi
 
       # Every CMake build of a row -- each project's, and each `huxerui package` the CLI starts -- compiles the same
-      # framework; ccache reuses its objects across build directories at any depth and across runs (absolute source
-      # paths stay identical when CCACHE_BASEDIR is unset). The Web's compiler keeps its own cache.
+      # framework; ccache reuses its objects across build directories at any depth and across runs (including
+      # Emscripten's `emcc`/`em++`, whose install path stays fixed in `../emsdk-cache`).
       - name: Use a compiler cache
-        if: matrix.integration == 'cmake' && matrix.row.host != 'windows' && matrix.row.target != 'web'
+        if: matrix.integration == 'cmake' && matrix.row.host != 'windows'
         run: |
           {
             echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
             echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
             echo "CCACHE_DIR=$HOME/.cache/ccache"
             echo "CCACHE_NOHASHDIR=1"
-            echo "CCACHE_MAXSIZE=1G"
+            echo "CCACHE_COMPILERCHECK=content"
+            echo "CCACHE_MAXSIZE=512M"
           } >> "$GITHUB_ENV"
 
-      - name: Cache compiler output
-        if: matrix.integration == 'cmake' && matrix.row.host != 'windows' && matrix.row.target != 'web'
-        uses: actions/cache@v4
+      - name: Restore compiler output
+        id: ccache
+        if: matrix.integration == 'cmake' && matrix.row.host != 'windows'
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ccache
-          key: conformance-ccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-${{ github.sha }}
+          key: conformance-ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-${{ matrix.row.target == 'web' && needs.plan.outputs.emscripten || 'native' }}-${{ hashFiles('include/**', 'src/**', 'platform/**', 'cmake/**', 'CMakeLists.txt') }}
           restore-keys: |
-            conformance-ccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-
+            conformance-ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-${{ matrix.row.target == 'web' && needs.plan.outputs.emscripten || 'native' }}-
 
-      # On Windows, sccache caches Release builds (such as `huxerui package`) and transparently passes Debug `/Zi`
-      # compilations through to cl.exe.
+      # On Windows, sccache caches Release builds (such as `huxerui package` and `huxerui_cli`) and Debug builds
+      # configured with `/Z7` (`Embedded` debug info).
       - name: Install sccache
         if: matrix.integration == 'cmake' && matrix.row.host == 'windows' && matrix.row.target != 'web'
         uses: mozilla-actions/sccache-action@v0.0.11
@@ -293,20 +308,21 @@ jobs:
             "CMAKE_C_COMPILER_LAUNCHER=sccache"
             "CMAKE_CXX_COMPILER_LAUNCHER=sccache"
             "SCCACHE_DIR=$cacheDir"
-            "SCCACHE_CACHE_SIZE=1G"
+            "SCCACHE_CACHE_SIZE=512M"
           ) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Cache Windows compiler output
+      - name: Restore Windows compiler output
+        id: sccache
         if: matrix.integration == 'cmake' && matrix.row.host == 'windows' && matrix.row.target != 'web'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/sccache
-          key: conformance-sccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-${{ github.sha }}
+          key: conformance-sccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-${{ hashFiles('include/**', 'src/**', 'platform/**', 'cmake/**', 'CMakeLists.txt') }}
           restore-keys: |
-            conformance-sccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-
+            conformance-sccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-
 
-      # The toolchains change with mcpp and the manifests; the build cache changes with every commit, so it is kept
-      # apart, saved on each run, and trimmed before it is saved.
+      # The toolchains change with mcpp, xlings, and the manifests; the build cache changes with framework sources and
+      # is saved only on full-project cache misses so CLI-only commits do not bloat the repository's 10 GiB cache cap.
       - name: Cache xlings and mcpp
         if: matrix.integration == 'mcpp'
         uses: actions/cache@v4
@@ -315,24 +331,26 @@ jobs:
             ~/.xlings
             ~/.mcpp
             !~/.mcpp/build-cache
-          key: conformance-mcpp-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MCPP_VERSION }}-${{ hashFiles('mcpp.toml') }}
+          key: conformance-mcpp-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-${{ hashFiles('mcpp.toml') }}
           restore-keys: |
-            conformance-mcpp-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MCPP_VERSION }}-
+            conformance-mcpp-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-
 
-      - name: Cache mcpp build output
+      - name: Restore mcpp build output
+        id: mcpp-build-cache
         if: matrix.integration == 'mcpp'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.mcpp/build-cache
-          key: conformance-mcpp-build-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-${{ github.sha }}
+          key: conformance-mcpp-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-${{ env.MCPP_VERSION }}-${{ hashFiles('include/**', 'src/**', 'platform/**', 'modules/**', 'mcpp.toml', 'build.mcpp', 'buildtools/mcpp/**') }}
           restore-keys: |
-            conformance-mcpp-build-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-
+            conformance-mcpp-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.row.target }}-${{ env.MCPP_VERSION }}-
 
       - name: Install the pinned mcpp
         if: matrix.integration == 'mcpp'
         uses: mcpp-community/setup-mcpp@5c65c7d7258af3182188eda8aa070269475e3f32 # v1.0.1
         with:
           version: ${{ env.MCPP_VERSION }}
+          xlings-version: ${{ env.XLINGS_VERSION }}
 
       # The Android package comes from the Gradle shell for every integration; the Android Gradle plugin runs on
       # JDK 17, which not every runner image selects by default.
@@ -341,6 +359,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Cache Gradle dependencies
+        if: matrix.row.target == 'android'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: conformance-gradle-${{ runner.os }}-${{ hashFiles('platform/android/**/*.gradle*', 'platform/android/gradle.properties', 'platform/android/gradle/**', 'tools/huxerui_cli/templates/platform/android/**/*.gradle*', 'tools/huxerui_cli/templates/platform/android/gradle/**') }}
+          restore-keys: |
+            conformance-gradle-${{ runner.os }}-
 
       # The launch checkpoint starts the packaged APK here, and the package is built for the emulator's ABI. The
       # emulator boots while the projects build; an emulator that does not boot leaves no device attached, which
@@ -383,7 +412,11 @@ jobs:
       # The package checkpoints run `huxerui package` as a developer does, so the suite builds the CLI.
       - name: Build the HuxerUI CLI
         run: |
-          cmake -S tools/huxerui_cli -B "$RUNNER_TEMP/cli" -DCMAKE_BUILD_TYPE=Release
+          generator_args=()
+          if [ "${{ matrix.row.host }}" = windows ] && [ "${{ matrix.integration }}" = cmake ] && command -v ninja > /dev/null 2>&1; then
+            generator_args=(-G Ninja)
+          fi
+          cmake -S tools/huxerui_cli -B "$RUNNER_TEMP/cli" ${generator_args[@]+"${generator_args[@]}"} -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/cli" --config Release --target huxerui_cli --parallel
           cli="$(find "$RUNNER_TEMP/cli" -type f \( -name huxerui -o -name huxerui.exe \) | head -n 1)"
           test -n "$cli"
@@ -397,36 +430,37 @@ jobs:
             --target ${{ matrix.row.target }} --cli "$CTS_CLI" --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: Build the conformance projects
+        id: build
         run: |
           ${{ matrix.row.python }} buildtools/cts/cts.py build --integration ${{ matrix.integration }} \
             --target ${{ matrix.row.target }} --cli "$CTS_CLI" --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: "Check: default build"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           ${{ matrix.row.python }} buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target ${{ matrix.row.target }} --check build --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: "Check: framework linkage"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           ${{ matrix.row.python }} buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target ${{ matrix.row.target }} --check linkage --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: "Check: final resource package"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           ${{ matrix.row.python }} buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target ${{ matrix.row.target }} --check resources --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: "Check: library-graph record"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           ${{ matrix.row.python }} buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target ${{ matrix.row.target }} --check libraries --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: Wait for the Android emulator
-        if: ${{ !cancelled() && matrix.row.target == 'android' && matrix.row.host == 'linux' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.row.target == 'android' && matrix.row.host == 'linux' }}
         continue-on-error: true
         timeout-minutes: 12
         run: |
@@ -445,33 +479,33 @@ jobs:
           "$adb" shell getprop ro.product.cpu.abi
 
       - name: "Check: distributable"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           ${{ matrix.row.python }} buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target ${{ matrix.row.target }} --check package --cli "$CTS_CLI" --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       # After the distributable, whose release build the inapplicable driver option rebuilds without new work.
       - name: "Check: exit codes and inapplicable options"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           ${{ matrix.row.python }} buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target ${{ matrix.row.target }} --check usage --cli "$CTS_CLI" --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: "Check: environment diagnosis"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           ${{ matrix.row.python }} buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target ${{ matrix.row.target }} --check doctor --cli "$CTS_CLI" --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       # On Android and iOS the application starts from the APK or bundle the distributable check published.
       - name: "Check: startup and resource resolution"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           ${{ matrix.row.target == 'linux' && 'xvfb-run -a ' || '' }}${{ matrix.row.python }} buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target ${{ matrix.row.target }} --check launch --launch-timeout 120 --cli "$CTS_CLI" --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: "Check: distributable without the standard shell"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           ${{ matrix.row.python }} buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target ${{ matrix.row.target }} --check package-shellless --cli "$CTS_CLI" --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
@@ -480,7 +514,7 @@ jobs:
         if: always()
         run: |
           if [ "${{ matrix.integration }}" = mcpp ]; then
-            mcpp cache gc --max-size 1GiB || true
+            mcpp cache gc --max-size 512MiB || true
           elif [ "${CMAKE_CXX_COMPILER_LAUNCHER:-}" = sccache ] && command -v sccache > /dev/null; then
             sccache --show-stats || true
             sccache --stop-server || true
@@ -488,13 +522,34 @@ jobs:
             ccache --show-stats || true
           fi
 
+      - name: Save compiler output
+        if: always() && !cancelled() && matrix.integration == 'cmake' && matrix.row.host != 'windows' && steps.build.outcome == 'success' && steps.ccache.outputs.cache-hit != 'true' && needs.plan.outputs.projects == ''
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+      - name: Save Windows compiler output
+        if: always() && !cancelled() && matrix.integration == 'cmake' && matrix.row.host == 'windows' && matrix.row.target != 'web' && steps.build.outcome == 'success' && steps.sccache.outputs.cache-hit != 'true' && needs.plan.outputs.projects == ''
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/sccache
+          key: ${{ steps.sccache.outputs.cache-primary-key }}
+
+      - name: Save mcpp build output
+        if: always() && !cancelled() && matrix.integration == 'mcpp' && steps.build.outcome == 'success' && steps.mcpp-build-cache.outputs.cache-hit != 'true' && needs.plan.outputs.projects == ''
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.mcpp/build-cache
+          key: ${{ steps.mcpp-build-cache.outputs.cache-primary-key }}
+
       - name: Upload the results
-        if: always()
+        if: always() && steps.build.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: conformance-${{ matrix.integration }}-${{ matrix.row.target }}-on-${{ matrix.row.host }}
           path: ${{ runner.temp }}/cts/results
-          if-no-files-found: error
+          if-no-files-found: warn
 
       # A failed checkpoint reports only the tail of a platform build; its complete log is kept for that run.
       - name: Upload the logs of a failed check
@@ -538,7 +593,8 @@ jobs:
               echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
               echo "CCACHE_DIR=$HOME/.cache/ccache"
               echo "CCACHE_NOHASHDIR=1"
-              echo "CCACHE_MAXSIZE=1G"
+              echo "CCACHE_COMPILERCHECK=content"
+              echo "CCACHE_MAXSIZE=768M"
             } >> "$GITHUB_ENV"
           fi
 
@@ -547,6 +603,8 @@ jobs:
         uses: mymindstorm/setup-emsdk@v14
         with:
           version: ${{ needs.plan.outputs.emscripten }}
+          actions-cache-folder: ../emsdk-cache
+          cache-key: conformance-emsdk-${{ needs.plan.outputs.emscripten }}-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install the Android NDK
         if: matrix.integration == 'cmake'
@@ -555,17 +613,28 @@ jobs:
           test -f "$ANDROID_HOME/ndk/29.0.14206865/build/cmake/android.toolchain.cmake"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
 
-      - name: Cache compiler output
-        if: matrix.integration == 'cmake'
+      - name: Cache Gradle dependencies
         uses: actions/cache@v4
         with:
-          path: ~/.cache/ccache
-          key: conformance-sequence-ccache-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: conformance-gradle-${{ runner.os }}-${{ hashFiles('platform/android/**/*.gradle*', 'platform/android/gradle.properties', 'platform/android/gradle/**', 'tools/huxerui_cli/templates/platform/android/**/*.gradle*', 'tools/huxerui_cli/templates/platform/android/gradle/**') }}
           restore-keys: |
-            conformance-sequence-ccache-${{ runner.os }}-${{ runner.arch }}-
+            conformance-gradle-${{ runner.os }}-
 
-      # The toolchains change with mcpp and the manifests; the build cache changes with every commit, so it is kept
-      # apart, saved on each run, and trimmed before it is saved.
+      - name: Restore compiler output
+        id: ccache
+        if: matrix.integration == 'cmake'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ccache
+          key: conformance-sequence-ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ needs.plan.outputs.emscripten }}-${{ hashFiles('include/**', 'src/**', 'platform/**', 'cmake/**', 'CMakeLists.txt') }}
+          restore-keys: |
+            conformance-sequence-ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ needs.plan.outputs.emscripten }}-
+            conformance-sequence-ccache-v2-${{ runner.os }}-${{ runner.arch }}-
+
+      # The toolchains change with mcpp, xlings, and the manifests; the build cache changes with framework sources.
       - name: Cache xlings and mcpp
         if: matrix.integration == 'mcpp'
         uses: actions/cache@v4
@@ -574,24 +643,26 @@ jobs:
             ~/.xlings
             ~/.mcpp
             !~/.mcpp/build-cache
-          key: conformance-mcpp-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MCPP_VERSION }}-${{ hashFiles('mcpp.toml') }}
+          key: conformance-mcpp-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-${{ hashFiles('mcpp.toml') }}
           restore-keys: |
-            conformance-mcpp-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MCPP_VERSION }}-
+            conformance-mcpp-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-
 
-      - name: Cache mcpp build output
+      - name: Restore mcpp build output
+        id: mcpp-build-cache
         if: matrix.integration == 'mcpp'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.mcpp/build-cache
-          key: conformance-mcpp-build-${{ runner.os }}-${{ runner.arch }}-sequence-${{ github.sha }}
+          key: conformance-mcpp-build-v2-${{ runner.os }}-${{ runner.arch }}-sequence-${{ env.MCPP_VERSION }}-${{ hashFiles('include/**', 'src/**', 'platform/**', 'modules/**', 'mcpp.toml', 'build.mcpp', 'buildtools/mcpp/**') }}
           restore-keys: |
-            conformance-mcpp-build-${{ runner.os }}-${{ runner.arch }}-sequence-
+            conformance-mcpp-build-v2-${{ runner.os }}-${{ runner.arch }}-sequence-${{ env.MCPP_VERSION }}-
 
       - name: Install the pinned mcpp
         if: matrix.integration == 'mcpp'
         uses: mcpp-community/setup-mcpp@5c65c7d7258af3182188eda8aa070269475e3f32 # v1.0.1
         with:
           version: ${{ env.MCPP_VERSION }}
+          xlings-version: ${{ env.XLINGS_VERSION }}
 
       - name: Build the CMake host tools
         if: matrix.integration == 'cmake'
@@ -604,6 +675,7 @@ jobs:
           echo "CTS_CLI=$(find "$RUNNER_TEMP/cli" -type f -name huxerui | head -n 1)" >> "$GITHUB_ENV"
 
       - name: Build and check every target in turn
+        id: sequence
         run: |
           python3 buildtools/cts/cts.py sequence --integration ${{ matrix.integration }} --targets linux,web,android \
             --cli "$CTS_CLI" --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
@@ -612,7 +684,7 @@ jobs:
         if: always()
         run: |
           if [ "${{ matrix.integration }}" = mcpp ]; then
-            mcpp cache gc --max-size 1GiB || true
+            mcpp cache gc --max-size 768MiB || true
           elif [ "${CMAKE_CXX_COMPILER_LAUNCHER:-}" = sccache ] && command -v sccache > /dev/null; then
             sccache --show-stats || true
             sccache --stop-server || true
@@ -620,9 +692,23 @@ jobs:
             ccache --show-stats || true
           fi
 
+      - name: Save compiler output
+        if: always() && !cancelled() && matrix.integration == 'cmake' && steps.sequence.outcome == 'success' && steps.ccache.outputs.cache-hit != 'true' && needs.plan.outputs.projects == ''
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+      - name: Save mcpp build output
+        if: always() && !cancelled() && matrix.integration == 'mcpp' && steps.sequence.outcome == 'success' && steps.mcpp-build-cache.outputs.cache-hit != 'true' && needs.plan.outputs.projects == ''
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.mcpp/build-cache
+          key: ${{ steps.mcpp-build-cache.outputs.cache-primary-key }}
+
       # Named apart from the conformance results, so the comparison jobs do not read a host's builds twice.
       - name: Upload the results
-        if: always()
+        if: always() && steps.sequence.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: sequence-${{ matrix.integration }}-on-linux
@@ -655,6 +741,8 @@ jobs:
         uses: mymindstorm/setup-emsdk@v14
         with:
           version: ${{ needs.plan.outputs.emscripten }}
+          actions-cache-folder: ../emsdk-cache
+          cache-key: conformance-emsdk-${{ needs.plan.outputs.emscripten }}-${{ runner.os }}-${{ runner.arch }}
 
       # The NDK the HuxerUI CLI and its Android shell pin; an older one lacks parts of the C++20 library.
       - name: Install the Android NDK
@@ -687,8 +775,7 @@ jobs:
           fi
 
       # Every CMake build of a target -- each project's, and each `huxerui package` the CLI starts -- compiles the
-      # same framework; ccache reuses its objects across those build directories and across runs. The Web's compiler
-      # keeps its own cache, so each_target.sh runs the Web without the launcher.
+      # same framework; ccache reuses its objects across those build directories and across runs.
       - name: Use a compiler cache
         if: matrix.integration == 'cmake'
         run: |
@@ -698,20 +785,22 @@ jobs:
             echo "CMAKE_OBJCXX_COMPILER_LAUNCHER=ccache"
             echo "CCACHE_DIR=$HOME/.cache/ccache"
             echo "CCACHE_NOHASHDIR=1"
-            echo "CCACHE_MAXSIZE=1500M"
+            echo "CCACHE_COMPILERCHECK=content"
+            echo "CCACHE_MAXSIZE=768M"
           } >> "$GITHUB_ENV"
 
-      - name: Cache compiler output
+      - name: Restore compiler output
+        id: ccache
         if: matrix.integration == 'cmake'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ccache
-          key: conformance-ccache-${{ runner.os }}-${{ runner.arch }}-macos-host-${{ github.sha }}
+          key: conformance-ccache-v2-${{ runner.os }}-${{ runner.arch }}-macos-host-${{ contains(matrix.targets, 'web') && needs.plan.outputs.emscripten || 'apple' }}-${{ hashFiles('include/**', 'src/**', 'platform/**', 'cmake/**', 'CMakeLists.txt') }}
           restore-keys: |
-            conformance-ccache-${{ runner.os }}-${{ runner.arch }}-macos-host-
+            conformance-ccache-v2-${{ runner.os }}-${{ runner.arch }}-macos-host-${{ contains(matrix.targets, 'web') && needs.plan.outputs.emscripten || 'apple' }}-
+            conformance-ccache-v2-${{ runner.os }}-${{ runner.arch }}-macos-host-
 
-      # The toolchains change with mcpp and the manifests; the build cache changes with every commit, so it is kept
-      # apart, saved on each run, and trimmed before it is saved.
+      # The toolchains change with mcpp, xlings, and the manifests; the build cache changes with framework sources.
       - name: Cache xlings and mcpp
         if: matrix.integration == 'mcpp'
         uses: actions/cache@v4
@@ -720,24 +809,26 @@ jobs:
             ~/.xlings
             ~/.mcpp
             !~/.mcpp/build-cache
-          key: conformance-mcpp-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MCPP_VERSION }}-${{ hashFiles('mcpp.toml') }}
+          key: conformance-mcpp-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-${{ hashFiles('mcpp.toml') }}
           restore-keys: |
-            conformance-mcpp-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MCPP_VERSION }}-
+            conformance-mcpp-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-
 
-      - name: Cache mcpp build output
+      - name: Restore mcpp build output
+        id: mcpp-build-cache
         if: matrix.integration == 'mcpp'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.mcpp/build-cache
-          key: conformance-mcpp-build-${{ runner.os }}-${{ runner.arch }}-macos-host-${{ github.sha }}
+          key: conformance-mcpp-build-v2-${{ runner.os }}-${{ runner.arch }}-macos-host-${{ env.MCPP_VERSION }}-${{ hashFiles('include/**', 'src/**', 'platform/**', 'modules/**', 'mcpp.toml', 'build.mcpp', 'buildtools/mcpp/**') }}
           restore-keys: |
-            conformance-mcpp-build-${{ runner.os }}-${{ runner.arch }}-macos-host-
+            conformance-mcpp-build-v2-${{ runner.os }}-${{ runner.arch }}-macos-host-${{ env.MCPP_VERSION }}-
 
       - name: Install the pinned mcpp
         if: matrix.integration == 'mcpp'
         uses: mcpp-community/setup-mcpp@5c65c7d7258af3182188eda8aa070269475e3f32 # v1.0.1
         with:
           version: ${{ env.MCPP_VERSION }}
+          xlings-version: ${{ env.XLINGS_VERSION }}
 
       # The Android package comes from the Gradle shell for every integration; the Android Gradle plugin runs on
       # JDK 17, which not every runner image selects by default.
@@ -746,6 +837,44 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Cache Gradle dependencies
+        if: contains(matrix.targets, 'android')
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: conformance-gradle-${{ runner.os }}-${{ hashFiles('platform/android/**/*.gradle*', 'platform/android/gradle.properties', 'platform/android/gradle/**', 'tools/huxerui_cli/templates/platform/android/**/*.gradle*', 'tools/huxerui_cli/templates/platform/android/gradle/**') }}
+          restore-keys: |
+            conformance-gradle-${{ runner.os }}-
+
+      # Boot one iPhone Simulator while host tools, CLI, and projects build so `Check: startup` reuses it instead of
+      # cold-booting and shutting down a Simulator per project.
+      - name: Start an iOS Simulator
+        if: contains(matrix.targets, 'ios')
+        continue-on-error: true
+        run: |
+          udid="$(python3 - <<'PY'
+          import json, subprocess
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "-j", "devices", "available"], text=True))
+          devices = [(rt, d) for rt, entries in data["devices"].items() if ".SimRuntime.iOS-" in rt for d in entries]
+          active = [d["udid"] for _, d in devices if d.get("state") in ("Booted", "Booting")]
+          if active:
+              print(active[0])
+          else:
+              phones = [d for _, d in sorted(devices, key=lambda e: e[0], reverse=True) if d.get("name", "").startswith("iPhone")]
+              if phones:
+                  print(phones[0]["udid"])
+          PY
+          )"
+          if [ -z "$udid" ]; then
+            echo "No available iPhone Simulator found"
+            exit 0
+          fi
+          echo "IOS_SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+          echo "Starting iOS Simulator $udid in background"
+          xcrun simctl boot "$udid" || true
 
       - name: Build the CMake host tools
         if: matrix.integration == 'cmake'
@@ -765,62 +894,69 @@ jobs:
             --target {target} --cli "$CTS_CLI" --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: Build the conformance projects
+        id: build
         run: |
           .github/workflows/scripts/each_target.sh python3 buildtools/cts/cts.py build --integration ${{ matrix.integration }} \
             --target {target} --cli "$CTS_CLI" --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: "Check: default build"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           .github/workflows/scripts/each_target.sh python3 buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target {target} --check build --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: "Check: framework linkage"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           .github/workflows/scripts/each_target.sh python3 buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target {target} --check linkage --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: "Check: final resource package"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           .github/workflows/scripts/each_target.sh python3 buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target {target} --check resources --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: "Check: library-graph record"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           .github/workflows/scripts/each_target.sh python3 buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target {target} --check libraries --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: "Check: distributable"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           .github/workflows/scripts/each_target.sh python3 buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target {target} --check package --cli "$CTS_CLI" --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       # After the distributable, whose release build the inapplicable driver option rebuilds without new work.
       - name: "Check: exit codes and inapplicable options"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           .github/workflows/scripts/each_target.sh python3 buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target {target} --check usage --cli "$CTS_CLI" --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: "Check: environment diagnosis"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           .github/workflows/scripts/each_target.sh python3 buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target {target} --check doctor --cli "$CTS_CLI" --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
+      - name: Wait for the iOS Simulator
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && contains(matrix.targets, 'ios') && env.IOS_SIMULATOR_UDID != '' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        run: xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b
+
       # On Android and iOS the application starts from the APK or bundle the distributable check published.
       - name: "Check: startup and resource resolution"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           .github/workflows/scripts/each_target.sh python3 buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target {target} --check launch --launch-timeout 120 --cli "$CTS_CLI" --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
 
       - name: "Check: distributable without the standard shell"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           .github/workflows/scripts/each_target.sh python3 buildtools/cts/cts.py check --integration ${{ matrix.integration }} \
             --target {target} --check package-shellless --cli "$CTS_CLI" --out "$RUNNER_TEMP/cts" $CTS_PROJECTS
@@ -829,7 +965,7 @@ jobs:
       # it, with the settings `huxerui build ios` writes for the shell; it is not signed, since the runner holds no
       # signing identity.
       - name: Build for an iOS device without signing
-        if: ${{ !cancelled() && contains(matrix.targets, 'ios') }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && contains(matrix.targets, 'ios') }}
         working-directory: buildtools/cts/projects/app_minimal
         run: |
           if [ ! -d platform/ios ]; then
@@ -849,7 +985,7 @@ jobs:
         if: always()
         run: |
           if [ "${{ matrix.integration }}" = mcpp ]; then
-            mcpp cache gc --max-size 1GiB || true
+            mcpp cache gc --max-size 768MiB || true
           elif [ "${CMAKE_CXX_COMPILER_LAUNCHER:-}" = sccache ] && command -v sccache > /dev/null; then
             sccache --show-stats || true
             sccache --stop-server || true
@@ -857,14 +993,28 @@ jobs:
             ccache --show-stats || true
           fi
 
+      - name: Save compiler output
+        if: always() && !cancelled() && matrix.integration == 'cmake' && steps.build.outcome == 'success' && steps.ccache.outputs.cache-hit != 'true' && needs.plan.outputs.projects == '' && contains(matrix.targets, 'macos') && contains(matrix.targets, 'ios')
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+      - name: Save mcpp build output
+        if: always() && !cancelled() && matrix.integration == 'mcpp' && steps.build.outcome == 'success' && steps.mcpp-build-cache.outputs.cache-hit != 'true' && needs.plan.outputs.projects == '' && contains(matrix.targets, 'macos') && contains(matrix.targets, 'ios')
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.mcpp/build-cache
+          key: ${{ steps.mcpp-build-cache.outputs.cache-primary-key }}
+
       # One artifact holds every target's results; the comparison reads them as it reads one target's.
       - name: Upload the results
-        if: always()
+        if: always() && steps.build.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: conformance-${{ matrix.integration }}-on-macos
           path: ${{ runner.temp }}/cts/results
-          if-no-files-found: error
+          if-no-files-found: warn
 
       # A failed checkpoint reports only the tail of a platform build; its complete log is kept for that run.
       - name: Upload the logs of a failed check
@@ -879,7 +1029,7 @@ jobs:
     name: Integrations agree
     runs-on: ubuntu-24.04
     needs: [plan, conformance]
-    if: always() && needs.plan.outputs.compare == 'true'
+    if: ${{ !cancelled() && needs.conformance.result != 'cancelled' && needs.conformance.result != 'skipped' && needs.plan.outputs.compare == 'true' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
@@ -894,22 +1044,33 @@ jobs:
           pattern: conformance-*-on-windows
           path: results
 
+      - name: Check uploaded results
+        id: results
+        run: |
+          if [ -d results ] && find results -name '*.json' -print -quit | grep -q .; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No conformance results were uploaded; skipping comparison."
+          fi
+
       - name: Build matrix
+        if: steps.results.outputs.present == 'true'
         run: python3 buildtools/cts/cts.py matrix results
 
       - name: "Compare: final resource package"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.results.outputs.present == 'true' }}
         run: python3 buildtools/cts/cts.py compare --check resources results
 
       - name: "Compare: library-graph record"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.results.outputs.present == 'true' }}
         run: python3 buildtools/cts/cts.py compare --check libraries results
 
   compare-macos:
     name: Integrations agree (macOS hosts)
     runs-on: ubuntu-24.04
     needs: [plan, conformance-macos]
-    if: always() && needs.plan.outputs.compare_macos == 'true'
+    if: ${{ !cancelled() && needs.conformance-macos.result != 'cancelled' && needs.conformance-macos.result != 'skipped' && needs.plan.outputs.compare_macos == 'true' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
@@ -919,13 +1080,24 @@ jobs:
           pattern: conformance-*-on-macos
           path: results
 
+      - name: Check uploaded results
+        id: results
+        run: |
+          if [ -d results ] && find results -name '*.json' -print -quit | grep -q .; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No conformance results were uploaded; skipping comparison."
+          fi
+
       - name: Build matrix
+        if: steps.results.outputs.present == 'true'
         run: python3 buildtools/cts/cts.py matrix results
 
       - name: "Compare: final resource package"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.results.outputs.present == 'true' }}
         run: python3 buildtools/cts/cts.py compare --check resources results
 
       - name: "Compare: library-graph record"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.results.outputs.present == 'true' }}
         run: python3 buildtools/cts/cts.py compare --check libraries results

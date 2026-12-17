@@ -2,6 +2,8 @@
 
 import argparse
 import importlib.util
+import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -454,6 +456,58 @@ class DeviceLaunchTests(unittest.TestCase):
                 cts.android_launch_facts({"a": "1"}, Path(work), 1.0)
             with self.assertRaisesRegex(cts.Unavailable, "package checkpoint"):
                 cts.ios_launch_facts({"a": "1"}, Path(work), 1.0)
+
+    def test_ios_simulator_waits_for_booting_device_without_owning_shutdown(self):
+        devices = json.dumps({
+            "devices": {
+                "com.apple.CoreSimulator.SimRuntime.iOS-18-0": [
+                    {"udid": "SIM-BOOTING", "name": "iPhone 16", "state": "Booting"},
+                    {"udid": "SIM-SHUTDOWN", "name": "iPhone 17", "state": "Shutdown"},
+                ]
+            }
+        })
+        completed = [
+            subprocess.CompletedProcess(["xcrun"], 0, stdout=devices, stderr=""),
+            subprocess.CompletedProcess(["xcrun"], 0, stdout="", stderr=""),
+        ]
+        with mock.patch.object(cts.subprocess, "run", side_effect=completed) as run:
+            udid, booted_here = cts.ios_simulator(30.0)
+        self.assertEqual((udid, booted_here), ("SIM-BOOTING", False))
+        self.assertEqual(run.call_args_list[1].args[0], ["xcrun", "simctl", "bootstatus", "SIM-BOOTING", "-b"])
+
+    def test_ios_launch_reuses_shared_simulator_session_without_restarting(self):
+        import plistlib
+
+        with tempfile.TemporaryDirectory() as work:
+            projects = []
+            for index in range(2):
+                project_work = Path(work) / f"proj_{index}"
+                bundle = project_work / "dist" / f"App{index}.app"
+                bundle.mkdir(parents=True)
+                with (bundle / "Info.plist").open("wb") as stream:
+                    plistlib.dump({"CFBundleIdentifier": f"org.huxerui.test.app{index}"}, stream)
+                projects.append(project_work)
+
+            session: list[tuple[str, bool]] = []
+            simctl_calls: list[list[str]] = []
+
+            def fake_run(command, **kwargs):
+                simctl_calls.append(command)
+                if "launch" in command:
+                    stdout_arg = next(arg for arg in command if arg.startswith("--stdout="))
+                    Path(stdout_arg.split("=", 1)[1]).write_text("HUXERUI_CTS_PROBE a=1\n", encoding="utf-8")
+                return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+            with mock.patch.object(cts.shutil, "which", return_value="/usr/bin/xcrun"), \
+                    mock.patch.object(cts, "ios_simulator", return_value=("SIM-1", True)) as simulator, \
+                    mock.patch.object(cts.subprocess, "run", side_effect=fake_run):
+                for project_work in projects:
+                    facts = cts.ios_launch_facts({"a": "1"}, project_work, 5.0, session)
+                    self.assertEqual(facts, {"launch.a": "1"})
+
+            self.assertEqual(simulator.call_count, 1)
+            self.assertEqual(session, [("SIM-1", True)])
+            self.assertFalse(any("shutdown" in call for call in simctl_calls))
 
 
 class CoverageTests(unittest.TestCase):
