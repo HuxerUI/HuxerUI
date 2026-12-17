@@ -272,7 +272,7 @@ int PipelineScore();
 
 } // namespace huxerui::camera
 ]=])
-file(WRITE "${LIBRARY_SOURCE}/src/huxerui_camera.cpp" [=[
+file(WRITE "${LIBRARY_SOURCE}/src/camera_kit.cpp" [=[
 #include <huxerui/camera.h>
 #include <private_isp/isp_secret.h>
 
