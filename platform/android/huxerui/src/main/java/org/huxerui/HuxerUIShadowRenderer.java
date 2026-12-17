@@ -6,6 +6,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.Build;
 import android.util.LruCache;
@@ -16,8 +17,9 @@ final class HuxerUIShadowRenderer {
 
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint erasePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final PorterDuffXfermode eraseMode = new PorterDuffXfermode(PorterDuff.Mode.DST_OUT);
+    private final Rect sourceSlice = new Rect();
     private final RectF destination = new RectF();
     private final RectF caster = new RectF();
     private final RectF bitmapCaster = new RectF();
@@ -27,7 +29,7 @@ final class HuxerUIShadowRenderer {
 
     HuxerUIShadowRenderer(float density) {
         this.density = density;
-        // The software fallback is per host view, so keep its lazily populated bitmap cache proportional to the app heap.
+        // The shadow mask cache is per host view, so keep its lazily populated ALPHA_8 cache proportional to app heap.
         long adaptiveBytes = Runtime.getRuntime().maxMemory() / 64L;
         cacheBytes = (int) Math.max(MINIMUM_CACHE_BYTES, Math.min(MAXIMUM_CACHE_BYTES, adaptiveBytes));
         cache = new LruCache<Object, Bitmap>(cacheBytes) {
@@ -53,10 +55,13 @@ final class HuxerUIShadowRenderer {
             return;
         }
 
+        // Prefer cached ALPHA_8 shadow masks (8-slice patch for large casters, exact mask for small casters)
+        // to avoid per-card saveLayer offscreen render-target switches on mobile tile GPUs.
+        if (drawCachedShadow(canvas, x, y, width, height, color, blurRadius, cornerRadius)) {
+            return;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             drawHardwareShadow(canvas, color, blurRadius, cornerRadius);
-        } else {
-            drawCachedShadow(canvas, x, y, width, height, color, blurRadius, cornerRadius);
         }
     }
 
@@ -81,34 +86,112 @@ final class HuxerUIShadowRenderer {
         }
     }
 
-    private void drawCachedShadow(Canvas canvas, float x, float y, float width, float height, int color,
+    private boolean drawCachedShadow(Canvas canvas, float x, float y, float width, float height, int color,
             float blurRadius, float cornerRadius) {
         int blurExtent = Math.max(1, (int) Math.ceil(blurRadius * density));
         int casterWidth = Math.max(1, (int) Math.ceil(width * density));
         int casterHeight = Math.max(1, (int) Math.ceil(height * density));
-        int bitmapWidth = casterWidth + blurExtent * 2;
-        int bitmapHeight = casterHeight + blurExtent * 2;
-        long pixelCount = (long) bitmapWidth * bitmapHeight;
-        if (pixelCount > cacheBytes) {
-            return;
-        }
-
         int cornerRadiusPixels = Math.max(0, Math.round(cornerRadius * density));
         int standardDeviation = Math.max(1, Math.round(blurRadius * density / 3.0F));
-        ShadowKey key = new ShadowKey(casterWidth, casterHeight, cornerRadiusPixels, blurExtent, standardDeviation);
-        Bitmap bitmap = cache.get(key);
-        if (bitmap == null) {
-            try {
-                bitmap = createShadowBitmap(key);
-            } catch (OutOfMemoryError ignored) {
-                return;
+
+        // When the caster is wider and taller than two blurred corners plus a 2px straight-edge strip,
+        // bake one minimal square mask shared by all casters with the same (cornerRadius, blurRadius, density).
+        long cornerSliceLong = (long) cornerRadiusPixels + (long) blurExtent * 2L;
+        long patchCasterLong = ((long) cornerRadiusPixels + (long) blurExtent) * 2L + 2L;
+        if (patchCasterLong <= Integer.MAX_VALUE && cornerSliceLong <= Integer.MAX_VALUE
+                && casterWidth >= patchCasterLong && casterHeight >= patchCasterLong) {
+            int patchCaster = (int) patchCasterLong;
+            int cornerSlice = (int) cornerSliceLong;
+            long patchBitmapDim = (long) patchCaster + (long) blurExtent * 2L;
+            if (patchBitmapDim <= Integer.MAX_VALUE && patchBitmapDim * patchBitmapDim <= cacheBytes) {
+                ShadowKey key = new ShadowKey(patchCaster, patchCaster, cornerRadiusPixels, blurExtent,
+                        standardDeviation);
+                Bitmap bitmap = getOrCreateShadowBitmap(key);
+                if (bitmap != null) {
+                    drawNinePatchBorder(canvas, bitmap, x, y, width, height, color, blurExtent, cornerSlice);
+                    return true;
+                }
+                return false;
             }
-            cache.put(key, bitmap);
+        }
+
+        long bitmapWidth = (long) casterWidth + (long) blurExtent * 2L;
+        long bitmapHeight = (long) casterHeight + (long) blurExtent * 2L;
+        if (bitmapWidth > Integer.MAX_VALUE || bitmapHeight > Integer.MAX_VALUE
+                || bitmapWidth * bitmapHeight > cacheBytes) {
+            return false;
+        }
+
+        ShadowKey key = new ShadowKey(casterWidth, casterHeight, cornerRadiusPixels, blurExtent, standardDeviation);
+        Bitmap bitmap = getOrCreateShadowBitmap(key);
+        if (bitmap == null) {
+            return false;
         }
 
         destination.set(x - blurRadius, y - blurRadius, x + width + blurRadius, y + height + blurRadius);
         bitmapPaint.setColor(color);
         canvas.drawBitmap(bitmap, null, destination, bitmapPaint);
+        return true;
+    }
+
+    private Bitmap getOrCreateShadowBitmap(ShadowKey key) {
+        Bitmap bitmap = cache.get(key);
+        if (bitmap == null) {
+            try {
+                bitmap = createShadowBitmap(key);
+            } catch (OutOfMemoryError ignored) {
+                return null;
+            }
+            cache.put(key, bitmap);
+        }
+        return bitmap;
+    }
+
+    private void drawNinePatchBorder(Canvas canvas, Bitmap bitmap, float x, float y, float width, float height,
+            int color, int blurExtent, int cornerSlice) {
+        int bw = bitmap.getWidth();
+        int bh = bitmap.getHeight();
+        float blurDp = blurExtent / density;
+        float cornerDp = cornerSlice / density;
+        float outerLeft = x - blurDp;
+        float outerTop = y - blurDp;
+        float outerRight = x + width + blurDp;
+        float outerBottom = y + height + blurDp;
+        float midLeft = outerLeft + cornerDp;
+        float midTop = outerTop + cornerDp;
+        float midRight = outerRight - cornerDp;
+        float midBottom = outerBottom - cornerDp;
+
+        bitmapPaint.setColor(color);
+
+        // Four corners (including the rounded inner cutout).
+        drawSlice(canvas, bitmap, 0, 0, cornerSlice, cornerSlice, outerLeft, outerTop, midLeft, midTop);
+        drawSlice(canvas, bitmap, bw - cornerSlice, 0, bw, cornerSlice, midRight, outerTop, outerRight, midTop);
+        drawSlice(canvas, bitmap, 0, bh - cornerSlice, cornerSlice, bh, outerLeft, midBottom, midLeft, outerBottom);
+        drawSlice(canvas, bitmap, bw - cornerSlice, bh - cornerSlice, bw, bh, midRight, midBottom, outerRight,
+                outerBottom);
+
+        // Four straight edges strictly outside the caster interior.
+        if (midRight > midLeft) {
+            drawSlice(canvas, bitmap, cornerSlice, 0, bw - cornerSlice, blurExtent, midLeft, outerTop, midRight, y);
+            drawSlice(canvas, bitmap, cornerSlice, bh - blurExtent, bw - cornerSlice, bh, midLeft, y + height,
+                    midRight, outerBottom);
+        }
+        if (midBottom > midTop) {
+            drawSlice(canvas, bitmap, 0, cornerSlice, blurExtent, bh - cornerSlice, outerLeft, midTop, x, midBottom);
+            drawSlice(canvas, bitmap, bw - blurExtent, cornerSlice, bw, bh - cornerSlice, x + width, midTop,
+                    outerRight, midBottom);
+        }
+    }
+
+    private void drawSlice(Canvas canvas, Bitmap bitmap, int srcLeft, int srcTop, int srcRight, int srcBottom,
+            float dstLeft, float dstTop, float dstRight, float dstBottom) {
+        if (srcRight <= srcLeft || srcBottom <= srcTop || dstRight <= dstLeft || dstBottom <= dstTop) {
+            return;
+        }
+        sourceSlice.set(srcLeft, srcTop, srcRight, srcBottom);
+        destination.set(dstLeft, dstTop, dstRight, dstBottom);
+        canvas.drawBitmap(bitmap, sourceSlice, destination, bitmapPaint);
     }
 
     private void drawHardwareShadow(Canvas canvas, int color, float blurRadius, float cornerRadius) {

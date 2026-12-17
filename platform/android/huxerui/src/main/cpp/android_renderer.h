@@ -13,6 +13,7 @@
 #include <huxerui/text.h>
 
 #include "android_external_texture_internal.h"
+#include "android_render_cache_internal.h"
 
 namespace huxerui::detail {
 
@@ -63,8 +64,18 @@ private:
   bool ReplayDrawing(JNIEnv* environment, jobject view, jobject canvas, const Drawing& drawing,
     std::uint64_t node_identity, bool foreground, CommandRange* range);
 
+  bool ReplayDrawingDirect(JNIEnv* environment, jobject view, jobject canvas, const Drawing& drawing,
+    std::uint64_t node_identity, bool foreground, CommandRange* range);
+
   bool RenderSceneNode(JNIEnv* environment, jobject view, jobject canvas, const RenderNode& node, CommandRange* range,
-                       bool apply_opacity = true);
+                       bool apply_opacity = true, std::size_t plan_index = 0);
+
+  bool RenderSceneNodeInner(JNIEnv* environment, jobject view, jobject canvas, const RenderNode& node,
+                            CommandRange* range, std::size_t plan_index);
+
+  jbyteArray EmptyByteArray(JNIEnv* environment, CommandRange* range, android::LocalRef<jbyteArray>& fallback_owner);
+
+  void FlushRenderNodeEvictions(JNIEnv* environment, jobject view);
 
   const AndroidBitmapFrame* BitmapFrameFor(const std::shared_ptr<ExternalTexture>& texture);
 
@@ -73,7 +84,7 @@ private:
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const DrawRectCommand& command);
 
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const DrawTextCommand& command,
-                     const TextLayoutBackend* prepared);
+                     const TextLayoutBackend* prepared, CommandRange* range);
 
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const DrawTextRunsCommand& command);
 
@@ -119,7 +130,6 @@ private:
   jmethodID begin_backdrop_ = nullptr;
   jmethodID finish_backdrop_ = nullptr;
   jmethodID backdrop_pixels_ = nullptr;
-  jmethodID backdrop_stride_ = nullptr;
   jmethodID make_backdrop_bitmap_ = nullptr;
   jmethodID draw_backdrop_ = nullptr;
 
@@ -140,6 +150,13 @@ private:
   jmethodID end_gpu_backdrop_ = nullptr;
   std::unique_ptr<GpuBackdropRenderer> gpu_backdrop_;
 
+  // API 29+ RenderNode display-list caching on hardware-accelerated Canvas.
+  jmethodID render_node_cache_generation_ = nullptr;
+  jmethodID draw_cached_render_node_ = nullptr;
+  jmethodID begin_cached_render_node_ = nullptr;
+  jmethodID end_cached_render_node_ = nullptr;
+  jmethodID evict_cached_render_node_ = nullptr;
+
   jmethodID draw_brush_rect_ = nullptr;
   jmethodID draw_text_ = nullptr;
   jmethodID draw_prepared_text_ = nullptr;
@@ -159,11 +176,15 @@ private:
   jmethodID pop_clip_ = nullptr;
   jmethodID push_opacity_ = nullptr;
   jmethodID pop_opacity_ = nullptr;
+  jmethodID push_translate_ = nullptr;
   jmethodID push_transform_ = nullptr;
   jmethodID pop_transform_ = nullptr;
   std::vector<CachedExternalTexture> external_textures_;
   AndroidTextureLayers* texture_layers_ = nullptr;
   std::uint64_t draw_epoch_ = 0;
+  AndroidRenderCacheIndex render_cache_;
+  std::vector<AndroidRenderSubtreePlan> subtree_plans_;
+  std::vector<std::int64_t> evicted_handles_;
 };
 
 } // namespace huxerui::detail
