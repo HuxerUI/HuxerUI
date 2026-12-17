@@ -9,6 +9,7 @@
 #include <limits>
 #include <span>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include <huxerui/paint.h>
@@ -306,12 +307,14 @@ TEST_CASE("LinuxRendererBlurredPathShadowExcludesTheShiftedCasterInterior") {
 TEST_CASE("LinuxRendererBatchesAdjacentCairoCommandsIntoOneGskNode") {
   detail::LinuxRenderer renderer;
   RenderNode root;
+  Path triangle;
+  triangle.MoveTo({1.0F, 1.0F}).LineTo({9.0F, 1.0F}).LineTo({5.0F, 9.0F}).Close();
   PaintContext paint(root.content, {0.0F, 0.0F, 20.0F, 20.0F});
-  paint.DrawRect({0.0F, 0.0F, 8.0F, 8.0F}, Color::Rgb(255, 0, 0));
-  paint.DrawCircle({10.0F, 10.0F}, 4.0F, Color::Rgb(0, 255, 0));
+  paint.FillPath(triangle, Color::Rgb(255, 0, 0));
+  paint.DrawArc({10.0F, 10.0F}, 4.0F, 0.0F, 1.5707963F, Color::Rgb(0, 255, 0), StrokeStyle{.width = 2.0F});
   paint.DrawLine({2.0F, 18.0F}, {18.0F, 18.0F}, Color::Rgb(0, 0, 255), StrokeStyle{.width = 2.0F});
   paint.Finish();
-  const RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true}, .revision = 1};
+  const RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true, .rects = {}}, .revision = 1};
 
   GskRenderNode* node = Snapshot(renderer, frame);
   REQUIRE(gsk_render_node_get_node_type(node) == GSK_CAIRO_NODE);
@@ -1434,6 +1437,729 @@ TEST_CASE("LinuxRendererUnboundedSingleLinePhysicalLeftLayoutAndDraw") {
     REQUIRE(has_ink);
   }
 
+  renderer.Discard();
+}
+
+namespace {
+
+bool RenderNodeTreeContainsType(GskRenderNode* node, GskRenderNodeType target) {
+  if (node == nullptr) return false;
+  const GskRenderNodeType type = gsk_render_node_get_node_type(node);
+  if (type == target) return true;
+  if (type == GSK_CONTAINER_NODE) {
+    const guint count = gsk_container_node_get_n_children(node);
+    for (guint index = 0; index < count; ++index) {
+      if (RenderNodeTreeContainsType(gsk_container_node_get_child(node, index), target)) return true;
+    }
+  } else if (type == GSK_TRANSFORM_NODE) {
+    return RenderNodeTreeContainsType(gsk_transform_node_get_child(node), target);
+  } else if (type == GSK_OPACITY_NODE) {
+    return RenderNodeTreeContainsType(gsk_opacity_node_get_child(node), target);
+  } else if (type == GSK_CLIP_NODE) {
+    return RenderNodeTreeContainsType(gsk_clip_node_get_child(node), target);
+  } else if (type == GSK_ROUNDED_CLIP_NODE) {
+    return RenderNodeTreeContainsType(gsk_rounded_clip_node_get_child(node), target);
+  }
+  return false;
+}
+
+} // namespace
+
+TEST_CASE("LinuxRendererUsesNativeGskNodesForCommonPrimitives") {
+  detail::LinuxRenderer renderer;
+  renderer.Initialize();
+
+  const std::array<std::uint8_t, 16> raw{
+      255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+  };
+  const auto bitmap = Bitmap::CopyPixels(2, 2, std::as_bytes(std::span(raw)), 8, Bitmap::PixelFormat::Rgba8888);
+
+  RenderNode root;
+  PaintContext paint(root.content, {0.0F, 0.0F, 120.0F, 80.0F});
+  paint.DrawShadow({12.0F, 12.0F, 96.0F, 56.0F}, Color::Rgb(0, 0, 0, 0.25F), {0.0F, 2.0F}, 8.0F, 0.0F, 8.0F);
+  paint.DrawRect({12.0F, 12.0F, 96.0F, 56.0F}, Color::Rgb(245, 246, 250), 8.0F);
+  paint.DrawBorder({12.0F, 12.0F, 96.0F, 56.0F}, Color::Rgb(200, 204, 214), StrokeStyle{.width = 1.0F}, 8.0F);
+  paint.DrawCircle({28.0F, 28.0F}, 6.0F, Color::Rgb(30, 120, 240));
+  paint.DrawImage(bitmap, {42.0F, 20.0F, 12.0F, 12.0F}, ImageSampling::Nearest);
+  paint.DrawText({18.0F, 42.0F, 84.0F, 20.0F}, "Native GSK", {Font::System(13.0F), Color::Black()});
+  paint.Finish();
+
+  const RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true, .rects = {}}, .revision = 1};
+  GskRenderNode* node = Snapshot(renderer, frame);
+  CHECK(RenderNodeTreeContainsType(node, GSK_OUTSET_SHADOW_NODE));
+  CHECK(RenderNodeTreeContainsType(node, GSK_ROUNDED_CLIP_NODE));
+  CHECK(RenderNodeTreeContainsType(node, GSK_COLOR_NODE));
+  CHECK(RenderNodeTreeContainsType(node, GSK_BORDER_NODE));
+  CHECK(RenderNodeTreeContainsType(node, GSK_TEXTURE_SCALE_NODE));
+  CHECK(RenderNodeTreeContainsType(node, GSK_TEXT_NODE));
+  CHECK_FALSE(RenderNodeTreeContainsType(node, GSK_CAIRO_NODE));
+  gsk_render_node_unref(node);
+  renderer.Discard();
+}
+
+TEST_CASE("LinuxRendererRetainsAndInvalidatesCachedGskRenderNodes") {
+  detail::LinuxRenderer renderer;
+  renderer.Initialize();
+
+  RenderNode leaf;
+  leaf.id = 20;
+  {
+    PaintContext paint(leaf.content, {0.0F, 0.0F, 24.0F, 24.0F});
+    paint.DrawRect({0.0F, 0.0F, 24.0F, 24.0F}, Color::Rgb(255, 0, 0));
+    paint.Finish();
+  }
+  RenderNode page;
+  page.id = 10;
+  page.children = {&leaf};
+
+  RenderNode root;
+  root.id = 1;
+  root.children = {&page};
+
+  const RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true, .rects = {}}, .revision = 1};
+
+  // Initial snapshot populates drawing and subtree caches.
+  GskRenderNode* first = Snapshot(renderer, frame);
+  gsk_render_node_unref(first);
+  const auto initial_stats = renderer.Stats();
+  REQUIRE(initial_stats.subtree_node_misses >= 2U);
+  REQUIRE(initial_stats.drawing_node_misses >= 1U);
+
+  // Moving and fading the page reuses its cached inner subtree without rebuilding the child drawing.
+  renderer.ResetStats();
+  page.offset = {12.0F, 0.0F};
+  page.opacity = 0.5F;
+  cairo_surface_t* moved_surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 48, 32);
+  REQUIRE(cairo_surface_status(moved_surface) == CAIRO_STATUS_SUCCESS);
+  RenderSnapshot(renderer, frame, moved_surface);
+  const auto moved_stats = renderer.Stats();
+  CHECK(moved_stats.subtree_node_hits == 1U);
+  CHECK(moved_stats.drawing_node_misses == 0U);
+  const auto* moved_pixels = reinterpret_cast<const std::uint32_t*>(cairo_image_surface_get_data(moved_surface));
+  CHECK(moved_pixels[12 * 48 + 4] == 0U);
+  CHECK(((moved_pixels[12 * 48 + 20] >> 24U) & 0xFFU) == Catch::Approx(128).margin(2));
+  CHECK(((moved_pixels[12 * 48 + 20] >> 16U) & 0xFFU) == Catch::Approx(128).margin(2));
+  cairo_surface_destroy(moved_surface);
+
+  // Rerecording the leaf drawing invalidates both the leaf drawing and ancestor subtree.
+  renderer.ResetStats();
+  page.offset = {0.0F, 0.0F};
+  page.opacity = 1.0F;
+  {
+    PaintContext paint(leaf.content, {0.0F, 0.0F, 24.0F, 24.0F});
+    paint.DrawRect({0.0F, 0.0F, 24.0F, 24.0F}, Color::Rgb(0, 0, 255));
+    paint.Finish();
+  }
+  cairo_surface_t* updated_surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 32, 32);
+  RenderSnapshot(renderer, frame, updated_surface);
+  const auto updated_stats = renderer.Stats();
+  CHECK(updated_stats.drawing_node_misses == 1U);
+  const auto* updated_pixels = reinterpret_cast<const std::uint32_t*>(cairo_image_surface_get_data(updated_surface));
+  CHECK(updated_pixels[10 * 32 + 10] == 0xFF0000FFU);
+  cairo_surface_destroy(updated_surface);
+
+  // Updating text DPI and changing device scale both invalidate retained render nodes.
+  renderer.ResetStats();
+  REQUIRE(renderer.UpdateTextDpi(144.0));
+  GskRenderNode* after_dpi = Snapshot(renderer, frame);
+  gsk_render_node_unref(after_dpi);
+  CHECK(renderer.Stats().subtree_node_hits == 0U);
+  CHECK(renderer.Stats().subtree_node_misses >= 2U);
+
+  renderer.ResetStats();
+  GtkSnapshot* scaled_snapshot = gtk_snapshot_new();
+  renderer.Snapshot(scaled_snapshot, frame, nullptr, {32.0F, 32.0F}, 2.0F);
+  GskRenderNode* after_scale = gtk_snapshot_free_to_node(scaled_snapshot);
+  gsk_render_node_unref(after_scale);
+  CHECK(renderer.Stats().subtree_node_hits == 0U);
+  CHECK(renderer.Stats().subtree_node_misses >= 2U);
+
+  renderer.Discard();
+}
+
+TEST_CASE("LinuxRendererParagraphCacheHoldsOver128EntriesWithoutThrashing") {
+  detail::LinuxRenderer renderer;
+  renderer.Initialize();
+
+  const TextStyle style{Font::System(14.0F), Color::Black()};
+  const TextLayoutOptions options{.wrap = TextWrap::NoWrap};
+  constexpr int kWorkingSet = 240;
+
+  for (int i = 0; i < kWorkingSet; ++i) {
+    const std::string text = "Navigation card item #" + std::to_string(i);
+    const auto metrics = renderer.MeasureText(text, style, 280.0F, options);
+    REQUIRE(metrics.size.width > 0.0F);
+  }
+
+  renderer.ResetStats();
+  for (int i = 0; i < kWorkingSet; ++i) {
+    const std::string text = "Navigation card item #" + std::to_string(i);
+    const auto metrics = renderer.MeasureText(text, style, 280.0F, options);
+    REQUIRE(metrics.size.width > 0.0F);
+  }
+  const auto stats = renderer.Stats();
+  CHECK(stats.text_layout_hits == static_cast<std::uint64_t>(kWorkingSet));
+  CHECK(stats.text_layout_misses == 0U);
+  renderer.Discard();
+}
+
+TEST_CASE("LinuxRendererLocalBackdropCaptureMatchesRasterizeAndReusesSubtrees") {
+  if (!HasGtkGlBackdropDisplay()) {
+    SKIP("The current test host has no GTK OpenGL display");
+  }
+
+  detail::LinuxRenderer renderer;
+  renderer.Initialize();
+
+  constexpr Size viewport{320.0F, 240.0F};
+  RenderNode bg;
+  bg.id = 2;
+  {
+    PaintContext paint(bg.content, {0.0F, 0.0F, viewport.width, viewport.height});
+    paint.DrawRect({0.0F, 0.0F, viewport.width, viewport.height}, Color::Rgb(240, 242, 248));
+    paint.Finish();
+  }
+
+  std::vector<RenderNode> rows(6);
+  std::vector<RenderNode> row_cards(6);
+  RenderNode list;
+  list.id = 3;
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    row_cards[i].id = 100 + i;
+    {
+      PaintContext paint(row_cards[i].content, {0.0F, 0.0F, 280.0F, 48.0F});
+      const Color fill = (i % 2 == 0) ? Color::Rgb(30, 90, 210) : Color::Rgb(220, 70, 50);
+      paint.DrawRect({0.0F, 0.0F, 280.0F, 48.0F}, fill, 10.0F);
+      paint.Finish();
+    }
+    rows[i].id = 200 + i;
+    rows[i].offset = {20.0F, 12.0F + static_cast<float>(i) * 60.0F};
+    rows[i].children = {&row_cards[i]};
+    list.children.push_back(&rows[i]);
+  }
+
+  RenderNode capsule;
+  capsule.id = 4;
+  {
+    PaintContext paint(capsule.content, {60.0F, 164.0F, 200.0F, 52.0F});
+    paint.DrawBackdrop({60.0F, 164.0F, 200.0F, 52.0F}, BackdropFilter::GaussianBlur(12.0F), CornerRadii{26.0F});
+    paint.DrawRect({60.0F, 164.0F, 200.0F, 52.0F}, Color::Rgb(255, 255, 255, 0.25F), 26.0F);
+    paint.Finish();
+  }
+
+  RenderNode root;
+  root.id = 1;
+  root.children = {&bg, &list, &capsule};
+
+  for (const float scale : {1.0F, 2.0F}) {
+    CAPTURE(scale);
+    const auto snapshot_pixels = RenderBackdropPixels(renderer, root, viewport, scale);
+    const RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true, .rects = {}}, .revision = 1};
+    const Bitmap rasterized = renderer.Rasterize(frame, {0.0F, 0.0F, viewport.width, viewport.height}, scale);
+    REQUIRE(rasterized.PixelWidth() == static_cast<std::uint32_t>(viewport.width * scale));
+    REQUIRE(rasterized.PixelHeight() == static_cast<std::uint32_t>(viewport.height * scale));
+
+    const auto* raster_bytes = reinterpret_cast<const std::uint8_t*>(rasterized.Pixels().data());
+    const int pw = static_cast<int>(rasterized.PixelWidth());
+    const int ph = static_cast<int>(rasterized.PixelHeight());
+    double channel_diff_sum = 0.0;
+    std::size_t samples = 0;
+    // Compare interior pixels away from 1px rounded-corner AA differences between GSK and Cairo.
+    for (int y = 0; y < ph; y += 2) {
+      for (int x = 0; x < pw; x += 2) {
+        const std::uint32_t snap = snapshot_pixels[static_cast<std::size_t>(y) * pw + x];
+        const std::size_t offset = (static_cast<std::size_t>(y) * pw + x) * 4;
+        const int sr = static_cast<int>((snap >> 16U) & 0xFFU);
+        const int sg = static_cast<int>((snap >> 8U) & 0xFFU);
+        const int sb = static_cast<int>(snap & 0xFFU);
+        const int rr = raster_bytes[offset + 0];
+        const int rg = raster_bytes[offset + 1];
+        const int rb = raster_bytes[offset + 2];
+        channel_diff_sum += std::abs(sr - rr) + std::abs(sg - rg) + std::abs(sb - rb);
+        samples += 3;
+      }
+    }
+    CHECK(channel_diff_sum / static_cast<double>(samples) <= 2.0);
+  }
+
+  // Scrolling the list under the floating backdrop reuses cached row subtrees.
+  renderer.ResetStats();
+  list.children_transform = Transform2D{1.0F, 0.0F, 0.0F, 1.0F, 0.0F, -24.0F};
+  const auto scrolled = RenderBackdropPixels(renderer, root, viewport, 2.0F);
+  REQUIRE_FALSE(scrolled.empty());
+  CHECK(renderer.Stats().subtree_node_hits >= rows.size());
+
+  renderer.Discard();
+}
+
+TEST_CASE("LinuxRendererPreservesCairoPathPlacementUnderTranslateAndScaleTransform") {
+  detail::LinuxRenderer renderer;
+  renderer.Initialize();
+
+  Path icon_square;
+  icon_square.MoveTo({0.0F, 0.0F}).LineTo({24.0F, 0.0F}).LineTo({24.0F, 24.0F}).LineTo({0.0F, 24.0F}).Close();
+  Path small_square;
+  small_square.MoveTo({0.0F, 0.0F}).LineTo({8.0F, 0.0F}).LineTo({8.0F, 8.0F}).LineTo({0.0F, 8.0F}).Close();
+
+  RenderNode root;
+  PaintContext paint(root.content, {0.0F, 0.0F, 96.0F, 64.0F});
+  // Downscaled vector icon: [0..24] * 0.5 + (40, 20) => [40..52, 20..32].
+  paint.PushTransform({.m11 = 0.5F, .m22 = 0.5F, .translate_x = 40.0F, .translate_y = 20.0F});
+  paint.FillPath(icon_square, Color::Rgb(255, 0, 0));
+  paint.PopTransform();
+  // Upscaled vector icon: [0..8] * 2.0 + (10, 12) => [10..26, 12..28].
+  paint.PushTransform({.m11 = 2.0F, .m22 = 2.0F, .translate_x = 10.0F, .translate_y = 12.0F});
+  paint.FillPath(small_square, Color::Rgb(0, 0, 255));
+  paint.PopTransform();
+  paint.Finish();
+
+  const RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true, .rects = {}}, .revision = 1};
+  cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 96, 64);
+  REQUIRE(cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS);
+  RenderSnapshot(renderer, frame, surface);
+
+  const auto* pixels = reinterpret_cast<const std::uint32_t*>(cairo_image_surface_get_data(surface));
+  // Downscaled icon lands at [40..52, 20..32], not at mis-scaled (tx * sx = 20, ty * sy = 10).
+  CHECK(pixels[26 * 96 + 46] == 0xFFFF0000U);
+  CHECK(pixels[12 * 96 + 22] == 0xFF0000FFU);
+  CHECK(pixels[10 * 96 + 20] == 0U);
+  CHECK(pixels[26 * 96 + 38] == 0U);
+  CHECK(pixels[26 * 96 + 54] == 0U);
+  // Upscaled icon lands at [10..26, 12..28], not at mis-scaled (tx * sx = 20, ty * sy = 24).
+  CHECK(pixels[18 * 96 + 16] == 0xFF0000FFU);
+  CHECK(pixels[18 * 96 + 8] == 0U);
+  CHECK(pixels[30 * 96 + 24] == 0U);
+
+  cairo_surface_destroy(surface);
+  renderer.Discard();
+}
+
+namespace {
+
+void CollectRenderNodes(GskRenderNode* node, std::vector<GskRenderNode*>& out) {
+  if (node == nullptr) {
+    return;
+  }
+  out.push_back(node);
+  switch (gsk_render_node_get_node_type(node)) {
+  case GSK_CONTAINER_NODE: {
+    const guint count = gsk_container_node_get_n_children(node);
+    for (guint index = 0; index < count; ++index) {
+      CollectRenderNodes(gsk_container_node_get_child(node, index), out);
+    }
+    break;
+  }
+  case GSK_TRANSFORM_NODE:
+    CollectRenderNodes(gsk_transform_node_get_child(node), out);
+    break;
+  case GSK_OPACITY_NODE:
+    CollectRenderNodes(gsk_opacity_node_get_child(node), out);
+    break;
+  case GSK_CLIP_NODE:
+    CollectRenderNodes(gsk_clip_node_get_child(node), out);
+    break;
+  case GSK_ROUNDED_CLIP_NODE:
+    CollectRenderNodes(gsk_rounded_clip_node_get_child(node), out);
+    break;
+  case GSK_FILL_NODE:
+    CollectRenderNodes(gsk_fill_node_get_child(node), out);
+    break;
+  case GSK_STROKE_NODE:
+    CollectRenderNodes(gsk_stroke_node_get_child(node), out);
+    break;
+  case GSK_BLUR_NODE:
+    CollectRenderNodes(gsk_blur_node_get_child(node), out);
+    break;
+  case GSK_SHADOW_NODE:
+    CollectRenderNodes(gsk_shadow_node_get_child(node), out);
+    break;
+  case GSK_REPEAT_NODE:
+    CollectRenderNodes(gsk_repeat_node_get_child(node), out);
+    break;
+  case GSK_BLEND_NODE:
+    CollectRenderNodes(gsk_blend_node_get_bottom_child(node), out);
+    CollectRenderNodes(gsk_blend_node_get_top_child(node), out);
+    break;
+  case GSK_CROSS_FADE_NODE:
+    CollectRenderNodes(gsk_cross_fade_node_get_start_child(node), out);
+    CollectRenderNodes(gsk_cross_fade_node_get_end_child(node), out);
+    break;
+  case GSK_MASK_NODE:
+    CollectRenderNodes(gsk_mask_node_get_source(node), out);
+    CollectRenderNodes(gsk_mask_node_get_mask(node), out);
+    break;
+  case GSK_DEBUG_NODE:
+    CollectRenderNodes(gsk_debug_node_get_child(node), out);
+    break;
+  case GSK_SUBSURFACE_NODE:
+    CollectRenderNodes(gsk_subsurface_node_get_child(node), out);
+    break;
+  default:
+    break;
+  }
+}
+
+void AssertNoFractionalY2DTranslateNodes(GskRenderNode* root) {
+  std::vector<GskRenderNode*> nodes;
+  CollectRenderNodes(root, nodes);
+  for (GskRenderNode* node : nodes) {
+    if (gsk_render_node_get_node_type(node) != GSK_TRANSFORM_NODE) {
+      continue;
+    }
+    GskTransform* transform = gsk_transform_node_get_transform(node);
+    if (gsk_transform_get_category(transform) == GSK_TRANSFORM_CATEGORY_2D_TRANSLATE) {
+      float dx = 0.0F;
+      float dy = 0.0F;
+      gsk_transform_to_translate(transform, &dx, &dy);
+      CAPTURE(dx, dy);
+      REQUIRE(dy == std::floor(dy));
+    }
+  }
+}
+
+} // namespace
+
+TEST_CASE("LinuxRendererSplitsFractionalYTranslationsAcrossPrimitivesCachesAndTransforms") {
+  detail::LinuxRenderer renderer;
+  renderer.Initialize();
+  constexpr Size viewport{240.0F, 180.0F};
+
+  const auto snapshot_and_check = [&](const RenderNode& root, std::uint64_t rev, float scale = 1.0F) {
+    GtkSnapshot* snap = gtk_snapshot_new();
+    const RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true, .rects = {}}, .revision = rev};
+    renderer.Snapshot(snap, frame, nullptr, viewport, scale);
+    GskRenderNode* node = gtk_snapshot_free_to_node(snap);
+    REQUIRE(node != nullptr);
+    AssertNoFractionalY2DTranslateNodes(node);
+    return node;
+  };
+
+  // 1. Fractional-Y card (offset.y = 40.5, padding 9.5) covering native GSK primitives, centered/dynamic text,
+  //    text runs, child clips, and Cairo fallbacks inside cached drawings and subtrees.
+  {
+    const std::array<std::uint8_t, 16> raw{
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+    };
+    const auto sprite = Bitmap::CopyPixels(2, 2, std::as_bytes(std::span(raw)), 8, Bitmap::PixelFormat::Rgba8888);
+
+    RenderNode leaf;
+    leaf.id = 101;
+    leaf.offset = {8.0F, 9.5F};
+    const auto paint_leaf = [&](std::string_view counter) {
+      PaintContext paint(leaf.content, {0.0F, 0.0F, 140.0F, 80.0F});
+      paint.DrawShadow({4.0F, 4.0F, 100.0F, 40.0F}, Color::Rgb(0, 0, 0, 0.25F), {0.0F, 2.0F}, 6.0F, 0.0F, 6.0F);
+      paint.DrawRect({4.0F, 4.0F, 100.0F, 40.0F}, Color::Rgb(40, 120, 220), 6.0F);
+      paint.DrawBorder({4.0F, 4.0F, 100.0F, 40.0F}, Color::Rgb(20, 60, 140), StrokeStyle{.width = 1.0F}, 6.0F);
+      paint.DrawCircle({120.0F, 20.0F}, 6.0F, Color::Rgb(230, 80, 60));
+      paint.DrawImage(sprite, {114.0F, 34.0F, 12.0F, 12.0F}, ImageSampling::Nearest);
+      paint.DrawText(
+          {10.0F, 10.0F, 84.0F, 21.0F},
+          std::string(counter),
+          TextStyle{Font::System(12.0F), Color::White()},
+          TextLayoutOptions{.vertical_align = TextVerticalAlign::Center}
+      );
+      TextRun run;
+      run.text = std::string(counter);
+      run.style = TextStyle{Font::System(11.0F), Color::White()};
+      run.baseline_origin = {10.0F, 62.5F};
+      run.bounds = {10.0F, 50.5F, 80.0F, 18.0F};
+      paint.DrawTextRuns({run});
+      paint.DrawBorder(
+          {4.0F, 48.0F, 100.0F, 24.0F},
+          Color::Rgb(20, 60, 140),
+          StrokeStyle{.width = 2.0F, .join = StrokeJoin::Round, .dash_pattern = {4.0F, 2.0F}},
+          4.0F
+      );
+      paint.Finish();
+    };
+    paint_leaf("123.45 KB/s");
+
+    RenderNode container;
+    container.id = 100;
+    container.offset = {0.0F, 40.5F};
+    container.child_clips.push_back(PushClipCommand{.rect = {0.0F, 0.0F, 160.0F, 100.0F}, .corner_radius = 6.0F});
+    container.child_clips.push_back(PushPathClipCommand{
+        .path = Path::RoundedRect({2.0F, 2.0F, 156.0F, 96.0F}, 4.0F),
+        .fill_rule = PathFillRule::NonZero,
+    });
+    container.children = {&leaf};
+    {
+      PaintContext paint(container.content, {0.0F, 0.0F, 160.0F, 100.0F});
+      paint.DrawRect({0.0F, 0.0F, 160.0F, 100.0F}, Color::Rgb(240, 244, 248), 8.0F);
+      paint.Finish();
+    }
+
+    renderer.ResetStats();
+    GskRenderNode* frame1 = snapshot_and_check(container, 1);
+    REQUIRE(renderer.Stats().subtree_node_misses >= 1U);
+    REQUIRE(renderer.Stats().drawing_node_misses >= 2U);
+    const auto hits_before = renderer.Stats().subtree_node_hits;
+    GskRenderNode* frame2 = snapshot_and_check(container, 2);
+    REQUIRE(renderer.Stats().subtree_node_hits > hits_before);
+
+    // Updating the dynamic counter text inside the fractional-Y card must still emit zero fractional-Y
+    // 2D_TRANSLATE nodes.
+    paint_leaf("987.65 KB/s");
+    GskRenderNode* frame3 = snapshot_and_check(container, 3);
+    gsk_render_node_unref(frame1);
+    gsk_render_node_unref(frame2);
+    gsk_render_node_unref(frame3);
+  }
+
+  // 2. Nested sidebar (offset.x = 68.5) + 0.5pt divider (offset.y = 40.5) with a 2px indicator bar at y = [30..32]
+  //    (canvas y = [70.5, 72.5] -> spans physical rows 70, 71, 72 at scale = 1).
+  {
+    RenderNode body_bg;
+    body_bg.id = 202;
+    {
+      PaintContext paint(body_bg.content, {0.0F, 0.0F, 140.0F, 100.0F});
+      paint.DrawRect({0.0F, 0.0F, 140.0F, 100.0F}, Color::Rgb(24, 30, 44));
+      paint.Finish();
+    }
+
+    RenderNode body_host;
+    body_host.id = 201;
+    body_host.offset = {0.0F, 40.5F};
+    body_host.children = {&body_bg};
+    {
+      PaintContext paint(body_host.foreground, {0.0F, 0.0F, 140.0F, 100.0F});
+      paint.DrawRect({10.0F, 30.0F, 60.0F, 2.0F}, Color::Rgb(56, 189, 248));
+      paint.Finish();
+    }
+
+    RenderNode sidebar_shell;
+    sidebar_shell.id = 200;
+    sidebar_shell.offset = {68.5F, 0.0F};
+    sidebar_shell.children = {&body_host};
+
+    GskRenderNode* node = snapshot_and_check(sidebar_shell, 4);
+    gsk_render_node_unref(node);
+
+    const auto pixels = RenderBackdropPixels(renderer, sidebar_shell, viewport, 1.0F);
+    const int pw = static_cast<int>(viewport.width);
+    const std::uint32_t bg_above = pixels[69 * pw + 90];
+    const std::uint32_t bar_top = pixels[70 * pw + 90];
+    const std::uint32_t bar_mid = pixels[71 * pw + 90];
+    const std::uint32_t bar_bottom = pixels[72 * pw + 90];
+    const std::uint32_t bg_below = pixels[73 * pw + 90];
+    REQUIRE(bar_top != bg_above);
+    REQUIRE(bar_mid != bg_above);
+    REQUIRE(bar_bottom != bg_below);
+    REQUIRE(bg_below == bg_above);
+  }
+
+  // 3. Negative fractional Y (offset.y = -0.5, scroll children_transform dy = -12.3),
+  //    non-dyadic fractional Y (48.1), and tiny negative boundary (-1e-10).
+  {
+    RenderNode child_a;
+    child_a.id = 301;
+    child_a.offset = {10.0F, 48.1F};
+    {
+      PaintContext paint(child_a.content, {0.0F, 0.0F, 40.0F, 20.0F});
+      paint.DrawRect({0.0F, 0.0F, 40.0F, 20.0F}, Color::Rgb(240, 80, 60));
+      paint.Finish();
+    }
+
+    RenderNode child_b;
+    child_b.id = 302;
+    child_b.offset = {60.0F, -1e-10F};
+    {
+      PaintContext paint(child_b.content, {0.0F, 0.0F, 40.0F, 20.0F});
+      paint.DrawRect({0.0F, 0.0F, 40.0F, 20.0F}, Color::Rgb(60, 200, 120));
+      paint.Finish();
+    }
+
+    RenderNode scroller;
+    scroller.id = 300;
+    scroller.offset = {0.0F, -0.5F};
+    scroller.children_transform = Transform2D{1.0F, 0.0F, 0.0F, 1.0F, 0.0F, -12.3F};
+    scroller.children = {&child_a, &child_b};
+
+    GskRenderNode* node = snapshot_and_check(scroller, 5);
+    gsk_render_node_unref(node);
+
+    // child_a lands at y = -0.5 - 12.3 + 48.1 = 35.3 -> center row 45 must be solid red.
+    const auto pixels = RenderBackdropPixels(renderer, scroller, viewport, 1.0F);
+    REQUIRE(pixels[45 * static_cast<int>(viewport.width) + 25] == 0xFFF0503CU);
+  }
+
+  // 4. Non-translate transform (scale + rotate) and PushTransform under a fractional-Y ancestor,
+  //    plus a nested cached subtree with its own fractional Y and Cairo FillPath inside the scaled child.
+  {
+    Path icon_square;
+    icon_square.MoveTo({0.0F, 0.0F}).LineTo({20.0F, 0.0F}).LineTo({20.0F, 20.0F}).LineTo({0.0F, 20.0F}).Close();
+
+    RenderNode inner_cached;
+    inner_cached.id = 503;
+    inner_cached.offset = {0.0F, 10.5F};
+    {
+      PaintContext paint(inner_cached.content, {0.0F, 0.0F, 40.0F, 24.0F});
+      paint.DrawRect({0.0F, 0.0F, 40.0F, 24.0F}, Color::Rgb(30, 160, 210), 4.0F);
+      paint.Finish();
+    }
+
+    RenderNode scaled_child;
+    scaled_child.id = 502;
+    scaled_child.offset = {40.0F, 12.0F};
+    scaled_child.transform = Transform2D{1.2F, 0.25F, -0.25F, 1.2F, 0.0F, 0.0F};
+    scaled_child.child_clips.push_back(PushClipCommand{.rect = {0.0F, 0.0F, 64.0F, 48.0F}});
+    scaled_child.children = {&inner_cached};
+    {
+      PaintContext paint(scaled_child.content, {0.0F, 0.0F, 64.0F, 48.0F});
+      paint.DrawRect({0.0F, 0.0F, 56.0F, 36.0F}, Color::Rgb(210, 70, 50), 6.0F);
+      paint.Finish();
+    }
+
+    RenderNode seq_transform_child;
+    seq_transform_child.id = 504;
+    seq_transform_child.offset = {130.0F, 12.0F};
+    {
+      PaintContext paint(seq_transform_child.content, {0.0F, 0.0F, 80.0F, 80.0F});
+      paint.PushTransform(Transform2D{0.5F, 0.0F, 0.0F, 0.5F, 12.0F, 6.0F});
+      paint.FillPath(icon_square, Color::Rgb(40, 180, 90));
+      paint.PopTransform();
+      paint.Finish();
+    }
+
+    RenderNode fractional_parent;
+    fractional_parent.id = 501;
+    fractional_parent.offset = {0.0F, 40.5F};
+    fractional_parent.children = {&scaled_child, &seq_transform_child};
+
+    RenderNode scene_root;
+    scene_root.id = 500;
+    scene_root.children = {&fractional_parent};
+    {
+      PaintContext paint(scene_root.content, {0.0F, 0.0F, viewport.width, viewport.height});
+      paint.DrawRect({0.0F, 0.0F, viewport.width, viewport.height}, Color::White());
+      paint.Finish();
+    }
+
+    GskRenderNode* node = snapshot_and_check(scene_root, 6, 2.0F);
+    gsk_render_node_unref(node);
+
+    // Check scaled Cairo path lands at x = 130 + 12..22 = [142..152], y = 40.5 + 12 + 6..16 = [58.5..68.5].
+    const auto pixels = RenderBackdropPixels(renderer, scene_root, viewport, 1.0F);
+    CHECK(pixels[63 * static_cast<int>(viewport.width) + 147] == 0xFF28B45AU);
+  }
+
+  // 5. Fractional-Y BackdropFilter emits no fractional-Y 2D_TRANSLATE transform nodes.
+  if (HasGtkGlBackdropDisplay()) {
+    RenderNode backdrop_card;
+    backdrop_card.id = 601;
+    backdrop_card.offset = {20.0F, 40.5F};
+    {
+      PaintContext paint(backdrop_card.content, {0.0F, 0.0F, 120.0F, 40.0F});
+      paint.DrawBackdrop({0.0F, 0.0F, 120.0F, 40.0F}, BackdropFilter::GaussianBlur(4.0F), CornerRadii{8.0F});
+      paint.Finish();
+    }
+    RenderNode root;
+    root.id = 600;
+    root.children = {&backdrop_card};
+    {
+      PaintContext paint(root.content, {0.0F, 0.0F, viewport.width, viewport.height});
+      paint.DrawRect({0.0F, 0.0F, viewport.width, viewport.height}, Color::Rgb(30, 40, 56));
+      paint.Finish();
+    }
+    GskRenderNode* node = snapshot_and_check(root, 7, 1.0F);
+    gsk_render_node_unref(node);
+  }
+
+  renderer.Discard();
+}
+
+TEST_CASE("LinuxRendererPreservesSubtreeAndDrawingCacheHitsAcrossHorizontalMotionAtFractionalY") {
+  detail::LinuxRenderer renderer;
+  renderer.Initialize();
+  constexpr Size viewport{240.0F, 160.0F};
+
+  RenderNode card_leaf;
+  card_leaf.id = 702;
+  card_leaf.offset = {8.0F, 8.0F};
+  {
+    PaintContext paint(card_leaf.content, {0.0F, 0.0F, 80.0F, 36.0F});
+    paint.DrawRect({0.0F, 0.0F, 80.0F, 36.0F}, Color::Rgb(50, 120, 220), 6.0F);
+    paint.DrawText({8.0F, 8.0F, 64.0F, 20.0F}, "Cached", TextStyle{Font::System(12.0F), Color::White()});
+    paint.Finish();
+  }
+
+  RenderNode card;
+  card.id = 701;
+  card.offset = {0.0F, 40.5F};
+  card.children = {&card_leaf};
+  {
+    PaintContext paint(card.content, {0.0F, 0.0F, 100.0F, 56.0F});
+    paint.DrawRect({0.0F, 0.0F, 100.0F, 56.0F}, Color::Rgb(235, 240, 248), 8.0F);
+    paint.Finish();
+  }
+
+  RenderNode badge;
+  badge.id = 703;
+  badge.offset = {180.0F, 40.5F};
+  const auto paint_badge = [&](Color color) {
+    PaintContext paint(badge.content, {0.0F, 0.0F, 32.0F, 32.0F});
+    paint.DrawRect({0.0F, 0.0F, 32.0F, 32.0F}, color, 4.0F);
+    paint.Finish();
+  };
+  paint_badge(Color::Rgb(220, 40, 40));
+
+  RenderNode root;
+  root.id = 700;
+  root.children = {&card, &badge};
+
+  auto snap_frame = [&](std::uint64_t rev) {
+    GtkSnapshot* snap = gtk_snapshot_new();
+    const RenderFrame frame{.scene = {.root = &root}, .damage = {.full = false, .rects = {}}, .revision = rev};
+    renderer.Snapshot(snap, frame, nullptr, viewport, 1.0F);
+    GskRenderNode* node = gtk_snapshot_free_to_node(snap);
+    REQUIRE(node != nullptr);
+    AssertNoFractionalY2DTranslateNodes(node);
+    return node;
+  };
+
+  // Frame 1 populates caches at y = 40.5.
+  GskRenderNode* frame1 = snap_frame(1);
+  std::vector<GskRenderNode*> nodes1;
+  CollectRenderNodes(frame1, nodes1);
+  const std::unordered_set<GskRenderNode*> ptrs1(nodes1.begin(), nodes1.end());
+
+  // Frames 2..5: sibling updates and horizontal motion (integer and fractional X) at fixed y = 40.5
+  // must preserve subtree cache hits and GskRenderNode* pointer reuse.
+  std::uint64_t rev = 2;
+  for (const float x : {0.0F, 12.3F, 68.5F, -14.7F}) {
+    CAPTURE(x);
+    card.offset = {x, 40.5F};
+    paint_badge(Color::Rgb(40, static_cast<unsigned char>(100 + rev * 20), 90));
+    const auto hits_before = renderer.Stats().subtree_node_hits;
+    GskRenderNode* frame = snap_frame(rev);
+    REQUIRE(renderer.Stats().subtree_node_hits > hits_before);
+    std::vector<GskRenderNode*> nodes;
+    CollectRenderNodes(frame, nodes);
+    bool reused = false;
+    for (GskRenderNode* n : nodes) {
+      if (ptrs1.contains(n)) {
+        reused = true;
+        break;
+      }
+    }
+    REQUIRE(reused);
+    gsk_render_node_unref(frame);
+    ++rev;
+  }
+
+  // Changing vertical subpixel phase (40.5 -> 40.25) invalidates the cached subtree cleanly
+  // so no stale 0.5-shifted node is reused.
+  card.offset = {0.0F, 40.25F};
+  const auto misses_before = renderer.Stats().subtree_node_misses;
+  GskRenderNode* phase_changed = snap_frame(rev);
+  REQUIRE(renderer.Stats().subtree_node_misses > misses_before);
+  std::vector<GskRenderNode*> phase_nodes;
+  CollectRenderNodes(phase_changed, phase_nodes);
+  for (GskRenderNode* n : phase_nodes) {
+    REQUIRE_FALSE(ptrs1.contains(n));
+  }
+  gsk_render_node_unref(phase_changed);
+  gsk_render_node_unref(frame1);
   renderer.Discard();
 }
 

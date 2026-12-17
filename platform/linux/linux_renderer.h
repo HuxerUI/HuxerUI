@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string_view>
 
@@ -13,10 +14,25 @@ namespace huxerui::detail {
 class LinuxPlatformViews;
 class TextLayoutBackend;
 
-// Records the platform-neutral scene into GTK Snapshot nodes, using Cairo nodes
-// for ordinary drawing and texture nodes for GPU-backed external frames.
+// Records the platform-neutral scene into GTK Snapshot nodes, preferring native GSK GPU nodes
+// and retained render-node caches while falling back to Cairo for complex vector primitives.
 class LinuxRenderer final {
 public:
+  struct CacheStats {
+    std::uint64_t drawing_node_hits = 0;
+    std::uint64_t drawing_node_misses = 0;
+    std::uint64_t subtree_node_hits = 0;
+    std::uint64_t subtree_node_misses = 0;
+    std::uint64_t text_layout_hits = 0;
+    std::uint64_t text_layout_misses = 0;
+    std::uint64_t text_run_hits = 0;
+    std::uint64_t text_run_misses = 0;
+    std::uint64_t image_hits = 0;
+    std::uint64_t image_misses = 0;
+    std::uint64_t shadow_mask_hits = 0;
+    std::uint64_t shadow_mask_misses = 0;
+  };
+
   LinuxRenderer();
   ~LinuxRenderer();
   LinuxRenderer(const LinuxRenderer&) = delete;
@@ -25,6 +41,10 @@ public:
   void Initialize();
 
   void Discard() noexcept;
+
+  CacheStats Stats() const noexcept;
+
+  void ResetStats() noexcept;
 
   // Updates logical text scaling and clears shaped paragraphs only when the effective DPI changes.
   // Invalid or unspecified DPI falls back to 96; retained TextLayouts keep their original geometry.
