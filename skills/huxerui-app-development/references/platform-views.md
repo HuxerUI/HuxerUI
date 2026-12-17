@@ -36,7 +36,9 @@ Use `<huxerui/<platform>/platform_registry.h>`:
 - **Android**: return a Java `View` via direct JNI or `android::JavaPlatformViewFactory` (`.class_name`, plus `.connect`/`.disconnect` for `PlatformChannel` when using a Controller).
 - **iOS / macOS**: return a detached stable `UIView*` / `NSView*` (never self-attach; factory receives `UIViewController` / `NSWindow`) via direct `ios::PlatformViewFactory` / `macos::PlatformViewFactory` or `ios::ObjectiveCPlatformViewFactory` / `macos::ObjectiveCPlatformViewFactory` (`.factory` = actual ObjC/Swift object implementing `UIKitPlatformViewFactory`/`AppKitPlatformViewFactory` in `HuxerUIPlatform`, plus `.connect`/`.disconnect`).
 - **Web**: return a detached DOM element via direct Emscripten C++ or `web::JavaScriptPlatformViewFactory` (`.factory` = actual `emscripten::val` object; `Module.HuxerUI.PlatformPayload`; no `ExternalTexture` over JS bridge).
-- **Linux**: `PlatformView` is not currently implemented.
+- **Linux**: return an unparented `GtkWidget*` (owned by strong GObject ref in `Instance`; widgets with their own `GdkSurface` such as `GtkWindow` are disallowed) via `linux::PlatformViewFactory<Properties, Instance, Controller>` (`<huxerui/linux/platform_registry.h>`).
+
+For platform host-window lookup (`GetPlatformWindow`, `GetWindowView`, `GetWindowRootElement`) and Android JNI utilities, see [platform-interop.md](platform-interop.md).
 
 `PlatformValue` is a low-level in-process carrier for RenderScene/factory adaptation; never send it across language boundaries or construct it in ordinary app code.
 

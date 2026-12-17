@@ -4,13 +4,13 @@
 
 - `Color` stores normalized RGBA (`Color::Rgb(...)`, `Transparent()`, `Black()`, `White()`, `Rgba32(0xRRGGBBAA)`, `Argb32(0xAARRGGBB)`).
 - `Brush` holds `Color`, `LinearGradient`, or `RadialGradient` (stops in `[0, 1]`, geometry normalized to painted bounds, optional `transform`). `VisualFill` wraps `Brush` or `ImageFill` (fit, alignment, sampling, optional tint, opacity).
-- Place static icons/logos under `resources/images` (prefer SVG + `currentColor` for tint; never translate static SVGs into C++ paths) and pass generated `ImageResource` directly to `Image`, icons, or `VisualFill`. Use `UseVectorImage(...)` only when `VectorAsset` is required, `VectorAsset::Create(...)` only for runtime-generated vectors, and `ExternalTexture` for live external frames.
+- Place static icons/logos under `resources/images` (prefer SVG + `currentColor` for tint; never translate static SVGs into C++ paths) and pass generated `ImageResource` directly to `Image`, icons, or `VisualFill`. Use `UseVectorImage(...)` only when `VectorAsset` is required, `VectorAsset::Create(Size, [](VectorBuilder& builder) { ... })` (supporting `FillPath`, `StrokePath`, `PushClip`/`PopClip`, `PushTransform`/`PopTransform`; draw with `Color::White()` so component `IconTint` works) only for runtime-generated vectors, and `ExternalTexture` for live external frames.
 
 ## Canvas, paths, and text
 
 Use `Canvas(painter)` only for dynamic, size-dependent, or interactive drawing (charts, signatures, generated geometry). Give it bounded constraints, draw in local coordinates, and never place `PlatformView` children through `Canvas`.
 
-- `PaintContext` draws rects, paths (`FillPath`/`StrokePath` accept `Brush`), lines, arcs, borders, circles, shadows, images, text, clips, and transforms (balance every push/pop). Gradient geometry normalizes to exact path bounds unless explicit brush bounds are supplied (defines coordinates without clipping; useful for continuous gradients across multiple paths).
+- `PaintContext` draws rects, paths (`FillPath`/`StrokePath` accept `Brush`; `Path::RoundedRect` builds rounded-rect paths), lines, arcs, borders, circles, shadows (`DrawPathShadow`), images (`DrawImage`/`DrawImageRect`), text (`DrawText`, `DrawTextRun`, `DrawTextRuns`), clips (`ClipShape::{Rectangle, RoundedRectangle, Circle, FromPath}`), and transforms (balance every push/pop). Gradient geometry normalizes to exact path bounds unless explicit brush bounds are supplied (defines coordinates without clipping; useful for continuous gradients across multiple paths).
 - `StrokeStyle` is the single stroke config for `DrawLine`, `DrawArc`, `DrawBorder`, and `StrokePath` (dash arrays alternate paint/skip in logical units; odd lengths repeat to an even cycle; each contour restarts at `dash_offset`).
 - `Path::ArcTo(Size{rx, ry}, rotation_rad, ArcSize, ArcDirection, end)` appends an elliptical arc (clockwise in downward-Y coords; zero radius = line; coincident end = no-op; use 2 arcs for a full ellipse). Use `PaintContext::DrawArc()` for standalone circular arcs.
 - `Path::Contains(point, fill_rule)` hit-tests the filled interior + boundary (matching `FillPath`/`PushPathClip`, not stroke width).
@@ -37,9 +37,20 @@ Custom shaders: compile once via `BackdropShader::FromSources()` and reuse with 
 - `huxerui_sample_backdrop(data, pos)` and `huxerui_sample_blurred_backdrop(data, pos)` (blurred by `Sampling::blur_sigma`) clamp to destination expanded by `Sampling::outsets` and return premultiplied sRGB RGBA.
 - `huxerui_parameter(data, index)` reads a per-draw float (constant index required in GLSL ES 1.00).
 
+## Bitmaps, snapshots, and offscreen sessions
+
+- **`Bitmap` (`<huxerui/bitmap.h>`)**: immutable straight-alpha sRGB RGBA8 pixel buffer with logical `Scale()` and `IntrinsicSize()` (pass directly wherever `ImageVariant` is accepted, including `Image(bitmap)` and `PaintContext::DrawImage`).
+  - Create from raw pixels with `Bitmap::FromRgba8(w, h, Bytes, scale)` or `Bitmap::CopyPixels(w, h, span, bytes_per_row, Bitmap::PixelFormat::{Rgba8888, Bgra8888, Argb8888}, scale)`.
+  - Rasterize drawings directly with `Bitmap::Render(Size[, scale], CanvasPainter)` or `Drawing::RenderBitmap(Size, scale)` → `Result<Bitmap, SnapshotError>` (Android/Web require the app thread).
+  - Transform on CPU (offload large bitmaps to `RunWorker()`): `Crop(x, y, w, h)`, `Resize(w, h, ImageSampling::{Nearest, Linear})`, `Transform(Transform2D, w, h, sampling)`, `Pixels()` (`std::span<const std::byte>`).
+  - Export asynchronously: `co_await bitmap.EncodeAsync(ImageEncodeOptions{.format = ImageFormat::Png|Jpeg, .jpeg_quality = 90, .jpeg_background = Color::White()})` → `Task<Bytes>`, or `co_await bitmap.SaveAsync(File, ImageEncodeOptions{...})` → `Task<bool>` (`SaveAsync` requires the explicit `options` argument).
+  - Decode existing assets: `co_await image_asset.DecodeAsync()` → `Bitmap` (or `image_asset.SaveAsync(File)`).
+- **Window and View capture (`<huxerui/window.h>`)**: `co_await window.SnapshotAsync()` (full client frame), `SnapshotAsync(Rect)` (logical crop), `SnapshotAsync(ViewHandle)` (window-cropped mounted view), or `window.RenderViewBitmap(view_handle, scale)` (isolated view rendered against transparency).
+- **Headless offscreen rendering (`<huxerui/app.h>`)**: `application.CreateOffscreenSession(ViewFactory, Size[, ResourceConfiguration])` creates an `OffscreenSession` supporting `Resize`, `SetFrameCallback`, synthetic input (`SendPointerEvent`, `SendScrollInput`, `SendTransformInput`, `SendKeyEvent`, `SetPlatformTextInput`), `WithFrame`, and `RenderBitmap` for headless export, thumbnail generation, or remote frame streaming.
+
 ## External textures
 
-Include `<huxerui/<platform>/external_texture.h>`, retain a concrete `ExternalTexture` via `std::shared_ptr`, and display with `Image(texture)`. Intrinsic DIP size is independent of frame pixels. `Finish()` ends production while keeping the last frame. Where supported, `AcquireFrame()` returns the latest read-only frame (keep alive through GPU use; follow platform sync/device rules).
+Include `<huxerui/<platform>/external_texture.h>`, retain a concrete `ExternalTexture` via `std::shared_ptr`, and display with `Image(texture)`. Intrinsic DIP size is independent of frame pixels. `Finish()` ends production while keeping the last frame. `SnapshotAsync()` reads back the latest frame as `Result<Bitmap, SnapshotError>`. Where supported, `AcquireFrame()` returns the latest read-only frame (keep alive through GPU use; see [platform-interop.md](platform-interop.md#externaltexture-frames-and-snapshots) for platform frame wrappers).
 
 | Source | Concrete texture |
 | --- | --- |

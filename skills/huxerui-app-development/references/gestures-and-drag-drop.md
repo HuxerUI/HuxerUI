@@ -13,9 +13,10 @@ Coordinates are logical pixels; local coordinates use the transform captured at 
 
 ## Pointer events and context menus
 
-`PointerEvent` fields: `type` (`Down`, `Move`, `Up`, `Cancel`), `pointer_id`, window-logical `position`, `device_kind` (`Mouse`, `Touch`, `Pen`, `Trackpad`), `changed_button`, `pressed_buttons`, plus `IsButtonPressed(mask)`. `PointerButton` flags (`Primary`, `Secondary`, `Middle`, `Back`, `Forward`) follow system roles, not physical left/right. Raw events carry no click count (use `MultiTapGesture`).
+`PointerEvent` fields: `type` (`Down`, `Move`, `Up`, `Cancel`), `pointer_id`, window-logical `position`, `device_kind` (`Mouse`, `Touch`, `Pen`, `Trackpad`), `changed_button`, `pressed_buttons`, `modifiers` (`KeyModifiers`), plus `IsButtonPressed(mask)`. `PointerButton` flags (`Primary`, `Secondary`, `Middle`, `Back`, `Forward`) follow system roles, not physical left/right. Raw events carry no click count (use `MultiTapGesture`).
 
 - `ViewEvents::Pointer`: void notification on the deepest eligible raw target; no capture, bubbling, or ownership. Receives `Cancel` if another recognizer accepts after `Down`. Built-in Click/selection/gestures/scroll recognize only unchorded `Primary`; `Middle`/`Back`/`Forward` stay available to raw `Pointer` and `PointerIntercept`.
+- `ViewEvents::ScrollInput` (`Event<bool(const ScrollInputEvent&)>`): intercepts wheel/trackpad scroll deltas on a View (return `true` if consumed); `ViewEvents::BackRequested` (`Event<void()>`) handles platform Back requests on focused subtrees.
 - `ViewEvents::ContextMenuRequested(Point)`: invoked on unchorded `Secondary` release (window-logical position) or Context Menu key / Shift+F10 (nearest enabled binding on focused route, View center). Binding presence claims the request. `PlatformView` keeps native context menus; Web keeps the browser menu outside bound HuxerUI content.
 
 ```cpp
@@ -50,16 +51,19 @@ Bind `ViewEvents::PointerIntercept` (`Event<bool(const PointerEvent&)>`) only fo
 
 ## Typed in-process drag-and-drop
 
-- Attach `DragSource(payload[, preview_factory])` (uses `DragGesture`; preview renders in a non-interactive layer) and bind `DragSourceEvents::Ended(DragDropResult)` / `Canceled`.
-- Attach `DropTarget::Accepts<T>([predicate])` (exact unqualified `T`; quick side-effect-free predicate) and bind `DropEvents<T>::Entered`, `Moved`, `Exited`, `Dropped`. Mutate app state in `Dropped` (payload reference is borrowed for the callback only).
-- Compatible targets inside scrollables enable edge auto-scroll. In-process only (no cross-app or `PlatformView` transfer). Provide keyboard/semantic alternatives for essential actions.
+- Attach `DragSource(payload[, preview_factory])` (uses `DragGesture`; preview renders in a non-interactive layer; call `.Scope(DragDropScope::Application)` to allow cross-window mouse drops inside the same app, default `DragDropScope::Window`) and bind `DragSourceEvents::Ended(DragDropResult)` (`accepted`, `released_outside_application`) / `Canceled`.
+- Attach `DropTarget::Accepts<T>([predicate])` (exact unqualified `T`; quick side-effect-free predicate; call `.Scope(DragDropScope::Application)` to receive cross-window drags) and bind `DropEvents<T>::Entered`, `Moved`, `Exited`, `Dropped`. Mutate app state in `Dropped` (payload reference is borrowed for the callback only).
+- Compatible targets inside scrollables enable edge auto-scroll. Supports single-window and cross-window in-process mouse transfer (not cross-app or `PlatformView` transfer). Provide keyboard/semantic alternatives for essential actions.
 
 ## External file reception
 
 Use `FileDropTarget` (`<huxerui/file_drop.h>`) for files dragged from other apps—not `DropTarget::Accepts<FileReference>()`:
 
-- Attach `.With(FileDropTarget::Accepts(options[, predicate]))` and bind `FileDropEvents::{Entered, Moved, Exited, Dropped, Failed}`.
-- `FileDropOptions` treats suffixes and MIME types as alternatives (case-insensitive ASCII, compound suffixes, MIME wildcards; empty accepts any ordinary file). Validates the whole batch (rejects directories, empty batches, partial matches, or multi-file when `allows_multiple = false`).
-- Optional predicate receives `FileDropOffer` (provisional, quick, no I/O or permission calls).
-- Physical drop emits `Exited` before deferred `Dropped(const std::vector<FileReference>&)` or `Failed(IoError)`; copy `FileReference`s to retain access. Unmount cancels pending delivery; coordinates reflect the physical drop point.
+- Attach `.With(FileDropTarget::Accepts(options[, predicate]))` and bind `FileDropEvents::{Entered, Moved, Exited, Dropped, Failed}`—every callback receives a trailing `const FileDropEvent&` (`position`, `window_position`):
+  - `Entered` / `Moved` / `Exited`: `(const FileDropOffer&, const FileDropEvent&)`
+  - `Dropped`: `(const std::vector<FileReference>&, const FileDropEvent&)`
+  - `Failed`: `(const IoError&, const FileDropEvent&)`
+- `FileDropOptions` (`extensions`, `content_types`, `allows_multiple`) treats suffixes and MIME types as alternatives (case-insensitive ASCII, compound suffixes, MIME wildcards; empty accepts any ordinary file). Validates the whole batch (rejects directories, empty batches, partial matches, or multi-file when `allows_multiple = false`).
+- Optional predicate receives `FileDropOffer` (`item_count`, `content_types`; provisional, quick, no I/O or permission calls).
+- Physical drop emits `Exited` before deferred `Dropped` or `Failed`; copy `FileReference`s to retain access. Unmount cancels pending delivery; coordinates reflect the physical drop point.
 - Copy-only, read-only references (see [resources-files-network.md](resources-files-network.md#references-and-local-paths)). `PlatformView` owns its drops. Android requires API 24 and a host lease (`HuxerUIActivity` wires it; custom hosts use `HuxerUIView.setFileDropPermissionRequester`). Provide a `FilePicker` fallback.

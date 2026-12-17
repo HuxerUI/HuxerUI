@@ -32,7 +32,7 @@ Component styles are typed `Environment` values (verify fields in active SDK hea
 
 | Area | Styles | Header |
 | --- | --- | --- |
-| Text & controls | `TextStyle`, `ButtonStyle`, `IconButtonStyle`, `ChipStyle`, `DividerStyle`, `SegmentedButtonStyle`, `TabsStyle`, `TreeViewStyle`, `SelectStyle`, `TextFieldStyle` (contains `TextFieldVariantStyle`), `ComboBoxStyle`, `CheckboxStyle`, `RadioButtonStyle`, `SwitchStyle`, `ProgressCircleStyle`, `ProgressBarStyle`, `SliderStyle`, `DatePickerStyle`, `TimePickerStyle` | `text.h`, `theme.h` |
+| Text & controls | `TextStyle`, `ButtonStyle`, `IconButtonStyle`, `ChipStyle`, `DividerStyle`, `SegmentedButtonStyle`, `TabsStyle`, `BreadcrumbStyle`, `TreeViewStyle`, `SelectStyle`, `TextFieldStyle` (contains `TextFieldVariantStyle`), `ComboBoxStyle`, `CheckboxStyle`, `RadioButtonStyle`, `SwitchStyle`, `ProgressCircleStyle`, `ProgressBarStyle`, `RefreshBoxStyle`, `SliderStyle`, `SpinBoxStyle`, `DatePickerStyle`, `TimePickerStyle` | `text.h`, `theme.h` |
 | Scrolling | `ScrollBarStyle` | `modifier.h` |
 | Navigation | `NavigationStyle`, `TopAppBarStyle`, `NavigationBarStyle`, `NavigationPaneStyle`, `DrawerStyle` | `navigation.h` |
 | Presentation | `ToastStyle`, `SnackBarStyle`, `TooltipStyle`, `DialogStyle`, `BottomSheetStyle`, `PopupStyle`, `MenuStyle` | `presentation.h` |
@@ -40,12 +40,14 @@ Component styles are typed `Environment` values (verify fields in active SDK hea
 
 - Surface types: `VisualFill` (color/gradient/image fill), `Border` / `std::optional<Border>`, and `CornerRadii` (plain geometry, distinct from the `CornerRadius` modifier in [modifiers.md](modifiers.md#corner-radii-and-shadows)). Use `Color` for text, icons, indicators, dividers, scrims, and tracks. Preserve `TimePickerStyle`'s distinct active-field, AM/PM, and dial selection roles.
 - `ThemeDefinition::Set(value)` replaces the entire style (not a partial patch; `Style::Default()` is a generic light baseline, not Flat/Material). Under `FlatTheme`, most component styles are derived lazily from `ThemeSpec` rather than stored in `Environment`, so `UseEnvironment<XStyle>()` falls back to light `Style::Default()`—whenever you override a style with `ThemeDefinition::Set(style)` in a dark or custom theme, populate its surface, border, and text colors from `UseTheme().colors`.
-  - App-wide override: start from `MaterialThemeDefinition(tokens)` or `FlatThemeDefinition(tokens)`, call `.Set(...)`, wrap in `Theme { definition, AppContent() }`.
+  - App-wide override: start from `MaterialThemeDefinition(tokens)` / `MaterialDarkThemeDefinition()` or `FlatThemeDefinition(tokens)` / `FlatDarkThemeDefinition()`, call `.Set(...)`, wrap in `Theme { definition, AppContent() }`.
   - Local subtree override: create an empty `ThemeDefinition overrides; overrides.Set(style);` and wrap in `Theme { overrides, Subtree() }` (inherits outer `ThemeSpec` and all unset styles). Never chain `.With(...)` or `.On<...>()` onto `Theme { ... }` itself—attach modifiers to the inner View.
+
+For exact default heights, hit areas, and corner radii of `FlatTheme` vs `MaterialTheme`, see [Built-in theme metrics reference](ui-patterns.md#built-in-theme-metrics-reference).
 
 ## Indication
 
-`Indication` controls transient focus, hover, press, and ripple layers (`IndicationLayer`, `RippleEffect`, `FocusRing`, `IndicationGeometry`); normal backgrounds/borders belong in component styles. Keep focus visible and disabled states clear.
+`Indication` controls transient focus, hover, press, and ripple layers (`IndicationLayer` with `fill`, `border`, `corner_radii`, `placement` `IndicationPlacement::{BehindContent, AboveContent}`, `enter`/`exit` specs, and optional `foreground` paired with `InheritForeground{}`, plus `RippleEffect`, `FocusRing`, `IndicationGeometry`); normal backgrounds/borders belong in component styles. Keep focus visible and disabled states clear.
 
 ## Animation
 
@@ -67,12 +69,12 @@ Button("Next").OnClick([transition, page] {
 
 ## Presentation services
 
-- `UseToast()`: passive timed messages.
+- `UseToast()`: passive timed messages (`toast.Show(text, ToastOptions{.duration = 2.0})`—`duration` is `double` seconds, not `std::chrono`).
 - `UseSnackBar()`: single window-scoped actionable banner (`snack_bar.Show("Item deleted", "Undo", RestoreItem)`); newer calls atomically replace the current request.
-- `UseDialog()`: modal dialogs—standard 1-button `dialogs.Show(title, msg, positive, on_pos)` and 2-button `dialogs.Show(title, msg, positive, negative, on_pos, on_neg)`, or custom `DialogFactory` taking `DialogContext` with `.Dismiss()`. Custom factory dialogs do **not** auto-wrap in a themed card (style the surface with `Background`, `Padding`, `CornerRadius`, `Frame`, `Shadow`) and should call a `[[huxerui::composable]]` function when using `UseState`. Set `DialogOptions::initial_focus` to a bound [ViewHandle](modifiers.md#mounted-view-targets) inside the dialog for one focus attempt (falls back to first eligible control; closing restores prior focus).
-- `UseBottomSheet()`: bottom modal sheet.
-- `UsePopup()`: `Show(target, ...)` tracks a bound `ViewHandle` across layout/scroll/transforms; `ShowAtAnchor(target, local_bounds, ...)` + `UpdateAnchor(id, local_bounds)` tracks a node-local rect (`false` if stale or wrong mode); `ShowAt(window_point, ...)` uses fixed window DIPs. Set `PopupOptions::retain_anchor_focus` when non-focusable popup clicks must keep focus on an anchored editor.
-- `UseMenu()`: anchored menus (`menu.Show(target, {MenuItem("Rename", RenameItem), MenuItem("Delete", DeleteItem)})` or `ShowAt(window_point, ...)`).
-- `Tooltip`: modifier for hover/long-press help.
+- `UseDialog()`: modal dialogs—standard 1-button `dialogs.Show(title, msg, positive, on_pos)` and 2-button `dialogs.Show(title, msg, positive, negative, on_pos, on_neg)`, or custom `DialogFactory` taking `DialogContext` with `.Dismiss()`, plus `DialogHandle::Update(...)`. Custom factory dialogs do **not** auto-wrap in a themed card (style the surface with `Background`, `Padding`, `CornerRadius`, `Frame`, `Shadow`) and should call a `[[huxerui::composable]]` function when using `UseState`. Set `DialogOptions::initial_focus` to a bound [ViewHandle](modifiers.md#mounted-view-targets) inside the dialog for one focus attempt (falls back to first eligible control; closing restores prior focus).
+- `UseBottomSheet()`: bottom modal sheet (`BottomSheetOptions`, `BottomSheetContext`).
+- `UsePopup()`: `Show(target, factory, options)` tracks a bound `ViewHandle` across layout/scroll/transforms (factory receives `PopupContext` with `.Dismiss()`); `ShowAtAnchor(target, local_bounds, ...)` + `UpdateAnchor(id, local_bounds)` tracks a node-local rect (`false` if stale or wrong mode); `ShowAt(window_point, ...)` uses fixed window DIPs; `Update(...)` updates live content. Configure `PopupOptions` (`placement` `AnchorPlacement{AnchorSide, AnchorAlignment}`, `gap`, `viewport_margin`, `offset`, `dismiss_on_outside_press`, `retain_anchor_focus` so non-focusable popup clicks keep focus on an anchored editor) and `PopupStyle::motion` (`std::optional<PresentationMotion>` with `{.initial_scale, .slide_distance, .enter, .exit}`—`MaterialTheme` enables subtle scale+fade by default).
+- `UseMenu()`: anchored menus (`menu.Show(target, {MenuItem("Rename", RenameItem), MenuItem("Delete", DeleteItem)})` or `ShowAt(window_point, ...)`; `MenuItem` also supports `Checked`, `IconTint`, `Enabled`, and `MenuItem(TextEditingAction)`).
+- `Tooltip`: modifier for hover, focus, and long-press help.
 
-Layers render outside the main tree but capture live `Environment` (following theme updates and retaining last values if the provider unmounts). Handles are window-bound and cannot present from an app task without a live window context. Style via `ToastStyle`, `SnackBarStyle`, `DialogStyle`, `BottomSheetStyle`, `PopupStyle`, `MenuStyle`, `TooltipStyle`.
+Layers render outside the main tree but capture live `Environment` (following theme updates and retaining last values if the provider unmounts). Handles are window-bound and cannot present from an app task without a live window context. Style via `ToastStyle`, `SnackBarStyle`, `DialogStyle`, `BottomSheetStyle`, `PopupStyle`, `MenuStyle`, `TooltipStyle` (all support `PresentationMotion`). For custom app-level layers outside the main tree (such as persistent global banners or HUD overlays), acquire `LayerController` via `WindowContext::Layers()` (`<huxerui/layer.h>`): `Attach(LayerOptions, content)` / `Update(id, ...)` / `Dismiss(id)` with `LayerLevel::{Presentation, Notification, System}`, `LayerPointerPolicy::{PassThrough, Content, Barrier}`, and `LayerCancelPolicy::{PassThrough, Consume, Dismiss}`.

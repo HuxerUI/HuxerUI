@@ -5,12 +5,14 @@
 - Prefer `Impl` or a role-specific name for a PImpl. Avoid `State` as a generic implementation name to prevent confusion with `State<T>`.
 - Group constructors, the destructor, and copy/move assignment operators together in declarations and definitions. Separate functions with a blank line. Within this group, consecutive declarations, `= default` or `= delete` members, and simple one-line definitions need no blank lines unless individually documented.
 - Document public APIs with `///` Doxygen comments. Include a short `@code` / `@endcode` example when it clarifies usage. Self-explanatory operators such as a defaulted `operator==` need no comment.
+- For `Result<T, ErrorT>` (including `IoResult<T>` and `HttpResult<T>`), check `.Succeeded()` first, prefer `result->Member()` directly when calling methods or reading fields on the success value, use `.Value()` / `std::move(result).Value()` only when extracting or moving the whole value (or reading a scalar/enum), and read `.Error()` on failure.
 
 ## Components and composition
 
-A component is an ordinary function returning `View` by value. The application root passed to `Application` already owns a scope—do not annotate it.
+A component is an ordinary function returning `View` by value. The application root passed to `Application(Root, AppOptions)` already owns a scope—do not annotate it.
 
-- Mark a reusable function `[[huxerui::composable]]` when it calls composition-bound hooks (`UseState`, `UseEnvironment`, `UseTheme`, `UseEvents`, `UseTaskScope`, `UseNavigation`, presentation hooks) or needs an independent recomposition boundary. Do not annotate every component by default.
+- **`hcg` root detection & `Application` non-movability**: `Application` deletes copy and move constructors (construct with a named variable `const Application app{App, AppOptions{.window = ...}};` or return a prvalue from factory functions). Crucially, `hcg` only exempts an unannotated root function from `[[huxerui::composable]]` when it sees a **named** `Application <var>{Root, ...}` / `Application <var>(Root, ...)` declaration in the **same `.cpp` file**. If the root lives in another `.cpp` or is returned as an unnamed temporary (`return Application{AppRoot, ...};` in a test/factory helper), keep the unannotated root thin (`View AppRoot() { return AppShell(); }`) and place `UseState()` / `UseTheme()` inside `[[huxerui::composable]]` children.
+- Mark a reusable function `[[huxerui::composable]]` when it calls composition-bound hooks (`UseState`, `UseEnvironment`, `UseTheme`, `UseEvents`, `UseTaskScope`, `UseNavigation`, presentation hooks) or needs an independent recomposition boundary. Do not annotate every component by default. Parameters of a `[[huxerui::composable]]` function are captured into a lazy `Scope`, so pass copyable values (`State<T>`, `std::shared_ptr<T>`, small structs/strings by value or `const T&` copied by value) rather than move-only types or dangling non-owning references.
 - `UseApplication()` works in ordinary app-thread functions without composition.
 - Place `[[huxerui::composable]]` only on the function definition in a codegen-processed `.cpp`, `.cc`, or `.cxx` file (or mcpp module unit; see [cpp-modules-and-mcpp.md](cpp-modules-and-mcpp.md)), never on header declarations, forward declarations, or header-only inline functions. Keep header declarations plain (`View MyPanel();`) because `hcg` only transforms function definitions in compiled source units and strips the marker there.
 - Custom `UseXxx()` hooks returning non-`View` values share their composable caller's scope; do not wrap them in a `View`-returning composable.
@@ -21,7 +23,9 @@ A component is an ordinary function returning `View` by value. The application r
 
 ### DSL style
 
-- One space before `{` on braced containers (`Column {`, `Row {`, `Stack {`, `DrawerLayout {`); 2-space child indent; start fluent chains on the closing brace line (`}.With(...)`).
+- One space before `{` on braced containers (`Column {`, `Row {`, `Stack {`, `Flow {`, `SplitLayout {`); 2-space child indent; start fluent chains on the closing brace line (`}.With(...)`). Note that `DrawerLayout(content, StartDrawer(...))` takes parenthesized arguments, not braced children.
+- Put component-specific fluent methods **before** `.With(...)` / `.On<...>()`—this is mandatory for controls that inherit `View` directly rather than `TypedView` (`Text`'s `.Style`/`.Align`/`.LineLimit`/`.Overflow`, `Image`'s `.Fit`/`.Align`/`.Sampling`/`.Tint`, and `SelectionArea`'s `.Source`), because `.With(...)` returns `View`.
+- Remember property modifiers edit `ViewSpec` fields in place without creating wrapper nodes: `Background`, `Border`, `CornerRadius`, `Shadow`, and `Backdrop` always paint on the full `Bounds()` outside `Padding`, regardless of argument order inside `.With(...)`; repeating the same property modifier overwrites the earlier value left to right. Use parent `Spacing`/`Padding` or an outer container for outer margins.
 - Keep short `.With(...)` on one line; split multiline `.With(...)` cleanly with the closing `)` aligned to the call, and stack component fluent calls vertically. Close nesting one level per line (never `}}})))`).
 - Keep trailing commas where local style permits. Distinguish `Column { ... }` containers from `Frame{.width = 320.0F}` aggregate init. Write `Type* value` and `Type& value`.
 - Do not add wrappers, lambdas, or temporaries to hide formatting. Format only touched UI blocks; treat `.clang-format` as baseline and restore DSL layout afterward.
@@ -41,12 +45,12 @@ return Column {
 
 ## State
 
-- `UseState(initial)` returns copyable `State<T>`. Reads subscribe the current scope; writes compare `==` before invalidating subscribers, so custom structs (and nested member structs) stored in `State<T>` or `State<std::vector<T>>` must define `operator==` (`bool operator==(const T&) const = default;`). Identity depends on scope, source location, and occurrence.
-- Pass `State<T>` directly where `T`, `const T&`, or `State<T>` is accepted (including `Text::Format("Count: {}", count)`). Use `state->member` / `state->Method()` for read-only access.
-- Avoid `state.Get()` in examples. When template deduction or overload resolution needs `T`, bind a typed local value or reference (`const int value = count;`). `auto copy = count;` copies the handle, sharing the cell.
+- `UseState(initial)` returns copyable `State<T>`. Reads subscribe the current scope; writes compare `==` before invalidating subscribers, so custom structs (and nested member structs) stored in `State<T>` or `State<std::vector<T>>` must define `operator==` (`bool operator==(const T&) const = default;`). Identity depends on scope, source location, and occurrence. Passing `State<T>` by value does not subscribe the caller—defer reads to leaf `[[huxerui::composable]]` functions to minimize recomposition ([performance-and-recomposition.md](performance-and-recomposition.md)).
+- Pass `State<T>` directly where `T`, `const T&`, or `State<T>` is accepted (including `Text::Format("Count: {}", count)`—note `Text::Format` supports bare `{}` placeholders only, not `std::format` specifiers like `{:.1f}`, which throw `std::invalid_argument`; format floats with `std::format` / `snprintf` first). Use `state->member` / `state->Method()` for read-only access.
+- Avoid `state.Get()` in application code; prefer implicit reads and `state->member` / `state->Method()` (both delegate to `Get()` and subscribe the active scope). When template deduction, overload resolution, or ternary branches need `T`, bind a typed local value or reference (`const int value = count;` or `const Model& current = model;`). Note `auto copy = count;` copies the `State<T>` handle without reading or subscribing.
 - Write with `=`, supported compound assignments (`+=`, `-=`, etc.), `++`/`--`, or `state.Update([](T& v) { ... })`. Copy one `State` into another through a typed local.
 - Update `State` directly inside UI event callbacks (recomposition runs on a later frame; do not wrap plain writes in `Launch`, `Post`, or `Delay(0)`).
-- `StateList<T>` supports `PushBack`, `Insert`, `Set`, `Erase`, `Move`, `PopBack`, `Clear`. `ForEach` expands ranges into `Views`; attach stable `.Key(...)` to dynamic stateful siblings that insert, remove, or reorder.
+- `StateList<T>` (created only via `UseStateList(...)` during composition—not directly constructible outside composition; use `State<std::vector<T>>` in app-level services installed by `ApplicationHook`) supports `PushBack`, `Insert`, `Set`, `Erase`, `Move`, `PopBack`, `Clear`. `ForEach` expands ranges into `Views`; attach stable `.Key(...)` to dynamic stateful siblings that insert, remove, or reorder.
 - App models may hold `State<T>` and share it across windows on the app thread; workers return plain data. Store the latest accumulated result in the model (hidden UIs skip frames; `State` is not event history or persistence).
 
 ## Events
@@ -70,14 +74,15 @@ One `Runtime` owns app services, timers, event dispatch, and app tasks. Each `Ui
 
 ## Lifecycle and tasks
 
-`Lifecycle(setup, deps...)` runs setup while mounted and its returned cleanup on dep change (`value`, `State`, `StateList`) or unmount. Inactive mounted pages keep their `TaskScope` alive; pause nonessential polling via visibility state.
+`Lifecycle(setup, deps...)` runs setup while mounted and its returned cleanup on dep change (`value`, `State`, `StateList`) or unmount. If `setup` returns a cleanup callable, it must be non-empty (returning a null `std::function<void()>` terminates on cleanup; return `void` when no cleanup is needed). Inactive mounted pages keep their `TaskScope` alive; pause nonessential polling via visibility state.
 
 - `UseTaskScope()`: composition-bound; canceled on unmount, replacement, virtual eviction, or window teardown.
 - `UseApplicationTaskScope()`: app-thread, survives window close, canceled at Runtime shutdown, no window Environment or presentation.
 - Launch from event handlers, committed `Lifecycle` setup, or app hooks—never during composition. Prefer `Launch(factory)` for coroutine lambdas so captures stay owned. Discarding `TaskHandle` keeps the task owned by its scope. Use duration literals with `Delay` (`co_await Delay(200ms);`).
 - Workers: `RunWorker()` / `WorkerExecutor::Default()` for synchronous CPU/blocking work; `WorkerExecutor::ThreadPool(n)` for a dedicated pool (retain and reuse); `WorkerSequence::Run()` (leading `std::stop_token`, optional custom executor) to serialize one blocking resource without pinning a thread; `WorkerExecutor::FromSubmitter()` for an external thread-safe nonblocking scheduler (return `true` to accept, `false`/throw to reject; keep scheduler alive until accepted jobs finish). Web without worker support reports worker execution unavailable.
 - After `co_await`, continuations resume on the app thread—update `State` directly. Use `TaskScope::Post()` only from external threads/callbacks outside a running Task (closed scopes drop late posts).
-- `UseApplication()` returns `ApplicationHandle`: `StartupActivation()` (cold-start), `ApplicationContext::OnActivation()` (subsequent activations; startup is not replayed; see [navigation-and-window.md](navigation-and-window.md#activation)), `LifecycleState()` (subscribes in composition), `OnLifecycleChanged()`, and `LocalNotifications()` ([local-notifications.md](local-notifications.md)).
+- `UseApplication()` returns `ApplicationHandle`: `StartupActivation()` (cold-start), `ApplicationContext::OnActivation()` (subsequent activations; startup is not replayed; see [navigation-and-window.md](navigation-and-window.md#activation)), `LifecycleState()` (subscribes in composition), `OnLifecycleChanged()` (also on `ApplicationContext`), `CreateOffscreenSession(...)` (headless offscreen rendering/automation; see [canvas-paint-and-images.md](canvas-paint-and-images.md#bitmaps-snapshots-and-offscreen-sessions)), and `LocalNotifications()` ([local-notifications.md](local-notifications.md)).
+- `AppOptions` also configures `viewport_breakpoints`, `show_debug_overlay`, `system_task_stop_timeout`, and `show_composition_error_details`.
 
 ### Permissions
 

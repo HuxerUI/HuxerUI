@@ -2,7 +2,8 @@
 
 ## Keep the APIs distinct
 
-- `.With(modifiers...)`: `ViewModifier` values, applied left to right. Property modifiers edit declaration data without wrapper nodes; retained modifiers own a `NodeExtension` that survives compatible reconciliation.
+- `.With(modifiers...)`: `ViewModifier` values, applied left to right. Property modifiers edit declaration `ViewSpec` fields directly without creating wrapper nodes (so `Background`/`Border`/`CornerRadius`/`Shadow`/`Backdrop` always apply outside `Padding`, regardless of order, and duplicate property modifiers overwrite left to right; use parent `Spacing`/`Padding` or an outer container for outer margins). Retained modifiers own a `NodeExtension` that survives compatible reconciliation.
+- Custom reusable modifier bundles can implement `ConfigurableModifier` (`void Configure(ModifierContext&) const`, calling `context.Apply(...)` and `context.GetEnvironment<T>()`) without writing a `NodeExtension`.
 - `.On<Key>(handler)`: typed event binding (`.OnClick`, `.OnChanged`, `.OnSubmitted` are shorthands).
 - `.Key(value)`: reconciliation identity among siblings.
 - `.LayoutValue<Key>(value)`: typed immediate parent-child metadata for custom `Layout`s only.
@@ -12,17 +13,18 @@
 
 | Modifier | Effect |
 | --- | --- |
-| `Enabled`, `Focusable` | Input/focus eligibility and semantics |
-| `ViewHandle` | Binds a remembered target for focus, anchored overlays, scene transitions |
-| `Padding`, `Frame`, `SafeAreaPadding` | Measurement, constraints, safe-area edge consumption |
+| `Enabled`, `Focusable`, `PreventFocusChange` | Input/focus eligibility and semantics (`PreventFocusChange{}` keeps existing focus and IME active when tapping toolbar/accessory buttons; `PreventFocusChange{false}` restores normal focus inside a protected subtree) |
+| `ViewHandle` | Binds a remembered target for focus, anchored overlays, snapshots, scene transitions |
+| `Padding`, `Frame`, `SafeAreaPadding`, `AvoidKeyboard` | Measurement, constraints, safe-area edge consumption, and overlay software-keyboard lift (`AvoidKeyboard{gap}` works in `KeyboardAvoidance::Overlay` windows without changing layout) |
 | `Spacing`, `MainAlign`, `CrossAlign`, `Align`, `Grow`, `LayoutPriority` | Container and child layout (`Align` is `Stack`-only, distinct from `Text::Align`; `LayoutPriority` controls compression order) |
 | `Backdrop` | [Backdrop filter](canvas-paint-and-images.md#backdrop-filters) within corner shape |
-| `Background`, `Border`, `CornerRadius`, `Shadow`, `Foreground`, `Opacity`, `ClipChildren` | Visual decoration and clipping (`ClipChildren()` is a zero-arg tag, not `ClipChildren(bool)`) |
-| `FontSize` | Inherited text size |
+| `Background`, `Border`, `CornerRadius`, `Shadow`, `Foreground`, `InheritForeground`, `Opacity`, `ClipChildren` | Visual decoration and clipping (`InheritForeground{}` lets descendants pick up interactive `IndicationLayer::foreground`; `ClipChildren()` is a zero-arg tag, not `ClipChildren(bool)`) |
+| `FontSize` | Sets text font size on the modified View (per-View, not inherited) |
 | `ScrollPhysics`, `ScrollBar` | Scroll physics and scrollbar presentation |
 | `Indication` | Focus, hover, press, ripple visual state |
 | `PointerCursor` | Portable mouse/pen cursor ([gestures-and-drag-drop.md](gestures-and-drag-drop.md#pointer-cursors)) |
-| `Offset`, `Scale`, `Rotation`, `Transition` | Presentation animation without changing parent measurement |
+| `Offset`, `Scale`, `Rotation`, `Transition`, `PageTransition`, `SharedElement`, `SharedBounds`, `SharedTransitionScope` | Presentation and shared/page transition modifiers without changing parent measurement |
+| `WindowDragRegion`, `SystemBarsAppearance` | Native window drag area (custom/none chrome) and system bar appearance |
 | `Semantics` | Accessibility role, label, state, actions, collection metadata |
 | `MultiTapGesture`, `LongPressGesture`, `DragGesture`, `TransformGesture`, `DragSource`, `DropTarget`, `FileDropTarget` | Gestures and drag-and-drop ([gestures-and-drag-drop.md](gestures-and-drag-drop.md)) |
 | `Tooltip`, declarative `Dialog` | Presentation integration |
@@ -57,10 +59,10 @@ Use a retained modifier with `NodeExtension` only when behavior needs mounted li
 An app-side modifier spec exposes nested `Extension` with `Extension(ViewNode&, const Spec&)` and `Update(ViewNode&, const Spec&)`:
 
 - `Update`: apply compatible spec changes without resetting unrelated retained state. Make specs equality-comparable so reconciliation skips no-op updates.
-- `OnFrame`: advance animation and return `FrameResult` (`wake_after` for timed wakeups). Schedule frames only while active; returning `needs_frame` does not invalidate cached paint—call protected `InvalidatePaint()` when visual state changes.
+- `OnFrame`: advance animation and return `FrameResult` (`needs_frame`, `wake_after` for timed wakeups, optional `presentation_transform`). Schedule frames only while active; returning `needs_frame` does not invalidate cached paint—call protected `InvalidatePaint()` when visual state changes.
 - `PrepareGeometry(ViewNode&, TextMeasurer&)`: runs after final transforms and before paint. Borrow `TextMeasurer` synchronously (store metrics, not the measurer) and return exact changed `PaintInvalidation` phases. Text affecting measurement belongs in `Layout`.
 - `PaintBehindContent` / `PaintAboveContent`: emit platform-neutral paint in node-local coordinates. Use [mounted coordinate APIs](layout-and-ui.md#mounted-coordinate-spaces) for window geometry.
-- Input hooks (`OnInteraction`, hit-test, pointer, `HoverHitTest`/`OnHover`/`HoverWhenDisabled`, focus, `OnKey`, Back, scroll): implement only owned hooks and full cancel/termination paths. Prefer `ViewEvents::Hover` for app hover. `OnKey` runs after `KeyIntercept` and text input, before `KeyDown`/`KeyUp` (return `true` to consume).
+- Input hooks (`OnInteraction`, hit-test, pointer returning `PointerResult::{Ignored, Observe, Handled, Capture, CancelTarget}`, `HoverHitTest`/`OnHover`/`HoverWhenDisabled`, focus, `OnKey`, Back, nested scroll `OnPreScroll`/`OnPostScroll`/`OnPreFling`/`OnPostFling`/`OnScrollActivity`, plus protected `ShowKeyboard()`/`HideKeyboard()`): implement only owned hooks and full cancel/termination paths. Prefer `ViewEvents::Hover` for app hover. `OnKey` runs after `KeyIntercept` and text input, before `KeyDown`/`KeyUp` (return `true` to consume).
 - `BuildSemantics` / `OnSemanticAction`: call `InvalidateSemantics()` when retained semantic state changes; see [SemanticBuilder](text-input-and-semantics.md#semantics) for virtual children.
 - `GetTextInputClient` / `GetTextSelectionClient`: only for genuine custom text editors.
 - Never retain raw `ViewNode*`, child refs, or borrowed native objects past their callback lifetime.

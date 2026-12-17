@@ -21,7 +21,8 @@ Choose a built-in layout before writing a custom `Layout`:
 | Responsive layout switch | `UseViewportClass()` | Share owner state across compact/medium/expanded trees |
 
 - Push siblings apart with `Spacer()` or `MainAlign(MainAxisAlignment::SpaceBetween)`.
-- Split bounded main-axis space with `Grow()` / `Grow(factor)` on direct logical children (transparent composition preserves it; does nothing on an unbounded main axis).
+- Split bounded main-axis space with `Grow()` / `Grow(factor)` on direct logical children (transparent composition preserves it; does nothing on an unbounded main axis). Use `LayoutPriority` to control which siblings compress first when space tightens.
+- Prevent flexible text inside a `Row` from pushing trailing icons or buttons off-screen: combine `.LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow())` on the `Text` (putting `Text` fluent methods before `.With(...)`).
 - Fill cross axis with `CrossAlign(CrossAxisAlignment::Stretch)`.
 - `MainAlign` values: `Start`, `Center`, `End`, `SpaceBetween`, `SpaceAround`, `SpaceEvenly`. `CrossAlign` / `Stack`'s `Align` values: `Start`, `Center`, `End`, `Stretch`.
 
@@ -39,7 +40,7 @@ return Row {
 - `Padding` insets offered content space and adds insets back to measured size.
 - `Text::Align`, `TextField::Align`, and `.VerticalAlign` position paragraphs inside their text box; they do not position the View. Position Views with parent `MainAlign`/`CrossAlign` or `Stack`'s `Align` modifier.
 - Give vertical `Divider` bounded height and give `PlatformView` and `Canvas` bounded constraints (no portable intrinsic size).
-- Handle OS bars, cutouts, and desktop chrome with `WindowContentMode` / `SafeAreaPadding` / `WindowTitleBar`, not hardcoded root padding. Place text fields in a scrollable when narrow viewports or IME can cover them.
+- Handle OS bars, cutouts, and desktop chrome with `WindowContentMode` / `SafeAreaPadding` / `WindowTitleBar`, not hardcoded root padding. Place text fields in a scrollable when narrow viewports or IME can cover them; on mobile windows using `WindowOptions{.keyboard_avoidance = KeyboardAvoidance::Overlay}`, attach `.With(AvoidKeyboard{gap})` to bottom bars or floating inputs so they lift above the software keyboard without changing parent layout, and attach `PreventFocusChange{}` to toolbar/accessory buttons so tapping them preserves editor focus and IME.
 
 ## Mounted coordinate spaces
 
@@ -60,7 +61,7 @@ The current frame's final transform is ready in `NodeExtension::PrepareGeometry`
 
 `ScrollView`, `VirtualList`, and `VirtualGrid` need a bounded viewport and scroll vertically by default (use `.ScrollAxis(Axis::Horizontal)` for horizontal). Attach `.With(ScrollBar())` (or `ScrollBar{style}`) for a visible indicator. Avoid accidental same-axis nested scrolling.
 
-- `UseScrollController([initial_offset])` creates a retained `ScrollController` attached via `.Controller(...)`. `ScrollTo`, `ScrollBy`, and `ScrollToItem` return `bool` (check for disconnected controller or unresolved item).
+- `UseScrollController([initial_offset])` creates a retained `ScrollController` attached via `.Controller(...)` (or `.Controller(Axis, controller)` on two-axis `ScrollView` / `VirtualLayout::EnableBothAxes()`). `ScrollTo`, `ScrollBy`, and `ScrollToItem` (with `ScrollAlignment::{Start, Center, End}`) return `bool` (check for disconnected controller or unresolved item). Inspect live state via `IsConnected()`, `Metrics()` (`ScrollMetrics`: `axis`, `offset`, `maximum_offset`, `viewport_extent`, `content_extent`), `Offset()`, `MaxOffset()`, `ViewportExtent()`, and `ContentExtent()`. Observe scroll lifecycle events (`ScrollActivity`: `source`, `phase`, `axis`, `delta`, `metrics`) via scroll event handlers.
 - Dynamic virtual items: attach stable `.Key(...)` to stateful items, pass fixed extents only when actually fixed (otherwise estimated extents), and let the virtual layout own item lifetime.
 - `VirtualGrid` supports `GridColumns::Fixed(count)`, `GridColumns::Adaptive(min_width)`, per-item spans, row extents/estimates, row/column spacing, and cache extent.
 
@@ -77,7 +78,7 @@ return VirtualList(records, [](const Record& record) {
 
 ## Responsive navigation surfaces
 
-Use `UseViewportClass()` to switch between `NavigationBar(items, selected_index)` (bottom compact), `NavigationPane(items, selected_index, expanded)` (side compact/expanded), or `DrawerLayout` while sharing controlled destination state. `NavigationItem` supports icon, label, selected icon, and enabled state—**`NavigationBar` and compact `NavigationPane(..., false)` require an icon on every item** (label-only items throw at runtime). `TopAppBar(title, std::optional<View> leading = std::nullopt, std::vector<View> actions = {})` passes `std::nullopt` for `leading` when providing only trailing actions. Routed page stacks live in `NavigationStack` ([navigation-and-window.md](navigation-and-window.md)).
+Use `UseViewportClass()` to switch between `NavigationBar(items, selected_index)` (bottom compact), `NavigationPane(items, selected_index, expanded)` (side compact/expanded—attach `CrossAlign(CrossAxisAlignment::Stretch)` on its enclosing desktop `Row` so the rail background fills full window height), or `DrawerLayout` while sharing controlled destination state. `NavigationItem` supports icon, label, selected icon, and enabled state—**`NavigationBar` and compact `NavigationPane(..., false)` require an icon on every item** (label-only items throw at runtime). `TopAppBar(title, std::optional<View> leading = std::nullopt, std::vector<View> actions = {})` passes `std::nullopt` for `leading` when providing only trailing actions. Routed page stacks live in `NavigationStack` ([navigation-and-window.md](navigation-and-window.md)).
 
 ## Custom layout boundary
 

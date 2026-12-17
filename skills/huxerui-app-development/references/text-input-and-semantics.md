@@ -3,8 +3,8 @@
 ## Text and selection
 
 - `Font::System`, `Font::Monospace`, and `Font::Named` select platform families (`Named` does not load bundled files). Set app typography via `ThemeSpec::typography`, paragraph overrides via `Text::Style(TextStyle)`, and inline overrides via `TextSpanStyle`.
-- Build `AttributedText` from `TextSpan` fragments or validated style/link ranges over UTF-8 text. Ranges use paragraph-local **UTF-16 offsets** and must not split surrogate pairs. Alignment, wrapping, direction, and shaping locale are paragraph-wide. Handle `TextEvents::LinkActivated` for navigation (links do not auto-open).
-- `SelectionArea` enables selection and Copy across static `Text`. For virtualized documents, pass an immutable `TextSelectionSource` via `.Source(snapshot)` and tag each complete paragraph with `Text::SelectionBlock(id)` (separate from `.Key(id)`). Unbound decorative `Text` is excluded. Keep lookups pure/O(1) without I/O or mounted-node access, share unchanged blocks across snapshots, and batch streaming `State` updates on the app thread. Removing a selected endpoint clears selection; appending does not extend it.
+- Build `AttributedText` from `TextSpan` fragments, validated style/link ranges (`FromRanges`, `WithStyles`, `TextStyleRange`, `TextLinkRange`), or inline placeholders (`WithInlineObjects`, `TextInlineObject`, queried via `TextLayout::InlineObjectRect`) over UTF-8 text. Ranges use paragraph-local **UTF-16 offsets** and must not split surrogate pairs. Alignment, wrapping, direction, and shaping locale are paragraph-wide. Handle `TextEvents::LinkActivated` for navigation (links do not auto-open).
+- `SelectionArea` enables selection and Copy across static `Text`. Because `SelectionArea` inherits `View` directly, call `.Source(snapshot)` **before** `.With(...)`. For virtualized documents, subclass `TextSelectionSource` (`Count()`, `IdAt(index)` → `TextBlockId`, `IndexOf(id)` → `std::optional<std::size_t>`, `BlockAt(index)` → `TextSelectionBlock{.text, .separator}`), pass an immutable snapshot via `.Source(snapshot)`, and tag each complete paragraph with `Text::SelectionBlock(id)` (separate from `.Key(id)`). Unbound decorative `Text` is excluded. Keep lookups pure/O(1) without I/O or mounted-node access, share unchanged blocks across snapshots, and batch streaming `State` updates on the app thread. Removing a selected endpoint clears selection; appending does not extend it.
 
 ### Custom fonts and sizing
 
@@ -14,7 +14,7 @@
 
 ### Custom text layout
 
-Call `UseTextMeasurer().CreateTextLayout(text, style, width, options)` (pass shaping locale; keep immutable layout on its UI thread, recreate on input change). Draw with `PaintContext::DrawText(origin, layout)` and match that origin with `HitTest()`, `CaretRect()`, and `RangeRects()` (paragraph-relative logical coords, UTF-16 offsets).
+Call `UseTextMeasurer().CreateTextLayout(text, style, width, options)` (or construct a standalone `TextMeasurer::Create()` outside composition; pass shaping locale; keep immutable layout on its UI thread, recreate on input change). `TextMeasurer` also provides `Metrics()`, `MeasureRun()`, and `MeasureText()`. Draw with `PaintContext::DrawText(origin, layout)` and match that origin with `HitTest()`, `CaretRect()`, `RangeRects()`, `Lines()`, `PreviousCaretOffset()`, and `NextCaretOffset()` (paragraph-relative logical coords, UTF-16 offsets).
 
 ## Controlled editing
 
@@ -31,7 +31,7 @@ return TextField(value)
     });
 ```
 
-- Configure `TextFieldLineLimits`, `MaxLength`, `Secure()` (never log/echo secure values), `TextInputConfiguration` (`TextInputType`, capitalization, action, multiline, secure, autocorrect, read-only), `.Shaping(TextShapingOptions)` ([locale and shaping](resources-files-network.md#locale-and-text-shaping)), and `.OnSubmitted` for semantic completion.
+- Configure `TextFieldLineLimits`, `MaxLength`, `Secure()` (never log/echo secure values), `TextInputConfiguration` (`TextInputType`, capitalization, action, multiline, secure, autocorrect, read-only, `keyboard_policy` `SoftwareKeyboardPolicy::{Automatic, Manual}`), `.Shaping(TextShapingOptions)` ([locale and shaping](resources-files-network.md#locale-and-text-shaping)), and `.OnSubmitted` for semantic completion.
 - Validation: `ValidationResult`, `Required`, `EmailAddress`, `Validate(value, rules...)` (stops at first invalid). Reports domain state; never filters edits.
 - `TrailingIcon(icon)` is decorative; `TrailingIcon(icon, semantic_label)` + `.OnTrailingIconClick(...)` adds an independent action (keep label synced with state).
 
