@@ -198,7 +198,14 @@ int RunSdkInstaller(const SdkLocation& sdk, std::string_view sdk_command, std::s
     std::filesystem::permissions(directory, std::filesystem::perms::owner_all);
 #if defined(_WIN32)
     constexpr std::string_view script_name = "install.ps1";
-    ProcessCommand command{"powershell.exe", {"-NoProfile", "-ExecutionPolicy", "Bypass", "-File"}, directory};
+    // Clear PSModulePath so Windows PowerShell 5.1 does not inherit incompatible PowerShell 7+ Core module
+    // directories from a parent pwsh session.
+    ProcessCommand command{
+        "powershell.exe",
+        {"-NoProfile", "-ExecutionPolicy", "Bypass", "-File"},
+        directory,
+        {{"PSModulePath", ""}},
+    };
     constexpr auto sdk_option = "-Sdk";
     constexpr auto prefix_option = "-Prefix";
     constexpr auto version_option = "-Version";

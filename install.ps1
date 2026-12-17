@@ -44,6 +44,28 @@ function Invoke-SdkDownload([string]$Uri, [string]$OutFile) {
     }
 }
 
+# Compute SHA-256 directly via .NET rather than Get-FileHash, which is a script function in
+# Microsoft.PowerShell.Utility.psm1 and can fail when powershell.exe inherits a PowerShell 7+ PSModulePath.
+function Get-FileSha256([string]$Path) {
+    $FullPath = Get-AbsolutePath $Path
+    $HasherType = "System.Security.Cryptography.SHA256CryptoServiceProvider" -as [type]
+    $Hasher = if ($HasherType) {
+        [System.Activator]::CreateInstance($HasherType)
+    } else {
+        [System.Security.Cryptography.SHA256]::Create()
+    }
+    try {
+        $Stream = [System.IO.File]::OpenRead($FullPath)
+        try {
+            return ([System.BitConverter]::ToString($Hasher.ComputeHash($Stream)) -replace "-", "")
+        } finally {
+            $Stream.Dispose()
+        }
+    } finally {
+        $Hasher.Dispose()
+    }
+}
+
 function Get-AbsolutePath([string]$Path) {
     if ([System.IO.Path]::IsPathRooted($Path)) {
         return [System.IO.Path]::GetFullPath($Path)
@@ -797,7 +819,7 @@ try {
         if ($ChecksumParts.Count -lt 2 -or $ChecksumParts[1] -ne $ArchiveName) {
             Fail "archive checksum is malformed or names a different file: $ChecksumPath"
         }
-        $ActualChecksum = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash
+        $ActualChecksum = Get-FileSha256 $Archive
         if (-not $ActualChecksum.Equals($ChecksumParts[0], [System.StringComparison]::OrdinalIgnoreCase)) {
             Fail "archive checksum does not match: $ArchiveName"
         }

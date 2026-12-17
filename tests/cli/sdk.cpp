@@ -102,3 +102,122 @@ TEST_CASE("HuxerUICliDoctorReportsTheResolvedSdk") {
   REQUIRE(output.str().find("[ok] cmake: " + cmake->string()) != std::string::npos);
   REQUIRE(error.str().empty());
 }
+
+#if defined(_WIN32)
+TEST_CASE("HuxerUIWindowsInstallerVerifiesChecksumsAndIsolatesPSModulePath") {
+  using namespace huxerui::cli;
+  TemporaryDirectory temporary;
+  const std::filesystem::path source_root(HUXERUI_TEST_SOURCE_DIRECTORY);
+  const std::filesystem::path installer = source_root / "install.ps1";
+
+  const std::filesystem::path fake_modules = temporary.Path() / "fake-ps7-modules";
+  const std::filesystem::path fake_utility = fake_modules / "Microsoft.PowerShell.Utility";
+  std::filesystem::create_directories(fake_utility);
+  std::ofstream(fake_utility / "Microsoft.PowerShell.Utility.psd1")
+      << "@{ ModuleVersion = '7.0.0.0'; CompatiblePSEditions = @('Core'); FunctionsToExport = @() }\n";
+
+  // Verify clearing PSModulePath via ProcessEnvironment prevents a parent pwsh path from leaking into powershell.exe.
+  {
+    const std::optional<std::string> previous_module_path = ReadEnvironmentVariable("PSModulePath");
+    const std::string sentinel = fake_modules.string();
+    struct RestoreModulePath {
+      std::optional<std::string> previous;
+      ~RestoreModulePath() {
+        SetProcessEnvironmentVariable("PSModulePath", previous.value_or(""));
+      }
+    } restore{previous_module_path};
+    SetProcessEnvironmentVariable(
+        "PSModulePath",
+        previous_module_path && !previous_module_path->empty() ? sentinel + ";" + *previous_module_path : sentinel);
+    const ProcessResult isolated = RunProcessCapture(
+        {"powershell.exe",
+         {"-NoProfile", "-Command",
+          "Write-Output $env:PSModulePath; "
+          "Write-Output ([bool](Get-Command Get-FileHash -ErrorAction SilentlyContinue))"},
+         temporary.Path(),
+         {{"PSModulePath", ""}}});
+    REQUIRE(isolated.exit_code == 0);
+    REQUIRE(isolated.output.find("fake-ps7-modules") == std::string::npos);
+    REQUIRE(isolated.output.find("True") != std::string::npos);
+  }
+
+  // Verify scripts/install.cmd clears PSModulePath before launching Windows PowerShell 5.1.
+  {
+    const std::filesystem::path wrapper_dir = temporary.Path() / "cmd-wrapper";
+    std::filesystem::create_directories(wrapper_dir);
+    std::filesystem::copy_file(source_root / "scripts" / "install.cmd", wrapper_dir / "install.cmd");
+    std::ofstream(wrapper_dir / "install.ps1")
+        << "Write-Output $env:PSModulePath\n"
+        << "Write-Output ([bool](Get-Command Get-FileHash -ErrorAction SilentlyContinue))\n";
+    const ProcessResult wrapped = RunProcessCapture(
+        {(wrapper_dir / "install.cmd").string(),
+         {},
+         wrapper_dir,
+         {{"PSModulePath", fake_modules.string()}, {"HUXERUI_NO_PAUSE", "1"}}});
+    REQUIRE(wrapped.exit_code == 0);
+    REQUIRE(wrapped.output.find("fake-ps7-modules") == std::string::npos);
+    REQUIRE(wrapped.output.find("True") != std::string::npos);
+  }
+
+  // Verify install.ps1 computes SHA-256 directly via .NET (without Get-FileHash) under a polluted PSModulePath.
+  const std::string archive_root = "huxerui-sdk-0.8.0-windows-x86_64";
+  const std::string archive_name = archive_root + ".zip";
+  const std::filesystem::path payload_dir = temporary.Path() / archive_root;
+  std::filesystem::create_directories(payload_dir);
+  std::ofstream(payload_dir / "placeholder.txt") << "huxerui-installer-checksum-test\n";
+
+  const ProcessResult zipped = RunProcessCapture(
+      {"cmake", {"-E", "tar", "cf", archive_name, "--format=zip", archive_root}, temporary.Path()});
+  REQUIRE(zipped.exit_code == 0);
+
+  const ProcessResult sha = RunProcessCapture({"cmake", {"-E", "sha256sum", archive_name}, temporary.Path()});
+  REQUIRE(sha.exit_code == 0);
+  const std::size_t space = sha.output.find(' ');
+  REQUIRE(space != std::string::npos);
+  const std::string expected_hash = sha.output.substr(0, space);
+  REQUIRE(expected_hash.size() == 64);
+
+  const std::filesystem::path archive_path = temporary.Path() / archive_name;
+  const std::filesystem::path checksum_path = temporary.Path() / (archive_name + ".sha256");
+  const std::filesystem::path prefix_path = temporary.Path() / "install-prefix";
+  const ProcessEnvironment polluted{{"PSModulePath", fake_modules.string()}};
+  const auto quote_ps = [](const std::filesystem::path& path) {
+    std::string escaped = "'";
+    for (const char ch : path.string()) {
+      if (ch == '\'') {
+        escaped.push_back('\'');
+      }
+      escaped.push_back(ch);
+    }
+    escaped.push_back('\'');
+    return escaped;
+  };
+  const std::string invoke_installer =
+      "$ErrorActionPreference = 'Stop'; try { & " + quote_ps(installer) + " -Yes -Archive " + quote_ps(archive_path) +
+      " -Prefix " + quote_ps(prefix_path) + " } catch { Write-Output $_.Exception.Message; exit 1 }";
+
+  {
+    std::ofstream(checksum_path) << std::string(64, '0') << "  " << archive_name << '\n';
+    const ProcessResult mismatch = RunProcessCapture(
+        {"powershell.exe",
+         {"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", invoke_installer},
+         temporary.Path(),
+         polluted});
+    REQUIRE(mismatch.exit_code != 0);
+    REQUIRE(mismatch.output.find("archive checksum does not match") != std::string::npos);
+    REQUIRE(mismatch.output.find("Get-FileHash") == std::string::npos);
+  }
+
+  {
+    std::ofstream(checksum_path) << expected_hash << "  " << archive_name << '\n';
+    const ProcessResult matched = RunProcessCapture(
+        {"powershell.exe",
+         {"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", invoke_installer},
+         temporary.Path(),
+         polluted});
+    REQUIRE(matched.exit_code != 0);
+    REQUIRE(matched.output.find("archive does not contain a complete HuxerUI SDK") != std::string::npos);
+    REQUIRE(matched.output.find("Get-FileHash") == std::string::npos);
+  }
+}
+#endif

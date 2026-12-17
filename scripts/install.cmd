@@ -1,5 +1,6 @@
 @echo off
 setlocal
+set "PSModulePath="
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" %*
 set "HUXERUI_EXIT_CODE=%ERRORLEVEL%"
 if "%~1"=="" if not "%HUXERUI_NO_PAUSE%"=="1" (
