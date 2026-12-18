@@ -169,6 +169,8 @@ A tap that stops inertial scrolling does not activate an item or move the text c
 
 Handle `ViewEvents::ScrollInput` when a view (such as a zoomable canvas) needs wheel/trackpad deltas before default scrolling, returning `true` to consume them. See [Scrolling](../design/scrolling.md).
 
+On Windows, Precision Touchpad scrolling and inertia follow the display frame cadence when DirectManipulation is available. Mouse wheels and fallback wheel messages keep their usual deltas.
+
 ## RefreshBox
 
 `RefreshBox` turns an unconsumed downward touch pull at the leading vertical boundary (or the accessibility Refresh action) into a controlled `OnRefresh()` callback while keeping child identity, scroll offsets, focus, and native views intact:

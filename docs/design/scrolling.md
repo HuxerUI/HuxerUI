@@ -14,6 +14,8 @@ Platform adapters normalize wheel and trackpad input to a window position and tw
 
 Dispatch uses the committed hit route: hitting a `PlatformView` leaves the event to the host; otherwise the deepest enabled node with `ViewEvents::ScrollInput` ([event.h](../../include/huxerui/event.h)) receives the complete update once. Returning `true` consumes both axes; returning `false` enters the default nested scroll transaction without contacting another raw handler.
 
+On Windows, an accepted Precision Touchpad contact requests a frame. The host updates DirectManipulation before building the scene and requests subsequent frames through the existing VSync pacer while the viewport runs or provides inertia. The initial wait for movement expires after 250 ms. During this interval and active manipulation, the host discards duplicate touchpad wheel messages while preserving Ctrl+wheel, mouse and unidentified input.
+
 ## Nested scroll transaction
 
 For each nonzero axis, `UiWindow` selects eligible scroll containers along the committed hit route. On direct touch, reversing direction consumes active overscroll first. Remaining signed delta then flows in four stages:
