@@ -31,6 +31,8 @@ Direct touch, mouse, and pen dragging enters through [PointerSession](gestures.m
 
 On a fling-eligible release, pre-fling callbacks offer velocity outer-to-inner before starting momentum. The momentum owner integrates velocity through the clamped offset path; upon hitting a boundary, remaining velocity is offered to post-fling callbacks before the nearest compatible ancestor continues it, following the same per-axis sign and magnitude rules.
 
+GTK reports a release velocity for continuous scrolling. The Linux adapter retains the last container identity and unit scale for each axis that moved, then hands recent touchpad velocity to the mounted `ScrollMotion`. This reuses the container's fling policy and nested momentum transfer without re-hit-testing the cursor on animation frames. A new gesture, pointer press, key press or window deactivation cancels the coast.
+
 Primary `Down` stops motion on every axis of each scroll container on the hit route. If a touch interrupts momentum on any axis, its `PointerSession` remains open for competing gestures. When the finger lifts without an owner, the session delivers `Cancel` instead of `Up` before focus, selection, or tap recognition can commit. Stopping overscroll settlement alone does not consume the tap. Mouse and pen releases keep their usual behavior.
 
 `ScrollPhysics` ([scroll.h](../../include/huxerui/scroll.h)) supplies thresholds, decay, resistance, and settlement curves, with a modifier overriding the platform default for that container. Reduced motion stops momentum and clears settling overscroll on the next frame.

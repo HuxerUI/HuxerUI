@@ -165,6 +165,8 @@ return ScrollView(content)
     );
 ```
 
+On Linux, a touchpad flick can continue scrolling after release when GTK animations are enabled. Set `ScrollPhysics{.fling_enabled = false}` on a scroll container to disable its momentum. A view that consumes the input through `ViewEvents::ScrollInput` receives no synthetic wheel events after release.
+
 A tap that stops inertial scrolling does not activate an item or move the text cursor. The same touch can still start a drag, long press, or pinch. In custom controls, defer tap actions until `Up` and clear pending work on `Cancel`.
 
 Handle `ViewEvents::ScrollInput` when a view (such as a zoomable canvas) needs wheel/trackpad deltas before default scrolling, returning `true` to consume them. See [Scrolling](../design/scrolling.md).

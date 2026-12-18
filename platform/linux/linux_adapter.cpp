@@ -909,6 +909,46 @@ std::vector<DisplayInfo> QueryLinuxDisplays() {
 
 } // namespace
 
+Point LinuxKineticScroll::Scroll(
+    UiWindow& window, const ScrollInputEvent& event, float scale, bool touchpad, double now
+) {
+  if (!touchpad || event.modifiers.control || event.modifiers.alt || event.modifiers.meta) {
+    Cancel(window);
+    return window.HandleScrollInput(event);
+  }
+  InternalAccess::ScrollTargets targets{};
+  const auto consumed = InternalAccess::DispatchScrollInput(window, event, &targets);
+  for (const auto axis : scroll_axes) {
+    const auto i = ScrollAxisIndex(axis);
+    if ((axis == Axis::Horizontal ? event.delta_x : event.delta_y) != 0.0F) {
+      samples_[i] = {targets[i], now, scale};
+    }
+  }
+  return consumed;
+}
+
+void LinuxKineticScroll::Release(UiWindow& window, double vx, double vy, double now, bool animations_enabled) {
+  const auto samples = std::exchange(samples_, {});
+  if (!animations_enabled) return;
+  // GTK may deliver the stop packet well after the fingers stopped moving.
+  constexpr double max_sample_age = 0.15;
+  for (const auto axis : scroll_axes) {
+    const auto i = ScrollAxisIndex(axis);
+    const auto& sample = samples[i];
+    if (!sample.target || now - sample.timestamp > max_sample_age) continue;
+    const float velocity = static_cast<float>((axis == Axis::Horizontal ? vx : vy) * sample.scale);
+    if (InternalAccess::StartScrollMomentum(window, sample.target, axis, velocity)) coasting_[i] = sample.target;
+  }
+}
+
+void LinuxKineticScroll::Cancel(UiWindow& window) {
+  samples_ = {};
+  for (const auto axis : scroll_axes) {
+    const auto target = std::exchange(coasting_[ScrollAxisIndex(axis)], 0);
+    if (target) InternalAccess::CancelScrollMomentum(window, target, axis);
+  }
+}
+
 /// Owns application services and observes GTK toplevel state on the retained main-context dispatcher.
 /// Native facilities are prepared before shared startup and remain alive until Runtime::Retire completes.
 std::shared_ptr<ExternalOpenTransport> CreateLinuxExternalOpenTransport();
@@ -1668,9 +1708,15 @@ private:
     g_signal_connect(drop, "drop", G_CALLBACK(ApplicationDragDropped), this);
     gtk_widget_add_controller(input_area_, GTK_EVENT_CONTROLLER(drop));
 
-    // Preserve fractional deltas from touchpads and high-resolution wheels.
-    GtkEventController* scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+    // GTK supplies the release velocity while the mounted scroll container owns the animation.
+    GtkEventController* scroll = gtk_event_controller_scroll_new(
+        static_cast<GtkEventControllerScrollFlags>(
+            GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES | GTK_EVENT_CONTROLLER_SCROLL_KINETIC
+        )
+    );
+    g_signal_connect(scroll, "scroll-begin", G_CALLBACK(ScrollBegan), this);
     g_signal_connect(scroll, "scroll", G_CALLBACK(Scrolled), this);
+    g_signal_connect(scroll, "decelerate", G_CALLBACK(ScrollDecelerated), this);
     gtk_widget_add_controller(input_area_, scroll);
 
     GtkGesture* zoom = gtk_gesture_zoom_new();
@@ -2100,6 +2146,7 @@ private:
   static void ClientWidgetDestroyed(GtkWidget* widget, gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.StopKineticScroll();
     self.text_input_.Reset();
     self.file_drop_.reset();
     self.platform_views_.reset();
@@ -2113,6 +2160,7 @@ private:
   static void Destroyed(GtkWidget*, gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.StopKineticScroll();
     self.CancelPointer();
     self.key_tracker_.Reset();
     if (self.window_ != nullptr) g_object_set_data(G_OBJECT(self.window_), "huxerui-ui-window", nullptr);
@@ -2139,13 +2187,17 @@ private:
   static void WindowUnmapped(GtkWidget*, gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.StopKineticScroll();
     self.CancelPointer();
     self.key_tracker_.Reset();
     self.UpdateLifecycleState();
   }
 
   static void WindowActiveChanged(GObject*, GParamSpec*, gpointer data) {
-    static_cast<LinuxUiWindow*>(data)->UpdateLifecycleState();
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    if (!self.window_ || !gtk_window_is_active(self.window_)) self.StopKineticScroll();
+    self.UpdateLifecycleState();
   }
 
   static void WindowFocusChanged(GObject*, GParamSpec*, gpointer data) {
@@ -2186,7 +2238,10 @@ private:
       }
     }
     self.minimized_ = minimized;
-    if (minimized) self.pointer_inside_ = false;
+    if (minimized) {
+      self.StopKineticScroll();
+      self.pointer_inside_ = false;
+    }
     if (self.IsInitialized()) {
       self.UpdateWindowMinimized(minimized);
     }
@@ -2219,6 +2274,7 @@ private:
   }
 
   void PressPointer(GdkEvent* event, guint platform_button, Point position) {
+    StopKineticScroll();
     suppress_pointer_release_ = false;
     const PointerButton button = TranslatePointerButton(platform_button);
     if (button == PointerButton::None) {
@@ -2439,23 +2495,67 @@ private:
     self.ApplyPointerCursor();
   }
 
+  bool AnimationsEnabled() const noexcept {
+    if (drawing_area_ == nullptr) {
+      return false;
+    }
+    GtkSettings* settings = gtk_widget_get_settings(drawing_area_);
+    if (settings == nullptr) {
+      return true;
+    }
+    gboolean enabled = TRUE;
+    g_object_get(settings, "gtk-enable-animations", &enabled, nullptr);
+    return enabled != FALSE;
+  }
+
+  void StopKineticScroll() noexcept {
+    try {
+      kinetic_scroll_.Cancel(*this);
+    } catch (...) {
+      static_cast<LinuxRuntime&>(ApplicationRuntime()).ReportFailure(std::current_exception());
+    }
+  }
+
+  static void ScrollBegan(GtkEventControllerScroll*, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.StopKineticScroll();
+  }
+
   static gboolean Scrolled(GtkEventControllerScroll* controller, double dx, double dy, gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
-    if (self.IsInitialized()) {
-      GdkEvent* event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
-      const GdkModifierType state = event ? gdk_event_get_modifier_state(event) : GdkModifierType{};
-      const GdkScrollUnit unit = gtk_event_controller_scroll_get_unit(controller);
-      const float scale = unit == GDK_SCROLL_UNIT_WHEEL ? kDipsPerScrollStep : 1.0F;
-      const Point consumed = self.UiWindow::HandleScrollInput({
-          self.last_pointer_position_,
-          static_cast<float>(dx * scale),
-          static_cast<float>(dy * scale),
-          TranslateModifiers(state),
-      });
+    if (!self.IsInitialized()) return FALSE;
+    GdkEvent* event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
+    const GdkModifierType state = event ? gdk_event_get_modifier_state(event) : GdkModifierType{};
+    const GdkScrollUnit unit = gtk_event_controller_scroll_get_unit(controller);
+    const float scale = unit == GDK_SCROLL_UNIT_WHEEL ? kDipsPerScrollStep : 1.0F;
+    GdkDevice* device = event ? gdk_event_get_device(event) : nullptr;
+    const bool touchpad = unit == GDK_SCROLL_UNIT_SURFACE ||
+                          (device && gdk_device_get_source(device) == GDK_SOURCE_TOUCHPAD);
+    try {
+      const Point consumed = self.kinetic_scroll_.Scroll(
+          self,
+          {self.last_pointer_position_, static_cast<float>(dx * scale), static_cast<float>(dy * scale),
+           TranslateModifiers(state)},
+          scale, touchpad, self.Now()
+      );
       return consumed.x != 0.0F || consumed.y != 0.0F;
+    } catch (...) {
+      static_cast<LinuxRuntime&>(self.ApplicationRuntime()).ReportFailure(std::current_exception());
+      return FALSE;
     }
-    return FALSE;
+  }
+
+  static void ScrollDecelerated(GtkEventControllerScroll*, double vx, double vy, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    if (!self.IsInitialized() || !self.running_) return;
+    try {
+      self.kinetic_scroll_.Release(self, vx, vy, self.Now(), self.AnimationsEnabled());
+    } catch (...) {
+      static_cast<LinuxRuntime&>(self.ApplicationRuntime()).ReportFailure(std::current_exception());
+    }
   }
 
   Point GestureCenter(GtkGesture* gesture) const noexcept {
@@ -2512,6 +2612,7 @@ private:
     if (!IsInitialized()) {
       return;
     }
+    StopKineticScroll();
     bool& channel_active = is_rotate ? rotate_active_ : zoom_active_;
     const bool had_any = zoom_active_ || rotate_active_;
     channel_active = true;
@@ -2661,6 +2762,7 @@ private:
   ) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.StopKineticScroll();
     if (key_value == GDK_KEY_Escape && self.platform_drag_) {
       self.CancelApplicationDrag();
       return TRUE;
@@ -2764,6 +2866,7 @@ private:
   Point last_transform_position_;
   PointerDeviceKind transform_device_kind_ = PointerDeviceKind::Trackpad;
   LinuxKeyTracker key_tracker_;
+  LinuxKineticScroll kinetic_scroll_;
 };
 
 void LinuxRuntime::RefreshDisplays() {

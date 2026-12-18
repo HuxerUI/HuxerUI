@@ -3294,8 +3294,13 @@ void UiWindow::BindExtensions(detail::MountedNode& node) {
 }
 
 Point UiWindow::HandleScrollInput(const ScrollInputEvent& event) {
-  ExecutionGuard execution_guard(state_->execution_);
-  if (!state_->mounted_root_) {
+  return InternalAccess::DispatchScrollInput(*this, event, nullptr);
+}
+
+Point InternalAccess::DispatchScrollInput(UiWindow& window, const ScrollInputEvent& event, ScrollTargets* targets) {
+  if (targets) *targets = {};
+  ExecutionGuard execution_guard(window.state_->execution_);
+  if (!window.state_->mounted_root_) {
     return {};
   }
   if (!std::isfinite(event.position.x) || !std::isfinite(event.position.y) || !std::isfinite(event.delta_x) ||
@@ -3304,11 +3309,11 @@ Point UiWindow::HandleScrollInput(const ScrollInputEvent& event) {
   }
 
   std::vector<detail::MountedNode*> route;
-  if (!BuildPointerRoute(*state_->mounted_root_, event.position, route) || route.empty() ||
+  if (!BuildPointerRoute(*window.state_->mounted_root_, event.position, route) || route.empty() ||
       route.back()->kind == detail::NodeKind::PlatformView) {
     return {};
   }
-  detail::InteractionOriginScope interaction_origin(state_->current_interaction_origin_, event.position, true);
+  detail::InteractionOriginScope interaction_origin(window.state_->current_interaction_origin_, event.position, true);
   for (auto target = route.rbegin(); target != route.rend(); ++target) {
     if ((*target)->interaction.enabled && HasEventBinding<ViewEvents::ScrollInput>((*target)->event_bindings)) {
       if (EmitEvent<ViewEvents::ScrollInput>((*target)->event_bindings, event).value_or(false)) {
@@ -3328,11 +3333,49 @@ Point UiWindow::HandleScrollInput(const ScrollInputEvent& event) {
         StopScrollNodeMotion(*node, axis);
       }
     }
-    return ApplyScrollTransaction(route, axis, delta, ScrollSource::Wheel);
+    auto* target = targets ? &(*targets)[ScrollAxisIndex(axis)] : nullptr;
+    return ApplyScrollTransaction(route, axis, delta, ScrollSource::Wheel, nullptr, false, target);
   };
   consumed.x = apply_axis(Axis::Horizontal, event.delta_x);
   consumed.y = apply_axis(Axis::Vertical, event.delta_y);
   return consumed;
+}
+
+bool InternalAccess::StartScrollMomentum(UiWindow& window, std::uint64_t target, Axis axis, float velocity) {
+  if (!window.IsInitialized() || !std::isfinite(velocity) || velocity == 0.0F) return false;
+  ExecutionGuard guard(window.state_->execution_);
+  std::vector<MountedNode*> route;
+  auto& root = window.state_->mounted_root_;
+  if (!root || !FindNodePath(*root, target, route)) return false;
+  for (const auto* node : route) {
+    if (!node->participates_in_layout || !node->interaction.enabled) return false;
+  }
+  if (!AllowsScrollSource(*route.back(), ScrollSource::Momentum) ||
+      !route.back()->scroll_state->Supports(axis)) return false;
+  velocity = ApplyPreFling(route, axis, velocity);
+  for (auto it = route.rbegin(); it != route.rend(); ++it) {
+    auto& node = **it;
+    if (!AllowsScrollSource(node, ScrollSource::Momentum) || !CanScrollNode(node, axis, velocity)) continue;
+    if (!node.scroll_state->Motion(axis).StartMomentum(node, axis, velocity)) return false;
+    window.state_->scroll_motion_active_ = true;
+    window.RequestFrame();
+    return true;
+  }
+  return false;
+}
+
+void InternalAccess::CancelScrollMomentum(UiWindow& window, std::uint64_t target, Axis axis) {
+  if (!window.IsInitialized()) return;
+  ExecutionGuard guard(window.state_->execution_);
+  std::vector<MountedNode*> route;
+  auto& root = window.state_->mounted_root_;
+  if (!root || !FindNodePath(*root, target, route)) return;
+  // Momentum may already have transferred to a scrollable ancestor.
+  for (auto* node : route) {
+    if (node->scroll_state && node->scroll_state->Supports(axis) && node->scroll_state->Motion(axis).IsMomentum()) {
+      StopScrollNodeMotion(*node, axis);
+    }
+  }
 }
 
 bool UiWindow::HandleTransformInput(const TransformInputEvent& event) {

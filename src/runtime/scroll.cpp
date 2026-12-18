@@ -862,7 +862,8 @@ float ApplyTerminalOverscroll(MountedNode& node, Axis axis, float available,
 } // namespace
 
 float ApplyScrollTransaction(const std::vector<MountedNode*>& route, Axis axis, float delta, ScrollSource source,
-                             std::vector<std::uint64_t>* direct_activity_nodes, bool allow_overscroll) {
+                             std::vector<std::uint64_t>* direct_activity_nodes, bool allow_overscroll,
+                             std::uint64_t* last_scrolled) {
   if (!std::isfinite(delta) || std::abs(delta) < scroll_consumption_epsilon) {
     return 0.0F;
   }
@@ -902,7 +903,9 @@ float ApplyScrollTransaction(const std::vector<MountedNode*>& route, Axis axis, 
       continue;
     }
     BeginDirectActivity(**candidate, axis, direct_activity_nodes);
-    remaining -= ScrollNodeBy(**candidate, axis, remaining, source);
+    const float consumed = ScrollNodeBy(**candidate, axis, remaining, source);
+    if (last_scrolled && consumed != 0.0F) *last_scrolled = (*candidate)->identity;
+    remaining -= consumed;
   }
 
   for (auto candidate = candidates.rbegin(); candidate != candidates.rend(); ++candidate) {

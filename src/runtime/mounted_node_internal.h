@@ -199,6 +199,8 @@ public:
   // Only interrupted momentum consumes a touch tap. Stopping overscroll settlement does not.
   bool Stop(MountedNode& node, Axis axis, ScrollPhase phase = ScrollPhase::Cancel);
 
+  bool IsMomentum() const noexcept { return mode_ == Mode::Momentum; }
+
   bool StartMomentum(MountedNode& node, Axis axis, float velocity);
 
   bool StartOverscrollSettlement(MountedNode& node, Axis axis);
@@ -747,7 +749,7 @@ bool StopScrollNodeMotion(MountedNode& node, ScrollPhase phase = ScrollPhase::Ca
 
 float ApplyScrollTransaction(const std::vector<MountedNode*>& route, Axis axis, float delta, ScrollSource source,
                              std::vector<std::uint64_t>* direct_activity_nodes = nullptr,
-                             bool allow_overscroll = false);
+                             bool allow_overscroll = false, std::uint64_t* last_scrolled = nullptr);
 
 float ApplyPreFling(const std::vector<MountedNode*>& route, Axis axis, float velocity);
 
