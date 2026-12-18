@@ -144,6 +144,9 @@ NSCursor* MacPointerCursor(huxerui::PointerCursorKind kind) {
   BOOL huxeruiRotateActive;
   BOOL huxeruiTransformConsumed;
   NSPoint huxeruiTransformPosition;
+  BOOL huxeruiTouchpadScrollActive;
+  BOOL huxeruiSuppressTrackpadMomentum;
+  NSPoint huxeruiTouchpadScrollPosition;
 }
 - (void)sendPointerEvent:(NSEvent*)event type:(huxerui::PointerEventType)type;
 
@@ -154,6 +157,8 @@ NSCursor* MacPointerCursor(huxerui::PointerCursorKind kind) {
 - (void)cancelPointer;
 
 - (void)cancelTrackpadTransform;
+
+- (void)cancelTrackpadScroll;
 
 - (void)setHuxerUIPointerCursor:(NSCursor*)cursor;
 
@@ -2604,6 +2609,25 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
   }));
 }
 
+- (void)cancelTrackpadScroll {
+  huxeruiSuppressTrackpadMomentum = YES;
+  const BOOL wasActive = huxeruiTouchpadScrollActive;
+  huxeruiTouchpadScrollActive = NO;
+  if (!wasActive || huxeruiWindow == nullptr || !huxeruiWindow->IsInitialized()) {
+    return;
+  }
+  HUXERUI_DISCARD(huxeruiWindow->HandleScrollInput({
+      .position =
+          {
+              static_cast<float>(huxeruiTouchpadScrollPosition.x),
+              static_cast<float>(huxeruiTouchpadScrollPosition.y),
+          },
+      .kind = huxerui::ScrollInputKind::Touchpad,
+      .phase = huxerui::ScrollInputPhase::Cancel,
+      .platform_momentum = true,
+  }));
+}
+
 - (BOOL)sendKeyEvent:(NSEvent*)event type:(huxerui::KeyEventType)type {
   huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
       huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
@@ -2620,6 +2644,7 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
 - (void)mouseDown:(NSEvent*)event {
   huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
       huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
+  [self cancelTrackpadScroll];
   if (huxeruiWindow != nullptr && huxeruiWindow->HandleWindowDragRegionMouseDown(event)) {
     return;
   }
@@ -2646,6 +2671,9 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
 }
 
 - (void)rightMouseDown:(NSEvent*)event {
+  huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
+      huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
+  [self cancelTrackpadScroll];
   if (huxeruiWindow != nullptr) huxeruiWindow->ClearDragRegionDoubleClickState();
   if (self.window.canBecomeKeyWindow) [self.window makeFirstResponder:self];
   [self sendPointerEvent:event type:huxerui::PointerEventType::Down];
@@ -2660,6 +2688,9 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
 }
 
 - (void)otherMouseDown:(NSEvent*)event {
+  huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
+      huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
+  [self cancelTrackpadScroll];
   if (huxeruiWindow != nullptr) huxeruiWindow->ClearDragRegionDoubleClickState();
   if (self.window.canBecomeKeyWindow) [self.window makeFirstResponder:self];
   [self sendPointerEvent:event type:huxerui::PointerEventType::Down];
@@ -2786,6 +2817,7 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
   if (newWindow == nil) {
     [self cancelPointer];
     [self cancelTrackpadTransform];
+    [self cancelTrackpadScroll];
     huxeruiModifierKeys = 0;
   }
   [super viewWillMoveToWindow:newWindow];
@@ -2913,20 +2945,104 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
 
   const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
   const float scale = event.hasPreciseScrollingDeltas ? 1.0F : 12.0F;
-  const huxerui::Point consumed = huxeruiWindow->HandleScrollInput({
-      {
-          static_cast<float>(point.x),
-          static_cast<float>(point.y),
-      },
-      static_cast<float>(-event.scrollingDeltaX) * scale,
-      static_cast<float>(-event.scrollingDeltaY) * scale,
-      {
-          (event.modifierFlags & NSEventModifierFlagShift) != 0,
-          (event.modifierFlags & NSEventModifierFlagControl) != 0,
-          (event.modifierFlags & NSEventModifierFlagOption) != 0,
-          (event.modifierFlags & NSEventModifierFlagCommand) != 0,
-      },
-  });
+  huxerui::ScrollInputEvent input{
+      .position =
+          {
+              static_cast<float>(point.x),
+              static_cast<float>(point.y),
+          },
+      .delta_x = static_cast<float>(-event.scrollingDeltaX) * scale,
+      .delta_y = static_cast<float>(-event.scrollingDeltaY) * scale,
+      .modifiers =
+          {
+              (event.modifierFlags & NSEventModifierFlagShift) != 0,
+              (event.modifierFlags & NSEventModifierFlagControl) != 0,
+              (event.modifierFlags & NSEventModifierFlagOption) != 0,
+              (event.modifierFlags & NSEventModifierFlagCommand) != 0,
+          },
+  };
+
+  const NSEventPhase phase = event.phase;
+  const NSEventPhase momentumPhase = event.momentumPhase;
+
+  if (momentumPhase == NSEventPhaseNone && phase == NSEventPhaseMayBegin) {
+    huxeruiSuppressTrackpadMomentum = YES;
+    return;
+  }
+
+  if (momentumPhase != NSEventPhaseNone) {
+    if (huxeruiSuppressTrackpadMomentum) {
+      return;
+    }
+    if ((momentumPhase == NSEventPhaseEnded || momentumPhase == NSEventPhaseCancelled) &&
+        input.delta_x == 0.0F && input.delta_y == 0.0F) {
+      return;
+    }
+    input.kind = huxerui::ScrollInputKind::Touchpad;
+    input.phase = huxerui::ScrollInputPhase::Momentum;
+    const huxerui::Point consumed = huxeruiWindow->HandleScrollInput(input);
+    if (consumed.x == 0.0F && consumed.y == 0.0F) {
+      [super scrollWheel:event];
+    }
+    return;
+  }
+
+  if (phase != NSEventPhaseNone) {
+    huxeruiTouchpadScrollPosition = point;
+    input.kind = huxerui::ScrollInputKind::Touchpad;
+    input.platform_momentum = true;
+
+    if (phase == NSEventPhaseBegan) {
+      huxeruiSuppressTrackpadMomentum = NO;
+      huxeruiTouchpadScrollActive = YES;
+      huxerui::ScrollInputEvent begin = input;
+      begin.delta_x = 0.0F;
+      begin.delta_y = 0.0F;
+      begin.phase = huxerui::ScrollInputPhase::Begin;
+      HUXERUI_DISCARD(huxeruiWindow->HandleScrollInput(begin));
+      if (input.delta_x != 0.0F || input.delta_y != 0.0F) {
+        input.phase = huxerui::ScrollInputPhase::Update;
+        const huxerui::Point consumed = huxeruiWindow->HandleScrollInput(input);
+        if (consumed.x == 0.0F && consumed.y == 0.0F) {
+          [super scrollWheel:event];
+        }
+      }
+      return;
+    }
+
+    if (phase == NSEventPhaseEnded || phase == NSEventPhaseCancelled) {
+      const BOOL wasActive = huxeruiTouchpadScrollActive;
+      huxeruiTouchpadScrollActive = NO;
+      if (phase == NSEventPhaseCancelled) {
+        huxeruiSuppressTrackpadMomentum = YES;
+      }
+      if (!wasActive) {
+        return;
+      }
+      input.delta_x = 0.0F;
+      input.delta_y = 0.0F;
+      input.phase = phase == NSEventPhaseEnded ? huxerui::ScrollInputPhase::End
+                                               : huxerui::ScrollInputPhase::Cancel;
+      HUXERUI_DISCARD(huxeruiWindow->HandleScrollInput(input));
+      return;
+    }
+
+    if (!huxeruiTouchpadScrollActive) {
+      if (huxeruiSuppressTrackpadMomentum) {
+        return;
+      }
+      huxeruiTouchpadScrollActive = YES;
+    }
+    input.phase = huxerui::ScrollInputPhase::Update;
+    const huxerui::Point consumed = huxeruiWindow->HandleScrollInput(input);
+    if (consumed.x == 0.0F && consumed.y == 0.0F) {
+      [super scrollWheel:event];
+    }
+    return;
+  }
+
+  [self cancelTrackpadScroll];
+  const huxerui::Point consumed = huxeruiWindow->HandleScrollInput(input);
   if (consumed.x == 0.0F && consumed.y == 0.0F) {
     [super scrollWheel:event];
   }
@@ -3114,6 +3230,12 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
 - (void)windowDidResignKey:(NSNotification*)notification {
   huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
       huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
+  if ([notification.object isKindOfClass:NSWindow.class]) {
+    NSView* contentView = static_cast<NSWindow*>(notification.object).contentView;
+    if ([contentView isKindOfClass:HuxerUIView.class]) {
+      [static_cast<HuxerUIView*>(contentView) cancelTrackpadScroll];
+    }
+  }
   if (huxeruiWindow != nullptr && huxeruiWindow->IsInitialized()) {
     huxeruiWindow->ClearDragRegionDoubleClickState();
     huxeruiWindow->UpdateWindowLifecycleState();
@@ -3132,6 +3254,12 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
 - (void)windowDidMiniaturize:(NSNotification*)notification {
   huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
       huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
+  if ([notification.object isKindOfClass:NSWindow.class]) {
+    NSView* contentView = static_cast<NSWindow*>(notification.object).contentView;
+    if ([contentView isKindOfClass:HuxerUIView.class]) {
+      [static_cast<HuxerUIView*>(contentView) cancelTrackpadScroll];
+    }
+  }
   if (huxeruiWindow != nullptr && huxeruiWindow->IsInitialized()) {
     huxeruiWindow->UpdateWindowLifecycleState();
     huxeruiWindow->SyncWindowMaximizedMinimized();

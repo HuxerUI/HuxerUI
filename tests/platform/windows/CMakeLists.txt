@@ -18,6 +18,7 @@ target_sources(huxerui_windows_tests PRIVATE
         platform_module.cpp
         platform_view.cpp
         renderer.cpp
+        scroll_input.cpp
         vsync_pacer.cpp
         window_chrome.cpp
 )

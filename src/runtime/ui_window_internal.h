@@ -556,6 +556,47 @@ struct UiWindow::State {
 
   [[noreturn]] void PropagateCompositionFailure(const char* operation, std::optional<std::size_t> item = std::nullopt);
 
+  struct TouchpadVelocitySample {
+    double timestamp = 0.0;
+    float delta = 0.0F;
+  };
+
+  struct TouchpadAxisVelocitySamples {
+    static constexpr std::size_t capacity = 24;
+
+    void Record(double timestamp, float delta) noexcept;
+    [[nodiscard]] float EstimateVelocity(double release_timestamp) const noexcept;
+
+    std::array<TouchpadVelocitySample, capacity> samples{};
+    std::size_t count = 0;
+  };
+
+  struct TouchpadScrollSession {
+    bool active = false;
+    bool target_requires_enabled = false;
+    bool ignore_until_begin_or_end = false;
+    std::vector<std::uint64_t> route;
+    std::array<std::vector<std::uint64_t>, 2> active_nodes;
+    std::array<TouchpadAxisVelocitySamples, 2> samples;
+  };
+
+  struct PlatformMomentumSession {
+    bool suppressed = false;
+    bool target_requires_enabled = false;
+    std::vector<std::uint64_t> route;
+  };
+
+  void FinishTouchpadScroll(
+      ScrollPhase phase,
+      std::optional<Point> explicit_velocity = std::nullopt,
+      bool platform_momentum = false,
+      bool launch_runtime_momentum = true
+  );
+  void CancelTouchpadScroll();
+  void SuppressPlatformMomentum() noexcept;
+  void ValidateTouchpadScrollTargets();
+  void DeactivateTouchpadScrollSubtree(const detail::MountedNode& subtree);
+
   UiWindow& owner_;
   std::shared_ptr<detail::ApplicationRuntimeState> application_;
   std::shared_ptr<detail::UiExecutionState> ui_execution_;
@@ -620,6 +661,8 @@ struct UiWindow::State {
   std::optional<std::uint64_t> keyboard_press_id_;
   std::vector<detail::FocusTrapFrame> focus_trap_stack_;
   std::optional<detail::BackTarget> back_target_;
+  TouchpadScrollSession touchpad_scroll_;
+  PlatformMomentumSession platform_momentum_;
 };
 
 } // namespace huxerui

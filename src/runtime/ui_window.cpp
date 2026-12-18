@@ -1878,6 +1878,8 @@ void UiWindow::RetireContent() noexcept {
   state_->keyboard_activation_identity_.reset();
   state_->keyboard_press_id_.reset();
   state_->back_target_.reset();
+  state_->touchpad_scroll_ = {};
+  state_->platform_momentum_ = {};
   state_->scroll_motion_active_ = false;
   if (state_->window_service_ && !state_->retired_) {
     state_->window_service_->ClearHandlers();
@@ -1990,6 +1992,10 @@ void UiWindow::EndInteraction(detail::MountedNode& node, InteractionEvent::Type 
 
 void UiWindow::HandlePointerEvent(const PointerEvent& event) {
   ExecutionGuard execution_guard(state_->execution_);
+  if (event.type == PointerEventType::Down) {
+    state_->CancelTouchpadScroll();
+    state_->SuppressPlatformMomentum();
+  }
   detail::TextInteraction::KeyboardDispatch keyboard_dispatch(*state_->text_);
   state_->pointer_->HandlePointerEvent(event);
   keyboard_dispatch.Finish();
@@ -2764,6 +2770,10 @@ void UiWindow::UpdateWindowLifecycleState(WindowLifecycleState lifecycle_state) 
   state_->application_->RequireThread();
   if (state_->retired_) return;
   ExecutionGuard guard(state_->execution_);
+  if (lifecycle_state != WindowLifecycleState::Active) {
+    state_->CancelTouchpadScroll();
+    state_->SuppressPlatformMomentum();
+  }
   state_->window_service_->UpdateLifecycleState(lifecycle_state);
 }
 
@@ -2785,6 +2795,10 @@ void UiWindow::UpdateWindowMinimized(bool minimized) {
   if (!IsInitialized()) return;
   state_->application_->RequireThread();
   ExecutionGuard guard(state_->execution_);
+  if (minimized) {
+    state_->CancelTouchpadScroll();
+    state_->SuppressPlatformMomentum();
+  }
   state_->window_service_->UpdateMinimized(minimized);
 }
 
@@ -2830,6 +2844,8 @@ void UiWindow::RefreshInteractionTree() {
     state_->focus_visible_ = false;
     state_->keyboard_activation_identity_.reset();
     state_->keyboard_press_id_.reset();
+    state_->touchpad_scroll_ = {};
+    state_->platform_momentum_ = {};
     state_->pointer_->ValidateTargets();
     return;
   }
@@ -2900,6 +2916,7 @@ void UiWindow::RefreshInteractionTree() {
   }
 
   ResolveFocusedFlags(*state_->mounted_root_, state_->focused_node_identity_, state_->focus_visible_);
+  state_->ValidateTouchpadScrollTargets();
 }
 
 detail::MountedNode* UiWindow::ActiveFocusTrapRoot() {
@@ -3293,33 +3310,447 @@ void UiWindow::BindExtensions(detail::MountedNode& node) {
   }
 }
 
+namespace {
+
+bool LockScrollInputRoute(
+    const std::vector<detail::MountedNode*>& full_route,
+    std::vector<detail::MountedNode*>& locked_nodes,
+    std::vector<std::uint64_t>& locked_identities,
+    bool& target_requires_enabled
+) {
+  locked_nodes.clear();
+  locked_identities.clear();
+  target_requires_enabled = false;
+  if (full_route.empty() || full_route.back()->kind == detail::NodeKind::PlatformView) {
+    return false;
+  }
+  std::size_t deepest_relevant = full_route.size() - 1;
+  bool found_relevant = false;
+  for (std::size_t index = full_route.size(); index > 0; --index) {
+    const detail::MountedNode& candidate = *full_route[index - 1];
+    if (candidate.interaction.enabled &&
+        (detail::IsScrollContainer(candidate) ||
+         detail::HasEventBinding<ViewEvents::ScrollInput>(candidate.event_bindings))) {
+      deepest_relevant = index - 1;
+      found_relevant = true;
+      break;
+    }
+  }
+  target_requires_enabled = found_relevant || full_route[deepest_relevant]->interaction.enabled;
+  locked_nodes.reserve(deepest_relevant + 1);
+  locked_identities.reserve(deepest_relevant + 1);
+  for (std::size_t index = 0; index <= deepest_relevant; ++index) {
+    locked_nodes.push_back(full_route[index]);
+    locked_identities.push_back(full_route[index]->identity);
+  }
+  return true;
+}
+
+bool ResolveLockedScrollInputRoute(
+    detail::MountedNode& root,
+    const std::vector<std::uint64_t>& identities,
+    bool target_requires_enabled,
+    std::vector<detail::MountedNode*>& out_route
+) {
+  out_route.clear();
+  if (identities.empty()) {
+    return false;
+  }
+  detail::MountedNode* current = &root;
+  for (std::size_t index = 0; index < identities.size(); ++index) {
+    const std::uint64_t identity = identities[index];
+    if (index != 0) {
+      const auto child = std::ranges::find_if(current->children, [identity](const auto& candidate) {
+        return candidate->identity == identity;
+      });
+      current = child == current->children.end() ? nullptr : child->get();
+    }
+    if (!current || current->identity != identity || !current->participates_in_layout) {
+      out_route.clear();
+      return false;
+    }
+    out_route.push_back(current);
+  }
+  if (target_requires_enabled && !out_route.back()->interaction.enabled) {
+    out_route.clear();
+    return false;
+  }
+  return true;
+}
+
+bool DispatchScrollInputEvent(const std::vector<detail::MountedNode*>& route, const ScrollInputEvent& event) {
+  for (auto target = route.rbegin(); target != route.rend(); ++target) {
+    if ((*target)->interaction.enabled && detail::HasEventBinding<ViewEvents::ScrollInput>((*target)->event_bindings)) {
+      return detail::EmitEvent<ViewEvents::ScrollInput>((*target)->event_bindings, event).value_or(false);
+    }
+  }
+  return false;
+}
+
+} // namespace
+
+void UiWindow::State::TouchpadAxisVelocitySamples::Record(double timestamp, float delta) noexcept {
+  if (!std::isfinite(timestamp) || !std::isfinite(delta)) {
+    return;
+  }
+  if (count > 0 && timestamp < samples[count - 1].timestamp) {
+    count = 0;
+  }
+  if (count > 0 && timestamp == samples[count - 1].timestamp) {
+    samples[count - 1].delta += delta;
+    return;
+  }
+  if (count == capacity) {
+    for (std::size_t index = 1; index < capacity; ++index) {
+      samples[index - 1] = samples[index];
+    }
+    --count;
+  }
+  samples[count++] = {timestamp, delta};
+}
+
+float UiWindow::State::TouchpadAxisVelocitySamples::EstimateVelocity(double release_timestamp) const noexcept {
+  constexpr double window_seconds = 0.08;
+  constexpr double max_segment_seconds = 0.08;
+  constexpr double min_elapsed_seconds = 0.001;
+  if (count < 2 || !std::isfinite(release_timestamp)) {
+    return 0.0F;
+  }
+  const double release_age = release_timestamp - samples[count - 1].timestamp;
+  if (!std::isfinite(release_age) || release_age < 0.0 || release_age > window_seconds) {
+    return 0.0F;
+  }
+  const double cutoff = release_timestamp - window_seconds;
+  double weighted_delta = 0.0;
+  double weighted_time = 0.0;
+  for (std::size_t index = 1; index < count; ++index) {
+    const auto& previous = samples[index - 1];
+    const auto& current = samples[index];
+    if (current.timestamp < cutoff) {
+      continue;
+    }
+    const double elapsed = current.timestamp - previous.timestamp;
+    if (!std::isfinite(elapsed) || elapsed <= 0.0 || elapsed > max_segment_seconds) {
+      continue;
+    }
+    const double age = std::clamp(release_timestamp - current.timestamp, 0.0, window_seconds);
+    // Weight recent intervals higher without letting a single tiny trailing sample zero out a brisk flick.
+    const double weight = 0.5 + 0.5 * (1.0 - age / window_seconds);
+    weighted_delta += static_cast<double>(current.delta) * weight;
+    weighted_time += elapsed * weight;
+  }
+  if (!std::isfinite(weighted_delta) || !std::isfinite(weighted_time) || weighted_time < min_elapsed_seconds) {
+    return 0.0F;
+  }
+  const double velocity = weighted_delta / weighted_time;
+  return std::isfinite(velocity) ? static_cast<float>(velocity) : 0.0F;
+}
+
+void UiWindow::State::FinishTouchpadScroll(
+    ScrollPhase phase,
+    std::optional<Point> explicit_velocity,
+    bool platform_momentum,
+    bool launch_runtime_momentum
+) {
+  if (!touchpad_scroll_.active) {
+    return;
+  }
+  const bool aborted_mid_contact = phase == ScrollPhase::Cancel;
+  TouchpadScrollSession previous = std::exchange(touchpad_scroll_, {});
+  touchpad_scroll_.ignore_until_begin_or_end = aborted_mid_contact;
+  if (!mounted_root_) {
+    return;
+  }
+
+  const double timestamp = owner_.Now();
+  std::array<float, 2> release_velocities{0.0F, 0.0F};
+  if (phase == ScrollPhase::End) {
+    if (explicit_velocity.has_value()) {
+      release_velocities[detail::ScrollAxisIndex(Axis::Horizontal)] = explicit_velocity->x;
+      release_velocities[detail::ScrollAxisIndex(Axis::Vertical)] = explicit_velocity->y;
+    } else {
+      release_velocities[detail::ScrollAxisIndex(Axis::Horizontal)] =
+          previous.samples[detail::ScrollAxisIndex(Axis::Horizontal)].EstimateVelocity(timestamp);
+      release_velocities[detail::ScrollAxisIndex(Axis::Vertical)] =
+          previous.samples[detail::ScrollAxisIndex(Axis::Vertical)].EstimateVelocity(timestamp);
+    }
+  }
+
+  for (Axis axis : detail::scroll_axes) {
+    const std::size_t axis_index = detail::ScrollAxisIndex(axis);
+    const float velocity = release_velocities[axis_index];
+    for (std::uint64_t identity : previous.active_nodes[axis_index]) {
+      detail::MountedNode* node = detail::FindNode(*mounted_root_, identity);
+      if (!node || !node->scroll_state) {
+        continue;
+      }
+      detail::NotifyScrollNodeActivity(*node, axis, ScrollSource::Touchpad, phase, 0.0F, velocity);
+    }
+  }
+
+  if (phase != ScrollPhase::End) {
+    return;
+  }
+  if (platform_momentum) {
+    platform_momentum_.route = std::move(previous.route);
+    platform_momentum_.target_requires_enabled = previous.target_requires_enabled;
+    platform_momentum_.suppressed = false;
+    return;
+  }
+  platform_momentum_ = {};
+  if (!launch_runtime_momentum || !mounted_root_) {
+    return;
+  }
+
+  std::vector<detail::MountedNode*> mounted_route;
+  if (!ResolveLockedScrollInputRoute(
+          *mounted_root_, previous.route, previous.target_requires_enabled, mounted_route
+      )) {
+    return;
+  }
+  for (Axis axis : detail::scroll_axes) {
+    const float raw_velocity = release_velocities[detail::ScrollAxisIndex(axis)];
+    if (raw_velocity == 0.0F) {
+      continue;
+    }
+    const float velocity = detail::ApplyPreFling(mounted_route, axis, raw_velocity, ScrollSource::Touchpad);
+    if (velocity == 0.0F) {
+      continue;
+    }
+    for (auto candidate = mounted_route.rbegin(); candidate != mounted_route.rend(); ++candidate) {
+      if (!detail::AllowsScrollSource(**candidate, ScrollSource::Momentum) ||
+          !detail::CanScrollNode(**candidate, axis, velocity)) {
+        continue;
+      }
+      if ((*candidate)->scroll_state->Motion(axis).StartMomentum(**candidate, axis, velocity)) {
+        scroll_motion_active_ = true;
+        owner_.RequestFrame();
+      }
+      break;
+    }
+  }
+}
+
+void UiWindow::State::CancelTouchpadScroll() {
+  if (touchpad_scroll_.active) {
+    FinishTouchpadScroll(ScrollPhase::Cancel, std::nullopt, false, false);
+  }
+}
+
+void UiWindow::State::SuppressPlatformMomentum() noexcept {
+  platform_momentum_.suppressed = true;
+  platform_momentum_.target_requires_enabled = false;
+  platform_momentum_.route.clear();
+}
+
+void UiWindow::State::ValidateTouchpadScrollTargets() {
+  if (!mounted_root_) {
+    touchpad_scroll_ = {};
+    platform_momentum_ = {};
+    return;
+  }
+  std::vector<detail::MountedNode*> route;
+  if (touchpad_scroll_.active &&
+      !ResolveLockedScrollInputRoute(
+          *mounted_root_, touchpad_scroll_.route, touchpad_scroll_.target_requires_enabled, route
+      )) {
+    CancelTouchpadScroll();
+  }
+  if (!platform_momentum_.route.empty() &&
+      !ResolveLockedScrollInputRoute(
+          *mounted_root_, platform_momentum_.route, platform_momentum_.target_requires_enabled, route
+      )) {
+    SuppressPlatformMomentum();
+  }
+}
+
+void UiWindow::State::DeactivateTouchpadScrollSubtree(const detail::MountedNode& subtree) {
+  if (touchpad_scroll_.active &&
+      std::ranges::any_of(touchpad_scroll_.route, [&subtree](std::uint64_t identity) {
+        return ContainsNodeIdentity(subtree, identity);
+      })) {
+    CancelTouchpadScroll();
+  }
+  if (!platform_momentum_.route.empty() &&
+      std::ranges::any_of(platform_momentum_.route, [&subtree](std::uint64_t identity) {
+        return ContainsNodeIdentity(subtree, identity);
+      })) {
+    SuppressPlatformMomentum();
+  }
+}
+
 Point UiWindow::HandleScrollInput(const ScrollInputEvent& event) {
   ExecutionGuard execution_guard(state_->execution_);
   if (!state_->mounted_root_) {
     return {};
   }
   if (!std::isfinite(event.position.x) || !std::isfinite(event.position.y) || !std::isfinite(event.delta_x) ||
-      !std::isfinite(event.delta_y)) {
+      !std::isfinite(event.delta_y) ||
+      (event.release_velocity.has_value() &&
+       (!std::isfinite(event.release_velocity->x) || !std::isfinite(event.release_velocity->y)))) {
     throw std::invalid_argument("HuxerUI scroll input values must be finite");
   }
 
+  auto& touchpad = state_->touchpad_scroll_;
   std::vector<detail::MountedNode*> route;
-  if (!BuildPointerRoute(*state_->mounted_root_, event.position, route) || route.empty() ||
-      route.back()->kind == detail::NodeKind::PlatformView) {
+
+  if (event.kind == ScrollInputKind::Wheel) {
+    state_->CancelTouchpadScroll();
+    state_->SuppressPlatformMomentum();
+    if (!BuildPointerRoute(*state_->mounted_root_, event.position, route) || route.empty() ||
+        route.back()->kind == detail::NodeKind::PlatformView) {
+      return {};
+    }
+    detail::InteractionOriginScope interaction_origin(state_->current_interaction_origin_, event.position, true);
+    if (DispatchScrollInputEvent(route, event)) {
+      return {event.delta_x, event.delta_y};
+    }
+    Point consumed;
+    const auto apply_wheel_axis = [&](Axis axis, float delta) {
+      if (delta == 0.0F) {
+        return 0.0F;
+      }
+      for (detail::MountedNode* node : route) {
+        if (node->interaction.enabled && IsScrollContainer(*node) && node->scroll_state->Supports(axis)) {
+          StopScrollNodeMotion(*node, axis);
+        }
+      }
+      return ApplyScrollTransaction(route, axis, delta, ScrollSource::Wheel);
+    };
+    consumed.x = apply_wheel_axis(Axis::Horizontal, event.delta_x);
+    consumed.y = apply_wheel_axis(Axis::Vertical, event.delta_y);
+    return consumed;
+  }
+
+  if (event.phase == ScrollInputPhase::Momentum) {
+    if (touchpad.active) {
+      state_->FinishTouchpadScroll(ScrollPhase::End, std::nullopt, true, false);
+    }
+    if (state_->platform_momentum_.suppressed) {
+      return {};
+    }
+    if (!state_->platform_momentum_.route.empty()) {
+      if (!ResolveLockedScrollInputRoute(
+              *state_->mounted_root_,
+              state_->platform_momentum_.route,
+              state_->platform_momentum_.target_requires_enabled,
+              route
+          )) {
+        state_->SuppressPlatformMomentum();
+        return {};
+      }
+    } else {
+      std::vector<detail::MountedNode*> full_route;
+      if (!BuildPointerRoute(*state_->mounted_root_, event.position, full_route) ||
+          !LockScrollInputRoute(
+              full_route,
+              route,
+              state_->platform_momentum_.route,
+              state_->platform_momentum_.target_requires_enabled
+          )) {
+        return {};
+      }
+    }
+    detail::InteractionOriginScope interaction_origin(state_->current_interaction_origin_, event.position, true);
+    if (DispatchScrollInputEvent(route, event)) {
+      return {event.delta_x, event.delta_y};
+    }
+    Point consumed;
+    const auto apply_momentum_axis = [&](Axis axis, float delta) {
+      if (delta == 0.0F) {
+        return 0.0F;
+      }
+      for (detail::MountedNode* node : route) {
+        if (node->interaction.enabled && IsScrollContainer(*node) && node->scroll_state->Supports(axis)) {
+          StopScrollNodeMotion(*node, axis);
+        }
+      }
+      return ApplyScrollTransaction(route, axis, delta, ScrollSource::Momentum);
+    };
+    consumed.x = apply_momentum_axis(Axis::Horizontal, event.delta_x);
+    consumed.y = apply_momentum_axis(Axis::Vertical, event.delta_y);
+    return consumed;
+  }
+
+  if (event.phase == ScrollInputPhase::End || event.phase == ScrollInputPhase::Cancel) {
+    if (event.phase == ScrollInputPhase::Cancel) {
+      state_->SuppressPlatformMomentum();
+    }
+    if (!touchpad.active) {
+      touchpad.ignore_until_begin_or_end = false;
+      return {};
+    }
+    if (!ResolveLockedScrollInputRoute(
+            *state_->mounted_root_, touchpad.route, touchpad.target_requires_enabled, route
+        )) {
+      state_->CancelTouchpadScroll();
+      touchpad.ignore_until_begin_or_end = false;
+      return {};
+    }
+    detail::InteractionOriginScope interaction_origin(state_->current_interaction_origin_, event.position, true);
+    const bool consumed_by_handler = DispatchScrollInputEvent(route, event);
+    const ScrollPhase terminal_phase =
+        event.phase == ScrollInputPhase::End ? ScrollPhase::End : ScrollPhase::Cancel;
+    state_->FinishTouchpadScroll(
+        terminal_phase,
+        event.release_velocity,
+        event.platform_momentum,
+        !consumed_by_handler
+    );
+    touchpad.ignore_until_begin_or_end = false;
     return {};
   }
-  detail::InteractionOriginScope interaction_origin(state_->current_interaction_origin_, event.position, true);
-  for (auto target = route.rbegin(); target != route.rend(); ++target) {
-    if ((*target)->interaction.enabled && HasEventBinding<ViewEvents::ScrollInput>((*target)->event_bindings)) {
-      if (EmitEvent<ViewEvents::ScrollInput>((*target)->event_bindings, event).value_or(false)) {
-        return {event.delta_x, event.delta_y};
+
+  if (event.phase == ScrollInputPhase::Begin) {
+    if (touchpad.active) {
+      state_->FinishTouchpadScroll(ScrollPhase::Cancel, std::nullopt, false, false);
+    }
+    touchpad.ignore_until_begin_or_end = false;
+  } else if (!touchpad.active && touchpad.ignore_until_begin_or_end) {
+    return {};
+  }
+
+  state_->platform_momentum_ = {};
+
+  if (touchpad.active) {
+    if (!ResolveLockedScrollInputRoute(
+            *state_->mounted_root_, touchpad.route, touchpad.target_requires_enabled, route
+        )) {
+      state_->CancelTouchpadScroll();
+      return {};
+    }
+  } else {
+    std::vector<detail::MountedNode*> full_route;
+    if (!BuildPointerRoute(*state_->mounted_root_, event.position, full_route) ||
+        !LockScrollInputRoute(full_route, route, touchpad.route, touchpad.target_requires_enabled)) {
+      return {};
+    }
+    touchpad.active = true;
+    const double begin_timestamp = Now();
+    for (detail::MountedNode* node : route) {
+      if (node->interaction.enabled && IsScrollContainer(*node)) {
+        StopScrollNodeMotion(*node);
       }
-      break;
+    }
+    if (event.phase == ScrollInputPhase::Begin) {
+      touchpad.samples[detail::ScrollAxisIndex(Axis::Horizontal)].Record(begin_timestamp, 0.0F);
+      touchpad.samples[detail::ScrollAxisIndex(Axis::Vertical)].Record(begin_timestamp, 0.0F);
     }
   }
 
+  detail::InteractionOriginScope interaction_origin(state_->current_interaction_origin_, event.position, true);
+  if (DispatchScrollInputEvent(route, event)) {
+    return {event.delta_x, event.delta_y};
+  }
+
+  if (event.phase == ScrollInputPhase::Update) {
+    const double update_timestamp = Now();
+    touchpad.samples[detail::ScrollAxisIndex(Axis::Horizontal)].Record(update_timestamp, event.delta_x);
+    touchpad.samples[detail::ScrollAxisIndex(Axis::Vertical)].Record(update_timestamp, event.delta_y);
+  }
+
   Point consumed;
-  const auto apply_axis = [&](Axis axis, float delta) {
+  const auto apply_touchpad_axis = [&](Axis axis, float delta) {
     if (delta == 0.0F) {
       return 0.0F;
     }
@@ -3328,10 +3759,16 @@ Point UiWindow::HandleScrollInput(const ScrollInputEvent& event) {
         StopScrollNodeMotion(*node, axis);
       }
     }
-    return ApplyScrollTransaction(route, axis, delta, ScrollSource::Wheel);
+    return ApplyScrollTransaction(
+        route,
+        axis,
+        delta,
+        ScrollSource::Touchpad,
+        &touchpad.active_nodes[detail::ScrollAxisIndex(axis)]
+    );
   };
-  consumed.x = apply_axis(Axis::Horizontal, event.delta_x);
-  consumed.y = apply_axis(Axis::Vertical, event.delta_y);
+  consumed.x = apply_touchpad_axis(Axis::Horizontal, event.delta_x);
+  consumed.y = apply_touchpad_axis(Axis::Vertical, event.delta_y);
   return consumed;
 }
 
@@ -3342,6 +3779,9 @@ bool UiWindow::HandleTransformInput(const TransformInputEvent& event) {
 
 bool UiWindow::HandleKeyEvent(const KeyEvent& event) {
   ExecutionGuard execution_guard(state_->execution_);
+  if (event.type == KeyEventType::Down) {
+    state_->SuppressPlatformMomentum();
+  }
   return state_->text_->DispatchWithKeyboardRequests([&] { return DispatchKeyEvent(event); });
 }
 
@@ -3562,6 +4002,7 @@ void UiWindow::DeactivateLayerInput(LayerId id) {
     return;
   }
 
+  state_->DeactivateTouchpadScrollSubtree(*layer);
   state_->pointer_->DeactivateSubtree(*layer);
 
   const bool text_input_belongs_to_layer =

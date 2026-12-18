@@ -167,7 +167,7 @@ return ScrollView(content)
 
 A tap that stops inertial scrolling does not activate an item or move the text cursor. The same touch can still start a drag, long press, or pinch. In custom controls, defer tap actions until `Up` and clear pending work on `Cancel`.
 
-Handle `ViewEvents::ScrollInput` when a view (such as a zoomable canvas) needs wheel/trackpad deltas before default scrolling, returning `true` to consume them. See [Scrolling](../design/scrolling.md).
+Handle `ViewEvents::ScrollInput` when a view (such as a zoomable canvas) needs discrete `Wheel` updates, continuous `Touchpad` phases (`Begin`, `Update`, `End`, `Cancel`), or post-release platform `Momentum` frames before default scrolling, returning `true` to consume them. See [Scrolling](../design/scrolling.md).
 
 ## RefreshBox
 
@@ -209,7 +209,7 @@ return Pager(
     });
 ```
 
-`Pager` is strictly controlled: `OnChanged(std::size_t)` proposes a new index (not emitted for programmatic changes), while `OnSettled(std::size_t)` fires when a transition or rebound finishes settling (including retargeting, canceled drags returning to the same index, and reduced motion, but not initial mount). Use `DragEnabled(false)` to allow only programmatic/accessibility paging, and `Reverse()` for explicit direction inversion. Wheel and trackpad scrolls do not change pages.
+`Pager` is strictly controlled: `OnChanged(std::size_t)` proposes a new index (not emitted for programmatic changes), while `OnSettled(std::size_t)` fires when a transition or rebound finishes settling (including retargeting, canceled drags returning to the same index, and reduced motion, but not initial mount). Use `DragEnabled(false)` to allow only programmatic/accessibility paging, and `Reverse()` for explicit direction inversion. Active pointer drags and continuous touchpad swipes drive one-page transitions, while discrete mouse wheels and post-release momentum frames do not flip extra pages.
 
 ## ScrollController
 

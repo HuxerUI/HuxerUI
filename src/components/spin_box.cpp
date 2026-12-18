@@ -316,6 +316,7 @@ struct SpinBoxSession {
   std::optional<double> pending_value;
   bool has_baseline = false;
   std::optional<TextEditingValue> draft;
+  float touchpad_scroll_accumulator = 0.0F;
   bool focused = false;
   bool field_hovered = false;
   bool enabled = true;
@@ -919,8 +920,33 @@ bool HandleSpinBoxKey(const std::shared_ptr<SpinBoxSession>& session, const KeyE
 
 bool HandleSpinBoxScroll(const std::shared_ptr<SpinBoxSession>& session, const ScrollInputEvent& event) {
   if (!session || !session->enabled || !session->config.wheel_step || !session->focused) {
+    if (session) {
+      session->touchpad_scroll_accumulator = 0.0F;
+    }
     return false;
   }
+  if (event.phase == ScrollInputPhase::Momentum) {
+    return false;
+  }
+  if (event.kind == ScrollInputKind::Touchpad) {
+    if (event.phase == ScrollInputPhase::Begin || event.phase == ScrollInputPhase::End ||
+        event.phase == ScrollInputPhase::Cancel) {
+      session->touchpad_scroll_accumulator = 0.0F;
+      return false;
+    }
+    if (event.delta_y == 0.0F) {
+      return false;
+    }
+    constexpr float touchpad_step_dips = 40.0F;
+    session->touchpad_scroll_accumulator += event.delta_y;
+    while (std::abs(session->touchpad_scroll_accumulator) >= touchpad_step_dips) {
+      const bool increment = session->touchpad_scroll_accumulator < 0.0F;
+      session->touchpad_scroll_accumulator += increment ? touchpad_step_dips : -touchpad_step_dips;
+      session->StepBy(increment ? session->config.step : -session->config.step, true);
+    }
+    return true;
+  }
+  session->touchpad_scroll_accumulator = 0.0F;
   if (event.delta_y == 0.0F) {
     return false;
   }
@@ -1047,6 +1073,9 @@ std::function<View()> MakeSpinBoxScopeFactory(SpinBoxConfiguration configuration
                       .On<TextFieldEvents::Submitted>([session] { session->CommitDraft(); })
                       .On<ViewEvents::FocusChanged>([session](bool focused) {
                         session->focused = focused;
+                        if (!focused) {
+                          session->touchpad_scroll_accumulator = 0.0F;
+                        }
                         session->NotifyVisualChanged();
                         session->BumpRevision();
                         if (!focused && session->draft.has_value()) {

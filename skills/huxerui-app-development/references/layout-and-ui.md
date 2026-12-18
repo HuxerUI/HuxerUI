@@ -11,7 +11,7 @@ Choose a built-in layout before writing a custom `Layout`:
 | Overlaid children | `Stack` | `Align(HorizontalAlignment, VerticalAlignment)` on the `Stack` |
 | Flexible empty space | `Spacer` | Default `Grow(1)` |
 | Retained page switching | `IndexedPages(pages, index)` | Controlled index; keeps inactive pages mounted |
-| Swipeable / animated pages | `Pager(pages, index)` | `.ScrollAxis`, `.Reverse`, `.DragEnabled`, `.OnChanged`, `.OnSettled` |
+| Swipeable / animated pages | `Pager(pages, index)` | `.ScrollAxis`, `.Reverse`, `.DragEnabled` (pointer drag + touchpad swipe), `.OnChanged`, `.OnSettled` |
 | Pull-to-refresh wrapper | `RefreshBox(content, refreshing)` | Controlled `bool`; `.OnRefresh(...)` |
 | Ordinary scrolling subtree | `ScrollView` | `.ScrollAxis`, `.ScrollBothAxes`, `.FillViewport`, `.Controller`, `ScrollBar()` |
 | Large linear / grid data | `VirtualList` / `VirtualGrid` | Item/estimated extent, columns, spans, cache extent, controller |
@@ -61,6 +61,7 @@ The current frame's final transform is ready in `NodeExtension::PrepareGeometry`
 `ScrollView`, `VirtualList`, and `VirtualGrid` need a bounded viewport and scroll vertically by default (use `.ScrollAxis(Axis::Horizontal)` for horizontal). Attach `.With(ScrollBar())` (or `ScrollBar{style}`) for a visible indicator. Avoid accidental same-axis nested scrolling.
 
 - `UseScrollController([initial_offset])` creates a retained `ScrollController` attached via `.Controller(...)`. `ScrollTo`, `ScrollBy`, and `ScrollToItem` return `bool` (check for disconnected controller or unresolved item).
+- `ViewEvents::ScrollInput` receives `ScrollInputEvent` (`kind`: `Wheel` or `Touchpad`; `phase`: `Begin`, `Update`, `End`, `Cancel`, `Momentum`) before default scrolling. Attach discrete wheel step/smoothing behavior only to `ScrollInputKind::Wheel` (`ScrollSource::Wheel`), never to continuous `Touchpad` contact (`ScrollSource::Touchpad`) or `Momentum` (`ScrollSource::Momentum`).
 - Dynamic virtual items: attach stable `.Key(...)` to stateful items, pass fixed extents only when actually fixed (otherwise estimated extents), and let the virtual layout own item lifetime.
 - `VirtualGrid` supports `GridColumns::Fixed(count)`, `GridColumns::Adaptive(min_width)`, per-item spans, row extents/estimates, row/column spacing, and cache extent.
 

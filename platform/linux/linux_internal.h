@@ -163,6 +163,188 @@ private:
   std::unordered_set<std::uint32_t> filtered_keys_;
 };
 
+struct LinuxScrollInputResolution {
+  ScrollInputKind kind = ScrollInputKind::Wheel;
+  float scale = 1.0F;
+  float delta_x = 0.0F;
+  float delta_y = 0.0F;
+
+  bool operator==(const LinuxScrollInputResolution&) const = default;
+};
+
+inline LinuxScrollInputResolution ResolveLinuxScrollInput(
+    bool touchpad_device, bool surface_unit, double raw_dx, double raw_dy, float wheel_step_dips
+) noexcept {
+  const bool touchpad = touchpad_device || surface_unit;
+  const float scale = surface_unit ? 1.0F : wheel_step_dips;
+  const float dx = std::isfinite(raw_dx) ? static_cast<float>(raw_dx * scale) : 0.0F;
+  const float dy = std::isfinite(raw_dy) ? static_cast<float>(raw_dy * scale) : 0.0F;
+  return {
+      .kind = touchpad ? ScrollInputKind::Touchpad : ScrollInputKind::Wheel,
+      .scale = scale,
+      .delta_x = dx,
+      .delta_y = dy,
+  };
+}
+
+/// Coordinates GTK4 scroll-begin, scroll, scroll-end, and kinetic decelerate signals into one balanced Touchpad
+/// gesture lifecycle without dropping zero-velocity endings or double-emitting End.
+class LinuxTouchpadScrollCoordinator final {
+public:
+  struct PendingEvents {
+    std::optional<ScrollInputEvent> flushed_end;
+    std::optional<ScrollInputEvent> primary;
+    bool arm_end_flush = false;
+    bool cancel_end_flush = false;
+  };
+
+  [[nodiscard]] bool IsActive() const noexcept {
+    return active_ || end_pending_;
+  }
+
+  PendingEvents Begin(Point position, KeyModifiers modifiers, float scale) noexcept {
+    PendingEvents result;
+    if (end_pending_ || pending_velocity_.has_value()) {
+      result.flushed_end = MakeEndEvent(last_position_);
+      result.cancel_end_flush = true;
+    }
+    active_ = true;
+    end_pending_ = false;
+    pending_velocity_.reset();
+    last_position_ = position;
+    last_modifiers_ = modifiers;
+    velocity_scale_ = std::isfinite(scale) && scale > 0.0F ? scale : 1.0F;
+    result.primary = ScrollInputEvent{
+        .position = position,
+        .modifiers = modifiers,
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Begin,
+    };
+    return result;
+  }
+
+  PendingEvents Update(Point position, const LinuxScrollInputResolution& resolved, KeyModifiers modifiers) noexcept {
+    PendingEvents result;
+    if (end_pending_ || pending_velocity_.has_value()) {
+      result.flushed_end = MakeEndEvent(last_position_);
+      result.cancel_end_flush = true;
+    }
+    if (resolved.kind == ScrollInputKind::Touchpad) {
+      active_ = true;
+      last_position_ = position;
+      last_modifiers_ = modifiers;
+      velocity_scale_ = std::isfinite(resolved.scale) && resolved.scale > 0.0F ? resolved.scale : 1.0F;
+      result.primary = ScrollInputEvent{
+          .position = position,
+          .delta_x = resolved.delta_x,
+          .delta_y = resolved.delta_y,
+          .modifiers = modifiers,
+          .kind = ScrollInputKind::Touchpad,
+          .phase = ScrollInputPhase::Update,
+      };
+      return result;
+    }
+    // Discrete wheel input cancels any active touchpad session inside UiWindow::HandleScrollInput.
+    Reset();
+    result.primary = ScrollInputEvent{
+        .position = position,
+        .delta_x = resolved.delta_x,
+        .delta_y = resolved.delta_y,
+        .modifiers = modifiers,
+        .kind = ScrollInputKind::Wheel,
+        .phase = ScrollInputPhase::Update,
+    };
+    return result;
+  }
+
+  PendingEvents End(Point position) noexcept {
+    PendingEvents result;
+    if (!active_) {
+      return result;
+    }
+    last_position_ = position;
+    if (pending_velocity_.has_value()) {
+      result.primary = MakeEndEvent(position);
+      result.cancel_end_flush = true;
+      return result;
+    }
+    end_pending_ = true;
+    result.arm_end_flush = true;
+    return result;
+  }
+
+  PendingEvents Decelerate(Point position, double vel_x, double vel_y) noexcept {
+    PendingEvents result;
+    if (!active_ && !end_pending_) {
+      return result;
+    }
+    last_position_ = position;
+    const Point velocity{
+        std::isfinite(vel_x) ? static_cast<float>(vel_x) * velocity_scale_ : 0.0F,
+        std::isfinite(vel_y) ? static_cast<float>(vel_y) * velocity_scale_ : 0.0F,
+    };
+    pending_velocity_ = velocity;
+    if (end_pending_) {
+      result.primary = MakeEndEvent(position);
+      result.cancel_end_flush = true;
+      return result;
+    }
+    result.arm_end_flush = true;
+    return result;
+  }
+
+  std::optional<ScrollInputEvent> FlushPendingEnd() noexcept {
+    if (!end_pending_ && !pending_velocity_.has_value()) {
+      return std::nullopt;
+    }
+    return MakeEndEvent(last_position_);
+  }
+
+  std::optional<ScrollInputEvent> Cancel() noexcept {
+    if (!active_ && !end_pending_ && !pending_velocity_.has_value()) {
+      return std::nullopt;
+    }
+    const Point position = last_position_;
+    const KeyModifiers modifiers = last_modifiers_;
+    Reset();
+    return ScrollInputEvent{
+        .position = position,
+        .modifiers = modifiers,
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Cancel,
+    };
+  }
+
+  void Reset() noexcept {
+    active_ = false;
+    end_pending_ = false;
+    pending_velocity_.reset();
+    velocity_scale_ = 1.0F;
+    last_modifiers_ = {};
+  }
+
+private:
+  ScrollInputEvent MakeEndEvent(Point position) noexcept {
+    const Point velocity = pending_velocity_.value_or(Point{0.0F, 0.0F});
+    const KeyModifiers modifiers = last_modifiers_;
+    Reset();
+    return ScrollInputEvent{
+        .position = position,
+        .modifiers = modifiers,
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::End,
+        .release_velocity = velocity,
+    };
+  }
+
+  Point last_position_{};
+  KeyModifiers last_modifiers_{};
+  float velocity_scale_ = 1.0F;
+  std::optional<Point> pending_velocity_{};
+  bool active_ = false;
+  bool end_pending_ = false;
+};
+
 class GlobalShortcutTransport;
 
 std::optional<std::string> MapLinuxGlobalShortcutKeySymName(Key key);

@@ -33,7 +33,7 @@ Constructors accepting `State<T>` only read the current value; bind `.OnChanged(
 | `Breadcrumb(items)` | Controlled trail (`BreadcrumbItem` with optional icon / `IconOnly` / `.Enabled`); `.MaxVisibleItems`, `.Separator`/`.SeparatorIcon`, `.Label`, `.OnSelected(std::size_t)` (auto-collapses into overflow menu). |
 | `Slider(value)` | Controlled `float`; `.Range`, optional `.Step`, `.OnChanged`. |
 | `RangeSlider(start, end)` | Controlled non-crossing `float` interval reusing `SliderStyle`; `.Range`, `.Step`, `.MinSeparation`, `.StartLabel`/`.EndLabel`, `.OnStarted`/`.OnChanged`/`.OnCommitted`/`.OnCanceled`. |
-| `SpinBox(value)` | Controlled `double`; `.Label`, `.Range`/`.Minimum`/`.Maximum`, `.Step`, `.PageStep`, `.Decimals`, `.Prefix`/`.Suffix`, `.ButtonPlacement` (`Compact`\|`Split`\|`Hidden`), `.Wrap`, `.WheelStep`, `.Validation`, `.OnChanged`, `.OnCommitted`. |
+| `SpinBox(value)` | Controlled `double`; `.Label`, `.Range`/`.Minimum`/`.Maximum`, `.Step`, `.PageStep`, `.Decimals`, `.Prefix`/`.Suffix`, `.ButtonPlacement` (`Compact`\|`Split`\|`Hidden`), `.Wrap`, `.WheelStep` (focused discrete wheel notches + 40-DIP touchpad accumulation; ignores momentum), `.Validation`, `.OnChanged`, `.OnCommitted`. |
 | `DatePicker(value)` | Controlled `std::chrono::year_month_day`; `.OnChanged`. |
 | `TimePicker(value)` | Controlled `std::chrono::minutes` in `[0, 1440)`; `.OnChanged`. |
 | `TextField(TextEditingValue)` | Controlled complete `TextEditingValue`; `.OnChanged`, `.OnSubmitted`. |

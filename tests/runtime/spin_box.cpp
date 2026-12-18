@@ -562,6 +562,83 @@ TEST_CASE("SpinBoxWheelStepIsOptInAndRequiresFocus") {
   wheel_runtime.HandleScrollInput({unfocused_center, 0.0F, 24.0F});
   wheel_runtime.BuildCommit();
   REQUIRE(spin_box_value.Get() == 10.0);
+
+  // Touchpad Begin/End/Cancel and Momentum frames never step SpinBox; Update accumulates against 40 DIPs.
+  REQUIRE(wheel_runtime.HandleScrollInput({
+              .position = unfocused_center,
+              .kind = ScrollInputKind::Touchpad,
+              .phase = ScrollInputPhase::Begin,
+          }) == Point{0.0F, 0.0F});
+  REQUIRE(wheel_runtime.HandleScrollInput({
+              .position = unfocused_center,
+              .delta_y = -15.0F,
+              .kind = ScrollInputKind::Touchpad,
+              .phase = ScrollInputPhase::Update,
+          }) == Point{0.0F, -15.0F});
+  REQUIRE(wheel_runtime.HandleScrollInput({
+              .position = unfocused_center,
+              .delta_y = -15.0F,
+              .kind = ScrollInputKind::Touchpad,
+              .phase = ScrollInputPhase::Update,
+          }) == Point{0.0F, -15.0F});
+  wheel_runtime.BuildCommit();
+  REQUIRE(spin_box_value.Get() == 10.0);
+
+  REQUIRE(wheel_runtime.HandleScrollInput({
+              .position = unfocused_center,
+              .delta_y = -15.0F,
+              .kind = ScrollInputKind::Touchpad,
+              .phase = ScrollInputPhase::Update,
+          }) == Point{0.0F, -15.0F});
+  wheel_runtime.BuildCommit();
+  REQUIRE(spin_box_value.Get() == 11.0);
+
+  // End resets the remaining -5 DIP accumulator and Momentum is ignored.
+  REQUIRE(wheel_runtime.HandleScrollInput({
+              .position = unfocused_center,
+              .kind = ScrollInputKind::Touchpad,
+              .phase = ScrollInputPhase::End,
+              .platform_momentum = true,
+          }) == Point{0.0F, 0.0F});
+  REQUIRE(wheel_runtime.HandleScrollInput({
+              .position = unfocused_center,
+              .delta_y = -120.0F,
+              .kind = ScrollInputKind::Touchpad,
+              .phase = ScrollInputPhase::Momentum,
+          }) == Point{0.0F, 0.0F});
+  wheel_runtime.BuildCommit();
+  REQUIRE(spin_box_value.Get() == 11.0);
+
+  // Because End reset the remainder, -36 DIPs (< 40 DIPs) in a new gesture does not step yet, and Cancel clears it.
+  wheel_runtime.HandleScrollInput({
+      .position = unfocused_center,
+      .kind = ScrollInputKind::Touchpad,
+      .phase = ScrollInputPhase::Begin,
+  });
+  wheel_runtime.HandleScrollInput({
+      .position = unfocused_center,
+      .delta_y = -36.0F,
+      .kind = ScrollInputKind::Touchpad,
+      .phase = ScrollInputPhase::Update,
+  });
+  wheel_runtime.HandleScrollInput({
+      .position = unfocused_center,
+      .kind = ScrollInputKind::Touchpad,
+      .phase = ScrollInputPhase::Cancel,
+  });
+  wheel_runtime.HandleScrollInput({
+      .position = unfocused_center,
+      .kind = ScrollInputKind::Touchpad,
+      .phase = ScrollInputPhase::Begin,
+  });
+  wheel_runtime.HandleScrollInput({
+      .position = unfocused_center,
+      .delta_y = -20.0F,
+      .kind = ScrollInputKind::Touchpad,
+      .phase = ScrollInputPhase::Update,
+  });
+  wheel_runtime.BuildCommit();
+  REQUIRE(spin_box_value.Get() == 11.0);
 }
 
 TEST_CASE("SpinBoxPublishesRangeSemanticsAndRoutesSemanticActions") {

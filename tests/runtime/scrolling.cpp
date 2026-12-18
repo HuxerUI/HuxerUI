@@ -1172,4 +1172,342 @@ TEST_CASE("TestGrowScrollViewRetainsOffsetWhenDescendantScopeRecomposes") {
   REQUIRE(scoped_grow_scroll.Metrics() == clamped_metrics);
 }
 
+namespace {
+
+struct ScrollSourceRecorder {
+  class Extension;
+
+  std::vector<ScrollSource>* pre_sources = nullptr;
+  std::vector<ScrollSource>* post_sources = nullptr;
+
+  bool operator==(const ScrollSourceRecorder&) const = default;
+};
+
+class ScrollSourceRecorder::Extension final : public NodeExtension {
+public:
+  Extension(ViewNode&, const ScrollSourceRecorder& spec) : spec_(spec) {}
+
+  void Update(ViewNode&, const ScrollSourceRecorder& spec) {
+    spec_ = spec;
+  }
+
+  float OnPreScroll(ViewNode&, Axis, float, ScrollSource source) override {
+    if (spec_.pre_sources != nullptr) {
+      spec_.pre_sources->push_back(source);
+    }
+    return 0.0F;
+  }
+
+  float OnPostScroll(ViewNode&, Axis, float, float, ScrollSource source) override {
+    if (spec_.post_sources != nullptr) {
+      spec_.post_sources->push_back(source);
+    }
+    return 0.0F;
+  }
+
+private:
+  ScrollSourceRecorder spec_;
+};
+
+} // namespace
+
+TEST_CASE("TestTouchpadScrollLocksRouteAcrossCursorMovementAndCancelsOnInterruptions") {
+  static ScrollController outer_controller;
+  static ScrollController inner_controller;
+  static State<bool> show_inner;
+
+  const auto build_app = []() -> View {
+    auto outer = UseScrollController();
+    auto inner = UseScrollController();
+    auto visible = UseState(true);
+    outer_controller = outer;
+    inner_controller = inner;
+    show_inner = visible;
+
+    std::vector<View> children;
+    children.push_back(Text("Header").With(Frame{100.0F, 30.0F}));
+    if (visible.Get()) {
+      children.push_back(
+          ScrollView {
+            Spacer().With(Frame{100.0F, 240.0F}),
+          }
+              .Controller(inner)
+              .With(
+                  Frame{100.0F, 40.0F},
+                  ScrollActivityProbe{},
+                  ScrollPhysics{.fling_enabled = false}
+              )
+      );
+    }
+    children.push_back(Text("Footer").With(Frame{100.0F, 300.0F}));
+    return ScrollView {
+      Column(std::move(children)),
+    }
+        .Controller(outer)
+        .With(ScrollPhysics{.fling_enabled = false});
+  };
+
+  SECTION("Locked route keeps scrolling inner container when cursor drifts onto outer footer") {
+    scroll_activities.clear();
+    TestPlatform platform;
+    UiWindow runtime{build_app, platform};
+    runtime.SetWindowMetrics({.viewport = {100.0F, 120.0F}});
+    runtime.BuildFrame();
+
+    // Start inside the inner ScrollView (y in [30, 70]), then move the cursor onto Footer (y = 100).
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Begin,
+    });
+    REQUIRE(runtime.HandleScrollInput({
+                .position = {50.0F, 50.0F},
+                .delta_y = 20.0F,
+                .kind = ScrollInputKind::Touchpad,
+                .phase = ScrollInputPhase::Update,
+            }) == Point{0.0F, 20.0F});
+    platform.AdvanceTime(0.016);
+    REQUIRE(runtime.HandleScrollInput({
+                .position = {50.0F, 100.0F},
+                .delta_y = 25.0F,
+                .kind = ScrollInputKind::Touchpad,
+                .phase = ScrollInputPhase::Update,
+            }) == Point{0.0F, 25.0F});
+    runtime.BuildFrame();
+    REQUIRE(inner_controller.Offset() == Catch::Approx(45.0F));
+    REQUIRE(outer_controller.Offset() == 0.0F);
+
+    runtime.HandleScrollInput({
+        .position = {50.0F, 100.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::End,
+    });
+    REQUIRE(scroll_activities.size() == 4);
+    REQUIRE(scroll_activities[0].source == ScrollSource::Touchpad);
+    REQUIRE(scroll_activities[0].phase == ScrollPhase::Begin);
+    REQUIRE(scroll_activities[1].source == ScrollSource::Touchpad);
+    REQUIRE(scroll_activities[1].phase == ScrollPhase::Update);
+    REQUIRE(scroll_activities[1].delta == Catch::Approx(20.0F));
+    REQUIRE(scroll_activities[2].source == ScrollSource::Touchpad);
+    REQUIRE(scroll_activities[2].phase == ScrollPhase::Update);
+    REQUIRE(scroll_activities[2].delta == Catch::Approx(25.0F));
+    REQUIRE(scroll_activities[3].source == ScrollSource::Touchpad);
+    REQUIRE(scroll_activities[3].phase == ScrollPhase::End);
+    REQUIRE(scroll_activities[3].release_velocity > 1000.0F);
+  }
+
+  SECTION("Unmounting a locked target cancels the session without jumping to outer scrollable") {
+    scroll_activities.clear();
+    TestPlatform platform;
+    UiWindow runtime{build_app, platform};
+    runtime.SetWindowMetrics({.viewport = {100.0F, 120.0F}});
+    runtime.BuildFrame();
+
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Begin,
+    });
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .delta_y = 15.0F,
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Update,
+    });
+    REQUIRE(inner_controller.Offset() == Catch::Approx(15.0F));
+
+    show_inner = false;
+    runtime.BuildFrame();
+
+    // Trailing Update packets from the canceled finger contact must not retarget the outer ScrollView.
+    REQUIRE(runtime.HandleScrollInput({
+                .position = {50.0F, 50.0F},
+                .delta_y = 30.0F,
+                .kind = ScrollInputKind::Touchpad,
+                .phase = ScrollInputPhase::Update,
+            }) == Point{0.0F, 0.0F});
+    REQUIRE(outer_controller.Offset() == 0.0F);
+
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::End,
+    });
+
+    // A fresh gesture after End locks onto the remaining outer ScrollView normally.
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Begin,
+    });
+    REQUIRE(runtime.HandleScrollInput({
+                .position = {50.0F, 50.0F},
+                .delta_y = 30.0F,
+                .kind = ScrollInputKind::Touchpad,
+                .phase = ScrollInputPhase::Update,
+            }) == Point{0.0F, 30.0F});
+    REQUIRE(outer_controller.Offset() == Catch::Approx(30.0F));
+  }
+
+  SECTION("Discrete wheel, pointer Down, and window deactivation cancel active touchpad contact") {
+    for (int mode = 0; mode < 3; ++mode) {
+      CAPTURE(mode);
+      scroll_activities.clear();
+      TestPlatform platform;
+      UiWindow runtime{build_app, platform};
+      runtime.SetWindowMetrics({.viewport = {100.0F, 120.0F}});
+      runtime.BuildFrame();
+
+      runtime.HandleScrollInput({
+          .position = {50.0F, 50.0F},
+          .kind = ScrollInputKind::Touchpad,
+          .phase = ScrollInputPhase::Begin,
+      });
+      runtime.HandleScrollInput({
+          .position = {50.0F, 50.0F},
+          .delta_y = 12.0F,
+          .kind = ScrollInputKind::Touchpad,
+          .phase = ScrollInputPhase::Update,
+      });
+
+      if (mode == 0) {
+        runtime.HandleScrollInput({
+            .position = {50.0F, 100.0F},
+            .delta_y = 20.0F,
+            .kind = ScrollInputKind::Wheel,
+        });
+        REQUIRE(outer_controller.Offset() == Catch::Approx(20.0F));
+      } else if (mode == 1) {
+        runtime.HandlePointerEvent({PointerEventType::Down, 91, {50.0F, 50.0F}, PointerDeviceKind::Mouse,
+                                    PointerButton::Primary, PointerButton::Primary});
+        runtime.HandlePointerEvent({PointerEventType::Up, 91, {50.0F, 50.0F}, PointerDeviceKind::Mouse,
+                                    PointerButton::Primary, PointerButton::None});
+      } else {
+        runtime.CoreRuntime().UpdateWindowLifecycleState(WindowLifecycleState::Inactive);
+      }
+
+      const auto canceled = std::ranges::find_if(scroll_activities, [](const ScrollActivity& activity) {
+        return activity.source == ScrollSource::Touchpad && activity.phase == ScrollPhase::Cancel;
+      });
+      REQUIRE(canceled != scroll_activities.end());
+      REQUIRE(canceled->release_velocity == 0.0F);
+    }
+  }
+}
+
+TEST_CASE("TestPreScrollExtensionsDistinguishTouchpadMomentumAndWheelAndPlatformMomentumInterrupts") {
+  static ScrollController controller;
+  static std::vector<ScrollSource> pre_sources;
+  static std::vector<ScrollSource> post_sources;
+  static bool refresh_requested = false;
+
+  pre_sources.clear();
+  post_sources.clear();
+  refresh_requested = false;
+
+  TestPlatform platform{BuiltinTestResources()};
+  UiWindow runtime{[]() -> View {
+    auto scroll = UseScrollController();
+    controller = scroll;
+    return RefreshBox(
+               ScrollView {
+                 Spacer().With(Frame{100.0F, 150.0F}),
+               }
+                   .Controller(scroll)
+                   .With(ScrollSourceRecorder{&pre_sources, &post_sources}),
+               false
+    )
+        .OnRefresh([] { refresh_requested = true; });
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+  runtime.BuildFrame();
+
+  // Leading upward touchpad/wheel/momentum overscroll must never arm RefreshBox (Drag only).
+  runtime.HandleScrollInput({
+      .position = {50.0F, 50.0F},
+      .kind = ScrollInputKind::Touchpad,
+      .phase = ScrollInputPhase::Begin,
+  });
+  runtime.HandleScrollInput({
+      .position = {50.0F, 50.0F},
+      .delta_y = -120.0F,
+      .kind = ScrollInputKind::Touchpad,
+      .phase = ScrollInputPhase::Update,
+  });
+  runtime.HandleScrollInput({
+      .position = {50.0F, 50.0F},
+      .kind = ScrollInputKind::Touchpad,
+      .phase = ScrollInputPhase::End,
+      .platform_momentum = true,
+  });
+  runtime.HandleScrollInput({
+      .position = {50.0F, 50.0F},
+      .delta_y = -80.0F,
+      .kind = ScrollInputKind::Touchpad,
+      .phase = ScrollInputPhase::Momentum,
+  });
+  runtime.BuildFrame();
+  REQUIRE_FALSE(refresh_requested);
+  REQUIRE(post_sources == std::vector<ScrollSource>{
+                              ScrollSource::Touchpad,
+                              ScrollSource::Momentum,
+                          });
+
+  pre_sources.clear();
+  post_sources.clear();
+
+  // Active touchpad contact reports ScrollSource::Touchpad; platform momentum reports ScrollSource::Momentum.
+  runtime.HandleScrollInput({
+      .position = {50.0F, 50.0F},
+      .kind = ScrollInputKind::Touchpad,
+      .phase = ScrollInputPhase::Begin,
+  });
+  REQUIRE(runtime.HandleScrollInput({
+              .position = {50.0F, 50.0F},
+              .delta_y = 20.0F,
+              .kind = ScrollInputKind::Touchpad,
+              .phase = ScrollInputPhase::Update,
+          }) == Point{0.0F, 20.0F});
+  runtime.HandleScrollInput({
+      .position = {50.0F, 50.0F},
+      .kind = ScrollInputKind::Touchpad,
+      .phase = ScrollInputPhase::End,
+      .platform_momentum = true,
+  });
+  REQUIRE(runtime.HandleScrollInput({
+              .position = {50.0F, 50.0F},
+              .delta_y = 15.0F,
+              .kind = ScrollInputKind::Touchpad,
+              .phase = ScrollInputPhase::Momentum,
+          }) == Point{0.0F, 15.0F});
+  REQUIRE(controller.Offset() == Catch::Approx(35.0F));
+
+  // Key press interrupts remaining platform momentum frames until the next Touchpad Begin.
+  runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::ArrowDown});
+  REQUIRE(runtime.HandleScrollInput({
+              .position = {50.0F, 50.0F},
+              .delta_y = 25.0F,
+              .kind = ScrollInputKind::Touchpad,
+              .phase = ScrollInputPhase::Momentum,
+          }) == Point{0.0F, 0.0F});
+  REQUIRE(controller.Offset() == Catch::Approx(35.0F));
+
+  // Discrete wheel reports ScrollSource::Wheel and forwards unconsumed boundary remainder to OnPostScroll.
+  REQUIRE(runtime.HandleScrollInput({
+              .position = {50.0F, 50.0F},
+              .delta_y = 30.0F,
+              .kind = ScrollInputKind::Wheel,
+          }) == Point{0.0F, 15.0F});
+  REQUIRE(controller.Offset() == Catch::Approx(50.0F));
+
+  REQUIRE(pre_sources == std::vector<ScrollSource>{
+                             ScrollSource::Touchpad,
+                             ScrollSource::Momentum,
+                             ScrollSource::Wheel,
+                         });
+  REQUIRE(post_sources == std::vector<ScrollSource>{
+                              ScrollSource::Wheel,
+                          });
+}
+
 } // namespace huxerui::test

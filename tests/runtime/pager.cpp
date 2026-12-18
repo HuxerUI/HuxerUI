@@ -672,4 +672,120 @@ TEST_CASE("Pager returns to the controlled page when dragging is disabled mid-ge
   REQUIRE(runtime.RootNode()->children[2]->PresentationBounds().x == Catch::Approx(0.0F));
 }
 
+TEST_CASE("Pager tracks horizontal touchpad swipes uses release velocity and ignores momentum") {
+  SECTION("velocity commit and platform momentum exclusion") {
+    pager_proposals.clear();
+    pager_settlements.clear();
+    accept_pager_proposals = true;
+    TestPlatform platform;
+    UiWindow runtime{InteractivePagerApp, platform};
+    runtime.SetWindowMetrics({.viewport = {100.0F, 80.0F}});
+    runtime.BuildFrame();
+
+    // Small 18-DIP displacement (< 35% of 100 DIPs) over 10 ms (= 1800 DIP/s >= 600 DIP/s) commits page 2.
+    runtime.HandleScrollInput({
+        .position = {50.0F, 40.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Begin,
+        .platform_momentum = true,
+    });
+    platform.AdvanceTime(0.01);
+    REQUIRE(runtime.HandleScrollInput({
+                .position = {50.0F, 40.0F},
+                .delta_x = 18.0F,
+                .kind = ScrollInputKind::Touchpad,
+                .phase = ScrollInputPhase::Update,
+                .platform_momentum = true,
+            }) == Point{18.0F, 0.0F});
+    runtime.BuildFrame();
+    REQUIRE(runtime.RootNode()->children[2]->PresentationBounds().x == Catch::Approx(82.0F));
+
+    runtime.HandleScrollInput({
+        .position = {50.0F, 40.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::End,
+        .platform_momentum = true,
+    });
+    runtime.BuildFrame();
+    REQUIRE(pager_proposals == std::vector<std::size_t>{2});
+    REQUIRE(interactive_pager_page.Get() == 2);
+
+    for (int frame = 0; frame < 6; ++frame) {
+      platform.AdvanceTime(0.1);
+      runtime.BuildFrame();
+    }
+    REQUIRE(pager_settlements == std::vector<std::size_t>{2});
+
+    // Trailing OS trackpad momentum frames must not drag Pager into another page transition.
+    REQUIRE(runtime.HandleScrollInput({
+                .position = {50.0F, 40.0F},
+                .delta_x = -80.0F,
+                .kind = ScrollInputKind::Touchpad,
+                .phase = ScrollInputPhase::Momentum,
+            }) == Point{0.0F, 0.0F});
+    runtime.BuildFrame();
+    REQUIRE(pager_proposals == std::vector<std::size_t>{2});
+    REQUIRE(runtime.RootNode()->children[2]->PresentationBounds().x == Catch::Approx(0.0F));
+  }
+
+  SECTION("mid-animation touchpad interrupt rebases backward transition without geometry jump") {
+    pager_proposals.clear();
+    pager_settlements.clear();
+    accept_pager_proposals = true;
+    TestPlatform platform;
+    UiWindow runtime{InteractivePagerApp, platform};
+    runtime.SetWindowMetrics({.viewport = {100.0F, 80.0F}});
+    runtime.BuildFrame();
+
+    // Jump programmatically to page 2 and settle, then animate backward 2 -> 1 (2 slots -> 3 slots on interrupt).
+    interactive_pager_page = 2;
+    for (int frame = 0; frame < 6; ++frame) {
+      runtime.BuildFrame();
+      platform.AdvanceTime(0.1);
+    }
+    runtime.BuildFrame();
+    REQUIRE(runtime.RootNode()->children[2]->PresentationBounds().x == Catch::Approx(0.0F));
+
+    interactive_pager_page = 1;
+    runtime.BuildFrame();
+    runtime.BuildFrame();
+    platform.AdvanceTime(0.08);
+    runtime.BuildFrame();
+    const float mid_animation_x = runtime.RootNode()->children[1]->PresentationBounds().x;
+    REQUIRE(mid_animation_x < -5.0F);
+    REQUIRE(mid_animation_x > -95.0F);
+
+    // Interrupt mid-animation with a tiny +4-DIP touchpad update and verify page 1 shifts by exactly -4 DIPs
+    // instead of teleporting by a 100-DIP slot offset.
+    runtime.HandleScrollInput({
+        .position = {50.0F, 40.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Begin,
+    });
+    REQUIRE(runtime.HandleScrollInput({
+                .position = {50.0F, 40.0F},
+                .delta_x = 4.0F,
+                .kind = ScrollInputKind::Touchpad,
+                .phase = ScrollInputPhase::Update,
+            }) == Point{4.0F, 0.0F});
+    runtime.BuildFrame();
+    REQUIRE(runtime.RootNode()->children[1]->PresentationBounds().x == Catch::Approx(mid_animation_x - 4.0F));
+
+    // Cancel rolls back cleanly to behavior_.selected_index (page 1).
+    runtime.HandleScrollInput({
+        .position = {50.0F, 40.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Cancel,
+    });
+    for (int frame = 0; frame < 6; ++frame) {
+      runtime.BuildFrame();
+      platform.AdvanceTime(0.1);
+    }
+    runtime.BuildFrame();
+    REQUIRE(pager_proposals.empty());
+    REQUIRE(interactive_pager_page.Get() == 1);
+    REQUIRE(runtime.RootNode()->children[1]->PresentationBounds().x == Catch::Approx(0.0F));
+  }
+}
+
 } // namespace huxerui::test

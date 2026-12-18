@@ -421,10 +421,12 @@ ScrollMetrics ResolveScrollMetrics(const MountedNode& node, Axis axis) noexcept 
   };
 }
 
-void NotifyScrollNodeActivity(MountedNode& node, Axis axis, ScrollSource source, ScrollPhase phase, float delta) {
+void NotifyScrollNodeActivity(MountedNode& node, Axis axis, ScrollSource source, ScrollPhase phase, float delta,
+                              float release_velocity) {
   if (node.ui_window) {
     InternalAccess::NotifyScrollActivity(
-        *node.ui_window, node, ScrollActivity{source, phase, axis, delta, ResolveScrollMetrics(node, axis)}
+        *node.ui_window, node,
+        ScrollActivity{source, phase, axis, delta, ResolveScrollMetrics(node, axis), release_velocity}
     );
   }
 }
@@ -811,12 +813,13 @@ std::vector<MountedNode*> ScrollCandidates(const std::vector<MountedNode*>& rout
   return candidates;
 }
 
-void BeginDirectActivity(MountedNode& node, Axis axis, std::vector<std::uint64_t>* activity_nodes) {
+void BeginDirectActivity(MountedNode& node, Axis axis, ScrollSource source,
+                         std::vector<std::uint64_t>* activity_nodes) {
   if (!activity_nodes || std::ranges::find(*activity_nodes, node.identity) != activity_nodes->end()) {
     return;
   }
   activity_nodes->push_back(node.identity);
-  NotifyScrollNodeActivity(node, axis, ScrollSource::Drag, ScrollPhase::Begin, 0.0F);
+  NotifyScrollNodeActivity(node, axis, source, ScrollPhase::Begin, 0.0F);
 }
 
 float ConsumeExistingOverscroll(MountedNode& node, Axis axis, float available,
@@ -829,7 +832,7 @@ float ConsumeExistingOverscroll(MountedNode& node, Axis axis, float available,
   const float requested_change = available * resistance;
   const float applied_change = std::abs(requested_change) <= std::abs(current) ? requested_change : -current;
   const float consumed = applied_change / resistance;
-  BeginDirectActivity(node, axis, activity_nodes);
+  BeginDirectActivity(node, axis, ScrollSource::Drag, activity_nodes);
   node.scroll_state->Motion(axis).overscroll_offset += applied_change;
   if (std::abs(node.scroll_state->Motion(axis).overscroll_offset) < scroll_consumption_epsilon) {
     node.scroll_state->Motion(axis).overscroll_offset = 0.0F;
@@ -853,7 +856,7 @@ float ApplyTerminalOverscroll(MountedNode& node, Axis axis, float available,
   if (applied == 0.0F) {
     return 0.0F;
   }
-  BeginDirectActivity(node, axis, activity_nodes);
+  BeginDirectActivity(node, axis, ScrollSource::Drag, activity_nodes);
   node.scroll_state->Motion(axis).overscroll_offset = next;
   NotifyScrollNodeActivity(node, axis, ScrollSource::Drag, ScrollPhase::Update, applied);
   return applied / resistance;
@@ -901,7 +904,7 @@ float ApplyScrollTransaction(const std::vector<MountedNode*>& route, Axis axis, 
     if (std::abs(remaining) < scroll_consumption_epsilon || !CanScrollNode(**candidate, axis, remaining)) {
       continue;
     }
-    BeginDirectActivity(**candidate, axis, direct_activity_nodes);
+    BeginDirectActivity(**candidate, axis, source, direct_activity_nodes);
     remaining -= ScrollNodeBy(**candidate, axis, remaining, source);
   }
 
@@ -932,9 +935,9 @@ float ApplyScrollTransaction(const std::vector<MountedNode*>& route, Axis axis, 
   return delta - (std::abs(remaining) < scroll_consumption_epsilon ? 0.0F : remaining);
 }
 
-float ApplyPreFling(const std::vector<MountedNode*>& route, Axis axis, float velocity) {
+float ApplyPreFling(const std::vector<MountedNode*>& route, Axis axis, float velocity, ScrollSource source) {
   float remaining = velocity;
-  for (MountedNode* candidate : ScrollCandidates(route, axis, ScrollSource::Drag)) {
+  for (MountedNode* candidate : ScrollCandidates(route, axis, source)) {
     for (NodeExtensionEntry& entry : candidate->extensions) {
       if (!entry.extension || std::abs(remaining) < scroll_consumption_epsilon) {
         continue;

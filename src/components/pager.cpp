@@ -159,15 +159,37 @@ public:
   }
 
   void OnScrollActivity(ViewNode& node, const ScrollActivity& activity) override {
-    if (activity.source != ScrollSource::Drag || activity.axis != behavior_.axis) {
+    if ((activity.source != ScrollSource::Drag && activity.source != ScrollSource::Touchpad) ||
+        activity.axis != behavior_.axis) {
       return;
     }
     auto& mounted = static_cast<detail::MountedNode&>(node);
     if (activity.phase == ScrollPhase::Begin) {
+      const bool interrupting_animation = mode_ == Mode::Animating;
+      const float displacement = interrupting_animation ? (Offset(mounted) - animation_target_offset_) : 0.0F;
+      if (interrupting_animation) {
+        displayed_index_ = behavior_.selected_index;
+        layout_ready_ = false;
+        needs_rebase_ = false;
+      }
       mode_ = Mode::Dragging;
       settlement_pending_ = false;
       drag_target_.reset();
       release_velocity_ = 0.0F;
+      if (interrupting_animation && extent_ > 0.0F) {
+        const LayoutPlan plan = Plan();
+        const float content_extent = extent_ * static_cast<float>(plan.slot_count);
+        if (behavior_.axis == Axis::Vertical) {
+          mounted.scroll_state->content_height = content_extent;
+        } else {
+          mounted.scroll_state->content_width = content_extent;
+        }
+        anchor_offset_ = static_cast<float>(plan.anchor_slot) * extent_;
+        const float max_offset = static_cast<float>(plan.slot_count - 1) * extent_;
+        SetOffset(mounted, std::clamp(anchor_offset_ + displacement, 0.0F, max_offset));
+        drag_target_ = ResolveDragTarget(mounted);
+      }
+      UpdateAllowedSources(mounted);
       InvalidateLayout(mounted);
       return;
     }
@@ -180,13 +202,16 @@ public:
       return;
     }
     if (activity.phase == ScrollPhase::End && mode_ == Mode::Dragging) {
+      if (activity.source == ScrollSource::Touchpad) {
+        release_velocity_ = activity.release_velocity;
+      }
       mode_ = Mode::AwaitingCommit;
       proposal_emitted_ = false;
       detail::InternalAccess::RequestFrame(*mounted.ui_window);
       return;
     }
     if (activity.phase == ScrollPhase::Cancel && mode_ == Mode::Dragging) {
-      BeginAnimation(mounted, displayed_index_);
+      BeginAnimation(mounted, behavior_.selected_index);
     }
   }
 
@@ -281,12 +306,14 @@ public:
   void PrepareLayout(detail::MountedNode& node, float extent, const LayoutPlan& plan) {
     const float normalized_displacement = extent_ > 0.0F ? (Offset(node) - anchor_offset_) / extent_ : 0.0F;
     const bool extent_changed = extent_ > 0.0F && extent != extent_;
+    const float next_anchor_offset = static_cast<float>(plan.anchor_slot) * extent;
+    const bool anchor_changed = next_anchor_offset != anchor_offset_;
     extent_ = extent;
-    anchor_offset_ = static_cast<float>(plan.anchor_slot) * extent;
+    anchor_offset_ = next_anchor_offset;
     if (needs_rebase_ || mode_ == Mode::Stable) {
       SetOffset(node, anchor_offset_);
       needs_rebase_ = false;
-    } else if (extent_changed && (mode_ == Mode::Dragging || mode_ == Mode::AwaitingCommit)) {
+    } else if ((extent_changed || anchor_changed) && (mode_ == Mode::Dragging || mode_ == Mode::AwaitingCommit)) {
       SetOffset(node, anchor_offset_ + normalized_displacement * extent);
     }
     if (mode_ == Mode::Animating && !layout_ready_) {
@@ -297,6 +324,7 @@ public:
       progress_.Set(0.0F);
       progress_.AnimateTo(1.0F, behavior_.animation);
       layout_ready_ = true;
+      UpdateAllowedSources(node);
     } else if (mode_ == Mode::Animating && extent_changed) {
       animation_start_offset_ = static_cast<float>(plan.anchor_slot) * extent +
                                 animation_initial_displacement_ * extent;
@@ -315,8 +343,9 @@ private:
     Animating,
   };
 
-  static constexpr std::uint32_t DragSourceMask() {
-    return 1U << static_cast<std::uint32_t>(ScrollSource::Drag);
+  static constexpr std::uint32_t DirectSourceMask() {
+    return (1U << static_cast<std::uint32_t>(ScrollSource::Drag)) |
+           (1U << static_cast<std::uint32_t>(ScrollSource::Touchpad));
   }
 
   void ConfigureScrollState(detail::MountedNode& node) {
@@ -332,8 +361,15 @@ private:
   }
 
   void UpdateAllowedSources(detail::MountedNode& node) const {
-    const bool allows_drag = behavior_.drag_enabled && (mode_ == Mode::Stable || mode_ == Mode::Dragging);
-    node.scroll_state->allowed_sources = allows_drag ? DragSourceMask() : 0U;
+    std::uint32_t sources = 0U;
+    if (behavior_.drag_enabled) {
+      if (mode_ == Mode::Stable || mode_ == Mode::Dragging) {
+        sources = DirectSourceMask();
+      } else if (mode_ == Mode::Animating && layout_ready_) {
+        sources = 1U << static_cast<std::uint32_t>(ScrollSource::Touchpad);
+      }
+    }
+    node.scroll_state->allowed_sources = sources;
   }
 
   void InvalidateLayout(detail::MountedNode& node) {

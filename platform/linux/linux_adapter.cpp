@@ -1668,9 +1668,15 @@ private:
     g_signal_connect(drop, "drop", G_CALLBACK(ApplicationDragDropped), this);
     gtk_widget_add_controller(input_area_, GTK_EVENT_CONTROLLER(drop));
 
-    // Preserve fractional deltas from touchpads and high-resolution wheels.
-    GtkEventController* scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+    // Preserve fractional surface deltas and hardware-timed release deceleration for touchpad gestures.
+    GtkEventController* scroll = gtk_event_controller_scroll_new(static_cast<GtkEventControllerScrollFlags>(
+        GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES | GTK_EVENT_CONTROLLER_SCROLL_KINETIC
+    ));
+    gtk_event_controller_set_propagation_phase(scroll, GTK_PHASE_CAPTURE);
+    g_signal_connect(scroll, "scroll-begin", G_CALLBACK(ScrollBegan), this);
     g_signal_connect(scroll, "scroll", G_CALLBACK(Scrolled), this);
+    g_signal_connect(scroll, "scroll-end", G_CALLBACK(ScrollEnded), this);
+    g_signal_connect(scroll, "decelerate", G_CALLBACK(ScrollDecelerated), this);
     gtk_widget_add_controller(input_area_, scroll);
 
     GtkGesture* zoom = gtk_gesture_zoom_new();
@@ -2020,6 +2026,8 @@ private:
       g_source_remove(frame_source_);
       frame_source_ = 0;
     }
+    CancelScrollEndFlush();
+    touchpad_scroll_.Reset();
 
     text_input_.Reset();
     platform_views_.reset();
@@ -2139,6 +2147,7 @@ private:
   static void WindowUnmapped(GtkWidget*, gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.CancelActiveTouchpadScroll();
     self.CancelPointer();
     self.key_tracker_.Reset();
     self.UpdateLifecycleState();
@@ -2224,6 +2233,7 @@ private:
     if (button == PointerButton::None) {
       return;
     }
+    CancelActiveTouchpadScroll();
     if (button == PointerButton::Primary && BeginWindowOperation(event, platform_button, position)) {
       suppress_pointer_release_ = true;
       return;
@@ -2439,21 +2449,145 @@ private:
     self.ApplyPointerCursor();
   }
 
+  void CancelScrollEndFlush() noexcept {
+    if (scroll_end_source_ != 0) {
+      g_source_remove(scroll_end_source_);
+      scroll_end_source_ = 0;
+    }
+  }
+
+  void ArmScrollEndFlush() noexcept {
+    if (scroll_end_source_ == 0 && running_) {
+      scroll_end_source_ = g_idle_add_full(G_PRIORITY_HIGH, FlushPendingScrollEnd, this, nullptr);
+    }
+  }
+
+  void CancelActiveTouchpadScroll() {
+    CancelScrollEndFlush();
+    if (const std::optional<ScrollInputEvent> canceled = touchpad_scroll_.Cancel();
+        canceled.has_value() && IsInitialized()) {
+      HUXERUI_DISCARD(UiWindow::HandleScrollInput(*canceled));
+    }
+  }
+
+  Point ApplyPendingScrollEvents(const LinuxTouchpadScrollCoordinator::PendingEvents& events) {
+    if (events.cancel_end_flush) {
+      CancelScrollEndFlush();
+    }
+    if (events.flushed_end.has_value() && IsInitialized()) {
+      HUXERUI_DISCARD(UiWindow::HandleScrollInput(*events.flushed_end));
+    }
+    Point consumed{};
+    if (events.primary.has_value() && IsInitialized()) {
+      consumed = UiWindow::HandleScrollInput(*events.primary);
+    }
+    if (events.arm_end_flush) {
+      ArmScrollEndFlush();
+    }
+    return consumed;
+  }
+
+  static gboolean FlushPendingScrollEnd(gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    self.scroll_end_source_ = 0;
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    if (const std::optional<ScrollInputEvent> end_event = self.touchpad_scroll_.FlushPendingEnd();
+        end_event.has_value() && self.IsInitialized()) {
+      try {
+        HUXERUI_DISCARD(self.UiWindow::HandleScrollInput(*end_event));
+      } catch (...) {
+        static_cast<LinuxRuntime&>(self.ApplicationRuntime()).ReportFailure(std::current_exception());
+      }
+    }
+    return G_SOURCE_REMOVE;
+  }
+
+  static bool IsTouchpadScrollDevice(GtkEventControllerScroll* controller) noexcept {
+    GdkDevice* device = gtk_event_controller_get_current_event_device(GTK_EVENT_CONTROLLER(controller));
+    return device != nullptr && gdk_device_get_source(device) == GDK_SOURCE_TOUCHPAD;
+  }
+
+  static GdkScrollUnit CurrentScrollUnit(GtkEventControllerScroll* controller, GdkEvent* event) noexcept {
+    return event != nullptr ? gdk_scroll_event_get_unit(event) : gtk_event_controller_scroll_get_unit(controller);
+  }
+
+  static void ScrollBegan(GtkEventControllerScroll* controller, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    if (!self.IsInitialized()) {
+      return;
+    }
+    GdkEvent* event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
+    const GdkScrollUnit unit = CurrentScrollUnit(controller, event);
+    const bool surface_unit = unit == GDK_SCROLL_UNIT_SURFACE;
+    if (!IsTouchpadScrollDevice(controller) && !surface_unit) {
+      return;
+    }
+    const GdkModifierType state = event != nullptr ? gdk_event_get_modifier_state(event) : GdkModifierType{};
+    const float scale = surface_unit ? 1.0F : kDipsPerScrollStep;
+    try {
+      HUXERUI_DISCARD(self.ApplyPendingScrollEvents(
+          self.touchpad_scroll_.Begin(self.last_pointer_position_, TranslateModifiers(state), scale)
+      ));
+    } catch (...) {
+      static_cast<LinuxRuntime&>(self.ApplicationRuntime()).ReportFailure(std::current_exception());
+    }
+  }
+
+  static void ScrollEnded(GtkEventControllerScroll*, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    if (!self.IsInitialized()) {
+      self.CancelScrollEndFlush();
+      self.touchpad_scroll_.Reset();
+      return;
+    }
+    try {
+      HUXERUI_DISCARD(self.ApplyPendingScrollEvents(self.touchpad_scroll_.End(self.last_pointer_position_)));
+    } catch (...) {
+      static_cast<LinuxRuntime&>(self.ApplicationRuntime()).ReportFailure(std::current_exception());
+    }
+  }
+
+  static void ScrollDecelerated(GtkEventControllerScroll*, double vel_x, double vel_y, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    if (!self.IsInitialized()) {
+      self.CancelScrollEndFlush();
+      self.touchpad_scroll_.Reset();
+      return;
+    }
+    try {
+      HUXERUI_DISCARD(self.ApplyPendingScrollEvents(
+          self.touchpad_scroll_.Decelerate(self.last_pointer_position_, vel_x, vel_y)
+      ));
+    } catch (...) {
+      static_cast<LinuxRuntime&>(self.ApplicationRuntime()).ReportFailure(std::current_exception());
+    }
+  }
+
   static gboolean Scrolled(GtkEventControllerScroll* controller, double dx, double dy, gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
     if (self.IsInitialized()) {
       GdkEvent* event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
-      const GdkModifierType state = event ? gdk_event_get_modifier_state(event) : GdkModifierType{};
-      const GdkScrollUnit unit = gtk_event_controller_scroll_get_unit(controller);
-      const float scale = unit == GDK_SCROLL_UNIT_WHEEL ? kDipsPerScrollStep : 1.0F;
-      const Point consumed = self.UiWindow::HandleScrollInput({
-          self.last_pointer_position_,
-          static_cast<float>(dx * scale),
-          static_cast<float>(dy * scale),
-          TranslateModifiers(state),
-      });
-      return consumed.x != 0.0F || consumed.y != 0.0F;
+      const GdkModifierType state = event != nullptr ? gdk_event_get_modifier_state(event) : GdkModifierType{};
+      const GdkScrollUnit unit = CurrentScrollUnit(controller, event);
+      const LinuxScrollInputResolution resolved = ResolveLinuxScrollInput(
+          IsTouchpadScrollDevice(controller),
+          unit == GDK_SCROLL_UNIT_SURFACE,
+          dx,
+          dy,
+          kDipsPerScrollStep
+      );
+      try {
+        const Point consumed = self.ApplyPendingScrollEvents(
+            self.touchpad_scroll_.Update(self.last_pointer_position_, resolved, TranslateModifiers(state))
+        );
+        return consumed.x != 0.0F || consumed.y != 0.0F;
+      } catch (...) {
+        static_cast<LinuxRuntime&>(self.ApplicationRuntime()).ReportFailure(std::current_exception());
+      }
     }
     return FALSE;
   }
@@ -2719,6 +2853,7 @@ private:
   static void FocusLeft(GtkEventControllerFocus*, gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.CancelActiveTouchpadScroll();
     self.CancelActiveTransformGesture();
     self.text_input_.SetFocus(false);
     self.key_tracker_.Reset();
@@ -2740,6 +2875,8 @@ private:
   std::uint64_t capture_revision_ = 0;
   bool host_draw_pending_ = true;
   guint frame_source_ = 0;
+  guint scroll_end_source_ = 0;
+  LinuxTouchpadScrollCoordinator touchpad_scroll_;
   bool running_ = false;
   bool minimized_ = false;
   bool performing_minimize_ = false;

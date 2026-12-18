@@ -1179,4 +1179,197 @@ TEST_CASE("TestFrameClockAndScrollBarAutoHide") {
   REQUIRE(!ContainsRect(hidden_after_exit, shown_geometry->thumb));
 }
 
+TEST_CASE("TestTouchpadReleaseLaunchesPhysicsMomentumTransfersAcrossBoundariesAndStopsOnTap") {
+  SECTION("Estimated and explicit release velocities obey ScrollPhysics threshold and decay") {
+    configured_scroll_physics = ScrollPhysics{
+        .fling_enabled = true,
+        .deceleration_rate = 3.0F,
+        .minimum_fling_velocity = 120.0F,
+        .maximum_fling_velocity = 4000.0F,
+    };
+    TestPlatform platform;
+    UiWindow runtime{ConfiguredDragScrollApp, platform};
+    runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+    runtime.BuildFrame();
+
+    // Slow touchpad movement below minimum_fling_velocity does not start momentum on End.
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Begin,
+    });
+    platform.AdvanceTime(0.05);
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .delta_y = 3.0F,
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Update,
+    });
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::End,
+    });
+    runtime.BuildFrame();
+    REQUIRE_FALSE(runtime.LastCommit().next_frame_deadline.has_value());
+    REQUIRE(configured_drag_scroll.Offset() == Catch::Approx(3.0F));
+
+    // Brisk touchpad flick without platform_momentum launches internal ScrollMotion coasting.
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Begin,
+    });
+    platform.AdvanceTime(0.016);
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .delta_y = 24.0F,
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Update,
+    });
+    platform.AdvanceTime(0.016);
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .delta_y = 24.0F,
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Update,
+    });
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::End,
+    });
+    const float release_offset = configured_drag_scroll.Offset();
+    runtime.BuildFrame();
+    REQUIRE(runtime.LastCommit().next_frame_deadline.has_value());
+    platform.AdvanceTime(0.05);
+    runtime.BuildFrame();
+    const float coasting_offset = configured_drag_scroll.Offset();
+    REQUIRE(coasting_offset > release_offset + 40.0F);
+
+    // A new active Touchpad Begin immediately halts coasting momentum.
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Begin,
+    });
+    platform.AdvanceTime(0.05);
+    runtime.BuildFrame();
+    REQUIRE(configured_drag_scroll.Offset() == Catch::Approx(coasting_offset));
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Cancel,
+    });
+  }
+
+  SECTION("Platform-owned momentum flag suppresses duplicate internal ScrollMotion launch") {
+    configured_scroll_physics = ScrollPhysics{};
+    TestPlatform platform;
+    UiWindow runtime{ConfiguredDragScrollApp, platform};
+    runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+    runtime.BuildFrame();
+
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Begin,
+        .platform_momentum = true,
+    });
+    platform.AdvanceTime(0.016);
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .delta_y = 32.0F,
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Update,
+        .platform_momentum = true,
+    });
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::End,
+        .platform_momentum = true,
+    });
+    runtime.BuildFrame();
+    platform.AdvanceTime(0.05);
+    runtime.BuildFrame();
+    REQUIRE(configured_drag_scroll.Offset() == Catch::Approx(32.0F));
+  }
+
+  SECTION("Nested boundary transfers remaining touchpad momentum velocity to outer container") {
+    TestPlatform platform;
+    UiWindow runtime{NestedDragScrollApp, platform};
+    runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+    runtime.BuildFrame();
+
+    runtime.HandleScrollInput({
+        .position = {50.0F, 60.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Begin,
+    });
+    runtime.HandleScrollInput({
+        .position = {50.0F, 60.0F},
+        .delta_y = 80.0F,
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Update,
+    });
+    // Explicit GTK-style release velocity drives inner ScrollView to its 140-DIP boundary and transfers to outer.
+    runtime.HandleScrollInput({
+        .position = {50.0F, 60.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::End,
+        .release_velocity = Point{0.0F, 1600.0F},
+    });
+
+    for (int step = 0; step < 8; ++step) {
+      runtime.BuildFrame();
+      platform.AdvanceTime(0.016);
+    }
+    runtime.BuildFrame();
+    REQUIRE(nested_inner_scroll.Offset() == Catch::Approx(nested_inner_scroll.MaxOffset()));
+    REQUIRE(nested_outer_scroll.Offset() > 0.0F);
+  }
+
+  SECTION("Touch tap interrupts touchpad-launched momentum without activating item click") {
+    drag_item_clicks = 0;
+    drag_item_cancels = 0;
+    TestPlatform platform;
+    UiWindow runtime{DragScrollApp, platform};
+    runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+    runtime.BuildFrame();
+
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Begin,
+    });
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .delta_y = 20.0F,
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::Update,
+    });
+    runtime.HandleScrollInput({
+        .position = {50.0F, 50.0F},
+        .kind = ScrollInputKind::Touchpad,
+        .phase = ScrollInputPhase::End,
+        .release_velocity = Point{0.0F, 1200.0F},
+    });
+    runtime.BuildFrame();
+    platform.AdvanceTime(0.016);
+    runtime.BuildFrame();
+    const float stopped_at = drag_scroll.Offset();
+    REQUIRE(stopped_at > 20.0F);
+
+    runtime.HandlePointerEvent({PointerEventType::Down, 77, {50.0F, 20.0F}, PointerDeviceKind::Touch,
+                                PointerButton::Primary, PointerButton::Primary});
+    runtime.HandlePointerEvent({PointerEventType::Up, 77, {50.0F, 20.0F}, PointerDeviceKind::Touch,
+                                PointerButton::Primary, PointerButton::None});
+    platform.AdvanceTime(0.05);
+    runtime.BuildFrame();
+    REQUIRE(drag_item_clicks == 0);
+    REQUIRE(drag_scroll.Offset() == Catch::Approx(stopped_at));
+  }
+}
+
 } // namespace huxerui::test

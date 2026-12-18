@@ -252,7 +252,30 @@ struct HoverEvent {
   bool operator==(const HoverEvent&) const = default;
 };
 
-/// Carries one platform-recognized wheel or trackpad update before default scrolling.
+/// Identifies the physical class of device that produced a ScrollInputEvent.
+enum class ScrollInputKind {
+  /// A discrete notched or high-resolution mouse wheel update.
+  Wheel,
+  /// A continuous multi-touch trackpad or precision touchpad stream.
+  Touchpad,
+};
+
+/// Identifies the lifecycle phase of a continuous touchpad scroll stream.
+enum class ScrollInputPhase {
+  /// Begins active finger contact on the touchpad surface.
+  Begin,
+  /// Delivers incremental active-contact displacement, or a standalone Wheel update.
+  Update,
+  /// Completes active finger contact normally.
+  End,
+  /// Aborts active finger contact without normal completion or inertia.
+  Cancel,
+  /// Delivers one platform-streamed post-release inertia update after End.
+  Momentum,
+};
+
+/// Carries one platform-recognized wheel update, touchpad gesture phase, or platform momentum update before default
+/// scrolling.
 ///
 /// Touch dragging remains pointer input and does not produce this event.
 struct ScrollInputEvent {
@@ -264,6 +287,14 @@ struct ScrollInputEvent {
   float delta_y = 0.0F;
   /// Keyboard modifiers active during the update.
   KeyModifiers modifiers{};
+  /// Physical device class. Wheel retains standalone one-update scrolling semantics.
+  ScrollInputKind kind = ScrollInputKind::Wheel;
+  /// Lifecycle phase for continuous Touchpad streams; ignored for Wheel input.
+  ScrollInputPhase phase = ScrollInputPhase::Update;
+  /// Optional platform-measured release velocity in logical pixels per second on a Touchpad End event.
+  std::optional<Point> release_velocity{};
+  /// Whether the platform adapter supplies its own post-release Momentum stream after Touchpad End.
+  bool platform_momentum = false;
 
   bool operator==(const ScrollInputEvent&) const = default;
 };

@@ -739,7 +739,8 @@ const ScrollPhysics& ResolveScrollPhysics(const MountedNode& node);
 
 void ValidateScrollPhysics(const ScrollPhysics& physics);
 
-void NotifyScrollNodeActivity(MountedNode& node, Axis axis, ScrollSource source, ScrollPhase phase, float delta);
+void NotifyScrollNodeActivity(MountedNode& node, Axis axis, ScrollSource source, ScrollPhase phase, float delta,
+                              float release_velocity = 0.0F);
 
 bool StopScrollNodeMotion(MountedNode& node, Axis axis, ScrollPhase phase = ScrollPhase::Cancel);
 
@@ -749,7 +750,8 @@ float ApplyScrollTransaction(const std::vector<MountedNode*>& route, Axis axis, 
                              std::vector<std::uint64_t>* direct_activity_nodes = nullptr,
                              bool allow_overscroll = false);
 
-float ApplyPreFling(const std::vector<MountedNode*>& route, Axis axis, float velocity);
+float ApplyPreFling(const std::vector<MountedNode*>& route, Axis axis, float velocity,
+                    ScrollSource source = ScrollSource::Drag);
 
 bool AdvanceMountedNodeFrame(MountedNode& node, const FrameInfo& frame);
 
