@@ -6,14 +6,16 @@
 #include <array>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 #include "template.h"
 
 namespace huxerui::cli {
 namespace {
 
-constexpr std::string_view emscripten_version = "4.0.19";
-constexpr std::string_view emsdk_version = "6.0.5";
+constexpr std::string_view minimum_emscripten_version = "4.0.19";
+constexpr std::string_view default_emscripten_version = "6.0.13";
+constexpr std::string_view emsdk_version = "6.0.13";
 constexpr std::string_view termux_web_server_script =
     "import http.server,signal,subprocess,sys,urllib.parse;"
     "server=http.server.ThreadingHTTPServer(('127.0.0.1',0),http.server.SimpleHTTPRequestHandler);"
@@ -22,6 +24,12 @@ constexpr std::string_view termux_web_server_script =
     "subprocess.run(['termux-open',url],check=True);"
     "signal.signal(signal.SIGINT,lambda *_:sys.exit(0));"
     "server.serve_forever()";
+
+struct WebRequirement {
+  std::string required_version;
+  std::string install_version;
+  bool exact_match = false;
+};
 
 std::string ResolveCMakeGenerator(const PlatformCommandContext& context) {
   if (!context.cmake_generator.empty()) {
@@ -49,9 +57,14 @@ std::string ResolveCMakeGenerator(const PlatformCommandContext& context) {
   return generator;
 }
 
-std::string WebVersion(const EnvironmentRequest& request) {
-  if (request.sdk_home.empty() || IsSourceHome(request.sdk_home))
-    return std::string(emscripten_version);
+WebRequirement ResolveWebRequirement(const EnvironmentRequest& request) {
+  if (request.sdk_home.empty() || IsSourceHome(request.sdk_home)) {
+    return {
+        std::string(minimum_emscripten_version),
+        std::string(default_emscripten_version),
+        false,
+    };
+  }
   // The packaged archive is tied to the Emscripten version that built it.
   const auto path = request.sdk_home / "share/huxerui/platform/web";
   std::string version;
@@ -69,7 +82,7 @@ std::string WebVersion(const EnvironmentRequest& request) {
   }
   if (version.empty())
     throw std::runtime_error("the selected SDK does not contain a Web archive: " + path.string());
-  return version;
+  return {version, version, true};
 }
 
 std::filesystem::path ManagedEmsdk(std::string_view version) {
@@ -149,14 +162,15 @@ std::filesystem::path EmsdkCommand(const std::filesystem::path& root) {
   return root / (CurrentHostId() == "windows" ? "emsdk.bat" : "emsdk");
 }
 
-EnvironmentDiagnostic EmscriptenCheck(std::string_view version, const ProcessEnvironment& environment) {
+EnvironmentDiagnostic EmscriptenCheck(const WebRequirement& requirement, const ProcessEnvironment& environment) {
   const auto path = FindExecutable("emcc", environment).value_or(std::filesystem::path{});
-  auto check = detail::CheckTool("emcc", "Emscripten", path, version, environment);
-  if (check.version != version) {
+  auto check = detail::CheckTool("emcc", "Emscripten", path, requirement.required_version, environment);
+  if (requirement.exact_match && check.version != requirement.required_version) {
     check.status = EnvironmentDiagnosticStatus::Missing;
     // A newer compiler passes CheckTool's minimum; say why a found compiler is not the one the SDK was built with.
-    if (!check.version.empty() && detail::VersionAtLeast(check.version, version))
-      check.detail += " (found " + check.version + "; this SDK requires " + std::string(version) + ")";
+    if (!check.version.empty() && detail::VersionAtLeast(check.version, requirement.required_version)) {
+      check.detail += " (found " + check.version + "; this SDK requires " + requirement.required_version + ")";
+    }
   }
   return check;
 }
@@ -188,14 +202,67 @@ ProcessEnvironment LoadEmsdk(const std::filesystem::path& root) {
   return environment;
 }
 
-ProcessEnvironment WebEnvironment(std::string_view version) {
-  if (CurrentHostId() == "android" || EmscriptenCheck(version, {}).status == EnvironmentDiagnosticStatus::Ready)
+std::vector<std::filesystem::path> ManagedEmsdkCandidates(const WebRequirement& requirement) {
+  std::vector<std::filesystem::path> candidates;
+  const auto preferred = ManagedEmsdk(requirement.install_version);
+  if (!preferred.empty()) {
+    candidates.push_back(preferred);
+  }
+  if (requirement.exact_match) {
+    return candidates;
+  }
+  const auto tool_root = detail::ManagedToolDirectory();
+  if (tool_root.empty()) {
+    return candidates;
+  }
+  std::vector<std::pair<std::string, std::filesystem::path>> compatible;
+  std::error_code error;
+  for (const auto& entry : std::filesystem::directory_iterator(tool_root / "emsdk", error)) {
+    if (!entry.is_directory() || entry.path() == preferred) {
+      continue;
+    }
+    const std::string version = entry.path().filename().string();
+    if (detail::ParseToolVersion(version) == version &&
+        detail::VersionAtLeast(version, requirement.required_version)) {
+      compatible.emplace_back(version, entry.path());
+    }
+  }
+  std::ranges::sort(compatible, [](const auto& left, const auto& right) {
+    const bool left_at_least = detail::VersionAtLeast(left.first, right.first);
+    const bool right_at_least = detail::VersionAtLeast(right.first, left.first);
+    if (left_at_least != right_at_least) {
+      return left_at_least;
+    }
+    return left.first > right.first;
+  });
+  for (auto& [version, path] : compatible) {
+    candidates.push_back(std::move(path));
+  }
+  return candidates;
+}
+
+ProcessEnvironment WebEnvironment(const WebRequirement& requirement, std::filesystem::path* selected_emsdk = nullptr) {
+  if (selected_emsdk != nullptr) {
+    selected_emsdk->clear();
+  }
+  if (CurrentHostId() == "android" || EmscriptenCheck(requirement, {}).status == EnvironmentDiagnosticStatus::Ready)
     return {};
   const auto active = ReadEnvironmentVariable("EMSDK").value_or("");
   const auto emsdk = FindExecutable("emsdk").value_or(std::filesystem::path{});
-  for (const auto& root : {std::filesystem::path(active), emsdk.parent_path(), ManagedEmsdk(version)}) {
+  std::vector<std::pair<std::filesystem::path, bool>> roots{
+      {std::filesystem::path(active), false},
+      {emsdk.parent_path(), false},
+  };
+  for (auto& managed : ManagedEmsdkCandidates(requirement)) {
+    roots.emplace_back(std::move(managed), true);
+  }
+  for (const auto& [root, is_managed] : roots) {
     auto environment = LoadEmsdk(root);
-    if (!environment.empty() && EmscriptenCheck(version, environment).status == EnvironmentDiagnosticStatus::Ready) {
+    if (!environment.empty() &&
+        EmscriptenCheck(requirement, environment).status == EnvironmentDiagnosticStatus::Ready) {
+      if (is_managed && selected_emsdk != nullptr) {
+        *selected_emsdk = root;
+      }
       return environment;
     }
   }
@@ -219,12 +286,16 @@ public:
   }
 
   ProcessEnvironment ResolveEnvironment(const EnvironmentRequest& request) const override {
-    const auto version = WebVersion(request);
-    auto environment = WebEnvironment(version);
-    const auto compiler = EmscriptenCheck(version, environment);
+    const auto requirement = ResolveWebRequirement(request);
+    auto environment = WebEnvironment(requirement);
+    const auto compiler = EmscriptenCheck(requirement, environment);
     if (compiler.status != EnvironmentDiagnosticStatus::Ready) {
-      throw std::runtime_error("the selected HuxerUI SDK requires Emscripten " + version +
-                               "; run 'huxerui doctor web'");
+      if (requirement.exact_match) {
+        throw std::runtime_error("the selected HuxerUI SDK requires Emscripten " + requirement.required_version +
+                                 "; run 'huxerui doctor web'");
+      }
+      throw std::runtime_error("HuxerUI Web requires Emscripten " + requirement.required_version +
+                               " or later; run 'huxerui doctor web'");
     }
     return environment;
   }
@@ -233,10 +304,11 @@ public:
     if (!SupportsCurrentHost() || request.operation == EnvironmentOperation::Devices) {
       return PlatformDriver::DiagnoseEnvironment(request);
     }
-    const auto version = WebVersion(request);
-    const auto environment = WebEnvironment(version);
+    const auto requirement = ResolveWebRequirement(request);
+    std::filesystem::path selected_managed_emsdk;
+    const auto environment = WebEnvironment(requirement, &selected_managed_emsdk);
     std::vector<EnvironmentDiagnostic> checks;
-    checks.push_back(EmscriptenCheck(version, environment));
+    checks.push_back(EmscriptenCheck(requirement, environment));
     checks.push_back(detail::CheckTool("emcmake", "emcmake",
                                        FindExecutable("emcmake", environment).value_or(std::filesystem::path{})));
     if (request.operation == EnvironmentOperation::Run && CurrentHostId() != "android") {
@@ -251,7 +323,11 @@ public:
       auto python = WebPython();
       python.required = false;
       checks.push_back(std::move(python));
-      const auto root = ManagedEmsdk(version);
+      const bool toolchain_ready = !detail::NeedsSetup(checks, "emcc") && !detail::NeedsSetup(checks, "emcmake") &&
+                                   !detail::NeedsSetup(checks, "emrun");
+      const auto root = toolchain_ready && !selected_managed_emsdk.empty()
+                            ? selected_managed_emsdk
+                            : ManagedEmsdk(requirement.install_version);
       auto emsdk = detail::CheckTool("emsdk", "Managed Emscripten SDK",
                                      !root.empty() && std::filesystem::is_regular_file(EmsdkCommand(root))
                                          ? EmsdkCommand(root)
@@ -271,11 +347,13 @@ public:
     if (!detail::NeedsSetup(checks, "emcc") && !detail::NeedsSetup(checks, "emcmake") &&
         !detail::NeedsSetup(checks, "emrun") && !detail::NeedsSetup(checks, "termux-open"))
       return {};
-    const auto version = WebVersion(request);
+    const auto requirement = ResolveWebRequirement(request);
     std::vector<SetupAction> actions;
     if (CurrentHostId() == "android") {
       if (detail::NeedsSetup(checks, "emcc") || detail::NeedsSetup(checks, "emcmake")) {
-        actions.push_back({"Select a Termux Emscripten " + version + " toolchain", std::nullopt, "select_emscripten"});
+        const std::string label =
+            requirement.exact_match ? requirement.required_version : requirement.required_version + "+";
+        actions.push_back({"Select a Termux Emscripten " + label + " toolchain", std::nullopt, "select_emscripten"});
       }
       if (detail::NeedsSetup(checks, "termux-open")) {
         actions.push_back({"Install Termux system integration tools",
@@ -288,6 +366,7 @@ public:
       }
       return actions;
     }
+    const auto version = requirement.install_version;
     const auto root = ManagedEmsdk(version);
     if (root.empty())
       return {{"Set a user data directory for the managed emsdk", std::nullopt, "select_emsdk_root"}};
@@ -297,7 +376,7 @@ public:
       actions.push_back(detail::InstallTool(
           "install_emsdk", "Install official emsdk",
           {"https://codeload.github.com/emscripten-core/emsdk/tar.gz/refs/tags/" + std::string(emsdk_version),
-           "75ad24a079bcbbe3c1bdb614101eab490d94346668ab3a8e250e7e53b4df565b", "emsdk-" + std::string(emsdk_version),
+           "8c04da75eeceb015e766f4766b713bae0dbb9156ceaacf3cf353585b88656114", "emsdk-" + std::string(emsdk_version),
            root},
           {}, {"emsdk"}));
     }

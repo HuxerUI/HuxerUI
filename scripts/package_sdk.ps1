@@ -18,7 +18,8 @@ Usage: package_sdk.ps1 [-BuildDirectory <path>] [-OutputDirectory <path>]
                        [-Configuration Debug|Release] [-Jobs <count>]
 
 Builds Android and Web target artifacts, then packages a complete SDK for the
-current host. Android SDK/NDK, Java, and Emscripten 4.0.19 must be installed.
+current host. Android SDK/NDK, Java, and Emscripten 4.0.19 or later must be
+installed.
 "@
 }
 
@@ -140,13 +141,18 @@ Initialize-WindowsToolchain
 $null = Require-Command "ninja"
 
 $sdkDefinition = Get-Content -LiteralPath (Join-Path $sourceDirectory "cmake/HuxerUISdk.cmake") -Raw
-if ($sdkDefinition -notmatch 'set\(HUXERUI_WEB_EMSCRIPTEN_VERSION "([^"]+)"\)') {
-    throw "Cannot resolve the HuxerUI Web Emscripten version"
+if ($sdkDefinition -notmatch 'set\(HUXERUI_WEB_MINIMUM_EMSCRIPTEN_VERSION "([^"]+)"') {
+    throw "Cannot resolve the minimum HuxerUI Web Emscripten version"
 }
-$webVersion = $Matches[1]
-$emccVersion = (& $emcc --version 2>&1 | Out-String)
-if ($LASTEXITCODE -ne 0 -or $emccVersion -notmatch [regex]::Escape($webVersion)) {
-    throw "HuxerUI SDK packaging requires Emscripten $webVersion"
+$minWebVersion = $Matches[1]
+$emccOutput = (& $emcc --version 2>&1 | Out-String)
+$emccMatch = [regex]::Match($emccOutput, '[0-9]+(?:\.[0-9]+)+')
+if ($LASTEXITCODE -ne 0 -or -not $emccMatch.Success) {
+    throw "Cannot parse the installed Emscripten version from 'emcc --version'"
+}
+$webVersion = $emccMatch.Value
+if ([version]$webVersion -lt [version]$minWebVersion) {
+    throw "HuxerUI SDK packaging requires Emscripten $minWebVersion or later (found $webVersion)"
 }
 
 Reset-OwnedDirectory $platformArtifactRoot $buildDirectory
@@ -241,6 +247,7 @@ $hostConfigureArguments = @(
     "-DHUXERUI_BUILD_EXAMPLES=OFF",
     "-DHUXERUI_BUILD_TESTS=OFF",
     "-DHUXERUI_BUILD_TESTING_LIBRARY=ON",
+    "-DHUXERUI_WEB_EMSCRIPTEN_VERSION=$webVersion",
     "-DHUXERUI_INTERNAL_SDK_ARTIFACT_ROOT=$platformArtifactRoot"
 )
 if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {

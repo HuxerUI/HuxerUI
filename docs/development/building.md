@@ -7,6 +7,7 @@ This guide covers building and testing HuxerUI from a source checkout. Applicati
 - CMake 3.20 or later and Ninja, Visual Studio, Xcode, or another supported host generator
 - A C++20 compiler and target platform SDK
 - **Apple**: Xcode 26 or later (for `std::stop_token`/`std::stop_source` without experimental flags; CI uses Xcode 26.2 via `DEVELOPER_DIR`). Deployment targets stay iOS 15.0 and macOS 12.0 (the root CMakeLists sets macOS 12.0 before `project()` unless overridden by `MACOSX_DEPLOYMENT_TARGET` or a toolchain file).
+- **Web**: Emscripten 4.0.19 or later (`huxerui setup web` installs 6.0.13 when building from a source checkout).
 - **Linux**: GCC 14 (`CC=gcc-14 CXX=g++-14`; GCC 13 hits an ICE in the coroutine local-notification example), plus GTK 4.14+, libepoxy, Pango (`pangoft2`), Fontconfig, Cairo, GIO, and libsoup 3 via `pkg-config`:
 
 ```bash

@@ -29,7 +29,7 @@ EXPECTED_HOST_TARGETS: tuple[tuple[str, str, str], ...] = (
 
 def read_emscripten_version(source_dir: Path) -> str:
     sdk_cmake = (source_dir / "cmake" / "HuxerUISdk.cmake").read_text(encoding="utf-8")
-    match = re.search(r'^set\(HUXERUI_WEB_EMSCRIPTEN_VERSION "([^"]+)"\)$', sdk_cmake, re.MULTILINE)
+    match = re.search(r'^set\(HUXERUI_WEB_EMSCRIPTEN_VERSION "([^"]+)"', sdk_cmake, re.MULTILINE)
     if not match:
         raise RuntimeError("HuxerUI Emscripten version was not found in cmake/HuxerUISdk.cmake")
     return match.group(1)

@@ -1,6 +1,7 @@
 foreach (required_variable IN ITEMS
         BUILD_DIRECTORY BUILD_CONFIG WORK_DIRECTORY CPACK_COMMAND PACKAGE_FILE_NAME PACKAGE_GENERATOR
         PACKAGE_EXTENSION INSTALL_BINDIR INSTALL_LIBDIR CLI_SUFFIX HOST_PLATFORM HOST_ARCHITECTURE
+        WEB_EMSCRIPTEN_VERSION
 )
     if (NOT DEFINED ${required_variable})
         message(FATAL_ERROR "${required_variable} is required")
@@ -118,7 +119,7 @@ if (EXISTS "${SDK_ROOT}/${INSTALL_LIBDIR}/cmake/HuxerUI/HuxerUITestingTargets.cm
         list(APPEND TESTING_REQUIRED_PATHS
                 "share/huxerui/platform/android/arm64-v8a/libhuxerui_testing.a"
                 "share/huxerui/platform/android/x86_64/libhuxerui_testing.a"
-                "share/huxerui/platform/web/emscripten-4.0.19/libhuxerui_testing.a")
+                "share/huxerui/platform/web/emscripten-${WEB_EMSCRIPTEN_VERSION}/libhuxerui_testing.a")
         if (HOST_PLATFORM STREQUAL "macos")
             list(APPEND TESTING_REQUIRED_PATHS
                     "share/huxerui/platform/ios/HuxerUITesting.xcframework/ios-arm64/libhuxerui_testing.a"
@@ -185,7 +186,7 @@ if (PLATFORM_ARTIFACTS_INCLUDED)
             "share/huxerui/platform/android/HuxerUI.aar"
             "share/huxerui/platform/android/arm64-v8a/libhuxerui_static.a"
             "share/huxerui/platform/android/x86_64/libhuxerui_static.a"
-            "share/huxerui/platform/web/emscripten-4.0.19/libhuxerui.a"
+            "share/huxerui/platform/web/emscripten-${WEB_EMSCRIPTEN_VERSION}/libhuxerui.a"
     )
         if (NOT EXISTS "${SDK_ROOT}/${required_path}")
             message(FATAL_ERROR "SDK archive is missing ${required_path}")
@@ -237,7 +238,7 @@ if (PLATFORM_ARTIFACTS_INCLUDED)
             set(PLATFORM_CONFIGURATION "set(EMSCRIPTEN TRUE)\nset(CMAKE_SIZEOF_VOID_P 4)")
             set(PLATFORM_ASSERTION)
             set(EXPECTED_LIBRARY
-                    "${SDK_ROOT}/share/huxerui/platform/web/emscripten-4.0.19/libhuxerui.a"
+                    "${SDK_ROOT}/share/huxerui/platform/web/emscripten-${WEB_EMSCRIPTEN_VERSION}/libhuxerui.a"
             )
         else ()
             if (platform STREQUAL "ios-simulator")
@@ -314,5 +315,54 @@ string(FIND "${DOCTOR_OUTPUT}" "[ok] HUXERUI_HOME (executable): ${SDK_ROOT_NATIV
 if (NOT DOCTOR_RESULT EQUAL 0 OR SDK_OUTPUT_POSITION LESS 0 OR DOCTOR_ERROR)
     message(FATAL_ERROR "Archived SDK self-discovery failed:\n${DOCTOR_OUTPUT}${DOCTOR_ERROR}")
 endif ()
+
+set(WEB_SDK_LIBRARY "${SDK_ROOT}/share/huxerui/platform/web/emscripten-${WEB_EMSCRIPTEN_VERSION}/libhuxerui.a")
+if (NOT PLATFORM_ARTIFACTS_INCLUDED)
+    get_filename_component(WEB_SDK_DIRECTORY "${WEB_SDK_LIBRARY}" DIRECTORY)
+    file(MAKE_DIRECTORY "${WEB_SDK_DIRECTORY}")
+    file(WRITE "${WEB_SDK_LIBRARY}" "fixture")
+endif ()
+foreach (web_case IN ITEMS "match:${WEB_EMSCRIPTEN_VERSION}" "mismatch:99.0.0")
+    string(REPLACE ":" ";" web_case_parts "${web_case}")
+    list(GET web_case_parts 0 WEB_CASE_NAME)
+    list(GET web_case_parts 1 WEB_CASE_VERSION)
+    set(WEB_CONSUMER_SOURCE "${TEST_ROOT}/web-version-${WEB_CASE_NAME}")
+    set(WEB_CONSUMER_BUILD "${TEST_ROOT}/web-version-${WEB_CASE_NAME}-build")
+    file(MAKE_DIRECTORY "${WEB_CONSUMER_SOURCE}")
+    file(WRITE "${WEB_CONSUMER_SOURCE}/CMakeLists.txt"
+            "cmake_minimum_required(VERSION 3.20)\n"
+            "project(HuxerUIWebVersionConsumer LANGUAGES NONE)\n"
+            "set(EMSCRIPTEN TRUE)\n"
+            "set(CMAKE_SIZEOF_VOID_P 4)\n"
+            "set(EMSCRIPTEN_VERSION \"${WEB_CASE_VERSION}\")\n"
+            "find_package(HuxerUI CONFIG REQUIRED PATHS \"${SDK_ROOT}\" NO_DEFAULT_PATH)\n"
+            "get_target_property(location HuxerUI::huxerui IMPORTED_LOCATION)\n"
+            "if (NOT location STREQUAL \"${WEB_SDK_LIBRARY}\")\n"
+            "  message(FATAL_ERROR \"Unexpected Web imported library: \${location}\")\n"
+            "endif ()\n"
+    )
+    execute_process(
+            COMMAND "${CMAKE_COMMAND}" -S "${WEB_CONSUMER_SOURCE}" -B "${WEB_CONSUMER_BUILD}"
+            RESULT_VARIABLE WEB_CONSUMER_RESULT
+            OUTPUT_VARIABLE WEB_CONSUMER_OUTPUT
+            ERROR_VARIABLE WEB_CONSUMER_ERROR
+    )
+    if (NOT WEB_CONSUMER_RESULT EQUAL 0)
+        message(FATAL_ERROR
+                "Installed Web SDK (${WEB_CASE_NAME}) import failed:\n${WEB_CONSUMER_OUTPUT}${WEB_CONSUMER_ERROR}"
+        )
+    endif ()
+    string(REGEX REPLACE "[ \t\r\n]+" " " WEB_CONSUMER_ERROR_NORMALIZED "${WEB_CONSUMER_ERROR}")
+    string(FIND "${WEB_CONSUMER_ERROR_NORMALIZED}"
+            "HuxerUI SDK Web libraries were built with Emscripten ${WEB_EMSCRIPTEN_VERSION}, but the active toolchain is ${WEB_CASE_VERSION}"
+            WEB_WARNING_POSITION
+    )
+    if (WEB_CASE_NAME STREQUAL "match" AND NOT WEB_WARNING_POSITION LESS 0)
+        message(FATAL_ERROR "Matching Emscripten version emitted an unexpected warning:\n${WEB_CONSUMER_ERROR}")
+    endif ()
+    if (WEB_CASE_NAME STREQUAL "mismatch" AND WEB_WARNING_POSITION LESS 0)
+        message(FATAL_ERROR "Mismatched Emscripten version did not emit a warning:\n${WEB_CONSUMER_ERROR}")
+    endif ()
+endforeach ()
 
 file(REMOVE_RECURSE "${TEST_ROOT}")

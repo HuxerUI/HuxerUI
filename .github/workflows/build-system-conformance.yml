@@ -127,11 +127,11 @@ jobs:
           python3 -I tests/scripts/cts_test.py
           python3 -I tests/scripts/conformance_plan_test.py
 
-      # The CLI requires the Emscripten version the framework is released with, so the jobs install that one.
-      - name: Read the pinned toolchain versions
+      # Install the default Emscripten version configured for packaged SDK releases.
+      - name: Read the default toolchain versions
         id: toolchains
         run: |
-          version=$(sed -n 's/^set(HUXERUI_WEB_EMSCRIPTEN_VERSION "\(.*\)")$/\1/p' cmake/HuxerUISdk.cmake)
+          version=$(sed -n 's/^set(HUXERUI_WEB_EMSCRIPTEN_VERSION "\([^"]*\)".*/\1/p' cmake/HuxerUISdk.cmake)
           test -n "$version"
           echo "emscripten=$version" >> "$GITHUB_OUTPUT"
 

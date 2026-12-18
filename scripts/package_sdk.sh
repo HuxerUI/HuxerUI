@@ -9,7 +9,7 @@ Usage: package_sdk.sh [--build-dir <path>] [--output-dir <path>]
 
 Builds Android and Web target artifacts, plus iOS on macOS, then packages a
 complete SDK for the current host. Android SDK/NDK, Java, and Emscripten 4.0.19
-must be installed. macOS packaging also requires Xcode.
+or later must be installed. macOS packaging also requires Xcode.
 EOF
 }
 
@@ -111,18 +111,30 @@ run() {
   "$@"
 }
 
+if [ "$host_system" = Darwin ]; then
+  command -v xcodebuild >/dev/null 2>&1 || fail "'xcodebuild' is required on PATH"
+fi
+
+min_web_version=$(sed -n 's/^set(HUXERUI_WEB_MINIMUM_EMSCRIPTEN_VERSION "\([^"]*\)").*/\1/p' \
+  "$source_directory/cmake/HuxerUISdk.cmake")
+[ -n "$min_web_version" ] || fail "cannot resolve the minimum HuxerUI Web Emscripten version"
+web_version=$(emcc --version 2>&1 | awk 'match($0, /[0-9]+(\.[0-9]+)+/) { print substr($0, RSTART, RLENGTH); exit }')
+[ -n "$web_version" ] || fail "cannot parse the installed Emscripten version from 'emcc --version'"
+awk -v found="$web_version" -v required="$min_web_version" 'BEGIN {
+  nf = split(found, f, "."); nr = split(required, r, "."); n = nf > nr ? nf : nr
+  for (i = 1; i <= n; ++i) {
+    fv = (i <= nf ? f[i] + 0 : 0); rv = (i <= nr ? r[i] + 0 : 0)
+    if (fv != rv) exit(fv > rv ? 0 : 1)
+  }
+  exit 0
+}' || fail "Emscripten $min_web_version or later is required (found $web_version)"
+
 reset_owned_directory "$platform_artifact_root"
 reset_owned_directory "$web_build_directory"
 reset_owned_directory "$host_build_directory"
 if [ "$host_system" = Darwin ]; then
-  command -v xcodebuild >/dev/null 2>&1 || fail "'xcodebuild' is required on PATH"
   reset_owned_directory "$ios_build_directory"
 fi
-
-web_version=$(sed -n 's/^set(HUXERUI_WEB_EMSCRIPTEN_VERSION "\([^"]*\)").*/\1/p' \
-  "$source_directory/cmake/HuxerUISdk.cmake")
-[ -n "$web_version" ] || fail "cannot resolve the HuxerUI Web Emscripten version"
-emcc --version 2>&1 | grep "$web_version" >/dev/null || fail "Emscripten $web_version is required"
 
 android_directory="$source_directory/platform/android"
 android_properties="$android_directory/gradle.properties"
@@ -199,6 +211,7 @@ run cmake -S "$source_directory" -B "$host_build_directory" \
   -DHUXERUI_BUILD_EXAMPLES=OFF \
   -DHUXERUI_BUILD_TESTS=OFF \
   -DHUXERUI_BUILD_TESTING_LIBRARY=ON \
+  "-DHUXERUI_WEB_EMSCRIPTEN_VERSION=$web_version" \
   "-DHUXERUI_INTERNAL_SDK_ARTIFACT_ROOT=$platform_artifact_root"
 run cmake --build "$host_build_directory" --config "$configuration" --parallel "$jobs"
 run cpack --config "$host_build_directory/CPackConfig.cmake" \

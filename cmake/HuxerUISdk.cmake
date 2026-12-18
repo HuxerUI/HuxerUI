@@ -7,7 +7,8 @@ include_guard(GLOBAL)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-set(HUXERUI_WEB_EMSCRIPTEN_VERSION "4.0.19")
+set(HUXERUI_WEB_MINIMUM_EMSCRIPTEN_VERSION "4.0.19")
+set(HUXERUI_WEB_EMSCRIPTEN_VERSION "6.0.13" CACHE STRING "Emscripten version of packaged Web artifacts")
 
 if (ANDROID)
     if (NOT ANDROID_ABI STREQUAL "arm64-v8a")

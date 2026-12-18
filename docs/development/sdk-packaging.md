@@ -14,7 +14,7 @@ Packaging runs `:HuxerUI:assembleRelease -PhuxeruiBuildNative=false` (or Debug) 
 
 ## Requirements
 
-Install the host compiler/SDK, CMake, Ninja (for Android) and the host generator, Android SDK/NDK/Java (for the Gradle wrapper), the Emscripten version pinned by `HUXERUI_WEB_EMSCRIPTEN_VERSION` in `cmake/HuxerUISdk.cmake`, and Xcode on macOS. Packaging scripts validate all required outputs and abort instead of producing a partial SDK.
+Install the host compiler/SDK, CMake, Ninja (for Android) and the host generator, Android SDK/NDK/Java (for the Gradle wrapper), Emscripten 4.0.19 or later (local packaging records the active `emcc` version, while release CI uses the default `HUXERUI_WEB_EMSCRIPTEN_VERSION` in `cmake/HuxerUISdk.cmake`), and Xcode on macOS. Packaging scripts validate all required outputs and abort instead of producing a partial SDK.
 
 ## Build an archive
 

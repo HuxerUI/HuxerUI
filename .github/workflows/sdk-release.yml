@@ -171,9 +171,15 @@ jobs:
         run: |
           chmod +x scripts/build_tools.sh
           sh scripts/build_tools.sh --platform linux --architecture x86_64
+      - name: Read Emscripten version
+        id: emscripten
+        run: |
+          version=$(sed -n 's/^set(HUXERUI_WEB_EMSCRIPTEN_VERSION "\([^"]*\)".*/\1/p' cmake/HuxerUISdk.cmake)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: mymindstorm/setup-emsdk@v14
         with:
-          version: 4.0.19
+          version: ${{ steps.emscripten.outputs.version }}
       - name: Build Web artifacts
         run: |
           emcmake cmake -S . -B build-web \
@@ -187,11 +193,10 @@ jobs:
             -DHUXERUI_BUILD_TESTING_LIBRARY=ON \
             -DHUXERUI_BUILD_TESTS=OFF
           cmake --build build-web --target huxerui_static huxerui_testing --parallel 4
-          mkdir -p "${RUNNER_TEMP}/huxerui-platform-artifacts/web/emscripten-4.0.19"
-          cp build-web/lib/libhuxerui_static.a \
-            "${RUNNER_TEMP}/huxerui-platform-artifacts/web/emscripten-4.0.19/libhuxerui.a"
-          cp build-web/lib/libhuxerui_testing.a \
-            "${RUNNER_TEMP}/huxerui-platform-artifacts/web/emscripten-4.0.19/libhuxerui_testing.a"
+          web_dir="${RUNNER_TEMP}/huxerui-platform-artifacts/web/emscripten-${{ steps.emscripten.outputs.version }}"
+          mkdir -p "${web_dir}"
+          cp build-web/lib/libhuxerui_static.a "${web_dir}/libhuxerui.a"
+          cp build-web/lib/libhuxerui_testing.a "${web_dir}/libhuxerui_testing.a"
       - name: Upload Web artifacts
         uses: actions/upload-artifact@v4
         with:

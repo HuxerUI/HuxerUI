@@ -1,21 +1,196 @@
 #include "support.h"
 
+#include <cstdlib>
+
+#include "toolchain.h"
+
 using namespace huxerui::cli::test;
+
+namespace {
+
+class ScopedEnvironmentVariable final {
+public:
+  ScopedEnvironmentVariable(std::string_view name, std::string_view value)
+      : name_(name), previous_(huxerui::cli::ReadEnvironmentVariable(name)) {
+    huxerui::cli::SetProcessEnvironmentVariable(name_, value);
+  }
+
+  ~ScopedEnvironmentVariable() {
+    if (previous_) {
+      huxerui::cli::SetProcessEnvironmentVariable(name_, *previous_);
+      return;
+    }
+#if defined(_WIN32)
+    _putenv_s(name_.c_str(), "");
+#else
+    unsetenv(name_.c_str());
+#endif
+  }
+
+  ScopedEnvironmentVariable(const ScopedEnvironmentVariable&) = delete;
+  ScopedEnvironmentVariable& operator=(const ScopedEnvironmentVariable&) = delete;
+
+private:
+  std::string name_;
+  std::optional<std::string> previous_;
+};
+
+void WriteStubTool(const std::filesystem::path& directory, std::string_view name, std::string_view output) {
+  std::filesystem::create_directories(directory);
+#if defined(_WIN32)
+  const std::filesystem::path script = directory / (std::string(name) + ".cmd");
+  std::ofstream(script) << "@echo off\r\necho " << output << "\r\n";
+#else
+  const std::filesystem::path script = directory / name;
+  std::ofstream(script) << "#!/bin/sh\nprintf '%s\\n' '" << output << "'\n";
+  std::filesystem::permissions(script, std::filesystem::perms::owner_all);
+#endif
+}
+
+void PopulateBaseWebHostTools(const std::filesystem::path& bin_directory) {
+  WriteStubTool(bin_directory, huxerui::cli::CurrentHostId() == "windows" ? "python" : "python3", "Python 3.12.10");
+#if !defined(_WIN32)
+  const std::filesystem::path env_wrapper = bin_directory / "env";
+  std::ofstream(env_wrapper) << "#!/bin/sh\nexec /usr/bin/env \"$@\"\n";
+  std::filesystem::permissions(env_wrapper, std::filesystem::perms::owner_all);
+#endif
+}
+
+#if !defined(_WIN32)
+void WriteManagedPosixEmsdk(const std::filesystem::path& root, std::string_view version) {
+  std::filesystem::create_directories(root / "bin");
+  std::ofstream(root / ".emscripten") << "LLVM_ROOT = '" << root.generic_string() << "'\n";
+  WriteStubTool(root, "emsdk", "emsdk 6.0.13");
+  WriteStubTool(root / "bin", "emcc", "emcc (Emscripten gcc/clang-like replacement) " + std::string(version));
+  WriteStubTool(root / "bin", "emcmake", "emcmake");
+  const std::filesystem::path env_script = root / "emsdk_env.sh";
+  std::ofstream(env_script) << "export EMSDK=\"$PWD\"\nexport PATH=\"$PWD/bin:$PATH\"\n";
+}
+#endif
+
+} // namespace
 
 TEST_CASE("HuxerUICliWebDiagnosisUsesTheSelectedSdkArchiveVersion") {
   using namespace huxerui::cli;
   TemporaryDirectory temporary;
-  const auto archive = temporary.Path() / "share/huxerui/platform/web/emscripten-6.0.5/libhuxerui.a";
+  const std::filesystem::path user_root = temporary.Path() / "user";
+  const std::filesystem::path bin_directory = temporary.Path() / "bin";
+  std::filesystem::create_directories(user_root);
+  PopulateBaseWebHostTools(bin_directory);
+  const ScopedEnvironmentVariable scoped_home("HOME", user_root.string());
+  const ScopedEnvironmentVariable scoped_xdg("XDG_DATA_HOME", user_root.string());
+  const ScopedEnvironmentVariable scoped_appdata("LOCALAPPDATA", user_root.string());
+  const ScopedEnvironmentVariable scoped_emsdk("EMSDK", "");
+  const ScopedPath scoped_path(bin_directory);
+
+  const auto archive = temporary.Path() / "sdk/share/huxerui/platform/web/emscripten-6.0.13/libhuxerui.a";
   std::filesystem::create_directories(archive.parent_path());
   std::ofstream(archive) << "fixture";
   EnvironmentRequest request;
-  request.sdk_home = temporary.Path();
-  const auto diagnostics = FindPlatformDriver("web")->DiagnoseEnvironment(request);
+  request.sdk_home = temporary.Path() / "sdk";
+  const PlatformDriver* web = FindPlatformDriver("web");
+  REQUIRE(web != nullptr);
 
-  const auto compiler = std::ranges::find(diagnostics, std::string_view{"emcc"}, &EnvironmentDiagnostic::id);
-  REQUIRE(compiler != diagnostics.end());
-  REQUIRE(compiler->required_version == "6.0.5");
-  REQUIRE(compiler->host_toolchain);
+  WriteStubTool(bin_directory, "emcc", "emcc (Emscripten gcc/clang-like replacement) 7.0.5");
+  WriteStubTool(bin_directory, "emcmake", "emcmake");
+  const auto mismatched = web->DiagnoseEnvironment(request);
+  const auto mismatched_compiler = std::ranges::find(mismatched, std::string_view{"emcc"}, &EnvironmentDiagnostic::id);
+  REQUIRE(mismatched_compiler != mismatched.end());
+  REQUIRE(mismatched_compiler->required_version == "6.0.13");
+  REQUIRE(mismatched_compiler->host_toolchain);
+  REQUIRE(mismatched_compiler->status == EnvironmentDiagnosticStatus::Missing);
+  REQUIRE(mismatched_compiler->detail.find("found 7.0.5; this SDK requires 6.0.13") != std::string::npos);
+  REQUIRE_THROWS_WITH(web->ResolveEnvironment(request),
+                      Catch::Matchers::ContainsSubstring("the selected HuxerUI SDK requires Emscripten 6.0.13"));
+  const auto actions = web->PlanSetup(mismatched, request);
+  const auto install_action = std::ranges::find(actions, std::string_view{"install_emscripten"}, &SetupAction::id);
+  REQUIRE(install_action != actions.end());
+  REQUIRE(install_action->description == "Install and activate Emscripten 6.0.13");
+
+  WriteStubTool(bin_directory, "emcc", "emcc (Emscripten gcc/clang-like replacement) 6.0.13");
+  const auto matched = web->DiagnoseEnvironment(request);
+  const auto matched_compiler = std::ranges::find(matched, std::string_view{"emcc"}, &EnvironmentDiagnostic::id);
+  REQUIRE(matched_compiler != matched.end());
+  REQUIRE(matched_compiler->status == EnvironmentDiagnosticStatus::Ready);
+  REQUIRE(matched_compiler->version == "6.0.13");
+  REQUIRE(web->PlanSetup(matched, request).empty());
+  REQUIRE_NOTHROW(web->ResolveEnvironment(request));
+}
+
+TEST_CASE("HuxerUICliWebSourceModeAcceptsMinimumOrNewerEmscripten") {
+  using namespace huxerui::cli;
+  TemporaryDirectory temporary;
+  const std::filesystem::path user_root = temporary.Path() / "user";
+  const std::filesystem::path bin_directory = temporary.Path() / "bin";
+  std::filesystem::create_directories(user_root);
+  PopulateBaseWebHostTools(bin_directory);
+  const ScopedEnvironmentVariable scoped_home("HOME", user_root.string());
+  const ScopedEnvironmentVariable scoped_xdg("XDG_DATA_HOME", user_root.string());
+  const ScopedEnvironmentVariable scoped_appdata("LOCALAPPDATA", user_root.string());
+  const ScopedEnvironmentVariable scoped_emsdk("EMSDK", "");
+  const ScopedPath scoped_path(bin_directory);
+
+  const PlatformDriver* web = FindPlatformDriver("web");
+  REQUIRE(web != nullptr);
+  WriteStubTool(bin_directory, "emcmake", "emcmake");
+
+  EnvironmentRequest source_checkout_request;
+  source_checkout_request.sdk_home = HUXERUI_TEST_SOURCE_DIRECTORY;
+  const std::array requests{
+      source_checkout_request,
+      EnvironmentRequest{},
+  };
+  for (const EnvironmentRequest& request : requests) {
+    for (const std::string_view accepted_version : {"4.0.19", "6.0.5-git", "7.0.5"}) {
+      WriteStubTool(bin_directory, "emcc",
+                    "emcc (Emscripten gcc/clang-like replacement) " + std::string(accepted_version));
+      const auto diagnostics = web->DiagnoseEnvironment(request);
+      const auto compiler = std::ranges::find(diagnostics, std::string_view{"emcc"}, &EnvironmentDiagnostic::id);
+      REQUIRE(compiler != diagnostics.end());
+      REQUIRE(compiler->required_version == "4.0.19");
+      REQUIRE(compiler->status == EnvironmentDiagnosticStatus::Ready);
+      REQUIRE(web->PlanSetup(diagnostics, request).empty());
+      REQUIRE_NOTHROW(web->ResolveEnvironment(request));
+    }
+
+    WriteStubTool(bin_directory, "emcc", "emcc (Emscripten gcc/clang-like replacement) 3.1.70");
+    const auto outdated = web->DiagnoseEnvironment(request);
+    const auto outdated_compiler = std::ranges::find(outdated, std::string_view{"emcc"}, &EnvironmentDiagnostic::id);
+    REQUIRE(outdated_compiler != outdated.end());
+    REQUIRE(outdated_compiler->required_version == "4.0.19");
+    REQUIRE(outdated_compiler->status == EnvironmentDiagnosticStatus::Missing);
+    REQUIRE_THROWS_WITH(web->ResolveEnvironment(request),
+                        Catch::Matchers::ContainsSubstring("HuxerUI Web requires Emscripten 4.0.19 or later"));
+    const auto actions = web->PlanSetup(outdated, request);
+    const auto install_action = std::ranges::find(actions, std::string_view{"install_emscripten"}, &SetupAction::id);
+    REQUIRE(install_action != actions.end());
+    REQUIRE(install_action->description == "Install and activate Emscripten 6.0.13");
+  }
+
+#if !defined(_WIN32)
+  std::filesystem::remove(bin_directory / "emcc");
+  std::filesystem::remove(bin_directory / "emcmake");
+  const std::filesystem::path managed_root = detail::ManagedToolDirectory();
+  REQUIRE_FALSE(managed_root.empty());
+  WriteManagedPosixEmsdk(managed_root / "emsdk/6.0.5", "6.0.5");
+  WriteManagedPosixEmsdk(managed_root / "emsdk/6.0.9", "6.0.9");
+  EnvironmentRequest source_request;
+  source_request.sdk_home = HUXERUI_TEST_SOURCE_DIRECTORY;
+  const auto managed_diagnostics = web->DiagnoseEnvironment(source_request);
+  const auto managed_compiler =
+      std::ranges::find(managed_diagnostics, std::string_view{"emcc"}, &EnvironmentDiagnostic::id);
+  const auto managed_emsdk =
+      std::ranges::find(managed_diagnostics, std::string_view{"emsdk"}, &EnvironmentDiagnostic::id);
+  REQUIRE(managed_compiler != managed_diagnostics.end());
+  REQUIRE(managed_compiler->status == EnvironmentDiagnosticStatus::Ready);
+  REQUIRE(managed_compiler->version == "6.0.9");
+  REQUIRE(managed_emsdk != managed_diagnostics.end());
+  REQUIRE(managed_emsdk->status == EnvironmentDiagnosticStatus::Ready);
+  REQUIRE(managed_emsdk->path == managed_root / "emsdk/6.0.9/emsdk");
+  REQUIRE(web->PlanSetup(managed_diagnostics, source_request).empty());
+  const ProcessEnvironment resolved_env = web->ResolveEnvironment(source_request);
+  REQUIRE_FALSE(resolved_env.empty());
+#endif
 }
 
 TEST_CASE("HuxerUICliCreatesWebPlatformShell") {

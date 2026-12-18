@@ -119,6 +119,12 @@ elseif (ANDROID)
         endforeach ()
     endif ()
 elseif (EMSCRIPTEN)
+    if (DEFINED EMSCRIPTEN_VERSION AND NOT EMSCRIPTEN_VERSION VERSION_EQUAL "@HUXERUI_WEB_EMSCRIPTEN_VERSION@")
+        message(WARNING
+                "HuxerUI SDK Web libraries were built with Emscripten @HUXERUI_WEB_EMSCRIPTEN_VERSION@, "
+                "but the active toolchain is ${EMSCRIPTEN_VERSION}"
+        )
+    endif ()
     if (_HUXERUI_WANT_STATIC)
         set_and_check(HUXERUI_WEB_LIBRARY
                 "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_DATADIR@/huxerui/platform/web/emscripten-@HUXERUI_WEB_EMSCRIPTEN_VERSION@/libhuxerui.a"
