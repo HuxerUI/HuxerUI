@@ -15,6 +15,7 @@ target_sources(huxerui_windows_tests PRIVATE
         file.cpp
         global_shortcut.cpp
         http.cpp
+        manipulation_frames.cpp
         platform_module.cpp
         platform_view.cpp
         renderer.cpp
