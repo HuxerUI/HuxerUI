@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -161,6 +162,25 @@ public:
 private:
   std::unordered_set<std::uint32_t> pressed_keys_;
   std::unordered_set<std::uint32_t> filtered_keys_;
+};
+
+class LinuxKineticScroll final {
+public:
+  Point Scroll(UiWindow& window, const ScrollInputEvent& event, float scale, bool touchpad, double now);
+
+  void Release(UiWindow& window, double vx, double vy, double now, bool animations_enabled);
+
+  void Cancel(UiWindow& window);
+
+private:
+  struct Sample {
+    std::uint64_t target = 0;
+    double timestamp = 0;
+    float scale = 1.0F;
+  };
+
+  std::array<Sample, 2> samples_{};
+  std::array<std::uint64_t, 2> coasting_{};
 };
 
 class GlobalShortcutTransport;

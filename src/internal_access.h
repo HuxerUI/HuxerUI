@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -98,6 +99,14 @@ struct InternalAccess {
   static void InvalidateTextMetrics(UiWindow& ui_window);
 #endif
   static const ScrollPhysics& DefaultScrollPhysics(const UiWindow& ui_window) noexcept;
+
+  // Only containers that actually moved can receive a platform release velocity.
+  using ScrollTargets = std::array<std::uint64_t, 2>;
+  static Point DispatchScrollInput(UiWindow& window, const ScrollInputEvent& event, ScrollTargets* targets);
+
+  static bool StartScrollMomentum(UiWindow& window, std::uint64_t target, Axis axis, float velocity);
+
+  static void CancelScrollMomentum(UiWindow& window, std::uint64_t target, Axis axis);
 
   static void NotifyScrollActivity(UiWindow& ui_window, MountedNode& node, const ScrollActivity& activity);
 
