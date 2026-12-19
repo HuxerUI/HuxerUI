@@ -840,7 +840,10 @@ struct AndroidRenderer::GpuBackdropRenderer {
       for (const auto& batch : source) count += batch.size();
       commands.reserve(count);
       for (auto& batch : source) {
-        for (auto& draw : batch) draw.command = &commands.emplace_back(*draw.command);
+        for (auto& draw : batch) {
+          draw.command = &commands.emplace_back(*draw.command);
+          draw.opacity_groups.clear();
+        }
       }
       batches = std::move(source);
     }
@@ -1478,7 +1481,7 @@ void AndroidRenderer::Initialize(JNIEnv* environment, jclass view_class) {
   pop_transform_ = environment->GetMethodID(view_class, "popTransform", "(Landroid/graphics/Canvas;)V");
 
   begin_backdrop_ = environment->GetMethodID(
-      view_class, "beginBackdropCanvas", "(Landroid/graphics/Canvas;I)Landroid/graphics/Canvas;");
+      view_class, "beginBackdropCanvas", "(Landroid/graphics/Canvas;IIIII)Landroid/graphics/Canvas;");
   finish_backdrop_ = environment->GetMethodID(
       view_class, "finishBackdropCanvas", "(Landroid/graphics/Canvas;Landroid/graphics/Canvas;F)V");
   backdrop_crop_pixels_ = environment->GetMethodID(
@@ -1615,10 +1618,16 @@ bool AndroidRenderer::RenderSceneNode(
     range->subtrees = range->subtrees.subspan(1);
   }
 
-  if (apply_opacity && opacity < 1.0F && range != nullptr && !range->batches.empty() &&
-      RenderSceneHasBackdrop(&node)) {
-    auto readable = android::LocalRef<jobject>(
-        environment, environment->CallObjectMethod(view, begin_backdrop_, canvas, 0));
+  Rect sample;
+  if (apply_opacity && opacity < 1.0F && range != nullptr && !range->batches.empty()) {
+    const auto remaining = std::span{range->batches}.subspan(range->batch_index);
+    sample = BackdropGroupBounds(node, remaining, range->scale).Intersection(
+        {0, 0, static_cast<float>(range->width), static_cast<float>(range->height)});
+  }
+  if (!sample.IsEmpty()) {
+    auto readable = android::LocalRef<jobject>(environment, environment->CallObjectMethod(
+        view, begin_backdrop_, canvas, 0, static_cast<jint>(sample.x), static_cast<jint>(sample.y),
+        static_cast<jint>(sample.width), static_cast<jint>(sample.height)));
     if (environment->ExceptionCheck()) return false;
     if (readable) {
       if (!RenderSceneNode(environment, view, readable.Get(), node, range, false)) return false;
@@ -2340,7 +2349,7 @@ void AndroidRenderer::DrawSlice(
       }
       if (environment->ExceptionCheck()) return;
       auto readable = android::LocalRef<jobject>(environment, environment->CallObjectMethod(
-          view, begin_backdrop_, canvas, background ? 1 : 2));
+          view, begin_backdrop_, canvas, background ? 1 : 2, 0, 0, 0, 0));
       if (environment->ExceptionCheck()) return;
       if (readable) {
         range.replay_stacks = true;

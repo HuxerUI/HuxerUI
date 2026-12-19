@@ -359,6 +359,31 @@ void main() {
   return Emval.toHandle(state);
 });
 
+EM_JS(void, CompositeBackdropGroup,
+      (emscripten::EM_VAL target, emscripten::EM_VAL group, float opacity, float x, float y, float w, float h), {
+  const context = Emval.toValue(target);
+  const canvas = Emval.toValue(group);
+  context.save();
+  try {
+    context.resetTransform();
+    context.globalAlpha *= opacity;
+    // The inherited pixels already contain the parent. Interpolate both color and alpha there.
+    context.globalCompositeOperation = "destination-out";
+    context.fillStyle = "black";
+    context.fillRect(x, y, w, h);
+    context.globalCompositeOperation = "lighter";
+    context.drawImage(canvas, x, y, w, h, x, y, w, h);
+    context.globalCompositeOperation = "source-over";
+    const outside = new Path2D();
+    outside.rect(0, 0, canvas.width, canvas.height);
+    outside.rect(x, y, w, h);
+    context.clip(outside, "evenodd");
+    context.drawImage(canvas, 0, 0);
+  } finally {
+    context.restore();
+  }
+});
+
 EM_JS(void, DrawExteriorShadow,
       (emscripten::EM_VAL target, emscripten::EM_VAL source, emscripten::EM_VAL outline, emscripten::EM_VAL layer,
        const char* color, float blur, float dx, float dy, float x, float y, float width, float height), {
@@ -1608,14 +1633,19 @@ void WebRenderer::RenderSceneNode(const RenderNode& node, CommandRange* range, b
     return;
   }
 
-  if (apply_opacity && opacity < 1.0F && range != nullptr && range->batch_index < range->batches.size() &&
-      RenderSceneHasBackdrop(&node)) {
+  Rect sample;
+  if (apply_opacity && opacity < 1.0F && range != nullptr) {
+    sample = BackdropGroupBounds(node, std::span{range->batches}.subspan(range->batch_index), display_scale_);
+  }
+  if (!sample.IsEmpty()) {
     val canvas = val::global("document").call<val>("createElement", std::string("canvas"));
     canvas.set("width", context_["canvas"]["width"]);
     canvas.set("height", context_["canvas"]["height"]);
     val parent = context_;
     context_ = canvas.call<val>("getContext", std::string("2d"));
     try {
+      context_.call<void>("drawImage", parent["canvas"], sample.x, sample.y, sample.width, sample.height,
+                          sample.x, sample.y, sample.width, sample.height);
       context_.call<void>("setTransform", parent.call<val>("getTransform"));
       RenderSceneNode(node, range, false);
     } catch (...) {
@@ -1623,11 +1653,8 @@ void WebRenderer::RenderSceneNode(const RenderNode& node, CommandRange* range, b
       throw;
     }
     context_ = std::move(parent);
-    context_.call<void>("save");
-    context_.call<void>("setTransform", 1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
-    context_.set("globalAlpha", context_["globalAlpha"].as<double>() * opacity);
-    context_.call<void>("drawImage", canvas, 0.0, 0.0);
-    context_.call<void>("restore");
+    CompositeBackdropGroup(context_.as_handle(), canvas.as_handle(), opacity,
+                           sample.x, sample.y, sample.width, sample.height);
     return;
   }
 

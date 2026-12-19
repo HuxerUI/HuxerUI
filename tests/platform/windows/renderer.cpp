@@ -286,4 +286,54 @@ float4 huxerui_backdrop(HuxerUIBackdropInput data) {
   CHECK(RedAt(tiny_pixels, 1, 1) == Catch::Approx(40).margin(2));
 }
 
+TEST_CASE("Win32BackdropRespectsNestedClipsAndTransparentGroups", "[paint-resources]") {
+  detail::Win32Renderer renderer{detail::Win32Renderer::Offscreen{}};
+  constexpr Rect bounds{0, 0, 160, 160};
+  RenderNode root, group;
+  root.children = {&group};
+  root.child_clips = {PushClipCommand{{16, 16, 128, 128}, 60}};
+  PaintContext background(root.content, bounds);
+  for (int x = 0; x < 160; ++x) {
+    const int gray = x % 2 ? 0 : 255;
+    background.DrawRect({static_cast<float>(x), 0, 1, 160}, Color::Rgb(gray, gray, gray, 0.5F));
+  }
+  background.Finish();
+
+  group.offset = {8, 8};
+  PaintContext paint(group.content, bounds);
+  // The white square is entirely outside the rounded corner, but inside the blur's sampling footprint.
+  paint.DrawRect({8, 8, 16, 16}, Color::White());
+  paint.DrawRect({64, 40, 36, 64}, Color::Rgb(0, 0, 0, 0.5F));
+  paint.PushClip({0, 0, 144, 100});
+  paint.PushPathClip(Path::RoundedRect({0, 0, 104, 144}, {12}));
+  paint.PushTransform({.translate_x = -8, .translate_y = -8});
+  paint.DrawBackdrop(bounds, BackdropFilter::GaussianBlur(8.0F));
+  paint.PopTransform();
+  paint.PopClip();
+  paint.PopClip();
+  paint.Finish();
+
+  RenderFrame frame{.scene = {&root}, .damage = {.full = true}};
+  for (const float opacity : {1.0F, 0.999F, 0.5F}) {
+    CAPTURE(opacity);
+    group.opacity = opacity;
+    ++frame.revision;
+    const auto image = renderer.Rasterize(frame, bounds, 1.0F);
+    REQUIRE(image.HasValue());
+    const auto alpha = [&](int x, int y) {
+      return std::to_integer<int>(image.Pixels()[(y * 160 + x) * 4 + 3]);
+    };
+    const auto contrast = [&](int x, int y) { return RedAt(image, x, y) - RedAt(image, x + 1, y); };
+    CHECK(contrast(40, 60) == Catch::Approx(255 * (1 - opacity)).margin(5));
+    CHECK(contrast(18, 18) == 255);
+    CHECK(contrast(108, 32) == Catch::Approx(255 * (1 - opacity)).margin(5));
+    CHECK(contrast(114, 32) == 255);
+    CHECK(contrast(56, 104) == Catch::Approx(255 * (1 - opacity)).margin(5));
+    CHECK(contrast(56, 110) == 255);
+    CHECK(alpha(34, 34) == Catch::Approx(128).margin(2));
+    CHECK(alpha(40, 60) == Catch::Approx(128).margin(2));
+    CHECK(alpha(90, 80) == Catch::Approx(128 + 64 * opacity).margin(3));
+  }
+}
+
 } // namespace huxerui::test

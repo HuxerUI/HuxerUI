@@ -2276,9 +2276,9 @@ public final class HuxerUIView extends ViewGroup {
         return density;
     }
 
-    private Canvas beginBackdropCanvas(Canvas parent, int layer) {
+    private Canvas beginBackdropCanvas(Canvas parent, int layer, int x, int y, int width, int height) {
         return ensureBackdropFallback().beginCanvas(
-                parent, getWidth(), getHeight(), density, layer, captureBackdropBootstrap);
+                parent, getWidth(), getHeight(), density, layer, captureBackdropBootstrap, x, y, width, height);
     }
 
     private void finishBackdropCanvas(Canvas parent, Canvas capture, float opacity) {

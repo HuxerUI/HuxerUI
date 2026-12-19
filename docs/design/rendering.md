@@ -61,7 +61,9 @@ Built-in nodes, `NodeExtension` paint phases, and `Canvas` record commands throu
 
 ## Backdrop filters
 
-The `Backdrop` modifier and `PaintContext::DrawBackdrop()` emit `DrawBackdropCommand`, sampling already-composed pixels in the current drawing slice and opacity group (`PlatformView` and independently composed textures act as sampling boundaries) and replacing the covered region with premultiplied sRGB RGBA under the active clip, transform, and corner radii.
+The `Backdrop` modifier and `PaintContext::DrawBackdrop()` emit `DrawBackdropCommand`, sampling already-composed pixels in the current drawing slice and replacing the covered region with premultiplied sRGB RGBA under the active clip, transform, and corner radii. `PlatformView` and independently composed textures act as sampling boundaries.
+
+An opacity group inherits the backdrop behind its filters, including their sampling outsets. Each filter sees that backdrop plus earlier paint in the group. Within the inherited region, interpolate the original and completed pixels in premultiplied RGBA by the group opacity. This avoids counting the background twice on translucent targets.
 
 `BackdropShader` holds backend fragment variants (`GlslEs100` baseline Android/Web, `GlslEs300`, `Glsl` 1.50 Linux, `Hlsl` Windows, `Metal` macOS/iOS) sharing one parameter count and layout. The SDK wrapper supplies `HuxerUIBackdropInput` (`position`, `size`, `corner_radii` TL/TR/BR/BL in local logical pixels), `huxerui_parameter()` (constant index in GLSL ES 1.00), `huxerui_sample_backdrop()`, and `huxerui_sample_blurred_backdrop()` (clamped to destination expanded by `BackdropFilter::Sampling::outsets`). `FromSources()` copies shader source and `FromShader()` copies per-draw parameters (reuse the program to animate); backends cache compiled programs and fall back to Gaussian blur or original pixels when shader execution or readable capture is unavailable.
 

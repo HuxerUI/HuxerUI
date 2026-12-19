@@ -5,11 +5,15 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
+import android.graphics.Region;
 import java.nio.ByteBuffer;
 
 final class HuxerUIBackdropFallback {
     private static final class BackdropCanvas extends Canvas {
         final Bitmap bitmap;
+        final Rect sample = new Rect();
+        BackdropCanvas child;
 
         BackdropCanvas(int width, int height) {
             this(Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888));
@@ -22,71 +26,69 @@ final class HuxerUIBackdropFallback {
     }
 
     private BackdropCanvas rootCanvas;
-    private BackdropCanvas groupCanvas;
     private Bitmap cropBitmap;
     private ByteBuffer buffer;
     private final Canvas cropCanvas = new Canvas();
     private final Paint opacityPaint = new Paint();
     private final Paint replacePaint = new Paint();
+    private final Paint fadePaint = new Paint();
+    private final Paint addPaint = new Paint();
 
     HuxerUIBackdropFallback() {
         replacePaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC));
+        fadePaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
+        addPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.ADD));
     }
 
     static boolean isBackdropCanvas(Canvas canvas) {
         return canvas instanceof BackdropCanvas;
     }
 
-    Canvas beginCanvas(Canvas parent, int width, int height, float density, int layer, boolean bootstrap) {
-        final boolean group = layer == 0;
-        final BackdropCanvas capture;
-        if (group && (parent instanceof BackdropCanvas)) {
-            if (groupCanvas == null || groupCanvas.bitmap.getWidth() != width ||
-                    groupCanvas.bitmap.getHeight() != height) {
-                groupCanvas = new BackdropCanvas(width, height);
-            }
-            capture = groupCanvas;
+    Canvas beginCanvas(Canvas parent, int width, int height, float density, int layer, boolean bootstrap,
+                       int x, int y, int sampleWidth, int sampleHeight) {
+        if (layer == 0) {
+            if (!(parent instanceof BackdropCanvas)) return null;
+            // Nested groups must not clear an ancestor that is still being painted.
+            final BackdropCanvas source = (BackdropCanvas) parent;
+            if (source.child == null) source.child = new BackdropCanvas(width, height);
+            final BackdropCanvas capture = source.child;
             resetCanvas(capture);
             capture.bitmap.eraseColor(0);
+            capture.sample.set(x, y, x + sampleWidth, y + sampleHeight);
+            capture.drawBitmap(source.bitmap, capture.sample, capture.sample, replacePaint);
             capture.setMatrix(parent.getMatrix());
             capture.clipRect(parent.getClipBounds());
-        } else if (!group && !bootstrap) {
-            if (rootCanvas == null || rootCanvas.bitmap.getWidth() != width ||
-                    rootCanvas.bitmap.getHeight() != height) {
-                rootCanvas = new BackdropCanvas(width, height);
-            }
-            capture = rootCanvas;
-            resetCanvas(capture);
-            if (layer == 1) {
-                capture.drawColor(0xFFF7F8FA);
-            } else {
-                capture.bitmap.eraseColor(0);
-            }
-            capture.scale(density, density);
-        } else {
-            capture = new BackdropCanvas(width, height);
-            if (group) {
-                capture.setMatrix(parent.getMatrix());
-                capture.clipRect(parent.getClipBounds());
-            } else {
-                if (layer == 1) {
-                    capture.drawColor(0xFFF7F8FA);
-                }
-                capture.scale(density, density);
-            }
+            return capture;
         }
+        if (!bootstrap && (rootCanvas == null || rootCanvas.bitmap.getWidth() != width ||
+                rootCanvas.bitmap.getHeight() != height)) {
+            rootCanvas = new BackdropCanvas(width, height);
+        }
+        final BackdropCanvas capture = bootstrap ? new BackdropCanvas(width, height) : rootCanvas;
+        resetCanvas(capture);
+        capture.bitmap.eraseColor(layer == 1 ? 0xFFF7F8FA : 0);
+        capture.scale(density, density);
         return capture;
     }
 
     Bitmap finishCanvas(Canvas parent, Canvas capture, float density, float opacity) {
         final Bitmap result = ((BackdropCanvas) capture).bitmap;
         final int saved = parent.save();
+        final int alpha = Math.round(opacity * 255.0f);
         if (parent instanceof BackdropCanvas) {
             parent.setMatrix(null);
+            final Rect sample = ((BackdropCanvas) capture).sample;
+            // The sample already includes the parent. DST_OUT and ADD interpolate premultiplied color
+            // and alpha there. Exclude it from the ordinary draw below to avoid blending it twice.
+            fadePaint.setAlpha(alpha);
+            addPaint.setAlpha(alpha);
+            parent.drawRect(sample, fadePaint);
+            parent.drawBitmap(result, sample, sample, addPaint);
+            parent.clipRect(sample, Region.Op.DIFFERENCE);
         } else {
             parent.scale(1.0f / density, 1.0f / density);
         }
-        opacityPaint.setAlpha(Math.round(opacity * 255.0f));
+        opacityPaint.setAlpha(alpha);
         parent.drawBitmap(result, 0.0f, 0.0f, opacityPaint);
         parent.restoreToCount(saved);
         return result;

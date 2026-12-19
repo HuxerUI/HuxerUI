@@ -130,7 +130,7 @@ toolbar.With(
 );
 ```
 
-Gaussian sigma is in logical pixels. `PaintContext::DrawBackdrop(rect, filter, radii)` applies the same filter inside a `Canvas`, sampling within the current drawing slice and opacity group (bounded by `PlatformView` and independent surfaces). Libraries can define custom effects with `BackdropShader::FromSources()`; see [Backdrop filters](../design/rendering.md#backdrop-filters).
+Gaussian sigma is in logical pixels. `PaintContext::DrawBackdrop(rect, filter, radii)` applies the same filter inside a `Canvas`. Filters can sample behind an opacity group throughout a fade. Sampling stops at `PlatformView` and independently composed surfaces. Libraries can define custom effects with `BackdropShader::FromSources()`. See [Backdrop filters](../design/rendering.md#backdrop-filters).
 
 ## Animation
 

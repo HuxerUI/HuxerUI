@@ -114,6 +114,41 @@ TEST_CASE("Outer shadows meet the original silhouette without filling it or addi
   CHECK(brightest <= 65);
 }
 
+TEST_CASE("Backdrop fades interpolate the parent and filtered pixels without accumulating alpha") {
+  const Rect bounds{0, 0, 128, 80};
+  RenderNode root, group, panel;
+  root.children = {&group};
+  group.children = {&panel};
+  PaintContext background(root.content, bounds);
+  for (int x = 0; x < 128; ++x) {
+    const int gray = x % 2 ? 0 : 255;
+    background.DrawRect({static_cast<float>(x), 0, 1, 80}, Color::Rgb(gray, gray, gray, 0.5F));
+  }
+  background.Finish();
+  PaintContext paint(panel.content, bounds);
+  paint.DrawBackdrop({32, 16, 64, 48}, BackdropFilter::GaussianBlur(3.0F));
+  paint.Finish();
+
+  auto renderer = detail::OffscreenRenderer::Create();
+  RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true, .rects = {}}};
+  const auto render = [&](float outer, float inner) {
+    group.opacity = outer;
+    panel.opacity = inner;
+    ++frame.revision;
+    const auto image = renderer->RenderBitmap(frame, bounds, 1.0F);
+    REQUIRE(image.Succeeded());
+    const auto pixels = image->Pixels();
+    const auto channel = [&](int x, int c) { return std::to_integer<int>(pixels[(40 * 128 + x) * 4 + c]); };
+    for (const int x : {8, 30, 64}) CHECK(channel(x, 3) == Catch::Approx(128).margin(3));
+    return channel(64, 0) - channel(65, 0);
+  };
+  // Use the full-opacity result as the reference even on hosts without a readable filter backend.
+  const int filtered = render(1.0F, 1.0F);
+  CHECK(render(0.999F, 1.0F) == Catch::Approx(filtered).margin(5));
+  CHECK(render(0.5F, 1.0F) == Catch::Approx((255 + filtered) * 0.5F).margin(5));
+  CHECK(render(0.5F, 0.5F) == Catch::Approx((765 + filtered) * 0.25F).margin(6));
+}
+
 TEST_CASE("Bitmap::Render reports unsupported live content") {
   const auto image = Bitmap::Render({20, 10}, [](PaintContext& paint, Size) {
     paint.DrawImage(TestExternalTexture(), paint.Bounds());
@@ -376,6 +411,8 @@ TEST_CASE("BackdropReplayRetainsRectangularClipsAndMarksIsolation") {
   REQUIRE(batches.size() == 1);
   CHECK_FALSE(batches[0][0].complex_clip_or_isolated);
   CHECK(batches[0][0].opacity == Catch::Approx(0.5F));
+  CHECK(detail::BackdropGroupBounds(root, batches, 1.0F).IsEmpty());
+  CHECK(detail::BackdropGroupBounds(child, batches, 1.0F).Contains({-4, -4}));
 
   RenderNode second_effect;
   {
@@ -388,6 +425,13 @@ TEST_CASE("BackdropReplayRetainsRectangularClipsAndMarksIsolation") {
   REQUIRE(batches.size() == 2);
   CHECK(batches[0][0].complex_clip_or_isolated);
   CHECK(batches[1][0].complex_clip_or_isolated);
+
+  second_effect.opacity = 0.5F;
+  batches = detail::PlanBackdropBatches(root, 2, 1, 1.0F);
+  REQUIRE(batches.size() == 1);
+  const auto sample = detail::BackdropGroupBounds(second_effect, batches, 2.0F);
+  CHECK_FALSE(sample.IsEmpty());
+  CHECK(detail::BackdropGroupBounds(child, batches, 2.0F) == sample);
 }
 
 TEST_CASE("PlanBackdropRepaintPrunesInactiveBatchesAndExpandsTransitiveSamples") {

@@ -116,6 +116,9 @@ struct BackdropDraw {
   float opacity = 1.0F;
   std::array<BackdropRoundedClip, 2> rounded_clips{};
   std::uint8_t rounded_clip_count = 0;
+  // Opacity boundaries split batches, so only the first draw records the enclosing groups.
+  // These nodes are borrowed from the current frame and must not be retained after replay.
+  std::vector<const RenderNode*> opacity_groups{};
 };
 
 using BackdropBatch = std::vector<BackdropDraw>;
@@ -148,6 +151,9 @@ std::optional<Rect> PlanBackdropRepaint(
 
 std::optional<Rect> PlanBackdropRepaint(
     std::vector<BackdropBatch>& batches, Rect dirty_bounds, Rect viewport, float scale);
+
+// Pixel-aligned sample footprint of this group in the remaining batches of one slice.
+Rect BackdropGroupBounds(const RenderNode& group, std::span<const BackdropBatch> remaining, float scale);
 
 struct BackdropBlurStep {
   int width = 0;

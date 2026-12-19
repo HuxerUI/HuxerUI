@@ -31,7 +31,7 @@
     private void drawPreparedText(android.graphics.Canvas, java.lang.Object, float, float, float, float, float, float,
         int);
     private float backdropDensity();
-    private android.graphics.Canvas beginBackdropCanvas(android.graphics.Canvas, int);
+    private android.graphics.Canvas beginBackdropCanvas(android.graphics.Canvas, int, int, int, int, int);
     private void finishBackdropCanvas(android.graphics.Canvas, android.graphics.Canvas, float);
     private java.nio.ByteBuffer backdropPixels(android.graphics.Canvas);
     private int backdropStride(android.graphics.Canvas);

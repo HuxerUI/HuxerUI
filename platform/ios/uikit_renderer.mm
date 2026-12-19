@@ -2136,6 +2136,8 @@ struct UIKitRenderer::CommandRange {
   std::size_t first = 0;
   std::size_t end = 0;
   std::size_t cursor = 0;
+  float scale = 1.0F;
+  Point pixel_origin{};
   std::vector<BackdropBatch> batches{};
   std::size_t batch_index = 0;
   std::size_t backdrop_index = 0;
@@ -2179,24 +2181,57 @@ void UIKitRenderer::RenderSceneNode(
     return;
   }
 
-  // A transparent group has its own backdrop. Quartz transparency layers cannot expose their pixels.
-  if (apply_opacity && opacity < 1.0F && (range == nullptr || range->batch_index < range->batches.size()) &&
-      RenderSceneHasBackdrop(&node) && CGBitmapContextGetData(context)) {
+  Rect sample;
+  if (apply_opacity && opacity < 1.0F && range && range->batch_index < range->batches.size()) {
+    sample = BackdropGroupBounds(node, std::span{range->batches}.subspan(range->batch_index), range->scale);
+    // A partial repaint stores only the damaged region. Convert scene pixels to offsets in that bitmap.
+    sample.x -= range->pixel_origin.x;
+    sample.y -= range->pixel_origin.y;
+    sample = sample.Intersection({0, 0, static_cast<float>(CGBitmapContextGetWidth(context)),
+                                 static_cast<float>(CGBitmapContextGetHeight(context))});
+  }
+  // Quartz transparency layers cannot expose their pixels. Seed only the readable part of the group.
+  if (!sample.IsEmpty()) {
     const CGRect clip_box = CGContextGetClipBoundingBox(context);
     if (!CGRectIsEmpty(clip_box)) {
       const auto width = CGBitmapContextGetWidth(context);
       const auto height = CGBitmapContextGetHeight(context);
       CFRef<CGContextRef> group{CreateBackdropContext(width, height)};
       if (group.Get()) {
+        CGContextFlush(context);
+        const auto* parent = static_cast<const std::byte*>(CGBitmapContextGetData(context));
+        auto* pixels = static_cast<std::byte*>(CGBitmapContextGetData(group.Get()));
+        const auto source_stride = CGBitmapContextGetBytesPerRow(context);
+        const auto target_stride = CGBitmapContextGetBytesPerRow(group.Get());
+        const auto left = static_cast<std::size_t>(sample.x) * 4;
+        const auto bottom = static_cast<std::size_t>(sample.y + sample.height);
+        for (auto y = static_cast<std::size_t>(sample.y); y < bottom; ++y) {
+          std::copy_n(parent + y * source_stride + left, static_cast<std::size_t>(sample.width) * 4,
+                      pixels + y * target_stride + left);
+        }
         CGContextConcatCTM(group.Get(), CGContextGetCTM(context));
         CGContextClipToRect(group.Get(), clip_box);
         RenderSceneNode(node, group.Get(), range, false);
         const CFRef<CGImageRef> image{CGBitmapContextCreateImage(group.Get())};
+        if (!image.Get()) return;
         CGContextSaveGState(context);
         UseBackdropPixels(context, height);
-        DrawCGImage(context, image.Get(), {static_cast<float>(width), static_cast<float>(height)},
-            {0.0F, 0.0F, static_cast<float>(width), static_cast<float>(height)},
-            {0.0F, 0.0F, static_cast<float>(width), static_cast<float>(height)}, ImageSampling::Nearest, opacity);
+        const Size size{static_cast<float>(width), static_cast<float>(height)};
+        const Rect full{0, 0, size.width, size.height};
+        const auto region = CGRectMake(sample.x, sample.y, sample.width, sample.height);
+        // Only the sample contains the parent. Interpolate premultiplied RGBA there and use source-over elsewhere.
+        CGContextSaveGState(context);
+        CGContextSetBlendMode(context, kCGBlendModeDestinationOut);
+        CGContextSetRGBFillColor(context, 0, 0, 0, opacity);
+        CGContextFillRect(context, region);
+        CGContextSetBlendMode(context, kCGBlendModePlusLighter);
+        DrawCGImage(context, image.Get(), size, sample, sample, ImageSampling::Nearest, opacity);
+        CGContextRestoreGState(context);
+        CGContextBeginPath(context);
+        CGContextAddRect(context, CGRectMake(0, 0, width, height));
+        CGContextAddRect(context, region);
+        CGContextEOClip(context);
+        DrawCGImage(context, image.Get(), size, full, full, ImageSampling::Nearest, opacity);
         CGContextRestoreGState(context);
         return;
       }
@@ -2655,7 +2690,8 @@ void UIKitRenderer::DrawSlice(
               SetFillColor(surface.Get(), Color::Rgb(247, 248, 250));
               CGContextFillRect(surface.Get(), CGRectMake(logical_x, logical_y, logical_width, logical_height));
             }
-            CommandRange range{first_command, end_command, 0, std::move(batches)};
+            CommandRange range{first_command, end_command, 0, static_cast<float>(scale),
+                               {static_cast<float>(px_left), static_cast<float>(px_top)}, std::move(batches)};
             RenderSceneNode(*frame->scene.root, surface.Get(), &range);
             const CFRef<CGImageRef> image{CGBitmapContextCreateImage(surface.Get())};
             CGContextSaveGState(context);

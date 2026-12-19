@@ -1318,6 +1318,7 @@ std::vector<BackdropBatch> PlanBackdropBatches(
         return;
       }
       const float local_opacity = std::clamp(node.opacity, 0.0F, 1.0F);
+      const auto first_batch = batches.size();
       if (local_opacity < 1.0F) {
         Barrier();
         // A translucent subtree with multiple backdrops or nested fractional opacity requires an isolated group target.
@@ -1348,7 +1349,12 @@ std::vector<BackdropBatch> PlanBackdropBatches(
       }
       VisitDrawing(node.foreground, transform, clip, isolated, complex_clip, resolved_opacity, in_opacity_group,
                    rounded_clips);
-      if (local_opacity < 1.0F) Barrier();
+      if (local_opacity < 1.0F) {
+        for (auto index = first_batch; index < batches.size(); ++index) {
+          batches[index].front().opacity_groups.push_back(&node);
+        }
+        Barrier();
+      }
     }
   };
 
@@ -1467,6 +1473,22 @@ std::optional<Rect> PlanBackdropRepaint(
 std::optional<Rect> PlanBackdropRepaint(
     std::vector<BackdropBatch>& batches, Rect dirty_bounds, Rect viewport, float scale) {
   return PlanBackdropRepaint(std::span<std::vector<BackdropBatch>>{&batches, 1}, dirty_bounds, viewport, scale);
+}
+
+Rect BackdropGroupBounds(const RenderNode& group, std::span<const BackdropBatch> remaining, float scale) {
+  std::optional<Rect> bounds;
+  for (const auto& batch : remaining) {
+    // Group boundaries split batches, and a subtree's draws are contiguous even after damage pruning.
+    const auto& draw = batch.front();
+    if (std::ranges::find(draw.opacity_groups, &group) == draw.opacity_groups.end()) break;
+    const auto transform = ComposeTransform(Transform2D{scale, 0, 0, scale, 0, 0}, draw.transform);
+    bounds = UnionBounds(bounds, TransformBounds(transform, BackdropAccess::SampleBounds(*draw.command)));
+  }
+  if (!bounds) return {};
+  const float left = std::floor(bounds->x) - 1.0F;
+  const float top = std::floor(bounds->y) - 1.0F;
+  return {left, top, std::ceil(bounds->x + bounds->width) + 1.0F - left,
+          std::ceil(bounds->y + bounds->height) + 1.0F - top};
 }
 
 DamageRegion ComputeDamageRegion(

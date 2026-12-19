@@ -2645,7 +2645,20 @@ public:
     cairo_translate(context_, node.offset.x, node.offset.y);
     Transform(node.transform);
     const bool isolated = node.opacity < 1.0F;
-    if (isolated) cairo_push_group(context_);
+    Rect sample;
+    if (isolated) {
+      sample = BackdropGroupBounds(node, std::span{batches_}.subspan(batch_), scale_);
+      auto* parent = cairo_get_group_target(context_);
+      cairo_push_group(context_);
+      if (!sample.IsEmpty()) {
+        cairo_save(context_);
+        cairo_identity_matrix(context_);
+        cairo_set_source_surface(context_, parent, 0, 0);
+        cairo_rectangle(context_, sample.x, sample.y, sample.width, sample.height);
+        cairo_fill(context_);
+        cairo_restore(context_);
+      }
+    }
     ReplayDrawing(node.content);
     cairo_save(context_);
     for (const auto& clip : node.child_clips) {
@@ -2659,6 +2672,22 @@ public:
     ReplayDrawing(node.foreground);
     if (isolated) {
       cairo_pop_group_to_source(context_);
+      if (!sample.IsEmpty()) {
+        cairo_identity_matrix(context_);
+        cairo_save(context_);
+        cairo_rectangle(context_, sample.x, sample.y, sample.width, sample.height);
+        cairo_clip(context_);
+        // SOURCE with a constant mask interpolates the inherited region, including its alpha.
+        cairo_set_operator(context_, CAIRO_OPERATOR_SOURCE);
+        cairo_paint_with_alpha(context_, node.opacity);
+        cairo_restore(context_);
+        double left, top, right, bottom;
+        cairo_clip_extents(context_, &left, &top, &right, &bottom);
+        cairo_rectangle(context_, left, top, right - left, bottom - top);
+        cairo_rectangle(context_, sample.x, sample.y, sample.width, sample.height);
+        cairo_set_fill_rule(context_, CAIRO_FILL_RULE_EVEN_ODD);
+        cairo_clip(context_);
+      }
       cairo_paint_with_alpha(context_, node.opacity);
     }
     cairo_restore(context_);

@@ -771,7 +771,7 @@ public:
   void DrawShadow(Rect rect, Color color, Point offset, float blur_radius, float spread = 0.0F,
                   CornerRadii corner_radii = {});
 
-  /// Filters pixels already composited in this drawing slice and opacity group.
+  /// Filters pixels already composited in this drawing slice, including the backdrop behind opacity groups.
   ///
   /// The active transform, clip and corner radii constrain the output. Sampling outsets may extend beyond rect.
   /// If the backdrop is unreadable, the command leaves the destination pixels intact.
