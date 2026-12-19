@@ -353,7 +353,7 @@ jobs:
           xlings-version: ${{ env.XLINGS_VERSION }}
 
       # Windows hosts can resolve WiX even when cross-compiling for Android.
-      - name: Restore the WiX SDK for mcpp on Windows
+      - name: Configure WiX and UTF-8 output handling for mcpp on Windows
         if: matrix.integration == 'mcpp' && matrix.row.host == 'windows'
         shell: pwsh
         run: |
@@ -361,6 +361,8 @@ jobs:
           cmake "-DHUXERUI_WIX_ROOT=$root" -P .github/workflows/scripts/mcpp_installer_wix.cmake
           if ($LASTEXITCODE) { throw 'WiX SDK restore failed' }
           "MCPP_XLINGS_OVERRIDE_XIM_WIX=$root" >> $env:GITHUB_ENV
+          # The CTS runner captures UTF-8 diagnostics from mcpp, including the WiX override path.
+          "PYTHONUTF8=1" >> $env:GITHUB_ENV
 
       # The Android package comes from the Gradle shell for every integration; the Android Gradle plugin runs on
       # JDK 17, which not every runner image selects by default.
