@@ -165,7 +165,7 @@ void VisitNode(const RenderNode& node, const TraversalState& parent, Composition
   TraversalState children = own;
   for (const RenderClip& clip : node.child_clips) {
     if (const auto* rectangle = std::get_if<PushClipCommand>(&clip)) {
-      if (rectangle->corner_radius != 0.0F) {
+      if (rectangle->corner_radii != CornerRadii{}) {
         children.path_clipped = true;
       }
       const Rect world_clip = TransformBounds(own.transform, rectangle->rect);

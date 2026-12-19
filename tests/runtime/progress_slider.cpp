@@ -322,7 +322,7 @@ TEST_CASE("TestProgressBarDrawingStateAndAnimation") {
   REQUIRE(initial_rectangles.size() == 2);
   REQUIRE(initial_rectangles[0].rect.width == style.width);
   REQUIRE(initial_rectangles[0].rect.height == style.height);
-  REQUIRE(initial_rectangles[0].corner_radius == style.corner_radius);
+  REQUIRE(initial_rectangles[0].corner_radii == style.corner_radius);
   REQUIRE(initial_rectangles[1].rect.width == style.width * 0.25F);
 
   const auto* root = determinate.RootNode();
@@ -651,7 +651,7 @@ TEST_CASE("TestMaterialSliderUsesSplitTrackAndVerticalHandle") {
     }
   }
   REQUIRE(thumb != nullptr);
-  REQUIRE(thumb->corner_radius == style.thumb_width * 0.5F);
+  REQUIRE(thumb->corner_radii == style.thumb_width * 0.5F);
   REQUIRE(drew_inactive_track);
   REQUIRE(indicators >= 3);
 

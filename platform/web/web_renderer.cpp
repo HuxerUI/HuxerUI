@@ -845,23 +845,23 @@ val CreateBrushStyle(val& context, Rect bounds, const Brush& brush) {
   );
 }
 
-void AddRoundedRect(val& context, Rect rect, float radius) {
-  radius = std::clamp(radius, 0.0F, std::min(rect.width, rect.height) * 0.5F);
-  if (radius <= 0.0F) {
+void AddRoundedRect(val& context, Rect rect, CornerRadii radii) {
+  if (radii == CornerRadii{}) {
     context.call<void>("rect", rect.x, rect.y, rect.width, rect.height);
     return;
   }
   const float right = rect.x + rect.width;
   const float bottom = rect.y + rect.height;
-  context.call<void>("moveTo", rect.x + radius, rect.y);
-  context.call<void>("lineTo", right - radius, rect.y);
-  context.call<void>("arcTo", right, rect.y, right, rect.y + radius, radius);
-  context.call<void>("lineTo", right, bottom - radius);
-  context.call<void>("arcTo", right, bottom, right - radius, bottom, radius);
-  context.call<void>("lineTo", rect.x + radius, bottom);
-  context.call<void>("arcTo", rect.x, bottom, rect.x, bottom - radius, radius);
-  context.call<void>("lineTo", rect.x, rect.y + radius);
-  context.call<void>("arcTo", rect.x, rect.y, rect.x + radius, rect.y, radius);
+  const auto [tl, tr, br, bl] = radii;
+  context.call<void>("moveTo", rect.x + tl, rect.y);
+  context.call<void>("lineTo", right - tr, rect.y);
+  context.call<void>("arcTo", right, rect.y, right, rect.y + tr, tr);
+  context.call<void>("lineTo", right, bottom - br);
+  context.call<void>("arcTo", right, bottom, right - br, bottom, br);
+  context.call<void>("lineTo", rect.x + bl, bottom);
+  context.call<void>("arcTo", rect.x, bottom, rect.x, bottom - bl, bl);
+  context.call<void>("lineTo", rect.x, rect.y + tl);
+  context.call<void>("arcTo", rect.x, rect.y, rect.x + tl, rect.y, tl);
   context.call<void>("closePath");
 }
 
@@ -1692,12 +1692,12 @@ void WebRenderer::RenderCommand(const DrawRectCommand& command) {
     return;
   }
   context_.set("fillStyle", CreateBrushStyle(context_, command.rect, command.brush));
-  if (command.corner_radius <= 0.0F) {
+  if (command.corner_radii == CornerRadii{}) {
     context_.call<void>("fillRect", command.rect.x, command.rect.y, command.rect.width, command.rect.height);
     return;
   }
   context_.call<void>("beginPath");
-  AddRoundedRect(context_, command.rect, command.corner_radius);
+  AddRoundedRect(context_, command.rect, command.corner_radii);
   context_.call<void>("fill");
 }
 
@@ -1907,10 +1907,10 @@ void WebRenderer::RenderCommand(const DrawBorderCommand& command) {
   if (command.style.width <= 0.0F) {
     return;
   }
-  if (!command.style.dash_pattern.empty() || command.style.join != StrokeJoin::Miter ||
-      command.style.miter_limit != 4.0F) {
+  if (!command.corner_radii.IsUniform() || !command.style.dash_pattern.empty() ||
+      command.style.join != StrokeJoin::Miter || command.style.miter_limit != 4.0F) {
     RenderCommand(StrokePathCommand{
-        CreateBorderStrokePath(command.rect, CornerRadii{command.corner_radius}, command.style.width),
+        CreateBorderStrokePath(command.rect, command.corner_radii, command.style.width),
         command.color,
         command.rect,
         command.style,
@@ -1926,7 +1926,7 @@ void WebRenderer::RenderCommand(const DrawBorderCommand& command) {
   };
   context_.call<void>("save");
   context_.call<void>("beginPath");
-  AddRoundedRect(context_, rect, std::max(0.0F, command.corner_radius - inset));
+  AddRoundedRect(context_, rect, std::max(0.0F, command.corner_radii.top_left - inset));
   context_.set("strokeStyle", CssColor(command.color));
   ApplyStrokeStyle(context_, command.style);
   context_.call<void>("stroke");
@@ -1940,8 +1940,8 @@ void WebRenderer::RenderCommand(const DrawShadowCommand& command) {
   }
   val caster = val::global("Path2D").new_();
   val excluded_path = val::global("Path2D").new_();
-  AddRoundedRect(caster, resolved.caster, resolved.corner_radius);
-  AddRoundedRect(excluded_path, command.rect, command.corner_radius);
+  AddRoundedRect(caster, resolved.caster, resolved.corner_radii);
+  AddRoundedRect(excluded_path, command.rect, command.corner_radii);
   const Rect bounds = resolved.bounds;
   DrawExteriorShadow(context_.as_handle(), caster.as_handle(), excluded_path.as_handle(), val::undefined().as_handle(),
                      CssColor(command.color).c_str(), resolved.standard_deviation * 2.0F, 0, 0,
@@ -2051,7 +2051,7 @@ void WebRenderer::RenderCommand(const DrawPathShadowCommand& command) {
 void WebRenderer::RenderCommand(const PushClipCommand& command) {
   context_.call<void>("save");
   context_.call<void>("beginPath");
-  AddRoundedRect(context_, command.rect, command.corner_radius);
+  AddRoundedRect(context_, command.rect, command.corner_radii);
   context_.call<void>("clip");
 }
 

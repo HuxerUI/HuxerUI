@@ -250,7 +250,7 @@ public:
   }
 
   SnapshotNode Command(const DrawRectCommand& c) {
-    return Fields("rect", {"bounds", "brush", "corner_radius"}, c.rect, c.brush, c.corner_radius);
+    return Fields("rect", {"bounds", "brush", "corner_radii"}, c.rect, c.brush, c.corner_radii);
   }
 
   SnapshotNode Command(const DrawTextCommand& c) {
@@ -293,12 +293,12 @@ public:
   }
 
   SnapshotNode Command(const DrawBorderCommand& c) {
-    return Fields("border", {"bounds", "color", "style", "corner_radius"}, c.rect, c.color, c.style, c.corner_radius);
+    return Fields("border", {"bounds", "color", "style", "corner_radii"}, c.rect, c.color, c.style, c.corner_radii);
   }
 
   SnapshotNode Command(const DrawShadowCommand& c) {
-    return Fields("shadow", {"bounds", "color", "offset", "blur_radius", "spread", "corner_radius"}, c.rect, c.color,
-                  c.offset, c.blur_radius, c.spread, c.corner_radius);
+    return Fields("shadow", {"bounds", "color", "offset", "blur_radius", "spread", "corner_radii"}, c.rect, c.color,
+                  c.offset, c.blur_radius, c.spread, c.corner_radii);
   }
 
   SnapshotNode Command(const DrawBackdropCommand& c) {
@@ -333,7 +333,7 @@ public:
   }
 
   SnapshotNode Command(const PushClipCommand& c) {
-    return Fields("push-clip", {"bounds", "corner_radius"}, c.rect, c.corner_radius);
+    return Fields("push-clip", {"bounds", "corner_radii"}, c.rect, c.corner_radii);
   }
 
   SnapshotNode Command(const PushPathClipCommand& c) {

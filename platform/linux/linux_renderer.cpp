@@ -759,19 +759,19 @@ void ApplyStrokeStyle(cairo_t* context, const StrokeStyle& style) {
   cairo_set_dash(context, dashes.empty() ? nullptr : dashes.data(), static_cast<int>(dashes.size()), style.dash_offset);
 }
 
-void AddRoundedRect(cairo_t* context, Rect rect, float corner_radius) {
-  const float radius = std::clamp(corner_radius, 0.0F, std::min(rect.width, rect.height) * 0.5F);
-  if (radius <= 0.0F) {
+void AddRoundedRect(cairo_t* context, Rect rect, CornerRadii radii) {
+  if (radii == CornerRadii{}) {
     cairo_rectangle(context, rect.x, rect.y, rect.width, rect.height);
     return;
   }
   const double right = rect.x + rect.width;
   const double bottom = rect.y + rect.height;
+  const auto [tl, tr, br, bl] = radii;
   cairo_new_sub_path(context);
-  cairo_arc(context, right - radius, rect.y + radius, radius, -kPi / 2.0, 0.0);
-  cairo_arc(context, right - radius, bottom - radius, radius, 0.0, kPi / 2.0);
-  cairo_arc(context, rect.x + radius, bottom - radius, radius, kPi / 2.0, kPi);
-  cairo_arc(context, rect.x + radius, rect.y + radius, radius, kPi, 3.0 * kPi / 2.0);
+  cairo_arc(context, right - tr, rect.y + tr, tr, -kPi / 2.0, 0.0);
+  cairo_arc(context, right - br, bottom - br, br, 0.0, kPi / 2.0);
+  cairo_arc(context, rect.x + bl, bottom - bl, bl, kPi / 2.0, kPi);
+  cairo_arc(context, rect.x + tl, rect.y + tl, tl, kPi, 3.0 * kPi / 2.0);
   cairo_close_path(context);
 }
 
@@ -1572,7 +1572,7 @@ struct LinuxRenderer::Impl {
   struct ShadowMaskKey {
     float width = 0.0F;
     float height = 0.0F;
-    float corner_radius = 0.0F;
+    CornerRadii corner_radii{};
     float blur_radius = 0.0F;
     float scale = 1.0F;
 
@@ -2065,7 +2065,7 @@ private:
     }
     ApplyBrush(command.rect, command.brush);
     cairo_new_path(context_);
-    AddRoundedRect(context_, command.rect, command.corner_radius);
+    AddRoundedRect(context_, command.rect, command.corner_radii);
     cairo_fill(context_);
   }
 
@@ -2203,10 +2203,10 @@ private:
     if (command.rect.IsEmpty() || command.style.width <= 0.0F || command.color.alpha <= 0.0F) {
       return;
     }
-    if (!command.style.dash_pattern.empty() || command.style.join != StrokeJoin::Miter ||
-        command.style.miter_limit != 4.0F) {
+    if (!command.corner_radii.IsUniform() || !command.style.dash_pattern.empty() ||
+        command.style.join != StrokeJoin::Miter || command.style.miter_limit != 4.0F) {
       DrawCommand(StrokePathCommand{
-          CreateBorderStrokePath(command.rect, CornerRadii{command.corner_radius}, command.style.width),
+          CreateBorderStrokePath(command.rect, command.corner_radii, command.style.width),
           command.color,
           command.rect,
           command.style,
@@ -2223,7 +2223,7 @@ private:
     SetSourceColor(context_, command.color);
     ApplyStrokeStyle(context_, command.style);
     cairo_new_path(context_);
-    AddRoundedRect(context_, inner, std::max(0.0F, command.corner_radius - inset));
+    AddRoundedRect(context_, inner, std::max(0.0F, command.corner_radii.top_left - inset));
     cairo_stroke(context_);
   }
 
@@ -2241,11 +2241,11 @@ private:
     cairo_save(context_);
     cairo_new_path(context_);
     cairo_rectangle(context_, resolved.bounds.x, resolved.bounds.y, width / device_scale_, height / device_scale_);
-    AddRoundedRect(context_, command.rect, command.corner_radius);
+    AddRoundedRect(context_, command.rect, command.corner_radii);
     cairo_set_fill_rule(context_, CAIRO_FILL_RULE_EVEN_ODD);
     cairo_clip(context_);
     if (command.blur_radius <= 0.0F) {
-      DrawCommand(DrawRectCommand{resolved.caster, command.color, resolved.corner_radius});
+      DrawCommand(DrawRectCommand{resolved.caster, command.color, resolved.corner_radii});
     } else if (auto* mask = BlurredRectMaskFor(resolved, command.blur_radius, width, height)) {
       DrawShadowMask(mask, resolved.bounds, command.color);
     }
@@ -2303,7 +2303,7 @@ private:
     const LinuxRenderer::Impl::ShadowMaskKey key{
         shadow.caster.width,
         shadow.caster.height,
-        shadow.corner_radius,
+        shadow.corner_radii,
         blur_radius,
         device_scale_,
     };
@@ -2325,7 +2325,7 @@ private:
     cairo_scale(mask_context, device_scale_, device_scale_);
     cairo_translate(mask_context, blur_radius - shadow.caster.x, blur_radius - shadow.caster.y);
     cairo_set_source_rgb(mask_context, 1.0, 1.0, 1.0);
-    AddRoundedRect(mask_context, shadow.caster, shadow.corner_radius);
+    AddRoundedRect(mask_context, shadow.caster, shadow.corner_radii);
     cairo_fill(mask_context);
     cairo_destroy(mask_context);
 
@@ -2702,7 +2702,7 @@ private:
   template<class ClipCommand> void Clip(const ClipCommand& command) {
     cairo_new_path(context_);
     if constexpr (std::same_as<ClipCommand, PushClipCommand>) {
-      AppendPath(context_, Path::RoundedRect(command.rect, CornerRadii{command.corner_radius}));
+      AddRoundedRect(context_, command.rect, command.corner_radii);
       cairo_set_fill_rule(context_, CAIRO_FILL_RULE_WINDING);
     } else {
       AppendPath(context_, command.path);
@@ -2749,7 +2749,7 @@ private:
     }
     if (cached_.surface) {
       cairo_save(context_);
-      AppendPath(context_, Path::RoundedRect(command.rect, command.corner_radii));
+      AddRoundedRect(context_, command.rect, command.corner_radii);
       cairo_set_fill_rule(context_, CAIRO_FILL_RULE_WINDING);
       cairo_clip(context_);
       cairo_identity_matrix(context_);
@@ -2976,12 +2976,14 @@ private:
 
   void PushClip(const PushClipCommand& command) {
     const graphene_rect_t rect = GrapheneRect(command.rect);
-    if (command.corner_radius <= 0.0F) {
+    if (command.corner_radii == CornerRadii{}) {
       gtk_snapshot_push_clip(snapshot_, &rect);
       return;
     }
+    const auto [tl, tr, br, bl] = command.corner_radii;
+    const graphene_size_t top_left{tl, tl}, top_right{tr, tr}, bottom_right{br, br}, bottom_left{bl, bl};
     GskRoundedRect rounded;
-    gsk_rounded_rect_init_from_rect(&rounded, &rect, command.corner_radius);
+    gsk_rounded_rect_init(&rounded, &rect, &top_left, &top_right, &bottom_right, &bottom_left);
     gtk_snapshot_push_rounded_clip(snapshot_, &rounded);
   }
 

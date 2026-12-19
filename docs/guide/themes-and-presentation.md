@@ -92,7 +92,7 @@ definition.Set(style);
 
 Use `SurfaceStyle` directly in `.With(...)` or as part of a component style. It groups `background`, `foreground`, `border`, `corner_radii`, `shadow`, and `backdrop`. Omitted properties preserve earlier values. Use a zero-width border, transparent shadow, or zero-radius blur to remove the corresponding effect.
 
-`Shadow`, `PaintContext::DrawShadow()` and `DrawPathShadow()` draw outside the original shape, keeping translucent surfaces clear. `offset` moves the shadow and `spread` expands or shrinks a rectangular shadow before blur. A zero blur radius produces a hard edge.
+`Shadow`, `PaintContext::DrawShadow()` and `DrawPathShadow()` draw outside the original shape, keeping translucent surfaces clear. `offset` moves the shadow and `spread` expands or shrinks a rectangular shadow before blur. A zero blur radius produces a hard edge. Rectangle fill, border, shadow, and clip commands expose all four normalized radii in `corner_radii`, in clockwise order from the top left.
 
 Buttons and icon buttons use `normal` and `disabled`. Chips apply `normal`, then `selected` when selected. At the disabled boundary they also apply `disabled`, followed by `disabled_selected` for selected chips. A surface foreground overrides the label color. Container styles such as `DialogStyle` and `MenuStyle` use `surface`. `SelectStyle` and `ComboBoxStyle` use `popup_surface` for their choices.
 

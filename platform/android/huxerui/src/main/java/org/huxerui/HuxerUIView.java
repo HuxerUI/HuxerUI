@@ -109,6 +109,7 @@ public final class HuxerUIView extends ViewGroup {
     private static final int STROKE_JOIN_ROUND = 1;
     private static final int STROKE_JOIN_BEVEL = 2;
     private static final int PATH_FILL_EVEN_ODD = 1;
+    private static final int ROUND_RECT_PATH_KEY = -1;
     private static final int BRUSH_COLOR = 1;
     private static final int BRUSH_LINEAR_GRADIENT = 2;
     private static final int BRUSH_RADIAL_GRADIENT = 3;
@@ -804,9 +805,6 @@ public final class HuxerUIView extends ViewGroup {
                 }
             }
         } finally {
-            if (shadowRenderer != null) {
-                shadowRenderer.endFrame();
-            }
             if (nativeDrawing && nativeHandle != 0L) {
                 nativeDrawing = false;
                 nativeEndDraw(nativeHandle);
@@ -1934,7 +1932,8 @@ public final class HuxerUIView extends ViewGroup {
     }
 
     private void drawBrushRect(Canvas canvas, float x, float y, float width, float height, int brushKind, int color,
-            float[] geometry, float[] stops, int[] colors, float cornerRadius) {
+            float[] geometry, float[] stops, int[] colors, float topLeft, float topRight, float bottomRight,
+            float bottomLeft) {
         if (width <= 0.0F || height <= 0.0F) {
             return;
         }
@@ -1942,7 +1941,7 @@ public final class HuxerUIView extends ViewGroup {
             return;
         }
         rect.set(x, y, x + width, y + height);
-        canvas.drawRoundRect(rect, Math.max(0.0F, cornerRadius), Math.max(0.0F, cornerRadius), paint);
+        drawRoundedRect(canvas, topLeft, topRight, bottomRight, bottomLeft);
         paint.setShader(null);
     }
 
@@ -2067,24 +2066,40 @@ public final class HuxerUIView extends ViewGroup {
     }
 
     private void drawBorder(Canvas canvas, float x, float y, float width, float height, int color, float strokeWidth,
-            float cornerRadius) {
+            float topLeft, float topRight, float bottomRight, float bottomLeft) {
         if (width <= 0.0F || height <= 0.0F || strokeWidth <= 0.0F) {
             return;
         }
         preparePaint(color, Paint.Style.STROKE, strokeWidth);
         float inset = strokeWidth * 0.5F;
         rect.set(x + inset, y + inset, x + Math.max(inset, width - inset), y + Math.max(inset, height - inset));
-        float radius = Math.max(0.0F, cornerRadius - inset);
-        canvas.drawRoundRect(rect, radius, radius, paint);
+        drawRoundedRect(canvas, Math.max(0.0F, topLeft - inset), Math.max(0.0F, topRight - inset),
+                Math.max(0.0F, bottomRight - inset), Math.max(0.0F, bottomLeft - inset));
     }
 
     private void drawShadow(Canvas canvas, float x, float y, float width, float height, int color, float blurRadius,
-            float cornerRadius, float offsetX, float offsetY, float spread, float originalRadius) {
+            float offsetX, float offsetY, float spread, float topLeft, float topRight, float bottomRight,
+            float bottomLeft, float originalTopLeft, float originalTopRight, float originalBottomRight,
+            float originalBottomLeft) {
         if (shadowRenderer == null) {
             shadowRenderer = new HuxerUIShadowRenderer(density);
         }
-        shadowRenderer.draw(canvas, x, y, width, height, color, blurRadius, cornerRadius,
-                offsetX, offsetY, spread, originalRadius);
+        if (originalTopLeft == originalTopRight && originalTopLeft == originalBottomRight
+                && originalTopLeft == originalBottomLeft) {
+            shadowRenderer.draw(canvas, x, y, width, height, color, blurRadius, topLeft,
+                    offsetX, offsetY, spread, originalTopLeft);
+            return;
+        }
+        // drawPath applies the offset after clipping out the unshifted surface.
+        rect.set(x - offsetX, y - offsetY, x - offsetX + width, y - offsetY + height);
+        Path caster = roundedRectPath(rect, topLeft, topRight, bottomRight, bottomLeft);
+        Path outline = caster;
+        if (spread != 0.0F) {
+            rect.inset(spread, spread);
+            outline = roundedRectPath(rect, originalTopLeft, originalTopRight, originalBottomRight, originalBottomLeft);
+            rect.inset(-spread, -spread);
+        }
+        shadowRenderer.drawPath(canvas, caster, outline, rect, color, offsetX, offsetY, blurRadius);
     }
 
     private void fillBrushPath(Canvas canvas, float[] elements, int fillRule, int brushKind, int color,
@@ -2186,17 +2201,19 @@ public final class HuxerUIView extends ViewGroup {
         shadowRenderer.drawPath(canvas, drawPath, outline, rect, color, offsetX, offsetY, blurRadius);
     }
 
-    private void pushClip(Canvas canvas, float x, float y, float width, float height, float cornerRadius) {
+    private void pushClip(Canvas canvas, float x, float y, float width, float height, float topLeft,
+            float topRight, float bottomRight, float bottomLeft) {
         canvas.save();
         rect.set(x, y, x + width, y + height);
-        if (cornerRadius <= 0.0F) {
+        if (topLeft != topRight || topLeft != bottomRight || topLeft != bottomLeft) {
+            canvas.clipPath(roundedRectPath(rect, topLeft, topRight, bottomRight, bottomLeft));
+        } else if (topLeft > 0.0F) {
+            scratchPath.reset();
+            scratchPath.addRoundRect(rect, topLeft, topLeft, Path.Direction.CW);
+            canvas.clipPath(scratchPath);
+        } else {
             canvas.clipRect(rect);
-            return;
         }
-        float radius = Math.min(cornerRadius, Math.min(width, height) * 0.5F);
-        scratchPath.reset();
-        scratchPath.addRoundRect(rect, radius, radius, Path.Direction.CW);
-        canvas.clipPath(scratchPath);
     }
 
     private void pushPathClip(Canvas canvas, float[] elements, int fillRule) {
@@ -2347,6 +2364,29 @@ public final class HuxerUIView extends ViewGroup {
         paint.setStrokeJoin(Paint.Join.MITER);
         paint.setStrokeMiter(4.0F);
         paint.setPathEffect(null);
+    }
+
+    private void drawRoundedRect(Canvas canvas, float topLeft, float topRight, float bottomRight, float bottomLeft) {
+        if (topLeft == topRight && topLeft == bottomRight && topLeft == bottomLeft) {
+            canvas.drawRoundRect(rect, topLeft, topLeft, paint);
+        } else {
+            canvas.drawPath(roundedRectPath(rect, topLeft, topRight, bottomRight, bottomLeft), paint);
+        }
+    }
+
+    private Path roundedRectPath(RectF bounds, float topLeft, float topRight, float bottomRight, float bottomLeft) {
+        // The pre-P software shadow cache retains the path by identity. Never mutate a published path.
+        PathKey key = new PathKey(new float[] {bounds.left, bounds.top, bounds.right, bounds.bottom,
+                topLeft, topRight, bottomRight, bottomLeft}, ROUND_RECT_PATH_KEY);
+        Path path = pathCache.get(key);
+        if (path == null) {
+            // Preserve the round rect so HWUI can clip and blur it without rasterizing a cubic path mask.
+            path = new Path();
+            path.addRoundRect(bounds, new float[] {topLeft, topLeft, topRight, topRight,
+                    bottomRight, bottomRight, bottomLeft, bottomLeft}, Path.Direction.CW);
+            pathCache.put(key, path);
+        }
+        return path;
     }
 
     private Path preparePath(float[] elements, int fillRule) {

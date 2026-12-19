@@ -993,11 +993,11 @@ TEST_CASE("TestTextFieldCanHideItsVisualLabelWithoutDroppingSemantics") {
   content.width -= leading_slot;
   REQUIRE(std::ranges::any_of(scene.Commands(), [mounted, &style](const PaintCommand& command) {
     const auto* clip = std::get_if<PushClipCommand>(&command);
-    return clip && clip->rect == mounted->bounds && clip->corner_radius == style.outlined.corner_radii.top_left;
+    return clip && clip->rect == mounted->bounds && clip->corner_radii == style.outlined.corner_radii;
   }));
   REQUIRE(std::ranges::any_of(scene.Commands(), [content](const PaintCommand& command) {
     const auto* clip = std::get_if<PushClipCommand>(&command);
-    return clip && clip->rect == content && clip->corner_radius == 0.0F;
+    return clip && clip->rect == content && clip->corner_radii == 0.0F;
   }));
 
   const std::shared_ptr<const SemanticFrame> frame = runtime.BuildCommit().semantic_frame;

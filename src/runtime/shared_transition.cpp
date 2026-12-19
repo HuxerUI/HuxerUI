@@ -140,7 +140,7 @@ bool Contains(Rect outer, Rect inner) {
 }
 
 Rect SafeClip(const PushClipCommand& clip) {
-  const float radius = clip.corner_radius;
+  const float radius = clip.corner_radii.top_left;
   return {clip.rect.x + radius, clip.rect.y + radius,
           std::max(0.0F, clip.rect.width - radius * 2.0F),
           std::max(0.0F, clip.rect.height - radius * 2.0F)};
@@ -158,7 +158,8 @@ std::optional<Rect> OwnerClip(MountedNode& owner) {
     }
     eligible = eligible && AxisAligned(node.presentation.resolved_transform);
     for (const auto& constraint : ResolveChildClips(node)) {
-      if (const auto* rectangle = std::get_if<PushClipCommand>(&constraint)) {
+      if (const auto* rectangle = std::get_if<PushClipCommand>(&constraint);
+          rectangle && rectangle->corner_radii.IsUniform()) {
         clip = clip.Intersection(TransformBounds(node.presentation.resolved_transform, SafeClip(*rectangle)));
       } else { eligible = false; }
     }
@@ -341,7 +342,8 @@ std::vector<SharedVisual> SharedTransitionSession::Collect(
     ancestors.push_back(node.identity);
     if (!page_wrapper) {
       for (const auto& constraint : ResolveChildClips(node)) {
-        if (const auto* rectangle = std::get_if<PushClipCommand>(&constraint)) {
+        if (const auto* rectangle = std::get_if<PushClipCommand>(&constraint);
+            rectangle && rectangle->corner_radii.IsUniform()) {
           clip = clip.Intersection(TransformBounds(transform, SafeClip(*rectangle)));
         } else { eligible = false; }
       }

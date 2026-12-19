@@ -48,7 +48,7 @@ Gradient coordinates use normalized destination bounds and include an identity-b
 
 `Background` ([modifier.h](../../include/huxerui/modifier.h)) takes a `VisualFill` (constructing directly from `Color` for solid fills), whereas `Foreground` is color-only. `Border` ([modifier.h](../../include/huxerui/modifier.h)) is a color-only outline with a finite non-negative width following the node's resolved corner radii; combining an absent or transparent `Background` with `Border` draws a pure outline, and a zero-width `Border` suppresses an inherited or normal border. `CornerRadius` is the View modifier applying `CornerRadii` geometry without giving `CornerRadii` reconciliation behavior.
 
-`PaintContext::DrawRect`, `FillPath`, and `StrokePath` accept `Brush` directly. Asymmetric rounded rectangles lower to a single `FillPathCommand` using the rectangle as Brush bounds, and `ImageFill` expands into image or vector commands under a rounded or path clip. Every supported renderer resolves `Brush` inside each geometry command while opacity and blending stay separate presentation concerns.
+`PaintContext::DrawRect`, `FillPath`, and `StrokePath` accept `Brush` directly. Rounded rectangles preserve all four radii and use the rectangle as Brush bounds, and `ImageFill` expands into image or vector commands under a rounded or path clip. Every supported renderer resolves `Brush` inside each geometry command while opacity and blending stay separate presentation concerns.
 
 ## Indication composition and state resolution
 

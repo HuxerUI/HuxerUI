@@ -1446,7 +1446,7 @@ AndroidRenderer::~AndroidRenderer() = default;
 
 void AndroidRenderer::Initialize(JNIEnv* environment, jclass view_class) {
   draw_brush_rect_ =
-      environment->GetMethodID(view_class, "drawBrushRect", "(Landroid/graphics/Canvas;FFFFII[F[F[IF)V");
+      environment->GetMethodID(view_class, "drawBrushRect", "(Landroid/graphics/Canvas;FFFFII[F[F[IFFFF)V");
   draw_text_ =
       environment->GetMethodID(view_class, "drawText", "(Landroid/graphics/Canvas;[BFFFFFFIFI[BIIIIIII[B[B)V");
   draw_prepared_text_ = environment->GetMethodID(
@@ -1463,15 +1463,16 @@ void AndroidRenderer::Initialize(JNIEnv* environment, jclass view_class) {
   draw_circle_ = environment->GetMethodID(view_class, "drawCircle", "(Landroid/graphics/Canvas;FFFI)V");
   draw_line_ = environment->GetMethodID(view_class, "drawLine", "(Landroid/graphics/Canvas;FFFFIFIIF[FF)V");
   draw_arc_ = environment->GetMethodID(view_class, "drawArc", "(Landroid/graphics/Canvas;FFFFFIFIIF[FF)V");
-  draw_border_ = environment->GetMethodID(view_class, "drawBorder", "(Landroid/graphics/Canvas;FFFFIFF)V");
-  draw_shadow_ = environment->GetMethodID(view_class, "drawShadow", "(Landroid/graphics/Canvas;FFFFIFFFFFF)V");
+  draw_border_ = environment->GetMethodID(view_class, "drawBorder", "(Landroid/graphics/Canvas;FFFFIFFFFF)V");
+  draw_shadow_ =
+      environment->GetMethodID(view_class, "drawShadow", "(Landroid/graphics/Canvas;FFFFIFFFFFFFFFFFF)V");
   fill_brush_path_ =
       environment->GetMethodID(view_class, "fillBrushPath", "(Landroid/graphics/Canvas;[FIII[F[F[I)V");
   stroke_brush_path_ =
       environment->GetMethodID(view_class, "strokeBrushPath", "(Landroid/graphics/Canvas;[FII[F[F[IFIIF[FF)V");
   draw_path_shadow_ =
       environment->GetMethodID(view_class, "drawPathShadow", "(Landroid/graphics/Canvas;[F[FFFFFIFFFI)V");
-  push_clip_ = environment->GetMethodID(view_class, "pushClip", "(Landroid/graphics/Canvas;FFFFF)V");
+  push_clip_ = environment->GetMethodID(view_class, "pushClip", "(Landroid/graphics/Canvas;FFFFFFFF)V");
   push_path_clip_ = environment->GetMethodID(view_class, "pushPathClip", "(Landroid/graphics/Canvas;[FI)V");
   pop_clip_ = environment->GetMethodID(view_class, "popClip", "(Landroid/graphics/Canvas;)V");
   push_opacity_ = environment->GetMethodID(view_class, "pushOpacity", "(Landroid/graphics/Canvas;F)V");
@@ -1724,7 +1725,8 @@ void AndroidRenderer::RenderCommand(JNIEnv* environment, jobject view, jobject c
       brush.geometry.Get(),
       brush.stops.Get(),
       brush.colors.Get(),
-      command.corner_radius
+      command.corner_radii.top_left, command.corner_radii.top_right,
+      command.corner_radii.bottom_right, command.corner_radii.bottom_left
   );
 }
 
@@ -2033,7 +2035,7 @@ void AndroidRenderer::RenderCommand(
       command.style.miter_limit != 4.0F) {
     RenderCommand(environment, view, canvas,
                   StrokePathCommand{
-                      CreateBorderStrokePath(command.rect, CornerRadii{command.corner_radius}, command.style.width),
+                      CreateBorderStrokePath(command.rect, command.corner_radii, command.style.width),
                       command.color,
                       command.rect,
                       command.style,
@@ -2050,7 +2052,8 @@ void AndroidRenderer::RenderCommand(
       command.rect.height,
       PackColor(command.color),
       command.style.width,
-      command.corner_radius
+      command.corner_radii.top_left, command.corner_radii.top_right,
+      command.corner_radii.bottom_right, command.corner_radii.bottom_left
   );
 }
 
@@ -2063,8 +2066,11 @@ void AndroidRenderer::RenderCommand(
   }
   environment->CallVoidMethod(
       view, draw_shadow_, canvas, resolved.caster.x, resolved.caster.y, resolved.caster.width, resolved.caster.height,
-      PackColor(command.color), command.blur_radius, resolved.corner_radius, command.offset.x, command.offset.y,
-      command.spread, command.corner_radius
+      PackColor(command.color), command.blur_radius, command.offset.x, command.offset.y, command.spread,
+      resolved.corner_radii.top_left, resolved.corner_radii.top_right,
+      resolved.corner_radii.bottom_right, resolved.corner_radii.bottom_left,
+      command.corner_radii.top_left, command.corner_radii.top_right,
+      command.corner_radii.bottom_right, command.corner_radii.bottom_left
   );
 }
 
@@ -2180,7 +2186,8 @@ void AndroidRenderer::RenderCommand(JNIEnv* environment, jobject view, jobject c
       command.rect.y,
       command.rect.width,
       command.rect.height,
-      command.corner_radius
+      command.corner_radii.top_left, command.corner_radii.top_right,
+      command.corner_radii.bottom_right, command.corner_radii.bottom_left
   );
 }
 

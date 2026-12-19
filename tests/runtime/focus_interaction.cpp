@@ -159,7 +159,7 @@ TEST_CASE("TestFocusTraversalKeyboardAndThemeVisuals") {
       focused_bounds.height + focus_ring_outset * 2.0F,
   };
   REQUIRE(first_border->rect == expected_focus_ring);
-  REQUIRE(first_border->corner_radius == focused_first_node->properties.corner_radii.top_left + focus_ring_outset);
+  REQUIRE(first_border->corner_radii == focused_first_node->properties.corner_radii.top_left + focus_ring_outset);
 
   runtime.HandleKeyEvent(KeyEvent{
       .type = KeyEventType::Down,

@@ -410,7 +410,7 @@ struct Win32PlatformViews::Impl {
         if (rectangular_children) {
           const RenderClip render_clip = InternalAccess::RenderClipShape(shape);
           const auto* rectangle = std::get_if<PushClipCommand>(&render_clip);
-          rectangular_children = rectangle && rectangle->corner_radius == 0.0F;
+          rectangular_children = rectangle && rectangle->corner_radii == CornerRadii{};
         }
       }
     }
