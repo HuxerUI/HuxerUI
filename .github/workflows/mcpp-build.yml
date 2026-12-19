@@ -24,6 +24,9 @@ on:
       - 'templates/**'
       - 'tools/huxerui_cli/**'
       - 'tests/unit/**'
+      - 'testing/**'
+      - 'include/huxerui/testing/**'
+      - 'cmake/HuxerUITesting.cmake'
       - '.github/workflows/mcpp-build.yml'
       # Last, because the later pattern wins.
       - '!**.[mM][dD]'
@@ -171,6 +174,10 @@ jobs:
       - name: Run the unit test suite
         working-directory: buildtools/mcpp/huxerui-tests
         run: mcpp test
+
+      - name: Exercise the windowless testing module as a dependency
+        working-directory: buildtools/mcpp/testing-consumer
+        run: mcpp test --features huxerui/testing
 
       - name: Pack the library and check its shape
         shell: bash
@@ -327,6 +334,10 @@ jobs:
         working-directory: buildtools/mcpp/huxerui-tests
         run: mcpp test
 
+      - name: Exercise the windowless testing module as a dependency
+        working-directory: buildtools/mcpp/testing-consumer
+        run: mcpp test --features huxerui/testing
+
       - name: Pack the library and check its shape
         run: |
           mcpp pack
@@ -437,6 +448,10 @@ jobs:
       - name: Run the unit test suite
         working-directory: buildtools/mcpp/huxerui-tests
         run: mcpp test
+
+      - name: Exercise the windowless testing module as a dependency
+        working-directory: buildtools/mcpp/testing-consumer
+        run: mcpp test --features huxerui/testing
 
       - name: Pack the library and check its shape
         shell: bash
@@ -561,6 +576,10 @@ jobs:
       - name: Run the unit test suite
         working-directory: buildtools/mcpp/huxerui-tests
         run: mcpp test
+
+      - name: Exercise the windowless testing module as a dependency
+        working-directory: buildtools/mcpp/testing-consumer
+        run: mcpp test --features huxerui/testing
 
       - name: Pack the library and check its shape
         shell: bash

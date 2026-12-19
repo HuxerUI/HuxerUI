@@ -37,7 +37,9 @@ Preprocessor macros such as `HUXERUI_SCOPE` do not cross module boundaries:
 
 ## Generation
 
-Do not edit `huxerui.cppm` by hand. Regenerate or verify it from the public headers with `huxerui-module-gen`:
+The opt-in [testing feature](../docs/guide/testing.md#mcpp) adds `import huxerui.testing;`, which re-exports `huxerui` and the names from `<huxerui/testing/ui_test.h>`.
+
+Do not edit `huxerui.cppm` or `testing.cppm` by hand. Regenerate or verify both from the public headers with `huxerui-module-gen`:
 
 ```bash
 cd buildtools/mcpp/huxerui-tools

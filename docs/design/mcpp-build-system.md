@@ -27,6 +27,8 @@ tools/codegen/mcpp.toml          `hcg` host tool package
 tools/resource_compiler/mcpp.toml `hrc` host tool package
 ```
 
+The [testing feature](../guide/testing.md#mcpp) adds the sources of CMake's `HuxerUI::testing` and the generated `modules/testing.cppm` to the framework package. This keeps private Runtime headers inside the package. The generator scans the explicit testing header separately from the umbrella, and the parity check compares the feature with `cmake/HuxerUITesting.cmake`.
+
 ## Application surface, resources, and libraries
 
 An mcpp application declares one `huxerui` dependency, sets `[build] sources = []`, and calls `huxerui::rules::configure(...)` from `build.mcpp`. The framework manifest declares `huxerui-codegen` (`hcg`), `huxerui-resource-compiler` (`hrc`), and `huxerui-build-rules` as `[build-dependencies]` with `reexport = true`, propagating them one edge to consumers without linking them into target artifacts.
