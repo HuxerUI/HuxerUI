@@ -203,7 +203,6 @@ int main() {
                                 "comctl32", "wintrust"}) {
             mcpp::link_lib(lib);
         }
-        mcpp::source("platform/windows/windows_installer.cpp");
         mcpp::deploy((wix / "bootstrapper/runtimes/win-x64/native/mbanative.dll").string().c_str(), ".");
     }
 
