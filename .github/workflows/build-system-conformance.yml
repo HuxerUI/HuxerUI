@@ -231,7 +231,7 @@ jobs:
         uses: mymindstorm/setup-emsdk@v14
         with:
           version: ${{ needs.plan.outputs.emscripten }}
-          actions-cache-folder: ../emsdk-cache
+          actions-cache-folder: .cache/emsdk
           cache-key: conformance-emsdk-${{ needs.plan.outputs.emscripten }}-${{ runner.os }}-${{ runner.arch }}
 
       # The NDK the HuxerUI CLI and its Android shell pin; an older one lacks parts of the C++20 library.
@@ -269,7 +269,7 @@ jobs:
 
       # Every CMake build of a row -- each project's, and each `huxerui package` the CLI starts -- compiles the same
       # framework; ccache reuses its objects across build directories at any depth and across runs (including
-      # Emscripten's `emcc`/`em++`, whose install path stays fixed in `../emsdk-cache`).
+      # Emscripten's `emcc`/`em++`, restored under `.cache/emsdk` on cache hits).
       - name: Use a compiler cache
         if: matrix.integration == 'cmake' && matrix.row.host != 'windows'
         run: |
@@ -603,7 +603,7 @@ jobs:
         uses: mymindstorm/setup-emsdk@v14
         with:
           version: ${{ needs.plan.outputs.emscripten }}
-          actions-cache-folder: ../emsdk-cache
+          actions-cache-folder: .cache/emsdk
           cache-key: conformance-emsdk-${{ needs.plan.outputs.emscripten }}-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install the Android NDK
@@ -741,7 +741,7 @@ jobs:
         uses: mymindstorm/setup-emsdk@v14
         with:
           version: ${{ needs.plan.outputs.emscripten }}
-          actions-cache-folder: ../emsdk-cache
+          actions-cache-folder: .cache/emsdk
           cache-key: conformance-emsdk-${{ needs.plan.outputs.emscripten }}-${{ runner.os }}-${{ runner.arch }}
 
       # The NDK the HuxerUI CLI and its Android shell pin; an older one lacks parts of the C++20 library.
