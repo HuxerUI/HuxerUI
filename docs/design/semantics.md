@@ -14,7 +14,7 @@ Semantics is shared `UiWindow` output declared in `<huxerui/semantics.h>` (re-ex
 
 `UiWindow` builds `SemanticFrame` after presentation geometry and text-input session refresh and publishes it in `FrameCommit`. Resolution applies properties in order: built-in component defaults, compatible `NodeExtension` contributions, explicit `Semantics` modifiers left-to-right, and `UiWindow` hard state (enabled state, input focus, multiline/secure flags, editable selection, scroll metrics, clipping, modal isolation, actions, and final geometry). An optional internal author patch preserves an explicit empty `Semantics{}` declaration.
 
-`UiWindow` hard state takes precedence over declarations: applications cannot mark a disabled subtree enabled, publish unowned input focus, or expose a secure `TextField` value. Role never implies behavior: every advertised action must have a valid `UiWindow` route. Visual themes (Material, Flat, or custom) never alter component semantics.
+`UiWindow` hard state takes precedence over declarations: applications cannot mark a disabled subtree enabled, publish unowned input focus, or expose a secure `TextField` value. Role never implies behavior: every advertised action must have a valid `UiWindow` route. Visual themes (Material, Huxer Design, or custom) never alter component semantics.
 
 ## Public model and identity
 

@@ -14,7 +14,7 @@ using namespace huxerui;
 namespace {
 
 ThemeDefinition EffectsTheme() {
-  ThemeSpec theme = FlatDarkThemeSpec();
+  ThemeSpec theme = HuxerDarkThemeSpec();
   theme.colors.primary = Color::Rgb(196, 172, 255);
   theme.colors.on_primary = Color::White();
   theme.colors.background = Color::Rgb(7, 8, 13);
@@ -29,16 +29,16 @@ ThemeDefinition EffectsTheme() {
   theme.motion.normal = 0.36;
   theme.interactions.focus_ring = FocusRing{Color::Rgb(211, 194, 255), 2.0F, 3.0F};
 
-  ThemeDefinition definition = FlatThemeDefinition(theme);
+  ThemeDefinition definition = HuxerThemeDefinition(theme);
   const SpotlightHover spotlight;
   ButtonStyle button = ButtonStyle::Default();
-  button.background = Color::Rgb(31, 41, 55);
+  button.normal.background = Color::Rgb(31, 41, 55);
   button.label_style = TextStyle{Font::System(15.0F).WithWeight(FontWeight::SemiBold), Color::White()};
-  button.disabled_background = Color::Rgb(31, 41, 55, 0.45F);
-  button.disabled_label = Color::Rgb(255, 255, 255, 0.4F);
+  button.disabled.background = Color::Rgb(31, 41, 55, 0.45F);
+  button.disabled.foreground = Color::Rgb(255, 255, 255, 0.4F);
   button.padding = EdgeInsets::Symmetric(26.0F, 13.0F);
   button.minimum_height = 52.0F;
-  button.corner_radii = CornerRadii{spotlight.corner_radius};
+  button.normal.corner_radii = CornerRadii{spotlight.corner_radius};
   button.indication = Indication{
       .press = IndicationLayer{.fill = Color::Rgb(255, 255, 255, 0.1F)},
   };

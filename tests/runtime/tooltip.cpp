@@ -84,7 +84,7 @@ View MultipleTooltipTargetsApp() {
 TooltipStyle DynamicTooltipStyle(int mode) {
   TooltipStyle style = TestTooltipStyle();
   style.hover_delay = 0.0;
-  style.background = mode == 0 ? Color::Rgb(180, 30, 40) : Color::Rgb(20, 100, 180);
+  style.surface.background = mode == 0 ? Color::Rgb(180, 30, 40) : Color::Rgb(20, 100, 180);
   if (mode == 2) {
     style.maximum_width = 0.0F;
   }
@@ -213,7 +213,7 @@ TEST_CASE("TestTooltipRemainsVisibleWhileItsSurfaceIsHovered") {
   runtime.BuildFrame();
   platform.AdvanceTime(0.51);
   runtime.BuildFrame();
-  const std::optional<Rect> surface = FindPresentedRectWithColor(runtime.BuildFrame(), TestTooltipStyle().background);
+  const auto surface = FindPresentedRectWithColor(runtime.BuildFrame(), *TestTooltipStyle().surface.background);
   REQUIRE(surface.has_value());
 
   MovePointer(runtime, {surface->x + surface->width * 0.5F, surface->y + surface->height * 0.5F});
@@ -406,10 +406,10 @@ TEST_CASE("TestTooltipCompilesThemeStyleBeforeUpdatingItsExtension") {
 
   MovePointer(runtime, {40.0F, 20.0F});
   runtime.BuildFrame();
-  REQUIRE(FindPresentedRectWithColor(runtime.BuildFrame(), DynamicTooltipStyle(0).background).has_value());
+  REQUIRE(FindPresentedRectWithColor(runtime.BuildFrame(), *DynamicTooltipStyle(0).surface.background).has_value());
 
   tooltip_style_mode = 1;
-  REQUIRE(FindPresentedRectWithColor(runtime.BuildFrame(), DynamicTooltipStyle(1).background).has_value());
+  REQUIRE(FindPresentedRectWithColor(runtime.BuildFrame(), *DynamicTooltipStyle(1).surface.background).has_value());
   target = runtime.RootNode()->children[0].get();
   REQUIRE(target->extensions[0].extension.get() == extension);
 
@@ -417,7 +417,7 @@ TEST_CASE("TestTooltipCompilesThemeStyleBeforeUpdatingItsExtension") {
   REQUIRE_THROWS_AS(runtime.BuildFrame(), std::invalid_argument);
 
   tooltip_style_mode = 1;
-  REQUIRE(FindPresentedRectWithColor(runtime.BuildFrame(), DynamicTooltipStyle(1).background).has_value());
+  REQUIRE(FindPresentedRectWithColor(runtime.BuildFrame(), *DynamicTooltipStyle(1).surface.background).has_value());
   target = runtime.RootNode()->children[0].get();
   REQUIRE(target->extensions[0].extension.get() == extension);
 }

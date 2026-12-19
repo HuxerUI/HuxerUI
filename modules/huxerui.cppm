@@ -172,12 +172,6 @@ export namespace huxerui {
     using huxerui::FileType;
     using huxerui::FileWriteMode;
     using huxerui::FillPathCommand;
-    using huxerui::FlatDarkTheme;
-    using huxerui::FlatDarkThemeDefinition;
-    using huxerui::FlatDarkThemeSpec;
-    using huxerui::FlatLightThemeSpec;
-    using huxerui::FlatTheme;
-    using huxerui::FlatThemeDefinition;
     using huxerui::Flow;
     using huxerui::FocusRing;
     using huxerui::Focusable;
@@ -221,6 +215,13 @@ export namespace huxerui {
     using huxerui::HttpRequest;
     using huxerui::HttpResponse;
     using huxerui::HttpResult;
+    using huxerui::HuxerDarkTheme;
+    using huxerui::HuxerDarkThemeDefinition;
+    using huxerui::HuxerDarkThemeSpec;
+    using huxerui::HuxerLightThemeSpec;
+    using huxerui::HuxerTheme;
+    using huxerui::HuxerThemeDefinition;
+    using huxerui::HuxerThemeOptions;
     using huxerui::IconButton;
     using huxerui::IconButtonStyle;
     using huxerui::Image;
@@ -479,6 +480,7 @@ export namespace huxerui {
     using huxerui::StrokePathCommand;
     using huxerui::StrokeStyle;
     using huxerui::SubmissionStatus;
+    using huxerui::SurfaceStyle;
     using huxerui::Switch;
     using huxerui::SwitchStyle;
     using huxerui::SystemBarContentBrightness;
@@ -491,6 +493,7 @@ export namespace huxerui {
     using huxerui::SystemTrayHandle;
     using huxerui::SystemTrayOptions;
     using huxerui::TabIndicatorSizing;
+    using huxerui::TabIndicatorStyle;
     using huxerui::TabItem;
     using huxerui::Tabs;
     using huxerui::TabsEvents;
@@ -518,6 +521,7 @@ export namespace huxerui {
     using huxerui::TextEvents;
     using huxerui::TextField;
     using huxerui::TextFieldEvents;
+    using huxerui::TextFieldLabelPlacement;
     using huxerui::TextFieldLineLimits;
     using huxerui::TextFieldStyle;
     using huxerui::TextFieldVariant;

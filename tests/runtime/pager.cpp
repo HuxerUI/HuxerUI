@@ -65,7 +65,7 @@ View PagerLayoutApp() {
 View ReducedMotionPagerApp() {
   auto selected = UseState<std::size_t>(0);
   reduced_motion_pager_selection = selected;
-  ThemeSpec theme = FlatLightThemeSpec();
+  ThemeSpec theme = HuxerLightThemeSpec();
   theme.motion.reduced_motion = true;
   return Theme {
     ThemeDefinition{theme},

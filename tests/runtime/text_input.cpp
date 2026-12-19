@@ -1025,7 +1025,7 @@ TEST_CASE("Editor keyboard input preserves the focus ring until focus traversal"
   TestPlatform platform;
   platform.platform_text_input = &text_input;
   UiWindow runtime{[]() -> View {
-    ThemeSpec theme = FlatLightThemeSpec();
+    ThemeSpec theme = HuxerLightThemeSpec();
     theme.interactions.focus_ring = FocusRing{ring_color, 3.0F, 4.0F};
     return Theme {ThemeDefinition{theme}, ProgrammaticTextInputApp()};
   }, platform};

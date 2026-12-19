@@ -10,7 +10,7 @@ ScrollController text_field_scroll;
 View TextSelectionOverlayApp() {
   TextFieldStyle style = TextFieldStyle::Default();
   style.caret = Color::Rgb(214, 55, 48);
-  ThemeDefinition definition = FlatThemeDefinition();
+  ThemeDefinition definition = HuxerThemeDefinition();
   definition.Set(style);
   return Theme {
     std::move(definition),
@@ -138,21 +138,22 @@ TEST_CASE("TestTextFieldDragSelectionAndGeometry") {
   REQUIRE(TextFieldShared().value.Get().selection == TextSelection{1, 4});
 
   const FlattenedScene& scene = runtime.BuildFrame();
-  const DrawRectCommand* selection = FindRect(scene, {20.0F, 10.0F, 30.0F, 20.0F});
+  const auto padding = TextFieldStyle::Default().padding;
+  const DrawRectCommand* selection = FindRect(scene, {padding.left + 10.0F, padding.top, 30.0F, 20.0F});
   REQUIRE(selection != nullptr);
   REQUIRE(SolidBrushColor(selection->brush) != nullptr);
   REQUIRE(SolidBrushColor(selection->brush)->alpha == TextFieldStyle::Default().selection.alpha);
 
   const TextInputGeometry geometry = runtime.QueryTextInputGeometry(1, {1, 4});
   REQUIRE(geometry.result_code == TextInputResultCode::Ok);
-  REQUIRE(geometry.caret.x == 50.0F);
+  REQUIRE(geometry.caret.x == padding.left + 40.0F);
   REQUIRE(geometry.range_rects.size() == 1);
-  REQUIRE(geometry.range_rects.front().x == 20.0F);
-  REQUIRE(geometry.range_rects.front().y == 10.0F);
+  REQUIRE(geometry.range_rects.front().x == padding.left + 10.0F);
+  REQUIRE(geometry.range_rects.front().y == padding.top);
   REQUIRE(geometry.range_rects.front().width == 30.0F);
   REQUIRE(geometry.range_rects.front().height == 20.0F);
 
-  const TextInputPositionResult position = runtime.QueryTextInputPosition(1, {45.0F, 20.0F});
+  const TextInputPositionResult position = runtime.QueryTextInputPosition(1, {padding.left + 35.0F, 20.0F});
   REQUIRE(position.result_code == TextInputResultCode::Ok);
   REQUIRE(position.position.offset == 4);
 }
@@ -177,12 +178,12 @@ TEST_CASE("TestTextFieldSelectionOverlayUsesThemeAndLocalizedLabels") {
   const FlattenedScene& overlay = runtime.BuildFrame();
   const DrawTextCommand* copy = FindText(overlay, "复制");
   REQUIRE(copy != nullptr);
-  const MenuStyle menu_style = ThemeDefinitionValue<MenuStyle>(FlatThemeDefinition());
+  const MenuStyle menu_style = ThemeDefinitionValue<MenuStyle>(HuxerThemeDefinition());
   REQUIRE(std::ranges::any_of(overlay.Commands(), [&menu_style](const PaintCommand& command) {
     const auto* shadow = std::get_if<DrawShadowCommand>(&command);
-    return shadow != nullptr && shadow->color == menu_style.shadow.color &&
-           shadow->blur_radius == menu_style.shadow.blur_radius &&
-           shadow->corner_radius == menu_style.corner_radii.top_left;
+    return shadow != nullptr && shadow->color == menu_style.surface.shadow->color &&
+           shadow->blur_radius == menu_style.surface.shadow->blur_radius &&
+           shadow->corner_radius == menu_style.surface.corner_radii->top_left;
   }));
   const std::size_t themed_handles = std::ranges::count_if(overlay.Commands(), [](const PaintCommand& command) {
     const auto* circle = std::get_if<huxerui::DrawCircleCommand>(&command);

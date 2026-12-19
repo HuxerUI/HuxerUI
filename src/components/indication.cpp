@@ -20,9 +20,9 @@ bool IsEmpty(const Indication& indication) noexcept {
          !indication.ripple.has_value();
 }
 
-bool HasForeground(const Indication& indication) {
-  return (indication.press && indication.press->foreground) || (indication.hover && indication.hover->foreground) ||
-         (indication.focus && indication.focus->foreground);
+bool NeedsSurfaceIndication(const Indication& indication) {
+  return HasIndicationForeground(indication) || (indication.press && indication.press->backdrop) ||
+         (indication.hover && indication.hover->backdrop) || (indication.focus && indication.focus->backdrop);
 }
 
 using IndicationState = std::optional<IndicationLayer> Indication::*;
@@ -85,6 +85,9 @@ Indication ResolveIndication(Indication indication, AppResources& resources, con
     if (layer->corner_radii.has_value()) {
       ValidateCornerRadii(*layer->corner_radii, "HuxerUI indication corner radii must be finite and non-negative");
     }
+    if (layer->shadow) {
+      ValidateShadow(*layer->shadow);
+    }
     if (layer->foreground) {
       ValidateColor(*layer->foreground, "HuxerUI indication foreground color must be finite");
     }
@@ -114,8 +117,8 @@ void CompileIndicationModifier(
   const Locale locale =
       NeedsResourceResolution(indication) ? ResolveResourceLocale(environment, resources) : Locale::Default();
   auto resolved = std::make_shared<Indication>(ResolveIndication(std::move(indication), resources, locale));
-  if (HasForeground(*resolved)) {
-    spec.foreground_indication = resolved;
+  if (NeedsSurfaceIndication(*resolved)) {
+    spec.surface_indication = resolved;
   }
   modifier.value = std::move(resolved);
 }
@@ -130,7 +133,7 @@ void CompileDefaultIndicationModifier(
   Indication indication;
   if (value.value.has_value()) {
     indication = *value.value;
-  } else if (spec.default_indication.has_value()) {
+  } else if (spec.default_indication) {
     indication = *spec.default_indication;
   } else {
     indication = ResolveThemeSpec(environment).interactions.indication;
@@ -139,8 +142,8 @@ void CompileDefaultIndicationModifier(
       NeedsResourceResolution(indication) ? ResolveResourceLocale(environment, resources) : Locale::Default();
   value.value = ResolveIndication(std::move(indication), resources, locale);
   auto resolved = std::make_shared<DefaultIndication>(std::move(value));
-  if (HasForeground(*resolved->value)) {
-    spec.foreground_indication = std::shared_ptr<const Indication>(resolved, &*resolved->value);
+  if (NeedsSurfaceIndication(*resolved->value)) {
+    spec.surface_indication = std::shared_ptr<const Indication>(resolved, &*resolved->value);
   }
   modifier.value = std::move(resolved);
 }
@@ -176,9 +179,13 @@ void PaintLayer(PaintContext& context, Rect frame, CornerRadii corner_radii, con
 
 } // namespace
 
-std::optional<Color> ResolveIndicationForeground(const Indication& indication, const InteractionState& state) {
-  const auto* layer = LayerFor(indication, ActiveIndicationState(indication, state));
-  return layer ? layer->foreground : std::nullopt;
+bool HasIndicationForeground(const Indication& indication) {
+  return (indication.press && indication.press->foreground) || (indication.hover && indication.hover->foreground) ||
+         (indication.focus && indication.focus->foreground);
+}
+
+const IndicationLayer* ActiveIndicationLayer(const Indication& indication, const InteractionState& state) {
+  return LayerFor(indication, ActiveIndicationState(indication, state));
 }
 
 void IndicationController::Update(Indication spec) {
@@ -242,7 +249,8 @@ void IndicationController::SetInteraction(const InteractionState& state, const s
 }
 
 std::optional<Color> IndicationController::Foreground() const {
-  return ResolveIndicationForeground(spec_, interaction_);
+  const auto* layer = ActiveIndicationLayer(spec_, interaction_);
+  return layer ? layer->foreground : std::nullopt;
 }
 
 MotionAdvanceResult IndicationController::Advance(const FrameInfo& frame) {
@@ -327,7 +335,7 @@ bool IndicationController::HasVisuals() const noexcept {
 
 void IndicationController::RetargetLayer(MotionController& controller, bool visible,
                                          const std::optional<IndicationLayer>& layer) {
-  if (!layer || (layer->foreground && !layer->fill)) {
+  if (!layer || !layer->fill) {
     controller.Set(0.0F);
     return;
   }
@@ -378,6 +386,31 @@ InterpolateBorder(const std::optional<Border>& from, const std::optional<Border>
   };
 }
 
+std::optional<Shadow> InterpolateShadow(const std::optional<Shadow>& from, const std::optional<Shadow>& to,
+                                        float progress) noexcept {
+  if (progress <= 0.0F || from == to) {
+    return from;
+  }
+  if (progress >= 1.0F) {
+    return to;
+  }
+  Shadow start = from ? *from : *to;
+  Shadow end = to ? *to : *from;
+  if (!from) {
+    start.color.alpha = 0.0F;
+  }
+  if (!to) {
+    end.color.alpha = 0.0F;
+  }
+  const auto mix = [progress](float a, float b) { return a + (b - a) * progress; };
+  return Shadow{
+      detail::InterpolateColor(start.color, end.color, progress),
+      {mix(start.offset.x, end.offset.x), mix(start.offset.y, end.offset.y)},
+      mix(start.blur_radius, end.blur_radius),
+      mix(start.spread, end.spread),
+  };
+}
+
 Rect ResolveIndicationFrame(const ViewNode& node, const Indication& indication) {
   const auto& mounted = static_cast<const detail::MountedNode&>(node);
   if (mounted.indication_bounds_override.has_value()) {
@@ -408,12 +441,11 @@ public:
 
   void Update(ViewNode& node, const Indication& modifier) {
     std::optional<AnimationSpec> departing_exit;
-    if (const IndicationLayer* departing = detail::LayerFor(spec_, surface_state_)) {
+    if (const IndicationLayer* departing = detail::LayerFor(indication_.Spec(), surface_state_)) {
       departing_exit = departing->exit;
     }
-    spec_ = modifier;
-    indication_.Update(spec_);
-    indication_.SetInteraction(node.Interaction(), std::nullopt, ResolveIndicationFrame(node, spec_));
+    indication_.Update(modifier);
+    indication_.SetInteraction(node.Interaction(), std::nullopt, ResolveIndicationFrame(node, indication_.Spec()));
     RetargetSurface(node, std::move(departing_exit));
     InvalidatePaint(PaintInvalidation::Both);
   }
@@ -426,14 +458,14 @@ public:
   }
 
   bool HoverHitTest(ViewNode& node, Point position) const override {
-    return !detail::IsEmpty(spec_) && node.IsEnabled() && node.Bounds().Contains(position);
+    return !detail::IsEmpty(indication_.Spec()) && node.IsEnabled() && node.Bounds().Contains(position);
   }
 
   void OnInteraction(ViewNode& node, const InteractionState& state,
                      const std::optional<InteractionEvent>& event) override {
     const PaintInvalidation previous_phases = indication_.ActivePaintPhases();
     const auto previous_foreground = indication_.Foreground();
-    indication_.SetInteraction(state, event, ResolveIndicationFrame(node, spec_));
+    indication_.SetInteraction(state, event, ResolveIndicationFrame(node, indication_.Spec()));
     PaintInvalidation surface_invalidation = RetargetSurface(node) ? PaintInvalidation::Both : PaintInvalidation::None;
     if (previous_foreground != indication_.Foreground()) {
       surface_invalidation = detail::MergeInvalidation(surface_invalidation, PaintInvalidation::Content);
@@ -466,8 +498,8 @@ public:
 
   PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
     auto& mounted = static_cast<detail::MountedNode&>(node);
-    if (!mounted.indication_bounds_override.has_value() && spec_.geometry.layer_size.has_value()) {
-      const Size size = *spec_.geometry.layer_size;
+    if (!mounted.indication_bounds_override.has_value() && indication_.Spec().geometry.layer_size.has_value()) {
+      const Size size = *indication_.Spec().geometry.layer_size;
       const Rect frame = node.Bounds();
       mounted.indication_bounds_override = Rect{
           frame.x + (frame.width - size.width) * 0.5F,
@@ -476,12 +508,12 @@ public:
           size.height,
       };
     }
-    const SurfaceStyle presented = PresentedSurface();
-    if (mounted.resolved_border == presented.border && mounted.resolved_corner_radii == presented.corner_radii) {
+    // A disabled ancestor can move the disabled boundary without changing this node's interaction state.
+    const auto presented = node.IsEnabled() ? PresentedSurface() : mounted.BaseSurface();
+    if (mounted.resolved_surface == presented) {
       return PaintInvalidation::None;
     }
-    mounted.resolved_border = presented.border;
-    mounted.resolved_corner_radii = presented.corner_radii;
+    mounted.resolved_surface = presented;
     return PaintInvalidation::Both;
   }
 
@@ -494,33 +526,23 @@ public:
   }
 
 private:
-  struct SurfaceStyle {
-    std::optional<Border> border;
-    CornerRadii corner_radii;
-
-    bool operator==(const SurfaceStyle&) const = default;
-  };
-
-  SurfaceStyle PresentedSurface() const {
+  detail::AnimatedSurface PresentedSurface() const {
     const float progress = std::clamp(surface_progress_.Value(), 0.0F, 1.0F);
     return {
         InterpolateBorder(surface_source_.border, surface_target_.border, progress),
         InterpolateCornerRadii(surface_source_.corner_radii, surface_target_.corner_radii, progress),
+        InterpolateShadow(surface_source_.shadow, surface_target_.shadow, progress),
     };
   }
 
   bool RetargetSurface(ViewNode& node, std::optional<AnimationSpec> departing_exit = std::nullopt) {
-    const auto& mounted = static_cast<const detail::MountedNode&>(node);
-    const std::optional<Border> base_border =
-        mounted.applies_disabled_appearance && mounted.properties.disabled_border.has_value()
-            ? mounted.properties.disabled_border
-            : mounted.properties.border;
-    const auto next_state = detail::ActiveIndicationState(spec_, node.Interaction());
-    const auto* active = detail::LayerFor(spec_, next_state);
-    const SurfaceStyle next{
-        active != nullptr && active->border.has_value() ? active->border : base_border,
-        active != nullptr && active->corner_radii.has_value() ? *active->corner_radii
-                                                              : mounted.properties.corner_radii,
+    const auto base = static_cast<const detail::MountedNode&>(node).BaseSurface();
+    const auto next_state = detail::ActiveIndicationState(indication_.Spec(), node.Interaction());
+    const auto* active = detail::LayerFor(indication_.Spec(), next_state);
+    const detail::AnimatedSurface next{
+        active && active->border ? active->border : base.border,
+        active && active->corner_radii ? *active->corner_radii : base.corner_radii,
+        active && active->shadow ? active->shadow : base.shadow,
     };
     if (!surface_initialized_) {
       surface_source_ = next;
@@ -531,17 +553,18 @@ private:
       return true;
     }
     if (surface_target_ == next) {
+      const auto* previous = detail::LayerFor(indication_.Spec(), surface_state_);
       surface_state_ = next_state;
-      return false;
+      return (previous ? previous->backdrop : std::nullopt) != (active ? active->backdrop : std::nullopt);
     }
-    const SurfaceStyle current = PresentedSurface();
+    const detail::AnimatedSurface current = PresentedSurface();
     AnimationSpec animation = SnapSpec{};
     if (node.Interaction().enabled) {
       if (active != nullptr) {
         animation = active->enter;
       } else if (departing_exit.has_value()) {
         animation = std::move(*departing_exit);
-      } else if (const IndicationLayer* departing = detail::LayerFor(spec_, surface_state_)) {
+      } else if (const IndicationLayer* departing = detail::LayerFor(indication_.Spec(), surface_state_)) {
         animation = departing->exit;
       }
     }
@@ -554,7 +577,7 @@ private:
   }
 
   CornerRadii ResolveCornerRadii(const detail::MountedNode& mounted, float outset = 0.0F) const {
-    CornerRadii radii = spec_.geometry.clip_corner_radii.value_or(mounted.resolved_corner_radii);
+    CornerRadii radii = indication_.Spec().geometry.clip_corner_radii.value_or(mounted.resolved_surface.corner_radii);
     radii.top_left += outset;
     radii.top_right += outset;
     radii.bottom_right += outset;
@@ -564,13 +587,13 @@ private:
 
   void Paint(const ViewNode& node, PaintContext& context, IndicationPlacement placement) const {
     const auto& mounted = static_cast<const detail::MountedNode&>(node);
-    indication_.Paint(context, ResolveIndicationFrame(node, spec_), ResolveCornerRadii(mounted), placement);
+    const Rect frame = ResolveIndicationFrame(node, indication_.Spec());
+    indication_.Paint(context, frame, ResolveCornerRadii(mounted), placement);
   }
 
-  Indication spec_;
   detail::IndicationController indication_;
-  SurfaceStyle surface_source_;
-  SurfaceStyle surface_target_;
+  detail::AnimatedSurface surface_source_;
+  detail::AnimatedSurface surface_target_;
   MotionController surface_progress_{1.0F};
   detail::IndicationState surface_state_ = nullptr;
   bool surface_initialized_ = false;

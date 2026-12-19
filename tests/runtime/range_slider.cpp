@@ -114,7 +114,6 @@ Point CenterOf(Rect bounds) {
   return {bounds.x + bounds.width * 0.5F, bounds.y + bounds.height * 0.5F};
 }
 
-// Track inset for default Flat SliderStyle (width = 216, max thumb width = 18 => inset = 9, track = [9, 207], span = 198).
 float TrackXForProgress(float progress) {
   const SliderStyle style = SliderStyle::Default();
   const float max_thumb = std::max({style.thumb_width, style.hovered_thumb_width, style.pressed_thumb_width});
@@ -436,7 +435,7 @@ TEST_CASE("RangeSliderRendersMaterialTracksTicksStopIndicatorsAndDisabledColors"
 
   const bool has_active_track = std::ranges::any_of(scene.Commands(), [&](const PaintCommand& command) {
     const auto* path = std::get_if<FillPathCommand>(&command);
-    return path && BrushIsColor(path->brush, material_style.active_track);
+    return path && path->brush == material_style.active_track;
   });
   const bool has_inactive_track = std::ranges::any_of(scene.Commands(), [&](const PaintCommand& command) {
     const auto* path = std::get_if<FillPathCommand>(&command);

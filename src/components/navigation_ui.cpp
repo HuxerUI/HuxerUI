@@ -13,6 +13,7 @@
 #include <huxerui/theme.h>
 
 #include "runtime/mounted_node_internal.h"
+#include "graphics/paint_internal.h"
 #include "internal_access.h"
 #include "resources/resource_internal.h"
 #include "macros_internal.h"
@@ -104,13 +105,7 @@ struct TopAppBarConfigurationValue {
 
 template <class Style>
 Style ResolveNavigationStyle(const std::shared_ptr<const Environment>& environment) {
-  if (const std::any* value = detail::FindThemeStyleValue(environment, typeid(Style))) {
-    if (const auto* style = std::any_cast<Style>(value)) {
-      return *style;
-    }
-    throw std::logic_error("HuxerUI navigation style environment value has an invalid type");
-  }
-  return Style::Default();
+  return detail::ResolveStyle(environment, Style::Default);
 }
 
 template <class Style> Style ResolveNavigationStyle() {
@@ -275,6 +270,17 @@ struct PreserveDisabledAppearance {
   bool operator==(const PreserveDisabledAppearance&) const = default;
 };
 
+// System bars accept solid colors only. Preserve the inherited color for gradients and image backgrounds.
+void ApplyBarColor(SystemBarsAppearance& bars, const SurfaceStyle& surface, bool top) {
+  if (surface.background) {
+    if (const auto* brush = std::get_if<Brush>(&surface.background->Get())) {
+      if (const auto* color = std::get_if<Color>(&brush->Get())) {
+        (top ? bars.status_bar_background : bars.navigation_bar_background) = *color;
+      }
+    }
+  }
+}
+
 void ApplyTopAppBarDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment) {
   const TopAppBarStyle style = ResolveNavigationStyle<TopAppBarStyle>(environment);
   const auto configuration_it = spec.layout_values.find(typeid(TopAppBarConfigurationValue));
@@ -286,9 +292,9 @@ void ApplyTopAppBarDefaults(detail::ViewSpec& spec, const std::shared_ptr<const 
     throw std::logic_error("HuxerUI TopAppBar layout configuration has an invalid type");
   }
   configuration->style = style;
-  spec.properties.background = style.background;
+  detail::ApplySurfaceStyle(spec, style.surface);
   SystemBarsAppearance system_bars = ResolveNavigationEnvironmentValue<SystemBarsAppearance>(environment);
-  system_bars.status_bar_background = style.background;
+  ApplyBarColor(system_bars, style.surface, true);
   spec.properties.system_bars_appearance = system_bars;
 }
 
@@ -336,6 +342,14 @@ struct NavigationSelectionBehavior {
   Axis axis = Axis::Horizontal;
   ScrollController scroll_controller;
   EventEmitter events;
+  bool sliding_indicator = false;
+  Color indicator_color = Color::Transparent();
+  float indicator_corner_radius = 16.0F;
+  EdgeInsets indicator_inset;
+  std::optional<Border> indicator_border;
+  std::optional<Shadow> indicator_shadow;
+  std::optional<Brush> indicator_accent_bar;
+  AnimationSpec selection_animation = TweenSpec{.duration = 0.16};
 
   static const detail::ModifierDescriptor& Descriptor();
 };
@@ -347,18 +361,94 @@ public:
   }
 
   void Update(ViewNode&, const NavigationSelectionBehavior& modifier) {
-    reveal_selection_ = reveal_selection_ || selected_index_ != modifier.selected_index;
+    const bool selection_changed = initialized_ && selected_index_ != modifier.selected_index;
+    reveal_selection_ = reveal_selection_ || selection_changed;
     selected_index_ = modifier.selected_index;
     enabled_items_ = modifier.enabled_items;
     axis_ = modifier.axis;
     scroll_controller_ = modifier.scroll_controller;
     events_ = modifier.events;
+    sliding_indicator_ = modifier.sliding_indicator;
+    indicator_color_ = modifier.indicator_color;
+    indicator_corner_radius_ = modifier.indicator_corner_radius;
+    indicator_inset_ = modifier.indicator_inset;
+    indicator_border_ = modifier.indicator_border;
+    indicator_shadow_ = modifier.indicator_shadow;
+    indicator_accent_bar_ = modifier.indicator_accent_bar;
+    selection_animation_ = modifier.selection_animation;
+    if (selection_changed) {
+      animate_glider_ = true;
+    }
+    initialized_ = true;
+    if (sliding_indicator_) {
+      InvalidatePaint(PaintInvalidation::Content);
+    }
+  }
+
+  FrameResult OnFrame(ViewNode&, const FrameInfo& frame) override {
+    if (!sliding_indicator_ || !glider_initialized_) {
+      return {};
+    }
+    const float prev_x = glider_x_.Value();
+    const float prev_y = glider_y_.Value();
+    const float prev_w = glider_w_.Value();
+    const float prev_h = glider_h_.Value();
+    const MotionAdvanceResult rx = glider_x_.Advance(frame);
+    const MotionAdvanceResult ry = glider_y_.Advance(frame);
+    const MotionAdvanceResult rw = glider_w_.Advance(frame);
+    const MotionAdvanceResult rh = glider_h_.Advance(frame);
+    if (glider_x_.Value() != prev_x || glider_y_.Value() != prev_y || glider_w_.Value() != prev_w ||
+        glider_h_.Value() != prev_h) {
+      InvalidatePaint(PaintInvalidation::Content);
+    }
+    std::optional<double> wake = detail::EarliestWakeAfter(rx.wake_after, ry.wake_after);
+    wake = detail::EarliestWakeAfter(wake, rw.wake_after);
+    wake = detail::EarliestWakeAfter(wake, rh.wake_after);
+    // PrepareGeometry sets the new target after OnFrame, so the first sample needs another frame.
+    return {
+        .needs_frame = animate_glider_ || rx.needs_frame || ry.needs_frame || rw.needs_frame || rh.needs_frame,
+        .wake_after = wake,
+    };
   }
 
   PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
+    PaintInvalidation invalidation = PaintInvalidation::None;
+    if (sliding_indicator_ && selected_index_ < node.ChildCount()) {
+      const ViewNode& selected = node.ChildAt(selected_index_);
+      const Point offset = selected.LayoutOffset();
+      const Size size = selected.LayoutSize();
+      const float tx = offset.x + indicator_inset_.left;
+      const float ty = offset.y + indicator_inset_.top;
+      const float tw = std::max(0.0F, size.width - indicator_inset_.Horizontal());
+      const float th = std::max(0.0F, size.height - indicator_inset_.Vertical());
+      if (!glider_initialized_) {
+        glider_x_.Set(tx);
+        glider_y_.Set(ty);
+        glider_w_.Set(tw);
+        glider_h_.Set(th);
+        glider_initialized_ = true;
+        invalidation = PaintInvalidation::Content;
+      } else if (glider_x_.Target() != tx || glider_y_.Target() != ty || glider_w_.Target() != tw ||
+                 glider_h_.Target() != th) {
+        if (animate_glider_) {
+          glider_x_.AnimateTo(tx, selection_animation_);
+          glider_y_.AnimateTo(ty, selection_animation_);
+          glider_w_.AnimateTo(tw, selection_animation_);
+          glider_h_.AnimateTo(th, selection_animation_);
+        } else {
+          glider_x_.Set(tx);
+          glider_y_.Set(ty);
+          glider_w_.Set(tw);
+          glider_h_.Set(th);
+        }
+        invalidation = PaintInvalidation::Content;
+      }
+      animate_glider_ = false;
+    }
+
     if (!reveal_selection_ || axis_ != Axis::Vertical || selected_index_ >= node.ChildCount() ||
         !scroll_controller_.IsConnected()) {
-      return PaintInvalidation::None;
+      return invalidation;
     }
     reveal_selection_ = false;
     const ViewNode& selected = node.ChildAt(selected_index_);
@@ -370,7 +460,44 @@ public:
     } else if (bottom > metrics.offset + metrics.viewport_extent) {
       HUXERUI_DISCARD(scroll_controller_.ScrollTo(bottom - metrics.viewport_extent));
     }
-    return PaintInvalidation::None;
+    return invalidation;
+  }
+
+  void PaintBehindContent(const ViewNode& node, PaintContext& context) const override {
+    if (!sliding_indicator_ || !glider_initialized_ || indicator_color_.alpha <= 0.0F) {
+      return;
+    }
+    const Rect frame = node.Bounds();
+    const Rect pill{
+        frame.x + glider_x_.Value(),
+        frame.y + glider_y_.Value(),
+        std::max(0.0F, glider_w_.Value()),
+        std::max(0.0F, glider_h_.Value()),
+    };
+    if (pill.width <= 0.0F || pill.height <= 0.0F) {
+      return;
+    }
+    const float radius = IndicatorCornerRadius(std::min(pill.width, pill.height), indicator_corner_radius_);
+    const CornerRadii radii{radius};
+    if (indicator_shadow_.has_value() && indicator_shadow_->color.alpha > 0.0F) {
+      const Shadow& s = *indicator_shadow_;
+      context.DrawShadow(pill, s.color, s.offset, s.blur_radius, s.spread, radii);
+    }
+    context.DrawRect(pill, indicator_color_, radii);
+    if (indicator_border_.has_value() && indicator_border_->width > 0.0F && indicator_border_->color.alpha > 0.0F) {
+      context.DrawBorder(pill, indicator_border_->color, StrokeStyle{.width = indicator_border_->width}, radii);
+    }
+    if (axis_ == Axis::Vertical && indicator_accent_bar_ && pill.height >= 12.0F &&
+        detail::BrushIsVisible(*indicator_accent_bar_)) {
+      const float bar_height = std::min(20.0F, pill.height * 0.50F);
+      const Rect bar{
+          pill.x + 3.0F,
+          pill.y + (pill.height - bar_height) * 0.5F,
+          3.5F,
+          bar_height,
+      };
+      context.DrawRect(bar, *indicator_accent_bar_, CornerRadii{1.75F});
+    }
   }
 
   bool OnKey(ViewNode& node, const KeyEvent& event) override {
@@ -427,6 +554,21 @@ private:
   ScrollController scroll_controller_;
   EventEmitter events_;
   bool reveal_selection_ = true;
+  bool sliding_indicator_ = false;
+  Color indicator_color_ = Color::Transparent();
+  float indicator_corner_radius_ = 16.0F;
+  EdgeInsets indicator_inset_;
+  std::optional<Border> indicator_border_;
+  std::optional<Shadow> indicator_shadow_;
+  std::optional<Brush> indicator_accent_bar_;
+  AnimationSpec selection_animation_ = TweenSpec{.duration = 0.16};
+  MotionController glider_x_;
+  MotionController glider_y_;
+  MotionController glider_w_;
+  MotionController glider_h_;
+  bool initialized_ = false;
+  bool glider_initialized_ = false;
+  bool animate_glider_ = false;
 };
 
 const detail::ModifierDescriptor& NavigationSelectionBehavior::Descriptor() {
@@ -502,19 +644,29 @@ View BuildBarItem(
   const Color content =
       item.enabled ? (selected ? style.selected_content : style.label_style.foreground) : style.disabled_content;
   std::vector<View> children;
-  children.push_back(NavigationIconLayer(
-      item,
-      selected,
-      content,
-      style.indicator,
-      style.indicator_size,
-      style.indicator_corner_radius,
-      style.icon_size,
-      style.selection_animation
-  ));
+  if (style.sliding_indicator) {
+    const auto& icon = selected && item.selected_icon.has_value() ? item.selected_icon : item.icon;
+    if (icon.has_value()) {
+      children.push_back(BuildNavigationIcon(*icon, std::max(0.0F, style.icon_size), content));
+    }
+  } else {
+    children.push_back(NavigationIconLayer(
+        item,
+        selected,
+        content,
+        style.indicator,
+        style.indicator_size,
+        style.indicator_corner_radius,
+        style.icon_size,
+        style.selection_animation
+    ));
+  }
   if (selected || style.show_unselected_labels) {
     TextStyle label_style = style.label_style;
     label_style.foreground = content;
+    if (selected && style.sliding_indicator) {
+      label_style.font = label_style.font.WithWeight(FontWeight::SemiBold);
+    }
     children.push_back(Text(item.label).Style(std::move(label_style)));
   }
   View result = Column(std::move(children))
@@ -526,6 +678,7 @@ View BuildBarItem(
                         Spacing(std::max(0.0F, style.icon_spacing)),
                         MainAlign(MainAxisAlignment::Center),
                         CrossAlign(CrossAxisAlignment::Center),
+                        CornerRadius{CornerRadii{style.indicator_corner_radius}},
                         Grow(),
                         detail::BuiltInSemantics{NavigationItemSemantics(item.label, index, selected)}
                     )
@@ -557,6 +710,9 @@ View BuildPaneItem(
     }
     TextStyle label_style = style.label_style;
     label_style.foreground = content;
+    if (selected && style.sliding_indicator) {
+      label_style.font = label_style.font.WithWeight(FontWeight::SemiBold);
+    }
     row_children.push_back(Text(item.label).Style(std::move(label_style)));
     content_view = Row(std::move(row_children))
                        .With(
@@ -581,12 +737,23 @@ View BuildPaneItem(
   if (!expanded) {
     indicator_frame.width = compact_indicator_size.width;
   }
-  View indicator = Stack {}.With(
-      indicator_frame,
-      Background(style.indicator),
-      CornerRadius{CornerRadii{indicator_corner_radius}},
-      Opacity(AnimateTo(selected ? 1.0F : 0.0F, style.selection_animation))
-  );
+  View indicator;
+  if (style.sliding_indicator && expanded) {
+    indicator = Spacer();
+  } else {
+    indicator = Stack {}.With(
+        indicator_frame,
+        Background(style.indicator),
+        CornerRadius{CornerRadii{indicator_corner_radius}},
+        Opacity(AnimateTo(selected ? 1.0F : 0.0F, style.selection_animation))
+    );
+    if (style.indicator_border.has_value()) {
+      indicator = std::move(indicator).With(*style.indicator_border);
+    }
+    if (style.indicator_shadow.has_value()) {
+      indicator = std::move(indicator).With(*style.indicator_shadow);
+    }
+  }
   View surface = Stack {
     std::move(indicator),
     std::move(content_view),
@@ -624,13 +791,13 @@ std::vector<bool> EnabledItems(const detail::ResolvedNavigationItems& items) {
 }
 
 std::function<View()> NavigationBarFactory(std::vector<NavigationItem> declarations, std::size_t selected_index) {
-  return [declarations = std::move(declarations), selected_index] {
+  return [declarations = std::move(declarations), selected_index]() -> View {
     const std::shared_ptr<const detail::ResolvedNavigationItems> items = ResolveItems(declarations);
     ValidateSelectedIndex(*items, selected_index);
     ValidateNavigationBarItems(*items);
     const NavigationBarStyle style = ResolveNavigationStyle<NavigationBarStyle>();
     SystemBarsAppearance system_bars = UseEnvironment<SystemBarsAppearance>();
-    system_bars.navigation_bar_background = style.background;
+    ApplyBarColor(system_bars, style.surface, false);
     const EventEmitter events = UseEvents();
     std::vector<View> children;
     children.reserve(items->values.size());
@@ -640,6 +807,7 @@ std::function<View()> NavigationBarFactory(std::vector<NavigationItem> declarati
     View items_view = Row(std::move(children))
                           .With(
                               Frame{.height = std::max(0.0F, style.height)},
+                              Padding(style.bar_padding),
                               CrossAlign(CrossAxisAlignment::Stretch),
                               Focusable{},
                               detail::BuiltInSemantics{NavigationContainerSemantics(items->values.size())},
@@ -649,15 +817,27 @@ std::function<View()> NavigationBarFactory(std::vector<NavigationItem> declarati
                                   Axis::Horizontal,
                                   ScrollController{},
                                   events,
+                                  style.sliding_indicator,
+                                  style.indicator,
+                                  style.indicator_corner_radius,
+                                  EdgeInsets{},
+                                  style.indicator_border,
+                                  style.indicator_shadow,
+                                  std::nullopt,
+                                  style.selection_animation,
                               }
                           );
-    return Stack {
+    View surface = Stack {
         std::move(items_view),
     }.With(
-        Background(style.background),
+        style.surface,
         SafeAreaPadding{.top = false},
         system_bars
     );
+    if (style.outer_margin != EdgeInsets{}) {
+      return Stack {std::move(surface)}.With(Padding(style.outer_margin));
+    }
+    return surface;
   };
 }
 
@@ -685,7 +865,7 @@ std::function<View()> NavigationPaneFactory(
     View content = Column(std::move(children))
                        .With(
                            content_frame,
-                           Background(style.background),
+                           style.surface,
                            CrossAlign(CrossAxisAlignment::Stretch),
                            Focusable{},
                            detail::BuiltInSemantics{NavigationContainerSemantics(items->values.size())},
@@ -695,6 +875,14 @@ std::function<View()> NavigationPaneFactory(
                                Axis::Vertical,
                                scroll,
                                events,
+                               style.sliding_indicator && expanded,
+                               style.indicator,
+                               style.indicator_corner_radius,
+                               style.item_margin,
+                               style.indicator_border,
+                               style.indicator_shadow,
+                               style.indicator_accent_bar,
+                               style.selection_animation,
                            }
                        );
     return ScrollView(std::move(content)).ScrollAxis(Axis::Vertical).Controller(scroll);
@@ -777,11 +965,13 @@ public:
       return;
     }
     const DrawerStyle style = node.LayoutValueOr<DrawerStyleBinding>(DrawerStyle::Default());
-    modal_shadow_ = style.shadow;
+    modal_shadow_ = style.surface.shadow;
+    modal_backdrop_ = style.surface.backdrop;
+    const auto radii = style.surface.corner_radii.value_or(CornerRadii{style.corner_radius});
     if (role_ == DrawerPresentationRole::StartPanel) {
-      modal_corner_radii_ = {0.0F, style.corner_radius, style.corner_radius, 0.0F};
+      modal_corner_radii_ = {0.0F, radii.top_right, radii.bottom_right, 0.0F};
     } else if (role_ == DrawerPresentationRole::EndPanel) {
-      modal_corner_radii_ = {style.corner_radius, 0.0F, 0.0F, style.corner_radius};
+      modal_corner_radii_ = {radii.top_left, 0.0F, 0.0F, radii.bottom_left};
     }
   }
 
@@ -797,12 +987,16 @@ public:
     }
     const bool inline_placement = state_->placement == DrawerPlacement::Inline;
     const std::optional<Shadow> shadow = inline_placement ? std::nullopt : modal_shadow_;
+    const auto backdrop = inline_placement ? std::nullopt : modal_backdrop_;
     const CornerRadii corner_radii = inline_placement ? CornerRadii{} : modal_corner_radii_;
     // Final placement can change from the viewport preference after local constraint fallback, so modal-only paint
     // properties follow the retained placement state instead of rebuilding the drawer subtree.
-    if (mounted.properties.shadow != shadow || mounted.properties.corner_radii != corner_radii) {
+    if (mounted.properties.shadow != shadow || mounted.properties.corner_radii != corner_radii ||
+        mounted.properties.backdrop != backdrop) {
+      mounted.properties.backdrop = backdrop;
       mounted.properties.shadow = shadow;
       mounted.properties.corner_radii = corner_radii;
+      mounted.resolved_surface = mounted.BaseSurface();
       mounted.content_paint_dirty = true;
       mounted.foreground_paint_dirty = true;
     }
@@ -822,6 +1016,7 @@ private:
   std::shared_ptr<DrawerPresentationState> state_;
   DrawerPresentationRole role_ = DrawerPresentationRole::Scrim;
   std::optional<Shadow> modal_shadow_;
+  std::optional<BackdropFilter> modal_backdrop_;
   CornerRadii modal_corner_radii_;
 };
 
@@ -1423,7 +1618,7 @@ void ApplyDrawerSurfaceDefaults(detail::ViewSpec& spec, const std::shared_ptr<co
   const DrawerStyle style = ResolveNavigationStyle<DrawerStyle>(environment);
   spec.layout_values.insert_or_assign(typeid(DrawerStyleBinding), detail::MakeErasedLayoutValue(style));
   spec.properties.frame.width = std::max(0.0F, style.preferred_width);
-  spec.properties.background = style.background;
+  detail::ApplySurfaceStyle(spec, style.surface);
   spec.properties.safe_area_padding = side == DrawerSide::Start ? SafeAreaPadding{.right = false}
                                                                  : SafeAreaPadding{.left = false};
 }
@@ -1665,22 +1860,6 @@ LayoutResult TopAppBar::Measure(LayoutContext& context, ViewNode& node, Constrai
   result.Place(node.ChildAt(1), {title_x, std::max(0.0F, (height - title_size.height) * 0.5F)});
   result.Place(node.ChildAt(2), {actions_x, std::max(0.0F, (height - actions_size.height) * 0.5F)});
   return result.SetSize(constraints.Constrain({width, height}));
-}
-
-TopAppBarStyle TopAppBarStyle::Default() {
-  return {};
-}
-
-NavigationBarStyle NavigationBarStyle::Default() {
-  return {};
-}
-
-NavigationPaneStyle NavigationPaneStyle::Default() {
-  return {};
-}
-
-DrawerStyle DrawerStyle::Default() {
-  return {};
 }
 
 NavigationItem::NavigationItem(StringVariant label) : label_(std::move(label)) {}

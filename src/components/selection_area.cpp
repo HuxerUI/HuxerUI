@@ -491,7 +491,7 @@ private:
     }
     const auto transform = detail::ComposeTransform(to_owner, node.presentation.resolved_transform);
     if (node.properties.clip_children) {
-      clips.push_back({node.Bounds(), node.resolved_corner_radii, transform});
+      clips.push_back({node.Bounds(), node.resolved_surface.corner_radii, transform});
     }
     if (detail::IsScrollContainer(node)) {
       clips.push_back({node.ContentBounds(), {}, transform});

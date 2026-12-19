@@ -12,14 +12,91 @@ namespace huxerui {
 
 namespace {
 
-constexpr float material_shadow_blur_per_elevation = 4.0F;
-
 AnimationSpec InteractionTween(double duration) {
   return TweenSpec{.duration = duration, .easing = Easing::EaseOut};
 }
 
-Indication FlatIndication(Color color, const ThemeSpec& theme, float hover_opacity = 0.10F,
-                          float press_opacity = 0.16F) {
+Color HuxerAlpha(Color color, float alpha) {
+  color.alpha = alpha;
+  return color;
+}
+
+AnimationSpec HuxerSpring(float stiffness = 440.0F, float damping_ratio = 0.80F) {
+  return SpringSpec{.stiffness = stiffness, .damping_ratio = damping_ratio};
+}
+
+struct HuxerTokens {
+  Color bar_background;
+  Color card_background;
+  Color card_border;
+  Color floating_background;
+  Color glass_border;
+  Color line;
+  Color line_strong;
+  Color soft;
+  Color soft_hover;
+  Color accent_soft;
+  Color accent_ink;
+  Color glider_fill;
+  std::optional<Shadow> shadow_card;
+  Shadow shadow_float;
+  std::optional<Shadow> shadow_pill;
+  std::optional<BackdropFilter> blur_chrome;
+  std::optional<BackdropFilter> blur_overlay;
+};
+
+HuxerTokens ResolveHuxerTokens(const ThemeSpec& theme, HuxerThemeOptions options = {}) {
+  const auto blur = [options](float sigma) -> std::optional<BackdropFilter> {
+    if (options.glass) {
+      return BackdropFilter::GaussianBlur(sigma);
+    }
+    return std::nullopt;
+  };
+  const Color accent = theme.colors.primary;
+  if (theme.brightness == ThemeBrightness::Dark) {
+    return {
+        .bar_background = Color::Rgb(22, 22, 25, options.glass ? 0.62F : 1.0F),
+        .card_background = Color::Rgb(28, 28, 31, 1.0F),
+        .card_border = Color::Rgb(255, 255, 255, 0.07F),
+        .floating_background = Color::Rgb(36, 36, 40, options.glass ? 0.84F : 1.0F),
+        .glass_border = Color::Rgb(255, 255, 255, 0.135F),
+        .line = Color::Rgb(255, 255, 255, 0.075F),
+        .line_strong = Color::Rgb(255, 255, 255, 0.13F),
+        .soft = Color::Rgb(255, 255, 255, 0.062F),
+        .soft_hover = Color::Rgb(255, 255, 255, 0.11F),
+        .accent_soft = HuxerAlpha(accent, 0.18F),
+        .accent_ink = theme.colors.on_primary_container,
+        .glider_fill = Color::Rgb(58, 58, 64),
+        .shadow_card = std::nullopt,
+        .shadow_float = Shadow{Color::Rgb(0, 0, 0, 0.44F), {0.0F, 14.0F}, 36.0F, -6.0F},
+        .shadow_pill = std::nullopt,
+        .blur_chrome = blur(10.0F),
+        .blur_overlay = blur(12.0F),
+    };
+  }
+  return {
+      .bar_background = Color::Rgb(250, 250, 251, options.glass ? 0.72F : 1.0F),
+      .card_background = Color::White(),
+      .card_border = Color::Rgb(0, 0, 0, 0.06F),
+      .floating_background = Color::Rgb(255, 255, 255, options.glass ? 0.80F : 1.0F),
+      .glass_border = Color::Rgb(255, 255, 255, 0.92F),
+      .line = Color::Rgb(0, 0, 0, 0.07F),
+      .line_strong = Color::Rgb(0, 0, 0, 0.12F),
+      .soft = Color::Rgb(0, 0, 0, 0.045F),
+      .soft_hover = Color::Rgb(0, 0, 0, 0.08F),
+      .accent_soft = HuxerAlpha(accent, 0.10F),
+      .accent_ink = theme.colors.on_primary_container,
+      .glider_fill = Color::White(),
+      .shadow_card = Shadow{Color::Rgb(0, 0, 0, 0.04F), {0.0F, 1.0F}, 3.0F, 0.0F},
+      .shadow_float = Shadow{Color::Rgb(0, 0, 0, 0.12F), {0.0F, 12.0F}, 32.0F, -6.0F},
+      .shadow_pill = Shadow{Color::Rgb(0, 0, 0, 0.08F), {0.0F, 1.0F}, 3.0F, 0.0F},
+      .blur_chrome = blur(10.0F),
+      .blur_overlay = blur(12.0F),
+  };
+}
+
+Indication HuxerIndication(Color color, const ThemeSpec& theme, float hover_opacity = 0.075F,
+                          float press_opacity = 0.14F) {
   Color hover = color;
   color.alpha *= press_opacity;
   hover.alpha *= hover_opacity;
@@ -36,6 +113,1051 @@ Indication FlatIndication(Color color, const ThemeSpec& theme, float hover_opaci
       },
   };
 }
+
+SurfaceStyle HuxerSurfaceStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  return {
+      .background = VisualFill{c.card_background},
+      .border = Border{c.card_border, 1.0F},
+      .corner_radii = CornerRadii{theme.shapes.extra_large},
+      .shadow = c.shadow_card,
+  };
+}
+
+VisualFill HuxerButtonFill(Color accent) {
+  const Color highlight{accent.red * 0.9F + 0.1F, accent.green * 0.9F + 0.1F, accent.blue * 0.9F + 0.1F, accent.alpha};
+  return LinearGradient{
+      .start = {0.5F, 0.0F},
+      .end = {0.5F, 1.0F},
+      .stops = {{0.0F, highlight}, {1.0F, accent}},
+  };
+}
+
+ButtonStyle HuxerButtonStyle(const ThemeSpec& theme) {
+  const bool dark = theme.brightness == ThemeBrightness::Dark;
+  Color disabled_bg = theme.colors.on_surface;
+  disabled_bg.alpha *= dark ? 0.085F : 0.06F;
+  Color disabled_label = theme.colors.on_surface;
+  disabled_label.alpha *= theme.interactions.disabled_opacity;
+  Indication indication = theme.interactions.indication;
+  if (indication.hover && !indication.hover->shadow) {
+    indication.hover->shadow = Shadow{HuxerAlpha(theme.colors.primary, 0.26F), {0.0F, 3.0F}, 9.0F, -1.0F};
+  }
+  if (indication.press && !indication.press->shadow) {
+    indication.press->shadow = Shadow{Color::Transparent()};
+  }
+  return {
+      .normal = {
+          .background = HuxerButtonFill(theme.colors.primary),
+          .corner_radii = CornerRadii{10.0F},
+          .shadow = Shadow{HuxerAlpha(theme.colors.primary, 0.20F), {0.0F, 2.0F}, 6.0F, -1.0F},
+      },
+      .disabled = {
+          .background = disabled_bg,
+          .foreground = disabled_label,
+          .shadow = Shadow{Color::Transparent()},
+      },
+      .label_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.label_large).WithWeight(FontWeight::SemiBold),
+          theme.colors.on_primary,
+      },
+      .padding = EdgeInsets::Symmetric(20.0F, 10.0F),
+      .indication = std::move(indication),
+  };
+}
+
+IconButtonStyle HuxerIconButtonStyle(const ThemeSpec& theme) {
+  Color disabled = theme.colors.on_surface;
+  disabled.alpha *= theme.interactions.disabled_opacity;
+  return {
+      .normal = {
+          .foreground = theme.colors.on_surface_variant,
+          .corner_radii = CornerRadii{19.0F},
+      },
+      .disabled = {.foreground = disabled},
+      .icon_size = 20.0F,
+      .minimum_interactive_size = 38.0F,
+      .state_layer_size = 36.0F,
+      .indication = HuxerIndication(theme.colors.on_surface, theme, 0.06F, 0.11F),
+  };
+}
+
+ChipStyle HuxerChipStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  Color disabled_bg = theme.colors.on_surface;
+  disabled_bg.alpha *= 0.04F;
+  Color disabled_sel_bg = theme.colors.on_surface;
+  disabled_sel_bg.alpha *= 0.09F;
+  Color disabled_text = theme.colors.on_surface;
+  disabled_text.alpha *= theme.interactions.disabled_opacity;
+  return {
+      .normal = {
+          .background = c.soft,
+          .corner_radii = CornerRadii{theme.shapes.full},
+      },
+      .selected = {
+          .background = c.accent_soft,
+          .foreground = c.accent_ink,
+      },
+      .disabled = {
+          .background = disabled_bg,
+          .foreground = disabled_text,
+      },
+      .disabled_selected = {.background = disabled_sel_bg},
+      .label_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.label_large).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface,
+      },
+      .padding = EdgeInsets::Symmetric(14.0F, 7.0F),
+      .icon_size = 16.0F,
+      .icon_spacing = 7.0F,
+      .minimum_height = 34.0F,
+      .indication = HuxerIndication(theme.colors.on_surface, theme, 0.05F, 0.10F),
+      .selected_indication = HuxerIndication(theme.colors.primary, theme, 0.07F, 0.13F),
+  };
+}
+
+SegmentedButtonStyle HuxerSegmentedButtonStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  return {
+      .track_background = c.soft,
+      .track_border = std::nullopt,
+      .corner_radii = CornerRadii{theme.shapes.full},
+      .track_shadow = std::nullopt,
+      .track_backdrop = std::nullopt,
+      .track_padding = EdgeInsets::All(3.0F),
+      .background = Color::Transparent(),
+      .selected_background = c.glider_fill,
+      .label_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.label_large).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface_variant,
+      },
+      .selected_label = theme.colors.on_surface,
+      .border = Border{Color::Transparent(), 0.0F},
+      .selected_border = Border{Color::Transparent(), 0.0F},
+      .segment_corner_radii = CornerRadii{theme.shapes.full},
+      .selected_shadow = c.shadow_pill,
+      .padding = EdgeInsets::Symmetric(10.0F, 6.0F),
+      .icon_size = 16.0F,
+      .icon_spacing = 6.0F,
+      .minimum_segment_width = 40.0F,
+      .minimum_height = 31.0F,
+      .indication = HuxerIndication(theme.colors.on_surface, theme, 0.04F, 0.075F),
+      .selected_indication = HuxerIndication(theme.colors.on_surface, theme, 0.025F, 0.05F),
+      .selection_animation = theme.motion.reduced_motion ? AnimationSpec{SnapSpec{}} : HuxerSpring(460.0F, 0.80F),
+  };
+}
+
+TabsStyle HuxerTabsStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  Color disabled = theme.colors.on_surface;
+  disabled.alpha *= theme.interactions.disabled_opacity;
+  return {
+      .background = Color::Transparent(),
+      .container_border = std::nullopt,
+      .container_corner_radii = {},
+      .container_padding = {},
+      .label_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.label_large).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface_variant,
+      },
+      .selected_label = c.accent_ink,
+      .disabled_label = disabled,
+      .indicator_style = TabIndicatorStyle::Underline,
+      .indicator = theme.colors.primary,
+      .indicator_sizing = TabIndicatorSizing::Content,
+      .indicator_min_width = 24.0F,
+      .indicator_height = 3.0F,
+      .indicator_corner_radius = 1.5F,
+      .indicator_border = std::nullopt,
+      .indicator_shadow = std::nullopt,
+      .divider_color = c.line,
+      .divider_height = 1.0F,
+      .item_padding = EdgeInsets::Symmetric(16.0F, 10.0F),
+      .icon_size = 18.0F,
+      .icon_spacing = 7.0F,
+      .minimum_item_width = 56.0F,
+      .minimum_height = 40.0F,
+      .expand_items = false,
+      .indication = HuxerIndication(theme.colors.on_surface, theme, 0.04F, 0.08F),
+      .indicator_motion = theme.motion.reduced_motion ? AnimationSpec{SnapSpec{}} : HuxerSpring(440.0F, 0.82F),
+  };
+}
+
+TreeViewStyle HuxerTreeViewStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  Color disabled = theme.colors.on_surface;
+  disabled.alpha *= theme.interactions.disabled_opacity;
+  return {
+      .background = Color::Transparent(),
+      .foreground = theme.colors.on_surface,
+      .disabled_foreground = disabled,
+      .selected_background = c.accent_soft,
+      .active_background = c.soft,
+      .focus_indicator = theme.colors.primary,
+      .item_extent = 34.0F,
+      .indentation = 20.0F,
+      .indicator_size = 12.0F,
+      .item_padding = 10.0F,
+      .disclosure_motion = TweenSpec{
+          .duration = theme.motion.reduced_motion ? 0.0 : theme.motion.fast,
+          .easing = Easing::EaseOut,
+      },
+      .indication = HuxerIndication(theme.colors.on_surface, theme, 0.05F, 0.10F),
+  };
+}
+
+FocusRing HuxerFieldFocusRing(const ThemeSpec& theme) {
+  return {HuxerAlpha(theme.colors.primary, 0.12F), 3.0F, 0.0F};
+}
+
+SelectStyle HuxerSelectStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  return {
+      .background = theme.brightness == ThemeBrightness::Dark ? Color::Rgb(24, 24, 27) : theme.colors.surface,
+      .foreground = theme.colors.on_surface,
+      .border = Border{c.line_strong, 1.0F},
+      .focused_border = Border{theme.colors.primary, 2.0F},
+      .focus_ring = HuxerFieldFocusRing(theme),
+      .indicator = theme.colors.on_surface_variant,
+      .popup_surface = {
+          .background = c.floating_background,
+          .border = Border{c.line_strong, 1.0F},
+          .corner_radii = CornerRadii{14.0F},
+          .shadow = c.shadow_float,
+          .backdrop = c.blur_overlay,
+      },
+      .active_item_background = c.soft,
+      .selected_item_background = c.accent_soft,
+      .validation_error = theme.colors.error,
+      .validation_text_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_small),
+          theme.colors.error,
+      },
+      .trigger_padding = EdgeInsets::Symmetric(12.0F, 10.0F),
+      .item_padding = EdgeInsets::Symmetric(14.0F, 9.0F),
+      .popup_padding = EdgeInsets::All(6.0F),
+      .content_spacing = 8.0F,
+      .validation_spacing = 4.0F,
+      .minimum_width = 140.0F,
+      .minimum_height = 40.0F,
+      .minimum_item_height = 38.0F,
+      .maximum_popup_height = 320.0F,
+      .indicator_size = 18.0F,
+      .corner_radii = CornerRadii{10.0F},
+      .indication = std::nullopt,
+      .item_indication = HuxerIndication(theme.colors.on_surface, theme, 0.045F, 0.09F),
+  };
+}
+
+DatePickerStyle HuxerDatePickerStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  Color disabled = theme.colors.on_surface;
+  disabled.alpha *= theme.interactions.disabled_opacity;
+  return {
+      .background = theme.colors.surface,
+      .foreground = theme.colors.on_surface,
+      .secondary_foreground = theme.colors.on_surface_variant,
+      .disabled_foreground = disabled,
+      .selected_background = theme.colors.primary,
+      .selected_foreground = theme.colors.on_primary,
+      .hover_background = c.accent_soft,
+      .border = Border{c.line_strong, 1.0F},
+      .shadow = std::nullopt,
+      .validation_error = theme.colors.error,
+      .title_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_large).WithWeight(FontWeight::SemiBold),
+          theme.colors.on_surface,
+      },
+      .weekday_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_small).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface_variant,
+      },
+      .day_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium),
+          theme.colors.on_surface,
+      },
+      .label_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface,
+      },
+      .validation_text_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_small),
+          theme.colors.error,
+      },
+      .padding = EdgeInsets::All(16.0F),
+      .cell_size = 36.0F,
+      .column_spacing = 4.0F,
+      .row_spacing = 4.0F,
+      .header_height = 44.0F,
+      .corner_radii = CornerRadii{16.0F},
+      .selection_corner_radius = theme.shapes.full,
+      .label_spacing = 8.0F,
+      .validation_spacing = 4.0F,
+  };
+}
+
+TimePickerStyle HuxerTimePickerStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  Color disabled = theme.colors.on_surface;
+  disabled.alpha *= theme.interactions.disabled_opacity;
+  return {
+      .background = theme.colors.surface,
+      .dial_background = theme.colors.background,
+      .foreground = theme.colors.on_surface,
+      .disabled_foreground = disabled,
+      .selected_background = theme.colors.primary,
+      .selected_foreground = theme.colors.on_primary,
+      .field_background = theme.colors.background,
+      .selected_field_background = c.accent_soft,
+      .selected_field_foreground = c.accent_ink,
+      .selected_period_background = c.accent_soft,
+      .selected_period_foreground = c.accent_ink,
+      .period_border = Border{c.line_strong, 1.0F},
+      .hand = theme.colors.primary,
+      .border = Border{c.line_strong, 1.0F},
+      .shadow = std::nullopt,
+      .validation_error = theme.colors.error,
+      .header_style = TextStyle{
+          Font::FromFamily(theme.typography.family, 44.0F).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface,
+      },
+      .period_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface_variant,
+      },
+      .dial_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium),
+          theme.colors.on_surface,
+      },
+      .label_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface,
+      },
+      .validation_text_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_small),
+          theme.colors.error,
+      },
+      .padding = EdgeInsets::All(18.0F),
+      .dial_size = 232.0F,
+      .header_height = 68.0F,
+      .field_width = 84.0F,
+      .separator_width = 20.0F,
+      .field_corner_radii = CornerRadii{14.0F},
+      .period_width = 48.0F,
+      .period_spacing = 10.0F,
+      .period_corner_radii = CornerRadii{12.0F},
+      .content_spacing = 18.0F,
+      .selection_radius = 18.0F,
+      .hand_width = 2.0F,
+      .corner_radii = CornerRadii{16.0F},
+      .label_spacing = 8.0F,
+      .validation_spacing = 4.0F,
+  };
+}
+
+DividerStyle HuxerDividerStyle(const HuxerTokens& c) {
+  return {
+      .color = c.line,
+      .thickness = 1.0F,
+  };
+}
+
+TextFieldStyle HuxerTextFieldStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  const FocusRing focus_ring = HuxerFieldFocusRing(theme);
+  Color disabled_content = theme.colors.on_surface;
+  disabled_content.alpha *= theme.interactions.disabled_opacity;
+  Color disabled_border = c.line;
+  Color disabled_container = c.soft;
+  Color placeholder = theme.colors.on_surface_variant;
+  placeholder.alpha *= 0.72F;
+  return {
+      .variant = TextFieldVariant::Outlined,
+      .label_placement = TextFieldLabelPlacement::Above,
+      .standard = {
+          .background = Color::Transparent(),
+          .border = c.line_strong,
+          .hovered_border = theme.colors.on_surface_variant,
+          .focused_border = theme.colors.primary,
+          .disabled_border = disabled_border,
+          .corner_radii = {},
+          .minimum_height = 44.0F,
+      },
+      .filled = {
+          .background = c.soft,
+          .disabled_background = disabled_container,
+          .border = c.line,
+          .hovered_border = c.line_strong,
+          .focused_border = theme.colors.primary,
+          .disabled_border = disabled_border,
+          .corner_radii = CornerRadii::Top(10.0F),
+          .minimum_height = 44.0F,
+      },
+      .outlined = {
+          .background = theme.brightness == ThemeBrightness::Dark ? Color::Rgb(24, 24, 27) : theme.colors.surface,
+          .disabled_background = disabled_container,
+          .border = c.line_strong,
+          .hovered_border = theme.colors.on_surface_variant,
+          .focused_border = theme.colors.primary,
+          .disabled_border = disabled_border,
+          .focused_shadow = Shadow{focus_ring.color, {}, 0.0F, focus_ring.width},
+          .corner_radii = CornerRadii{10.0F},
+          .minimum_height = 40.0F,
+      },
+      .text_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium),
+          theme.colors.on_surface,
+      },
+      .label_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_small).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface_variant,
+      },
+      .floating_label_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_small).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface_variant,
+      },
+      .placeholder_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium),
+          placeholder,
+      },
+      .disabled_text = disabled_content,
+      .focused_label = theme.colors.primary,
+      .disabled_label = disabled_content,
+      .error_label = theme.colors.error,
+      .disabled_placeholder = disabled_content,
+      .disabled_supporting_text = disabled_content,
+      .leading_icon = theme.colors.on_surface_variant,
+      .focused_leading_icon = theme.colors.primary,
+      .disabled_leading_icon = disabled_content,
+      .error_leading_icon = theme.colors.error,
+      .trailing_icon = theme.colors.on_surface_variant,
+      .focused_trailing_icon = theme.colors.on_surface,
+      .disabled_trailing_icon = disabled_content,
+      .error_trailing_icon = theme.colors.error,
+      .selection = HuxerAlpha(theme.colors.primary, 0.24F),
+      .caret = theme.colors.primary,
+      .error_caret = theme.colors.error,
+      .composition = theme.colors.primary,
+      .caret_width = 2.0F,
+      .border_width = 1.0F,
+      .focused_border_width = 2.0F,
+      .padding = EdgeInsets::Symmetric(12.0F, 10.0F),
+      .leading_icon_size = 18.0F,
+      .trailing_icon_size = 18.0F,
+      .icon_spacing = 8.0F,
+      .label_spacing = 6.0F,
+      .label_cutout_padding = 5.0F,
+      .label_animation_duration = theme.motion.reduced_motion ? 0.0 : theme.motion.fast,
+      .caret_blink_interval = theme.motion.reduced_motion ? 0.0 : 0.5,
+      .validation_error = theme.colors.error,
+      .validation_border_width = 1.0F,
+      .focused_validation_border_width = 2.0F,
+      .validation_text_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_small),
+          theme.colors.error,
+      },
+      .validation_spacing = 4.0F,
+  };
+}
+
+ComboBoxStyle HuxerComboBoxStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  return {
+      .popup_surface = {
+          .background = c.floating_background,
+          .border = Border{c.line_strong, 1.0F},
+          .corner_radii = CornerRadii{14.0F},
+          .shadow = c.shadow_float,
+          .backdrop = c.blur_overlay,
+      },
+      .foreground = theme.colors.on_surface,
+      .active_item_background = c.accent_soft,
+      .item_padding = EdgeInsets::Symmetric(14.0F, 9.0F),
+      .popup_padding = EdgeInsets::All(6.0F),
+      .minimum_item_height = 38.0F,
+      .maximum_popup_height = 320.0F,
+      .item_indication = HuxerIndication(theme.colors.on_surface, theme, 0.05F, 0.10F),
+  };
+}
+
+CheckboxStyle HuxerCheckboxStyle(const ThemeSpec& theme) {
+  Color disabled = theme.colors.on_surface;
+  disabled.alpha *= theme.interactions.disabled_opacity;
+  Color unchecked_border = theme.brightness == ThemeBrightness::Dark
+      ? Color::Rgb(255, 255, 255, 0.28F)
+      : Color::Rgb(17, 24, 39, 0.24F);
+  return {
+      .size = 20.0F,
+      .minimum_interactive_size = 36.0F,
+      .state_layer_size = 34.0F,
+      .checked_background = theme.colors.primary,
+      .checkmark = theme.colors.on_primary,
+      .unchecked_border = Border{unchecked_border, 1.5F},
+      .disabled_checked_background = disabled,
+      .disabled_checkmark = theme.colors.surface,
+      .disabled_unchecked_border = Border{disabled, 1.5F},
+      .corner_radii = CornerRadii{6.5F},
+  };
+}
+
+RadioButtonStyle HuxerRadioButtonStyle(const ThemeSpec& theme) {
+  Color disabled = theme.colors.on_surface;
+  disabled.alpha *= theme.interactions.disabled_opacity;
+  Color unselected = theme.brightness == ThemeBrightness::Dark
+      ? Color::Rgb(255, 255, 255, 0.28F)
+      : Color::Rgb(17, 24, 39, 0.24F);
+  return {
+      .size = 20.0F,
+      .minimum_interactive_size = 36.0F,
+      .state_layer_size = 34.0F,
+      .selected_color = theme.colors.primary,
+      .unselected_color = unselected,
+      .disabled_selected_color = disabled,
+      .disabled_unselected_color = disabled,
+      .border_width = 1.75F,
+      .dot_radius = 5.0F,
+      .animation_duration = theme.motion.reduced_motion ? 0.0 : theme.motion.fast,
+  };
+}
+
+SwitchStyle HuxerSwitchStyle(const ThemeSpec& theme) {
+  Color disabled_track = theme.colors.on_surface;
+  disabled_track.alpha *= 0.12F;
+  Color disabled_thumb = theme.colors.on_surface;
+  disabled_thumb.alpha *= 0.36F;
+  Color off_track = theme.brightness == ThemeBrightness::Dark
+      ? Color::Rgb(255, 255, 255, 0.16F)
+      : Color::Rgb(15, 32, 68, 0.14F);
+  return {
+      .width = 44.0F,
+      .height = 24.0F,
+      .minimum_interactive_height = 36.0F,
+      .state_layer_size = 34.0F,
+      .unchecked_track = off_track,
+      .checked_track = theme.colors.primary,
+      .unchecked_track_border = Color::Transparent(),
+      .checked_track_border = Color::Transparent(),
+      .track_border_width = 0.0F,
+      .corner_radius = 12.0F,
+      .unchecked_thumb = Color::White(),
+      .checked_thumb = Color::White(),
+      .unchecked_thumb_radius = 9.0F,
+      .checked_thumb_radius = 9.0F,
+      .thumb_border = std::nullopt,
+      .thumb_shadow = Shadow{Color::Rgb(0, 0, 0, 0.15F), {0.0F, 1.0F}, 3.0F, 0.0F},
+      .pressed_thumb_extension = theme.motion.reduced_motion ? 0.0F : 4.5F,
+      .disabled_unchecked_track = disabled_track,
+      .disabled_checked_track = disabled_track,
+      .disabled_unchecked_track_border = Color::Transparent(),
+      .disabled_checked_track_border = Color::Transparent(),
+      .disabled_unchecked_thumb = disabled_thumb,
+      .disabled_checked_thumb = theme.colors.surface,
+      .motion = theme.motion.reduced_motion ? AnimationSpec{SnapSpec{}} : HuxerSpring(460.0F, 0.76F),
+  };
+}
+
+ProgressCircleStyle HuxerProgressCircleStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  return {
+      .size = 32.0F,
+      .stroke_width = 3.2F,
+      .track_color = c.soft_hover,
+      .indeterminate_track_color = c.accent_soft,
+      .indicator_color = theme.colors.primary,
+      .track_gap = 0.0F,
+      .indeterminate_motion = ProgressCircleIndeterminateMotion::PulsingArc,
+      .minimum_indeterminate_arc_fraction = 0.14F,
+      .maximum_indeterminate_arc_fraction = 0.80F,
+      .animation_duration = theme.motion.reduced_motion ? 0.0 : 4.8,
+  };
+}
+
+RefreshBoxStyle HuxerRefreshBoxStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  ProgressCircleStyle indicator = HuxerProgressCircleStyle(theme, c);
+  indicator.size = 22.0F;
+  indicator.stroke_width = 2.8F;
+  return {
+      .indicator = std::move(indicator),
+      .container_color = theme.colors.surface,
+      .container_size = 38.0F,
+      .pull_resistance = 0.45F,
+      .maximum_pull_distance = 96.0F,
+      .trigger_distance = 68.0F,
+      .refresh_distance = 52.0F,
+      .settle_motion = TweenSpec{
+          .duration = theme.motion.reduced_motion ? 0.0 : theme.motion.normal,
+          .easing = Easing::EaseOut,
+      },
+  };
+}
+
+ProgressBarStyle HuxerProgressBarStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  return {
+      .width = 240.0F,
+      .height = 6.5F,
+      .track_color = c.soft_hover,
+      .indicator = theme.colors.primary,
+      .corner_radius = 3.25F,
+      .track_gap = 0.0F,
+      .stop_indicator_size = 0.0F,
+      .indeterminate_motion = ProgressBarIndeterminateMotion::Sweep,
+      .indeterminate_fraction = 0.34F,
+      .animation_duration = theme.motion.reduced_motion ? 0.0 : 1.35,
+  };
+}
+
+SliderStyle HuxerSliderStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  const bool dark = theme.brightness == ThemeBrightness::Dark;
+  Color disabled_active = theme.colors.on_surface;
+  disabled_active.alpha *= 0.34F;
+  Color disabled_inactive = theme.colors.on_surface;
+  disabled_inactive.alpha *= 0.12F;
+  return {
+      .width = 200.0F,
+      .height = 36.0F,
+      .track_height = 6.0F,
+      .inactive_track = c.soft_hover,
+      .active_track = theme.colors.primary,
+      .thumb = dark ? Color::Rgb(28, 28, 31) : Color::White(),
+      .thumb_border = Border{theme.colors.primary, 2.25F},
+      .thumb_shadow = Shadow{
+          dark ? Color::Rgb(0, 0, 0, 0.30F) : Color::Rgb(15, 23, 42, 0.12F),
+          {0.0F, 1.0F},
+          4.0F,
+          0.0F,
+      },
+      .stop_indicator = Color::Transparent(),
+      .active_tick = Color::Rgb(255, 255, 255, 0.55F),
+      .inactive_tick = HuxerAlpha(theme.colors.on_surface_variant, 0.30F),
+      .disabled_inactive_track = disabled_inactive,
+      .disabled_active_track = disabled_active,
+      .disabled_thumb = disabled_active,
+      .disabled_stop_indicator = Color::Transparent(),
+      .disabled_active_tick = disabled_inactive,
+      .disabled_inactive_tick = disabled_active,
+      .thumb_width = 18.0F,
+      .thumb_height = 18.0F,
+      .hovered_thumb_width = 20.0F,
+      .hovered_thumb_height = 20.0F,
+      .pressed_thumb_width = 22.0F,
+      .pressed_thumb_height = 20.0F,
+      .thumb_track_gap = 0.0F,
+      .track_inside_corner_radius = 3.0F,
+      .stop_indicator_size = 0.0F,
+      .tick_size = 2.0F,
+      .focus_ring = theme.interactions.focus_ring,
+      .animation_duration = theme.motion.reduced_motion ? 0.0 : theme.motion.fast,
+  };
+}
+
+SpinBoxStyle HuxerSpinBoxStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  Color disabled = theme.colors.on_surface;
+  disabled.alpha *= theme.interactions.disabled_opacity;
+  return {
+      .variant = TextFieldVariant::Outlined,
+      .button_placement = SpinBoxButtonPlacement::Compact,
+      .minimum_height = 40.0F,
+      .padding = EdgeInsets::Symmetric(12.0F, 8.0F),
+      .button_width = 28.0F,
+      .split_button_width = 36.0F,
+      .icon_size = 12.0F,
+      .affix_spacing = 6.0F,
+      .button_foreground = theme.colors.on_surface_variant,
+      .hovered_button_foreground = theme.colors.on_surface,
+      .pressed_button_foreground = theme.colors.primary,
+      .disabled_button_foreground = disabled,
+      .button_hover_background = c.soft,
+      .button_press_background = c.accent_soft,
+      .divider = c.line,
+      .affix_foreground = theme.colors.on_surface_variant,
+      .disabled_affix_foreground = disabled,
+      .repeat_delay = 0.4,
+      .repeat_interval = 0.075,
+  };
+}
+
+BreadcrumbStyle HuxerBreadcrumbStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  Color disabled = theme.colors.on_surface;
+  disabled.alpha *= theme.interactions.disabled_opacity;
+  return {
+      .item_text_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium),
+          theme.colors.on_surface_variant,
+      },
+      .current_text_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium).WithWeight(FontWeight::SemiBold),
+          theme.colors.on_surface,
+      },
+      .hovered_foreground = theme.colors.on_surface,
+      .disabled_foreground = disabled,
+      .hover_background = c.soft,
+      .press_background = c.accent_soft,
+      .separator_color = HuxerAlpha(theme.colors.on_surface_variant, 0.46F),
+      .minimum_item_height = 32.0F,
+      .item_padding = EdgeInsets::Symmetric(10.0F, 6.0F),
+      .icon_spacing = 6.0F,
+      .icon_size = 14.0F,
+      .separator_size = 12.0F,
+      .item_spacing = 2.0F,
+      .maximum_item_width = 220.0F,
+      .item_corner_radii = CornerRadii{8.0F},
+      .indication = HuxerIndication(theme.colors.on_surface, theme, 0.06F, 0.11F),
+  };
+}
+
+ScrollBarStyle HuxerScrollBarStyle(const ThemeSpec& theme) {
+  Color thumb = theme.colors.on_surface;
+  thumb.alpha *= theme.brightness == ThemeBrightness::Dark ? 0.18F : 0.14F;
+  return {
+      .thickness = 3.5F,
+      .minimum_thumb_extent = 28.0F,
+      .margin = 4.0F,
+      .corner_radius = 1.75F,
+      .fade_in_duration = theme.motion.reduced_motion ? 0.0F : 0.12F,
+      .fade_out_delay = 0.5F,
+      .fade_out_duration = theme.motion.reduced_motion ? 0.0F : 0.24F,
+      .track_color = Color::Transparent(),
+      .thumb_color = thumb,
+  };
+}
+
+ToastStyle HuxerToastStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  return {
+      .surface = {
+          .background = c.floating_background,
+          .border = Border{c.line_strong, 1.0F},
+          .corner_radii = CornerRadii{theme.shapes.full},
+          .shadow = c.shadow_float,
+          .backdrop = c.blur_overlay,
+      },
+      .text_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface,
+      },
+      .padding = EdgeInsets::Symmetric(20.0F, 12.0F),
+      .minimum_height = 44.0F,
+      .maximum_width = 520.0F,
+      .viewport_padding = EdgeInsets{16.0F, 16.0F, 24.0F, 16.0F},
+      .placement = VerticalPlacement::Bottom,
+  };
+}
+
+SnackBarStyle HuxerSnackBarStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  return {
+      .surface = {
+          .background = c.floating_background,
+          .border = Border{c.line_strong, 1.0F},
+          .corner_radii = CornerRadii{theme.shapes.full},
+          .shadow = c.shadow_float,
+          .backdrop = c.blur_overlay,
+      },
+      .message_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface,
+      },
+      .action_text_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.label_large).WithWeight(FontWeight::SemiBold),
+          c.accent_ink,
+      },
+      .action_background = c.accent_soft,
+      .action_padding = EdgeInsets::Symmetric(14.0F, 7.0F),
+      .action_minimum_height = 34.0F,
+      .action_corner_radii = CornerRadii{theme.shapes.full},
+      .action_indication = HuxerIndication(theme.colors.primary, theme, 0.12F, 0.20F),
+      .padding = EdgeInsets::Symmetric(18.0F, 10.0F),
+      .content_spacing = 12.0F,
+      .minimum_height = 50.0F,
+      .maximum_width = 560.0F,
+      .viewport_padding = EdgeInsets{16.0F, 16.0F, 24.0F, 16.0F},
+  };
+}
+
+TooltipStyle HuxerTooltipStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  return {
+      .surface = {
+          .background = c.floating_background,
+          .border = Border{c.line_strong, 1.0F},
+          .corner_radii = CornerRadii{10.0F},
+          .shadow = c.shadow_pill.value_or(Shadow{}),
+          .backdrop = c.blur_chrome,
+      },
+      .text_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_small).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface,
+      },
+      .padding = EdgeInsets::Symmetric(11.0F, 6.0F),
+      .minimum_height = 28.0F,
+      .maximum_width = 240.0F,
+      .placement = AnchorPlacement{AnchorSide::Above, AnchorAlignment::Center},
+      .gap = 6.0F,
+      .viewport_margin = 8.0F,
+      .hover_delay = 0.45,
+      .exit_delay = 0.1,
+      .long_press_delay = 0.45,
+      .touch_show_duration = 1.5,
+  };
+}
+
+DialogStyle HuxerDialogStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  return {
+      .scrim = theme.colors.scrim,
+      .surface = {
+          .background = c.floating_background,
+          .border = Border{c.glass_border, 1.0F},
+          .corner_radii = CornerRadii{20.0F},
+          .shadow = c.shadow_float,
+          .backdrop = c.blur_overlay,
+      },
+      .title_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.title_large).WithWeight(FontWeight::SemiBold),
+          theme.colors.on_surface,
+      },
+      .message_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_medium),
+          theme.colors.on_surface_variant,
+      },
+      .positive_action_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.label_large).WithWeight(FontWeight::SemiBold),
+          theme.colors.on_primary,
+      },
+      .negative_action_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.label_large).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface,
+      },
+      .positive_action_background = HuxerButtonFill(theme.colors.primary),
+      .positive_action_shadow = std::nullopt,
+      .negative_action_background = c.soft,
+      .negative_action_border = std::nullopt,
+      .positive_action_indication = HuxerIndication(Color::White(), theme, 0.12F, 0.20F),
+      .negative_action_indication = HuxerIndication(theme.colors.on_surface, theme, 0.05F, 0.10F),
+      .action_separator_color = Color::Transparent(),
+      .content_padding = EdgeInsets::All(26.0F),
+      .action_padding = EdgeInsets::Symmetric(20.0F, 10.0F),
+      .content_spacing = 12.0F,
+      .action_spacing = 10.0F,
+      .action_separator_thickness = 0.0F,
+      .action_corner_radii = CornerRadii{theme.shapes.full},
+      .minimum_action_height = 38.0F,
+      .minimum_width = 300.0F,
+      .maximum_width = 480.0F,
+      .viewport_margin = 24.0F,
+      .placement = VerticalPlacement::Center,
+      .content_alignment = HorizontalAlignment::Start,
+      .action_layout = Axis::Horizontal,
+      .action_alignment = HorizontalAlignment::End,
+      .motion = theme.motion.reduced_motion
+          ? std::optional<PresentationMotion>{std::nullopt}
+          : std::optional<PresentationMotion>{PresentationMotion{
+                .initial_scale = 0.95F,
+                .enter = HuxerSpring(440.0F, 0.84F),
+                .exit = InteractionTween(theme.motion.fast),
+            }},
+  };
+}
+
+BottomSheetStyle HuxerBottomSheetStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  return {
+      .scrim = theme.colors.scrim,
+      .surface = {
+          .background = c.floating_background,
+          .border = Border{c.line_strong, 1.0F},
+          .corner_radii = CornerRadii::Top(22.0F),
+          .shadow = c.shadow_float,
+          .backdrop = c.blur_overlay,
+      },
+      .drag_handle = HuxerAlpha(theme.colors.on_surface_variant, 0.30F),
+      .drag_handle_size = {38.0F, 4.0F},
+      .drag_handle_padding = EdgeInsets{14.0F, 0.0F, 10.0F, 0.0F},
+      .maximum_width = 640.0F,
+      .enter = theme.motion.reduced_motion ? AnimationSpec{SnapSpec{}} : HuxerSpring(360.0F, 0.88F),
+      .exit = InteractionTween(theme.motion.normal),
+  };
+}
+
+MenuStyle HuxerMenuStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  return {
+      .surface = {
+          .background = c.floating_background,
+          .border = Border{c.line_strong, 1.0F},
+          .corner_radii = CornerRadii{14.0F},
+          .shadow = c.shadow_float,
+          .backdrop = c.blur_overlay,
+      },
+      .foreground = theme.colors.on_surface,
+      .shortcut_foreground = HuxerAlpha(theme.colors.on_surface_variant, 0.65F),
+      .icon_tint = theme.colors.on_surface_variant,
+      .item_indication = HuxerIndication(theme.colors.primary, theme, 0.09F, 0.16F),
+      .separator_color = c.line,
+      .separator_mode = MenuSeparatorMode::BetweenItems,
+      .separator_thickness = 1.0F,
+      .separator_padding = EdgeInsets::Symmetric(10.0F, 4.0F),
+      .content_padding = EdgeInsets::All(6.0F),
+      .item_padding = EdgeInsets::Symmetric(12.0F, 8.0F),
+      .item_corner_radii = CornerRadii{8.0F},
+      .item_content_spacing = 10.0F,
+      .shortcut_spacing = 24.0F,
+      .icon_size = 18.0F,
+      .minimum_width = 168.0F,
+      .minimum_item_height = 36.0F,
+  };
+}
+
+NavigationStyle HuxerNavigationStyle(const ThemeSpec& theme) {
+  const TransitionSpec enter{
+      SlideTransition{},
+      InteractionTween(theme.motion.normal),
+  };
+  return {
+      .motion = PageTransition{enter, enter.Reversed(InteractionTween(theme.motion.normal)), enter},
+  };
+}
+
+TopAppBarStyle HuxerTopAppBarStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  return {
+      .surface = {
+          .background = c.bar_background,
+          .backdrop = c.blur_chrome,
+      },
+      .title_style = TextStyle{
+          Font::FromFamily(theme.typography.family, 22.0F).WithWeight(FontWeight::Bold),
+          theme.colors.on_surface,
+      },
+      .height = 62.0F,
+      .horizontal_padding = 14.0F,
+      .title_inset = 24.0F,
+      .title_spacing = 8.0F,
+      .action_spacing = 4.0F,
+      .outer_margin = {},
+      .floating = true,
+  };
+}
+
+NavigationBarStyle HuxerNavigationBarStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  Color disabled = theme.colors.on_surface;
+  disabled.alpha *= theme.interactions.disabled_opacity;
+  return {
+      .surface = {
+          .background = c.floating_background,
+          .border = Border{c.glass_border, 1.0F},
+          .corner_radii = CornerRadii{theme.shapes.full},
+          .shadow = c.shadow_float,
+          .backdrop = c.blur_chrome,
+      },
+      .label_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.body_small).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface_variant,
+      },
+      .selected_content = theme.colors.on_primary,
+      .disabled_content = disabled,
+      .indicator = theme.colors.primary,
+      .indicator_size = {56.0F, 32.0F},
+      .indicator_corner_radius = theme.shapes.full,
+      .indicator_border = std::nullopt,
+      .indicator_shadow = std::nullopt,
+      .sliding_indicator = true,
+      .outer_margin = EdgeInsets::Symmetric(8.0F, 4.0F),
+      .bar_padding = EdgeInsets::All(5.0F),
+      .item_padding = EdgeInsets::Symmetric(10.0F, 6.0F),
+      .icon_size = 20.0F,
+      .icon_spacing = 3.0F,
+      .minimum_item_width = 76.0F,
+      .height = 62.0F,
+      .show_unselected_labels = true,
+      .indication = HuxerIndication(theme.colors.on_surface, theme, 0.04F, 0.08F),
+      .selection_animation = theme.motion.reduced_motion ? AnimationSpec{SnapSpec{}} : HuxerSpring(440.0F, 0.82F),
+  };
+}
+
+NavigationPaneStyle HuxerNavigationPaneStyle(const ThemeSpec& theme) {
+  Color disabled = theme.colors.on_surface;
+  disabled.alpha *= theme.interactions.disabled_opacity;
+  return {
+      .surface = {.background = Color::Transparent()},
+      .label_style = TextStyle{
+          Font::FromFamily(theme.typography.family, theme.typography.label_large).WithWeight(FontWeight::Medium),
+          theme.colors.on_surface_variant,
+      },
+      .selected_content = theme.colors.on_primary,
+      .disabled_content = disabled,
+      .indicator = theme.colors.primary,
+      .compact_indicator_size = {48.0F, 36.0F},
+      .indicator_corner_radius = theme.shapes.full,
+      .indicator_border = std::nullopt,
+      .indicator_shadow = std::nullopt,
+      .indicator_accent_bar = std::nullopt,
+      .sliding_indicator = true,
+      .item_margin = EdgeInsets::Symmetric(12.0F, 2.0F),
+      .item_padding = EdgeInsets::Symmetric(15.0F, 0.0F),
+      .compact_width = 72.0F,
+      .expanded_min_width = 240.0F,
+      .item_height = 40.0F,
+      .icon_size = 19.0F,
+      .icon_spacing = 12.0F,
+      .indication = HuxerIndication(theme.colors.on_surface, theme, 0.045F, 0.085F),
+      .selection_animation = theme.motion.reduced_motion ? AnimationSpec{SnapSpec{}} : HuxerSpring(440.0F, 0.82F),
+  };
+}
+
+DrawerStyle HuxerDrawerStyle(const ThemeSpec& theme, const HuxerTokens& c) {
+  return {
+      .surface = {
+          .background = c.bar_background,
+          .border = Border{c.glass_border, 1.0F},
+          .shadow = c.shadow_float,
+          .backdrop = c.blur_overlay,
+      },
+      .scrim = theme.colors.scrim,
+      .preferred_width = 320.0F,
+      .minimum_width = 240.0F,
+      .minimum_content_width = 360.0F,
+      .modal_content_reveal = 56.0F,
+      .edge_drag_width = 24.0F,
+      .corner_radius = 20.0F,
+      .motion = theme.motion.reduced_motion
+          ? std::optional<DrawerMotion>{std::nullopt}
+          : std::optional<DrawerMotion>{DrawerMotion{
+                .open = HuxerSpring(360.0F, 0.88F),
+                .close = InteractionTween(theme.motion.normal),
+            }},
+  };
+}
+
+ThemeDefinition HuxerDefinition(ThemeSpec theme, HuxerThemeOptions options) {
+  const HuxerTokens c = ResolveHuxerTokens(theme, options);
+  ThemeDefinition definition{theme};
+  definition.Set(SystemBarsAppearance{
+      .status_bar_background = theme.colors.background,
+      .navigation_bar_background = theme.colors.surface,
+  });
+  definition.Set(HuxerSurfaceStyle(theme, c));
+  definition.Set(HuxerButtonStyle(theme));
+  definition.Set(HuxerIconButtonStyle(theme));
+  definition.Set(HuxerChipStyle(theme, c));
+  definition.Set(HuxerSegmentedButtonStyle(theme, c));
+  definition.Set(HuxerTabsStyle(theme, c));
+  definition.Set(HuxerTreeViewStyle(theme, c));
+  definition.Set(HuxerSelectStyle(theme, c));
+  definition.Set(HuxerDatePickerStyle(theme, c));
+  definition.Set(HuxerTimePickerStyle(theme, c));
+  definition.Set(HuxerDividerStyle(c));
+  definition.Set(HuxerTextFieldStyle(theme, c));
+  definition.Set(HuxerComboBoxStyle(theme, c));
+  definition.Set(HuxerCheckboxStyle(theme));
+  definition.Set(HuxerRadioButtonStyle(theme));
+  definition.Set(HuxerSwitchStyle(theme));
+  definition.Set(HuxerProgressCircleStyle(theme, c));
+  definition.Set(HuxerRefreshBoxStyle(theme, c));
+  definition.Set(HuxerProgressBarStyle(theme, c));
+  definition.Set(HuxerSliderStyle(theme, c));
+  definition.Set(HuxerSpinBoxStyle(theme, c));
+  definition.Set(HuxerBreadcrumbStyle(theme, c));
+  definition.Set(HuxerScrollBarStyle(theme));
+  definition.Set(HuxerToastStyle(theme, c));
+  definition.Set(HuxerSnackBarStyle(theme, c));
+  definition.Set(HuxerTooltipStyle(theme, c));
+  definition.Set(HuxerDialogStyle(theme, c));
+  definition.Set(HuxerBottomSheetStyle(theme, c));
+  definition.Set(PopupStyle{});
+  definition.Set(HuxerMenuStyle(theme, c));
+  definition.Set(HuxerNavigationStyle(theme));
+  definition.Set(HuxerTopAppBarStyle(theme, c));
+  definition.Set(HuxerNavigationBarStyle(theme, c));
+  definition.Set(HuxerNavigationPaneStyle(theme));
+  definition.Set(HuxerDrawerStyle(theme, c));
+  return definition;
+}
+
+constexpr float material_shadow_blur_per_elevation = 4.0F;
 
 Indication MaterialIndication(Color color, const ThemeSpec& theme) {
   Color hover = color;
@@ -65,293 +1187,27 @@ Shadow MaterialShadow(Color color, float elevation) {
   return {color, {}, elevation * material_shadow_blur_per_elevation, 0.0F};
 }
 
-ToastStyle FlatToastStyle(const ThemeSpec& theme) {
-  Color background = theme.colors.inverse_surface;
-  background.alpha *= 0.94F;
-  return {
-      .background = background,
-      .text_style = TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_medium),
-                              theme.colors.inverse_on_surface},
-      .padding = EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.small + theme.spacing.extra_small),
-      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.24F), {}, theme.elevation.medium, 0.0F},
-      .corner_radii = CornerRadii{theme.shapes.small},
-      .maximum_width = 480.0F,
-      .viewport_padding = EdgeInsets{16.0F, 16.0F, 24.0F, 16.0F},
-      .placement = VerticalPlacement::Bottom,
-      .motion = std::nullopt,
-  };
-}
-
-SnackBarStyle FlatSnackBarStyle(const ThemeSpec& theme) {
-  Color background = theme.colors.inverse_surface;
-  background.alpha *= 0.98F;
-  return {
-      .background = background,
-      .message_style = TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_medium),
-                                 theme.colors.inverse_on_surface},
-      .action_text_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.label_large), theme.colors.primary},
-      .action_background = Color::Transparent(),
-      .action_padding = EdgeInsets::Symmetric(theme.spacing.small + theme.spacing.extra_small, theme.spacing.small),
-      .action_minimum_height = 36.0F,
-      .action_corner_radii = CornerRadii{theme.shapes.small},
-      .action_indication = FlatIndication(theme.colors.primary, theme),
-      .padding = EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.small),
-      .content_spacing = theme.spacing.small,
-      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.24F), {}, theme.elevation.medium, 0.0F},
-      .corner_radii = CornerRadii{theme.shapes.small},
-      .minimum_height = 48.0F,
-      .maximum_width = 600.0F,
-      .viewport_padding = EdgeInsets{16.0F, 16.0F, 24.0F, 16.0F},
-      .motion = std::nullopt,
-  };
-}
-
-TooltipStyle FlatTooltipStyle(const ThemeSpec& theme) {
-  Color background = theme.colors.inverse_surface;
-  background.alpha *= 0.94F;
-  return {
-      .background = background,
-      .text_style = TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_small),
-                              theme.colors.inverse_on_surface},
-      .padding = EdgeInsets::Symmetric(theme.spacing.small, theme.spacing.extra_small),
-      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.18F), {}, theme.elevation.low, 0.0F},
-      .corner_radii = CornerRadii{theme.shapes.extra_small},
-      .minimum_height = 24.0F,
-      .maximum_width = 320.0F,
-      .placement = AnchorPlacement{AnchorSide::Above, AnchorAlignment::Center},
-      .gap = theme.spacing.extra_small,
-      .viewport_margin = theme.spacing.small,
-      .hover_delay = 0.5,
-      .exit_delay = 0.1,
-      .long_press_delay = 0.5,
-      .touch_show_duration = 1.5,
-  };
-}
-
-DialogStyle FlatDialogStyle(const ThemeSpec& theme) {
-  Color separator = theme.colors.on_surface;
-  separator.alpha *= 0.12F;
-  return {
-      .scrim = theme.colors.scrim,
-      .background = theme.colors.surface,
-      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.24F), {}, theme.elevation.high, 0.0F},
-      .title_style =
-          TextStyle{
-              Font::FromFamily(theme.typography.family, theme.typography.title_large).WithWeight(FontWeight::Bold),
-              theme.colors.on_surface},
-      .message_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_medium), theme.colors.on_surface},
-      .positive_action_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.label_large), theme.colors.on_primary},
-      .negative_action_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.label_large), theme.colors.on_surface},
-      .positive_action_background = theme.colors.primary,
-      .negative_action_background = Color::Transparent(),
-      .positive_action_indication = FlatIndication(theme.colors.on_primary, theme),
-      .negative_action_indication = FlatIndication(theme.colors.on_surface, theme),
-      .action_separator_color = separator,
-      .content_padding = EdgeInsets::All(theme.spacing.large),
-      .action_padding = EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.small),
-      .content_spacing = theme.spacing.small + theme.spacing.extra_small,
-      .action_spacing = theme.spacing.small,
-      .action_separator_thickness = 0.0F,
-      .action_corner_radii = CornerRadii{theme.shapes.extra_small},
-      .minimum_action_height = 36.0F,
-      .corner_radii = CornerRadii{theme.shapes.large},
-      .minimum_width = 0.0F,
-      .maximum_width = 480.0F,
-      .viewport_margin = theme.spacing.large,
-      .placement = VerticalPlacement::Center,
-      .content_alignment = HorizontalAlignment::Start,
-      .action_layout = Axis::Horizontal,
-      .action_alignment = HorizontalAlignment::End,
-      .motion =
-          PresentationMotion{
-              .enter = TweenSpec{.duration = theme.motion.normal},
-              .exit = TweenSpec{.duration = theme.motion.fast},
-          },
-  };
-}
-
-BottomSheetStyle FlatBottomSheetStyle(const ThemeSpec& theme) {
-  return {
-      .scrim = theme.colors.scrim,
-      .background = theme.colors.surface,
-      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.22F), {}, theme.elevation.high, 0.0F},
-      .corner_radii = CornerRadii::Top(theme.shapes.large),
-      .drag_handle = Color::Transparent(),
-      .drag_handle_size = {},
-      .drag_handle_padding = {},
-      .maximum_width = 640.0F,
-      .enter = TweenSpec{.duration = theme.motion.slow},
-      .exit = TweenSpec{.duration = theme.motion.normal},
-  };
-}
-
-PopupStyle FlatPopupStyle(const ThemeSpec&) {
-  return {
-      .motion = std::nullopt,
-  };
-}
-
-MenuStyle FlatMenuStyle(const ThemeSpec& theme) {
-  Color separator = theme.colors.on_surface;
-  separator.alpha *= 0.12F;
-  Color shortcut_foreground = theme.colors.on_surface_variant;
-  shortcut_foreground.alpha *= 0.68F;
-  return {
-      .background = theme.colors.surface,
-      .foreground = theme.colors.on_surface,
-      .shortcut_foreground = shortcut_foreground,
-      .icon_tint = theme.colors.on_surface,
-      .item_indication = FlatIndication(theme.colors.on_surface, theme),
-      .separator_color = separator,
-      .separator_mode = MenuSeparatorMode::BetweenItems,
-      .separator_thickness = 1.0F,
-      .separator_padding = {},
-      .content_padding = {},
-      .item_padding = EdgeInsets::Symmetric(theme.spacing.small + theme.spacing.extra_small, theme.spacing.small),
-      .item_content_spacing = theme.spacing.small,
-      .shortcut_spacing = theme.spacing.large,
-      .icon_size = 18.0F,
-      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.2F), {}, theme.elevation.medium, 0.0F},
-      .corner_radii = CornerRadii{theme.shapes.small},
-      .minimum_width = 180.0F,
-      .minimum_item_height = 36.0F,
-      .motion = std::nullopt,
-  };
-}
-
-NavigationStyle FlatNavigationStyle(const ThemeSpec& theme) {
-  const TransitionSpec enter{SlideTransition{}, TweenSpec{.duration = theme.motion.normal}};
-  return {
-      .motion = PageTransition{enter, enter.Reversed(), enter},
-  };
-}
-
-TopAppBarStyle FlatTopAppBarStyle(const ThemeSpec& theme) {
-  return {
-      .background = theme.colors.surface,
-      .title_style =
-          TextStyle{
-              Font::FromFamily(theme.typography.family, theme.typography.title_large).WithWeight(FontWeight::Bold),
-              theme.colors.on_surface},
-      .height = 48.0F,
-      .horizontal_padding = theme.spacing.small,
-      .title_inset = theme.spacing.large,
-      .title_spacing = theme.spacing.extra_small,
-      .action_spacing = 0.0F,
-  };
-}
-
-NavigationBarStyle FlatNavigationBarStyle(const ThemeSpec& theme) {
-  Color disabled = theme.colors.on_surface;
-  disabled.alpha *= theme.interactions.disabled_opacity;
-  return {
-      .background = theme.colors.surface,
-      .label_style = TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_small),
-                               theme.colors.on_surface_variant},
-      .selected_content = theme.colors.primary,
-      .disabled_content = disabled,
-      .indicator = theme.colors.surface_container_highest,
-      .indicator_size = {56.0F, 32.0F},
-      .item_padding = EdgeInsets::Symmetric(theme.spacing.extra_small, theme.spacing.extra_small),
-      .icon_size = 22.0F,
-      .icon_spacing = theme.spacing.extra_small,
-      .minimum_item_width = 64.0F,
-      .height = 64.0F,
-      .indicator_corner_radius = theme.shapes.small,
-      .show_unselected_labels = true,
-      .indication = FlatIndication(theme.colors.on_surface, theme),
-      .selection_animation = TweenSpec{.duration = theme.motion.fast},
-  };
-}
-
-NavigationPaneStyle FlatNavigationPaneStyle(const ThemeSpec& theme) {
-  Color disabled = theme.colors.on_surface;
-  disabled.alpha *= theme.interactions.disabled_opacity;
-  return {
-      .background = theme.colors.surface,
-      .label_style = TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_medium),
-                               theme.colors.on_surface_variant},
-      .selected_content = theme.colors.primary,
-      .disabled_content = disabled,
-      .indicator = theme.colors.surface_container_highest,
-      .item_margin = EdgeInsets::Symmetric(theme.spacing.small, 0.0F),
-      .item_padding = EdgeInsets::Symmetric(theme.spacing.medium, 0.0F),
-      .compact_width = 72.0F,
-      .expanded_min_width = 256.0F,
-      .item_height = 48.0F,
-      .icon_size = 22.0F,
-      .icon_spacing = theme.spacing.medium,
-      .compact_indicator_size = {56.0F, 32.0F},
-      .indicator_corner_radius = theme.shapes.small,
-      .indication = FlatIndication(theme.colors.on_surface, theme),
-      .selection_animation = TweenSpec{.duration = theme.motion.fast},
-  };
-}
-
-DrawerStyle FlatDrawerStyle(const ThemeSpec& theme) {
-  return {
-      .background = theme.colors.surface,
-      .scrim = theme.colors.scrim,
-      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.22F), {}, theme.elevation.medium, 0.0F},
-      .preferred_width = 320.0F,
-      .minimum_width = 240.0F,
-      .minimum_content_width = 360.0F,
-      .modal_content_reveal = 56.0F,
-      .edge_drag_width = 24.0F,
-      .corner_radius = theme.shapes.large,
-      .motion = theme.motion.reduced_motion ? std::optional<DrawerMotion>{std::nullopt}
-                                            : std::optional<DrawerMotion>{DrawerMotion{
-                                                  .open = TweenSpec{.duration = theme.motion.slow},
-                                                  .close = TweenSpec{.duration = theme.motion.normal},
-                                              }},
-  };
-}
-
-ThemeDefinition FlatDefinition(ThemeSpec theme) {
-  ThemeDefinition definition{theme};
-  definition.Set(
-      SystemBarsAppearance{
-          .status_bar_background = theme.colors.surface,
-          .navigation_bar_background = theme.colors.surface,
-      }
-  );
-  definition.Set(FlatToastStyle(theme));
-  definition.Set(FlatSnackBarStyle(theme));
-  definition.Set(FlatTooltipStyle(theme));
-  definition.Set(FlatDialogStyle(theme));
-  definition.Set(FlatBottomSheetStyle(theme));
-  definition.Set(FlatPopupStyle(theme));
-  definition.Set(FlatMenuStyle(theme));
-  definition.Set(FlatNavigationStyle(theme));
-  definition.Set(FlatTopAppBarStyle(theme));
-  definition.Set(FlatNavigationBarStyle(theme));
-  definition.Set(FlatNavigationPaneStyle(theme));
-  definition.Set(FlatDrawerStyle(theme));
-  definition.Set(detail::DefaultRefreshBoxStyle(theme));
-  return definition;
-}
-
 ButtonStyle MaterialButtonStyle(const ThemeSpec& theme) {
   Color disabled_background = theme.colors.on_surface;
   disabled_background.alpha *= 0.12F;
   Color disabled_label = theme.colors.on_surface;
   disabled_label.alpha *= 0.38F;
   return {
-      .background = theme.colors.primary,
+      .normal = {
+          .background = theme.colors.primary,
+          .corner_radii = CornerRadii{20.0F},
+      },
+      .disabled = {
+          .background = disabled_background,
+          .foreground = disabled_label,
+      },
       .label_style =
           TextStyle{
               Font::FromFamily(theme.typography.family, theme.typography.label_large).WithWeight(FontWeight::Medium),
               theme.colors.on_primary},
-      .disabled_background = disabled_background,
-      .disabled_label = disabled_label,
       .padding = EdgeInsets::Symmetric(24.0F, 8.0F),
       .minimum_width = 58.0F,
       .minimum_height = 40.0F,
-      .corner_radii = CornerRadii{20.0F},
       .indication = MaterialIndication(theme.colors.on_primary, theme),
   };
 }
@@ -360,12 +1216,14 @@ IconButtonStyle MaterialIconButtonStyle(const ThemeSpec& theme) {
   Color disabled_foreground = theme.colors.on_surface;
   disabled_foreground.alpha *= 0.38F;
   return {
-      .foreground = theme.colors.on_surface_variant,
-      .disabled_foreground = disabled_foreground,
+      .normal = {
+          .foreground = theme.colors.on_surface_variant,
+          .corner_radii = CornerRadii{24.0F},
+      },
+      .disabled = {.foreground = disabled_foreground},
       .icon_size = 24.0F,
       .minimum_interactive_size = 48.0F,
       .state_layer_size = 40.0F,
-      .corner_radius = 24.0F,
       .indication = MaterialIndication(theme.colors.on_surface_variant, theme),
   };
 }
@@ -378,24 +1236,31 @@ ChipStyle MaterialChipStyle(const ThemeSpec& theme) {
   Color disabled_border = theme.colors.on_surface;
   disabled_border.alpha *= 0.12F;
   return {
-      .background = Color::Transparent(),
-      .selected_background = theme.colors.secondary_container,
+      .normal = {
+          .background = Color::Transparent(),
+          .border = Border{theme.colors.outline, 1.0F},
+          .corner_radii = CornerRadii{theme.shapes.small},
+      },
+      .selected = {
+          .background = theme.colors.secondary_container,
+          .foreground = theme.colors.on_secondary_container,
+          .border = Border{Color::Transparent(), 0.0F},
+      },
+      .disabled = {
+          .background = Color::Transparent(),
+          .foreground = disabled_content,
+          .border = Border{disabled_border, 1.0F},
+      },
+      .disabled_selected = {
+          .background = disabled_container,
+          .border = Border{Color::Transparent(), 0.0F},
+      },
       .label_style = TextStyle{Font::FromFamily(theme.typography.family, theme.typography.label_large),
                                theme.colors.on_surface_variant},
-      .selected_label = theme.colors.on_secondary_container,
-      .disabled_background = Color::Transparent(),
-      .disabled_selected_background = disabled_container,
-      .disabled_label = disabled_content,
-      .disabled_selected_label = disabled_content,
-      .border = Border{theme.colors.outline, 1.0F},
-      .selected_border = std::nullopt,
-      .disabled_border = Border{disabled_border, 1.0F},
-      .disabled_selected_border = std::nullopt,
       .padding = EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.extra_small),
       .icon_size = 18.0F,
       .icon_spacing = theme.spacing.small,
       .minimum_height = 32.0F,
-      .corner_radii = CornerRadii{theme.shapes.small},
       .indication = MaterialIndication(theme.colors.on_surface_variant, theme),
       .selected_indication = MaterialIndication(theme.colors.on_secondary_container, theme),
   };
@@ -403,6 +1268,7 @@ ChipStyle MaterialChipStyle(const ThemeSpec& theme) {
 
 SegmentedButtonStyle MaterialSegmentedButtonStyle(const ThemeSpec& theme) {
   return {
+      .corner_radii = CornerRadii{20.0F},
       .background = Color::Transparent(),
       .selected_background = theme.colors.secondary_container,
       .label_style =
@@ -415,7 +1281,6 @@ SegmentedButtonStyle MaterialSegmentedButtonStyle(const ThemeSpec& theme) {
       .icon_spacing = theme.spacing.small,
       .minimum_segment_width = 48.0F,
       .minimum_height = 40.0F,
-      .corner_radii = CornerRadii{20.0F},
       .indication = MaterialIndication(theme.colors.on_surface, theme),
       .selected_indication = MaterialIndication(theme.colors.on_secondary_container, theme),
   };
@@ -449,7 +1314,7 @@ TabsStyle MaterialTabsStyle(const ThemeSpec& theme) {
       .minimum_height = 48.0F,
       .expand_items = true,
       .indication = MaterialIndication(theme.colors.primary, theme),
-      .indicator_animation_duration = theme.motion.reduced_motion ? 0.0 : theme.motion.normal,
+      .indicator_motion = TweenSpec{.duration = theme.motion.reduced_motion ? 0.0 : theme.motion.normal},
   };
 }
 
@@ -463,7 +1328,11 @@ SelectStyle MaterialSelectStyle(const ThemeSpec& theme) {
       .foreground = theme.colors.on_surface,
       .border = Border{theme.colors.outline, 1.0F},
       .indicator = theme.colors.on_surface_variant,
-      .popup_background = theme.colors.surface_container,
+      .popup_surface = {
+          .background = theme.colors.surface_container,
+          .corner_radii = CornerRadii{theme.shapes.small},
+          .shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.24F), theme.elevation.medium),
+      },
       .active_item_background = active_item_background,
       .selected_item_background = selected_item_background,
       .validation_error = theme.colors.error,
@@ -472,7 +1341,6 @@ SelectStyle MaterialSelectStyle(const ThemeSpec& theme) {
       .trigger_padding = EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.small),
       .item_padding = EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.small),
       .popup_padding = {},
-      .popup_shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.24F), theme.elevation.medium),
       .content_spacing = theme.spacing.small,
       .validation_spacing = theme.spacing.extra_small,
       .minimum_width = 120.0F,
@@ -481,7 +1349,6 @@ SelectStyle MaterialSelectStyle(const ThemeSpec& theme) {
       .maximum_popup_height = 320.0F,
       .indicator_size = 20.0F,
       .corner_radii = CornerRadii{theme.shapes.extra_small},
-      .popup_corner_radii = CornerRadii{theme.shapes.small},
       .indication = MaterialIndication(theme.colors.on_surface, theme),
       .item_indication = MaterialIndication(theme.colors.on_surface, theme),
   };
@@ -600,7 +1467,7 @@ TextFieldStyle MaterialTextFieldStyle(const ThemeSpec& theme) {
   disabled_container.alpha *= 0.04F;
   return {
       .variant = TextFieldVariant::Filled,
-      .show_label = true,
+      .label_placement = TextFieldLabelPlacement::Floating,
       .standard =
           {
               .background = Color::Transparent(),
@@ -688,15 +1555,17 @@ ComboBoxStyle MaterialComboBoxStyle(const ThemeSpec& theme) {
   Color active_item_background = theme.colors.primary;
   active_item_background.alpha *= 0.08F;
   return {
-      .popup_background = theme.colors.surface_container,
+      .popup_surface = {
+          .background = theme.colors.surface_container,
+          .corner_radii = CornerRadii{theme.shapes.small},
+          .shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.24F), theme.elevation.medium),
+      },
       .foreground = theme.colors.on_surface,
       .active_item_background = active_item_background,
       .item_padding = EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.small),
       .popup_padding = {},
-      .popup_shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.24F), theme.elevation.medium),
       .minimum_item_height = 40.0F,
       .maximum_popup_height = 320.0F,
-      .popup_corner_radii = CornerRadii{theme.shapes.small},
       .item_indication = MaterialIndication(theme.colors.on_surface, theme),
   };
 }
@@ -749,19 +1618,19 @@ SwitchStyle MaterialSwitchStyle(const ThemeSpec& theme) {
       .checked_track = theme.colors.primary,
       .unchecked_track_border = theme.colors.outline,
       .checked_track_border = Color::Transparent(),
+      .track_border_width = 2.0F,
+      .corner_radius = 16.0F,
       .unchecked_thumb = theme.colors.outline,
       .checked_thumb = theme.colors.on_primary,
+      .unchecked_thumb_radius = 8.0F,
+      .checked_thumb_radius = 12.0F,
       .disabled_unchecked_track = disabled_track,
       .disabled_checked_track = disabled_track,
       .disabled_unchecked_track_border = disabled_track,
       .disabled_checked_track_border = Color::Transparent(),
       .disabled_unchecked_thumb = disabled_thumb,
       .disabled_checked_thumb = theme.colors.surface,
-      .unchecked_thumb_radius = 8.0F,
-      .checked_thumb_radius = 12.0F,
-      .track_border_width = 2.0F,
-      .corner_radius = 16.0F,
-      .animation_duration = theme.motion.reduced_motion ? 0.0 : theme.motion.normal,
+      .motion = TweenSpec{.duration = theme.motion.reduced_motion ? 0.0 : theme.motion.normal},
   };
 }
 
@@ -804,7 +1673,7 @@ ProgressBarStyle MaterialProgressBarStyle(const ThemeSpec& theme) {
       .width = 240.0F,
       .height = 4.0F,
       .track_color = theme.colors.secondary_container,
-      .indicator_color = theme.colors.primary,
+      .indicator = theme.colors.primary,
       .corner_radius = 2.0F,
       .track_gap = 4.0F,
       .stop_indicator_size = 4.0F,
@@ -935,12 +1804,14 @@ ScrollBarStyle MaterialScrollBarStyle(const ThemeSpec& theme) {
 
 ToastStyle MaterialToastStyle(const ThemeSpec& theme) {
   return {
-      .background = theme.colors.inverse_surface,
+      .surface = {
+          .background = theme.colors.inverse_surface,
+          .corner_radii = CornerRadii{theme.shapes.extra_small},
+          .shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.18F), theme.elevation.medium),
+      },
       .text_style = TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_medium),
                               theme.colors.inverse_on_surface},
       .padding = EdgeInsets::Symmetric(theme.spacing.medium, 14.0F),
-      .shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.18F), theme.elevation.medium),
-      .corner_radii = CornerRadii{theme.shapes.extra_small},
       .minimum_height = 48.0F,
       .maximum_width = 600.0F,
       .viewport_padding = EdgeInsets{16.0F, 16.0F, 24.0F, 16.0F},
@@ -956,7 +1827,11 @@ ToastStyle MaterialToastStyle(const ThemeSpec& theme) {
 
 SnackBarStyle MaterialSnackBarStyle(const ThemeSpec& theme) {
   return {
-      .background = theme.colors.inverse_surface,
+      .surface = {
+          .background = theme.colors.inverse_surface,
+          .corner_radii = CornerRadii{theme.shapes.extra_small},
+          .shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.18F), theme.elevation.medium),
+      },
       .message_style = TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_medium),
                                  theme.colors.inverse_on_surface},
       .action_text_style =
@@ -968,8 +1843,6 @@ SnackBarStyle MaterialSnackBarStyle(const ThemeSpec& theme) {
       .action_indication = MaterialIndication(theme.colors.primary, theme),
       .padding = EdgeInsets::Symmetric(16.0F, 8.0F),
       .content_spacing = 8.0F,
-      .shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.18F), theme.elevation.medium),
-      .corner_radii = CornerRadii{theme.shapes.extra_small},
       .minimum_height = 48.0F,
       .maximum_width = 600.0F,
       .viewport_padding = EdgeInsets{16.0F, 16.0F, 24.0F, 16.0F},
@@ -984,12 +1857,14 @@ SnackBarStyle MaterialSnackBarStyle(const ThemeSpec& theme) {
 
 TooltipStyle MaterialTooltipStyle(const ThemeSpec& theme) {
   return {
-      .background = theme.colors.inverse_surface,
+      .surface = {
+          .background = theme.colors.inverse_surface,
+          .corner_radii = CornerRadii{theme.shapes.extra_small},
+          .shadow = Shadow{},
+      },
       .text_style = TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_small),
                               theme.colors.inverse_on_surface},
       .padding = EdgeInsets::Symmetric(8.0F, 4.0F),
-      .shadow = {},
-      .corner_radii = CornerRadii{theme.shapes.extra_small},
       .minimum_height = 24.0F,
       .maximum_width = 200.0F,
       .placement = AnchorPlacement{AnchorSide::Above, AnchorAlignment::Center},
@@ -1005,8 +1880,11 @@ TooltipStyle MaterialTooltipStyle(const ThemeSpec& theme) {
 DialogStyle MaterialDialogStyle(const ThemeSpec& theme) {
   return {
       .scrim = theme.colors.scrim,
-      .background = theme.colors.surface_container_high,
-      .shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.16F), theme.elevation.medium),
+      .surface = {
+          .background = theme.colors.surface_container_high,
+          .corner_radii = CornerRadii{theme.shapes.extra_large},
+          .shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.16F), theme.elevation.medium),
+      },
       .title_style = TextStyle{Font::FromFamily(theme.typography.family, theme.typography.headline_small),
                                theme.colors.on_surface},
       .message_style = TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_medium),
@@ -1031,7 +1909,6 @@ DialogStyle MaterialDialogStyle(const ThemeSpec& theme) {
       .action_separator_thickness = 0.0F,
       .action_corner_radii = CornerRadii{20.0F},
       .minimum_action_height = 40.0F,
-      .corner_radii = CornerRadii{theme.shapes.extra_large},
       .minimum_width = 280.0F,
       .maximum_width = 560.0F,
       .viewport_margin = theme.spacing.large,
@@ -1051,9 +1928,11 @@ DialogStyle MaterialDialogStyle(const ThemeSpec& theme) {
 BottomSheetStyle MaterialBottomSheetStyle(const ThemeSpec& theme) {
   return {
       .scrim = theme.colors.scrim,
-      .background = theme.colors.surface_container_low,
-      .shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.16F), theme.elevation.low),
-      .corner_radii = CornerRadii::Top(theme.shapes.extra_large),
+      .surface = {
+          .background = theme.colors.surface_container_low,
+          .corner_radii = CornerRadii::Top(theme.shapes.extra_large),
+          .shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.16F), theme.elevation.low),
+      },
       .drag_handle = theme.colors.on_surface_variant,
       .drag_handle_size = {32.0F, 4.0F},
       .drag_handle_padding =
@@ -1080,7 +1959,11 @@ MenuStyle MaterialMenuStyle(const ThemeSpec& theme) {
   Color shortcut_foreground = theme.colors.on_surface_variant;
   shortcut_foreground.alpha *= 0.68F;
   return {
-      .background = theme.colors.surface_container,
+      .surface = {
+          .background = theme.colors.surface_container,
+          .corner_radii = CornerRadii{theme.shapes.extra_small},
+          .shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.18F), theme.elevation.medium),
+      },
       .foreground = theme.colors.on_surface,
       .shortcut_foreground = shortcut_foreground,
       .icon_tint = theme.colors.on_surface_variant,
@@ -1094,8 +1977,6 @@ MenuStyle MaterialMenuStyle(const ThemeSpec& theme) {
       .item_content_spacing = theme.spacing.small,
       .shortcut_spacing = theme.spacing.large,
       .icon_size = 24.0F,
-      .shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.18F), theme.elevation.medium),
-      .corner_radii = CornerRadii{theme.shapes.extra_small},
       .minimum_width = 112.0F,
       .minimum_item_height = 48.0F,
       .motion = PresentationMotion{
@@ -1117,7 +1998,7 @@ NavigationStyle MaterialNavigationStyle(const ThemeSpec& theme) {
 
 TopAppBarStyle MaterialTopAppBarStyle(const ThemeSpec& theme) {
   return {
-      .background = theme.colors.surface,
+      .surface = {.background = theme.colors.surface},
       .title_style =
           TextStyle{Font::FromFamily(theme.typography.family, theme.typography.title_large), theme.colors.on_surface},
       .height = 64.0F,
@@ -1132,19 +2013,19 @@ NavigationBarStyle MaterialNavigationBarStyle(const ThemeSpec& theme) {
   Color disabled = theme.colors.on_surface;
   disabled.alpha *= theme.interactions.disabled_opacity;
   return {
-      .background = theme.colors.surface_container,
+      .surface = {.background = theme.colors.surface_container},
       .label_style = TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_small),
                                theme.colors.on_surface_variant},
       .selected_content = theme.colors.on_secondary_container,
       .disabled_content = disabled,
       .indicator = theme.colors.secondary_container,
       .indicator_size = {64.0F, 32.0F},
+      .indicator_corner_radius = theme.shapes.full,
       .item_padding = EdgeInsets::Symmetric(0.0F, theme.spacing.small),
       .icon_size = 24.0F,
       .icon_spacing = theme.spacing.extra_small,
       .minimum_item_width = 64.0F,
       .height = 80.0F,
-      .indicator_corner_radius = theme.shapes.full,
       .show_unselected_labels = true,
       .indication = MaterialIndication(theme.colors.on_secondary_container, theme),
       .selection_animation = TweenSpec{.duration = theme.motion.normal},
@@ -1155,12 +2036,14 @@ NavigationPaneStyle MaterialNavigationPaneStyle(const ThemeSpec& theme) {
   Color disabled = theme.colors.on_surface;
   disabled.alpha *= theme.interactions.disabled_opacity;
   return {
-      .background = theme.colors.surface_container_low,
+      .surface = {.background = theme.colors.surface_container_low},
       .label_style = TextStyle{Font::FromFamily(theme.typography.family, theme.typography.label_large),
                                theme.colors.on_surface_variant},
       .selected_content = theme.colors.on_secondary_container,
       .disabled_content = disabled,
       .indicator = theme.colors.secondary_container,
+      .compact_indicator_size = {56.0F, 32.0F},
+      .indicator_corner_radius = theme.shapes.full,
       .item_margin = EdgeInsets::Symmetric(theme.spacing.small + theme.spacing.extra_small, 0.0F),
       .item_padding = EdgeInsets::Symmetric(theme.spacing.medium, 0.0F),
       .compact_width = 80.0F,
@@ -1168,8 +2051,6 @@ NavigationPaneStyle MaterialNavigationPaneStyle(const ThemeSpec& theme) {
       .item_height = 56.0F,
       .icon_size = 24.0F,
       .icon_spacing = theme.spacing.medium,
-      .compact_indicator_size = {56.0F, 32.0F},
-      .indicator_corner_radius = theme.shapes.full,
       .indication = MaterialIndication(theme.colors.on_secondary_container, theme),
       .selection_animation = TweenSpec{.duration = theme.motion.normal},
   };
@@ -1177,9 +2058,11 @@ NavigationPaneStyle MaterialNavigationPaneStyle(const ThemeSpec& theme) {
 
 DrawerStyle MaterialDrawerStyle(const ThemeSpec& theme) {
   return {
-      .background = theme.colors.surface_container_low,
+      .surface = {
+          .background = theme.colors.surface_container_low,
+          .shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.18F), theme.elevation.medium),
+      },
       .scrim = theme.colors.scrim,
-      .shadow = MaterialShadow(Color::Rgb(0, 0, 0, 0.18F), theme.elevation.medium),
       .preferred_width = 360.0F,
       .minimum_width = 240.0F,
       .minimum_content_width = 360.0F,
@@ -1238,14 +2121,6 @@ ThemeDefinition MaterialDefinition(ThemeSpec theme) {
   return definition;
 }
 
-} // namespace
-
-ThemeSpec ThemeSpec::Default() {
-  return FlatLightThemeSpec();
-}
-
-namespace {
-
 View MakeThemeView(ThemeDefinition definition, View content) {
   Environment environment;
   detail::ApplyThemeDefinition(environment, definition);
@@ -1254,26 +2129,9 @@ View MakeThemeView(ThemeDefinition definition, View content) {
 
 } // namespace
 
-Theme::Theme(ThemeDefinition definition, View content)
-    : detail::TypedView<Theme>(MakeThemeView(std::move(definition), std::move(content))) {}
-
-FlatTheme::FlatTheme(View content)
-    : detail::TypedView<FlatTheme>(MakeThemeView(FlatThemeDefinition(), std::move(content))) {}
-
-FlatTheme::FlatTheme(ThemeSpec theme, View content)
-    : detail::TypedView<FlatTheme>(MakeThemeView(FlatThemeDefinition(std::move(theme)), std::move(content))) {}
-
-FlatDarkTheme::FlatDarkTheme(View content)
-    : detail::TypedView<FlatDarkTheme>(MakeThemeView(FlatDarkThemeDefinition(), std::move(content))) {}
-
-MaterialTheme::MaterialTheme(View content)
-    : detail::TypedView<MaterialTheme>(MakeThemeView(MaterialThemeDefinition(), std::move(content))) {}
-
-MaterialTheme::MaterialTheme(ThemeSpec theme, View content)
-    : detail::TypedView<MaterialTheme>(MakeThemeView(MaterialThemeDefinition(std::move(theme)), std::move(content))) {}
-
-MaterialDarkTheme::MaterialDarkTheme(View content)
-    : detail::TypedView<MaterialDarkTheme>(MakeThemeView(MaterialDarkThemeDefinition(), std::move(content))) {}
+ThemeSpec ThemeSpec::Default() {
+  return HuxerLightThemeSpec();
+}
 
 namespace detail {
 
@@ -1306,632 +2164,106 @@ const std::any* FindThemeStyleValue(std::shared_ptr<const Environment> environme
 
 TextStyle DefaultTextStyle(const ThemeSpec& theme, TextRole role) {
   float font_size = theme.typography.body_medium;
+  FontWeight weight = FontWeight::Regular;
   if (role == TextRole::Label) {
     font_size = theme.typography.label_large;
+    weight = theme.typography.label_weight;
   } else if (role == TextRole::Title) {
     font_size = theme.typography.title_large;
+    weight = theme.typography.title_weight;
   }
   return {
-      Font::FromFamily(theme.typography.family, font_size),
+      Font::FromFamily(theme.typography.family, font_size).WithWeight(weight),
       theme.colors.on_surface,
   };
 }
 
 ButtonStyle DefaultButtonStyle(const ThemeSpec& theme) {
-  Color disabled_background = theme.colors.primary;
-  disabled_background.alpha *= theme.interactions.disabled_opacity;
-  Color disabled_label = theme.colors.on_primary;
-  disabled_label.alpha *= theme.interactions.disabled_opacity;
-  return {
-      .background = theme.colors.primary,
-      .label_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.label_large), theme.colors.on_primary},
-      .disabled_background = disabled_background,
-      .disabled_label = disabled_label,
-      .padding = EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.small),
-      .minimum_width = 0.0F,
-      .minimum_height = 0.0F,
-      .corner_radii = CornerRadii{theme.shapes.extra_small},
-      .indication = std::nullopt,
-  };
+  return HuxerButtonStyle(theme);
 }
 
 IconButtonStyle DefaultIconButtonStyle(const ThemeSpec& theme) {
-  Color disabled_foreground = theme.colors.on_surface;
-  disabled_foreground.alpha *= theme.interactions.disabled_opacity;
-  return {
-      .foreground = theme.colors.on_surface,
-      .disabled_foreground = disabled_foreground,
-      .icon_size = 20.0F,
-      .minimum_interactive_size = 40.0F,
-      .state_layer_size = 32.0F,
-      .corner_radius = theme.shapes.extra_small,
-      .indication = std::nullopt,
-  };
+  return HuxerIconButtonStyle(theme);
 }
 
 ChipStyle DefaultChipStyle(const ThemeSpec& theme) {
-  Color border = theme.colors.on_surface;
-  border.alpha *= 0.24F;
-  Color disabled_background = theme.colors.surface;
-  disabled_background.alpha *= theme.interactions.disabled_opacity;
-  Color disabled_selected_background = theme.colors.primary;
-  disabled_selected_background.alpha *= theme.interactions.disabled_opacity;
-  Color disabled_label = theme.colors.on_surface;
-  disabled_label.alpha *= theme.interactions.disabled_opacity;
-  Color disabled_selected_label = theme.colors.on_primary;
-  disabled_selected_label.alpha *= theme.interactions.disabled_opacity;
-  Color disabled_border = theme.colors.on_surface;
-  disabled_border.alpha *= theme.interactions.disabled_opacity * 0.5F;
-  return {
-      .background = theme.colors.surface,
-      .selected_background = theme.colors.primary,
-      .label_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.label_large), theme.colors.on_surface},
-      .selected_label = theme.colors.on_primary,
-      .disabled_background = disabled_background,
-      .disabled_selected_background = disabled_selected_background,
-      .disabled_label = disabled_label,
-      .disabled_selected_label = disabled_selected_label,
-      .border = Border{border, 1.0F},
-      .selected_border = std::nullopt,
-      .disabled_border = Border{disabled_border, 1.0F},
-      .disabled_selected_border = std::nullopt,
-      .padding = EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.extra_small),
-      .icon_size = 16.0F,
-      .icon_spacing = theme.spacing.small,
-      .minimum_height = 28.0F,
-      .corner_radii = CornerRadii{14.0F},
-      .indication = std::nullopt,
-      .selected_indication = std::nullopt,
-  };
+  return HuxerChipStyle(theme, ResolveHuxerTokens(theme));
 }
 
 SegmentedButtonStyle DefaultSegmentedButtonStyle(const ThemeSpec& theme) {
-  Color border = theme.colors.on_surface;
-  border.alpha *= 0.24F;
-  return {
-      .background = theme.colors.surface,
-      .selected_background = theme.colors.primary,
-      .label_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.label_large), theme.colors.on_surface},
-      .selected_label = theme.colors.on_primary,
-      .border = Border{border, 1.0F},
-      .selected_border = Border{theme.colors.primary, 1.0F},
-      .padding = EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.small),
-      .icon_size = 16.0F,
-      .icon_spacing = theme.spacing.small,
-      .minimum_segment_width = 48.0F,
-      .minimum_height = 32.0F,
-      .corner_radii = CornerRadii{theme.shapes.small},
-      .indication = std::nullopt,
-      .selected_indication = std::nullopt,
-  };
+  return HuxerSegmentedButtonStyle(theme, ResolveHuxerTokens(theme));
 }
 
 TabsStyle DefaultTabsStyle(const ThemeSpec& theme) {
-  Color disabled_label = theme.colors.on_surface;
-  disabled_label.alpha *= theme.interactions.disabled_opacity;
-  return {
-      .background = Color::Transparent(),
-      .label_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.label_large), theme.colors.on_surface},
-      .selected_label = theme.colors.primary,
-      .disabled_label = disabled_label,
-      .indicator = theme.colors.primary,
-      .indicator_sizing = TabIndicatorSizing::Item,
-      .indicator_min_width = 0.0F,
-      .indicator_height = 2.0F,
-      .indicator_corner_radius = 1.0F,
-      .divider_color = Color::Transparent(),
-      .divider_height = 0.0F,
-      .item_padding = EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.small),
-      .icon_size = 18.0F,
-      .icon_spacing = theme.spacing.small,
-      .minimum_item_width = 48.0F,
-      .minimum_height = 36.0F,
-      .expand_items = false,
-      .indication = std::nullopt,
-      .indicator_animation_duration = theme.motion.reduced_motion ? 0.0 : theme.motion.fast,
-  };
+  return HuxerTabsStyle(theme, ResolveHuxerTokens(theme));
 }
 
 TreeViewStyle DefaultTreeViewStyle(const ThemeSpec& theme) {
-  TreeViewStyle style;
-  style.foreground = theme.colors.on_surface;
-  style.disabled_foreground = theme.colors.on_surface;
-  style.disabled_foreground.alpha *= theme.interactions.disabled_opacity;
-  style.selected_background = theme.colors.primary;
-  style.selected_background.alpha *= 0.14F;
-  style.active_background = theme.colors.primary;
-  style.active_background.alpha *= 0.08F;
-  style.focus_indicator = theme.colors.primary;
-  style.disclosure_motion = TweenSpec{
-      .duration = theme.motion.reduced_motion ? 0.0 : theme.motion.fast,
-      .easing = Easing::EaseOut,
-  };
-  return style;
+  return HuxerTreeViewStyle(theme, ResolveHuxerTokens(theme));
 }
 
 SelectStyle DefaultSelectStyle(const ThemeSpec& theme) {
-  Color border = theme.colors.on_surface;
-  border.alpha *= 0.4F;
-  Color active_item_background = theme.colors.primary;
-  active_item_background.alpha *= 0.10F;
-  Color selected_item_background = theme.colors.primary;
-  selected_item_background.alpha *= 0.14F;
-  return {
-      .background = theme.colors.surface,
-      .foreground = theme.colors.on_surface,
-      .border = Border{border, 1.0F},
-      .indicator = theme.colors.on_surface_variant,
-      .popup_background = theme.colors.surface,
-      .active_item_background = active_item_background,
-      .selected_item_background = selected_item_background,
-      .validation_error = theme.colors.error,
-      .validation_text_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_small), theme.colors.error},
-      .trigger_padding = EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.small),
-      .item_padding = EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.small),
-      .popup_padding = {},
-      .popup_shadow = Shadow{Color::Rgb(0, 0, 0, 0.2F), {}, theme.elevation.medium, 0.0F},
-      .content_spacing = theme.spacing.small,
-      .validation_spacing = theme.spacing.extra_small,
-      .minimum_width = 120.0F,
-      .minimum_height = 36.0F,
-      .minimum_item_height = 36.0F,
-      .maximum_popup_height = 320.0F,
-      .indicator_size = 16.0F,
-      .corner_radii = CornerRadii{theme.shapes.extra_small},
-      .popup_corner_radii = CornerRadii{theme.shapes.small},
-      .indication = std::nullopt,
-      .item_indication = std::nullopt,
-  };
+  return HuxerSelectStyle(theme, ResolveHuxerTokens(theme));
 }
 
 DatePickerStyle DefaultDatePickerStyle(const ThemeSpec& theme) {
-  Color border = theme.colors.on_surface;
-  border.alpha *= 0.18F;
-  Color disabled = theme.colors.on_surface;
-  disabled.alpha *= theme.interactions.disabled_opacity;
-  Color hover = theme.colors.primary;
-  hover.alpha *= 0.08F;
-  return {
-      .background = theme.colors.surface,
-      .foreground = theme.colors.on_surface,
-      .secondary_foreground = theme.colors.on_surface_variant,
-      .disabled_foreground = disabled,
-      .selected_background = theme.colors.primary,
-      .selected_foreground = theme.colors.on_primary,
-      .hover_background = hover,
-      .border = Border{border, 1.0F},
-      .validation_error = theme.colors.error,
-      .title_style =
-          TextStyle{
-              Font::FromFamily(theme.typography.family, theme.typography.body_large).WithWeight(FontWeight::Medium),
-              theme.colors.on_surface,
-          },
-      .weekday_style = TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_small),
-                                 theme.colors.on_surface_variant},
-      .day_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_medium), theme.colors.on_surface},
-      .label_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_medium), theme.colors.on_surface},
-      .validation_text_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_small), theme.colors.error},
-      .padding = EdgeInsets::All(theme.spacing.small),
-      .cell_size = 32.0F,
-      .column_spacing = 2.0F,
-      .row_spacing = 2.0F,
-      .header_height = 44.0F,
-      .corner_radii = CornerRadii{theme.shapes.small},
-      .selection_corner_radius = theme.shapes.extra_small,
-      .label_spacing = theme.spacing.small,
-      .validation_spacing = theme.spacing.extra_small,
-  };
+  return HuxerDatePickerStyle(theme, ResolveHuxerTokens(theme));
 }
 
 TimePickerStyle DefaultTimePickerStyle(const ThemeSpec& theme) {
-  Color border = theme.colors.on_surface;
-  border.alpha *= 0.18F;
-  Color disabled = theme.colors.on_surface;
-  disabled.alpha *= theme.interactions.disabled_opacity;
-  return {
-      .background = theme.colors.surface,
-      .dial_background = theme.colors.surface_container_highest,
-      .foreground = theme.colors.on_surface,
-      .disabled_foreground = disabled,
-      .selected_background = theme.colors.primary,
-      .selected_foreground = theme.colors.on_primary,
-      .field_background = theme.colors.surface_container_highest,
-      .selected_field_background = theme.colors.primary_container,
-      .selected_field_foreground = theme.colors.on_primary_container,
-      .selected_period_background = theme.colors.primary_container,
-      .selected_period_foreground = theme.colors.on_primary_container,
-      .period_border = Border{border, 1.0F},
-      .hand = theme.colors.primary,
-      .border = Border{border, 1.0F},
-      .validation_error = theme.colors.error,
-      .header_style =
-          TextStyle{
-              Font::FromFamily(theme.typography.family, 32.0F),
-              theme.colors.on_surface,
-          },
-      .period_style =
-          TextStyle{
-              Font::FromFamily(theme.typography.family, theme.typography.body_small).WithWeight(FontWeight::Medium),
-              theme.colors.on_surface_variant,
-          },
-      .dial_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_medium), theme.colors.on_surface},
-      .label_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_medium), theme.colors.on_surface},
-      .validation_text_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_small), theme.colors.error},
-      .padding = EdgeInsets::All(theme.spacing.small + theme.spacing.extra_small),
-      .dial_size = 208.0F,
-      .header_height = 52.0F,
-      .field_width = 64.0F,
-      .separator_width = 16.0F,
-      .field_corner_radii = CornerRadii{theme.shapes.extra_small},
-      .period_width = 44.0F,
-      .period_spacing = theme.spacing.small,
-      .period_corner_radii = CornerRadii{theme.shapes.extra_small},
-      .content_spacing = theme.spacing.medium,
-      .selection_radius = 16.0F,
-      .hand_width = 2.0F,
-      .corner_radii = CornerRadii{theme.shapes.small},
-      .label_spacing = theme.spacing.small,
-      .validation_spacing = theme.spacing.extra_small,
-  };
+  return HuxerTimePickerStyle(theme, ResolveHuxerTokens(theme));
 }
 
 DividerStyle DefaultDividerStyle(const ThemeSpec& theme) {
-  Color color = theme.colors.on_surface;
-  color.alpha *= 0.12F;
-  return {
-      .color = color,
-      .thickness = 1.0F,
-  };
+  return HuxerDividerStyle(ResolveHuxerTokens(theme));
 }
 
 TextFieldStyle DefaultTextFieldStyle(const ThemeSpec& theme) {
-  Color placeholder = theme.colors.on_surface;
-  placeholder.alpha *= 0.55F;
-  Color border = theme.colors.on_surface;
-  border.alpha *= 0.4F;
-  Color hovered_border = theme.colors.on_surface;
-  hovered_border.alpha *= 0.7F;
-  Color disabled_content = theme.colors.on_surface;
-  disabled_content.alpha *= theme.interactions.disabled_opacity;
-  Color disabled_border = border;
-  disabled_border.alpha *= theme.interactions.disabled_opacity;
-  return {
-      .variant = TextFieldVariant::Standard,
-      .show_label = true,
-      .standard =
-          {
-              .background = Color::Transparent(),
-              .border = border,
-              .hovered_border = hovered_border,
-              .focused_border = theme.colors.primary,
-              .disabled_border = disabled_border,
-              .corner_radii = {},
-              .minimum_height = 40.0F,
-          },
-      .filled =
-          {
-              .background = theme.colors.surface_container_highest,
-              .border = border,
-              .hovered_border = hovered_border,
-              .focused_border = theme.colors.primary,
-              .disabled_border = disabled_border,
-              .corner_radii = CornerRadii::Top(theme.shapes.extra_small + 2.0F),
-              .minimum_height = 44.0F,
-          },
-      .outlined =
-          {
-              .background = Color::Transparent(),
-              .border = border,
-              .hovered_border = hovered_border,
-              .focused_border = theme.colors.primary,
-              .disabled_border = disabled_border,
-              .corner_radii = CornerRadii{theme.shapes.extra_small + 2.0F},
-              .minimum_height = 36.0F,
-          },
-      .text_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_medium), theme.colors.on_surface},
-      .label_style = TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_medium), placeholder},
-      .floating_label_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_small), placeholder},
-      .placeholder_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_medium), placeholder},
-      .disabled_text = disabled_content,
-      .focused_label = theme.colors.primary,
-      .disabled_label = disabled_content,
-      .error_label = theme.colors.error,
-      .disabled_placeholder = disabled_content,
-      .disabled_supporting_text = disabled_content,
-      .leading_icon = placeholder,
-      .focused_leading_icon = theme.colors.primary,
-      .disabled_leading_icon = disabled_content,
-      .error_leading_icon = theme.colors.error,
-      .trailing_icon = placeholder,
-      .focused_trailing_icon = theme.colors.primary,
-      .disabled_trailing_icon = disabled_content,
-      .error_trailing_icon = theme.colors.error,
-      .selection =
-          Color{
-              theme.colors.primary.red,
-              theme.colors.primary.green,
-              theme.colors.primary.blue,
-              0.22F,
-          },
-      .caret = theme.colors.primary,
-      .error_caret = theme.colors.error,
-      .composition = theme.colors.primary,
-      .caret_width = 2.0F,
-      .border_width = 1.0F,
-      .focused_border_width = 2.0F,
-      .padding = EdgeInsets::Symmetric(10.0F, theme.spacing.small),
-      .leading_icon_size = 18.0F,
-      .trailing_icon_size = 18.0F,
-      .icon_spacing = theme.spacing.small,
-      .label_spacing = theme.spacing.extra_small,
-      .label_cutout_padding = theme.spacing.extra_small,
-      .label_animation_duration = theme.motion.reduced_motion ? 0.0 : theme.motion.fast,
-      .caret_blink_interval = theme.motion.reduced_motion ? 0.0 : 0.5,
-      .validation_error = theme.colors.error,
-      .validation_border_width = 1.0F,
-      .focused_validation_border_width = 2.0F,
-      .validation_text_style =
-          TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_small), theme.colors.error},
-      .validation_spacing = theme.spacing.extra_small,
-  };
+  return HuxerTextFieldStyle(theme, ResolveHuxerTokens(theme));
 }
 
 ComboBoxStyle DefaultComboBoxStyle(const ThemeSpec& theme) {
-  Color active_item_background = theme.colors.primary;
-  active_item_background.alpha *= 0.10F;
-  return {
-      .popup_background = theme.colors.surface,
-      .foreground = theme.colors.on_surface,
-      .active_item_background = active_item_background,
-      .item_padding = EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.small),
-      .popup_padding = {},
-      .popup_shadow = Shadow{Color::Rgb(0, 0, 0, 0.2F), {}, theme.elevation.medium, 0.0F},
-      .minimum_item_height = 36.0F,
-      .maximum_popup_height = 320.0F,
-      .popup_corner_radii = CornerRadii{theme.shapes.small},
-      .item_indication = std::nullopt,
-  };
+  return HuxerComboBoxStyle(theme, ResolveHuxerTokens(theme));
 }
 
 CheckboxStyle DefaultCheckboxStyle(const ThemeSpec& theme) {
-  Color border = theme.colors.on_surface;
-  border.alpha *= 0.55F;
-  Color disabled = theme.colors.on_surface;
-  disabled.alpha *= theme.interactions.disabled_opacity;
-  return {
-      .size = 20.0F,
-      .minimum_interactive_size = 20.0F,
-      .state_layer_size = 20.0F,
-      .checked_background = theme.colors.primary,
-      .checkmark = theme.colors.on_primary,
-      .unchecked_border = Border{border, 2.0F},
-      .disabled_checked_background = disabled,
-      .disabled_checkmark = theme.colors.surface,
-      .disabled_unchecked_border = Border{disabled, 2.0F},
-      .corner_radii = CornerRadii{theme.shapes.extra_small},
-  };
+  return HuxerCheckboxStyle(theme);
 }
 
 RadioButtonStyle DefaultRadioButtonStyle(const ThemeSpec& theme) {
-  Color unselected = theme.colors.on_surface;
-  unselected.alpha *= 0.55F;
-  Color disabled = theme.colors.on_surface;
-  disabled.alpha *= theme.interactions.disabled_opacity;
-  return {
-      .size = 20.0F,
-      .minimum_interactive_size = 20.0F,
-      .state_layer_size = 20.0F,
-      .selected_color = theme.colors.primary,
-      .unselected_color = unselected,
-      .disabled_selected_color = disabled,
-      .disabled_unselected_color = disabled,
-      .border_width = 2.0F,
-      .dot_radius = 5.0F,
-      .animation_duration = theme.motion.reduced_motion ? 0.0 : theme.motion.fast,
-  };
+  return HuxerRadioButtonStyle(theme);
 }
 
 SwitchStyle DefaultSwitchStyle(const ThemeSpec& theme) {
-  Color track = theme.colors.on_surface;
-  track.alpha *= 0.28F;
-  Color disabled_track = theme.colors.on_surface;
-  disabled_track.alpha *= 0.12F;
-  Color disabled_thumb = theme.colors.on_surface;
-  disabled_thumb.alpha *= theme.interactions.disabled_opacity;
-  return {
-      .width = 40.0F,
-      .height = 24.0F,
-      .minimum_interactive_height = 24.0F,
-      .state_layer_size = 24.0F,
-      .unchecked_track = track,
-      .checked_track = theme.colors.primary,
-      .unchecked_track_border = Color::Transparent(),
-      .checked_track_border = Color::Transparent(),
-      .unchecked_thumb = theme.colors.surface,
-      .checked_thumb = theme.colors.surface,
-      .disabled_unchecked_track = disabled_track,
-      .disabled_checked_track = disabled_track,
-      .disabled_unchecked_track_border = Color::Transparent(),
-      .disabled_checked_track_border = Color::Transparent(),
-      .disabled_unchecked_thumb = disabled_thumb,
-      .disabled_checked_thumb = disabled_thumb,
-      .unchecked_thumb_radius = 8.0F,
-      .checked_thumb_radius = 8.0F,
-      .track_border_width = 0.0F,
-      .corner_radius = 12.0F,
-      .animation_duration = theme.motion.reduced_motion ? 0.0 : theme.motion.normal,
-  };
+  return HuxerSwitchStyle(theme);
 }
 
 ProgressCircleStyle DefaultProgressCircleStyle(const ThemeSpec& theme) {
-  Color track = theme.colors.on_surface;
-  track.alpha *= 0.16F;
-  return {
-      .size = 24.0F,
-      .stroke_width = 3.0F,
-      .track_color = track,
-      .indeterminate_track_color = track,
-      .indicator_color = theme.colors.primary,
-      .track_gap = 0.0F,
-      .indeterminate_motion = ProgressCircleIndeterminateMotion::Sweep,
-      .minimum_indeterminate_arc_fraction = 0.28F,
-      .maximum_indeterminate_arc_fraction = 0.28F,
-      .animation_duration = theme.motion.reduced_motion ? 0.0 : theme.motion.slow * 3.0,
-  };
+  return HuxerProgressCircleStyle(theme, ResolveHuxerTokens(theme));
 }
 
 RefreshBoxStyle DefaultRefreshBoxStyle(const ThemeSpec& theme) {
-  ProgressCircleStyle indicator = DefaultProgressCircleStyle(theme);
-  indicator.size = 20.0F;
-  return {
-      .indicator = std::move(indicator),
-      .container_color = theme.colors.surface,
-      .container_size = 36.0F,
-      .pull_resistance = 0.45F,
-      .maximum_pull_distance = 96.0F,
-      .trigger_distance = 68.0F,
-      .refresh_distance = 52.0F,
-      .settle_motion = TweenSpec{
-          .duration = theme.motion.reduced_motion ? 0.0 : theme.motion.normal,
-          .easing = Easing::EaseOut,
-      },
-  };
+  return HuxerRefreshBoxStyle(theme, ResolveHuxerTokens(theme));
 }
 
 ProgressBarStyle DefaultProgressBarStyle(const ThemeSpec& theme) {
-  Color track = theme.colors.on_surface;
-  track.alpha *= 0.16F;
-  return {
-      .width = 160.0F,
-      .height = 4.0F,
-      .track_color = track,
-      .indicator_color = theme.colors.primary,
-      .corner_radius = 2.0F,
-      .track_gap = 0.0F,
-      .stop_indicator_size = 0.0F,
-      .indeterminate_motion = ProgressBarIndeterminateMotion::Sweep,
-      .indeterminate_fraction = 0.35F,
-      .animation_duration = theme.motion.reduced_motion ? 0.0 : theme.motion.slow * 4.0,
-  };
+  return HuxerProgressBarStyle(theme, ResolveHuxerTokens(theme));
 }
 
 SliderStyle DefaultSliderStyle(const ThemeSpec& theme) {
-  Color inactive_track = theme.colors.on_surface;
-  inactive_track.alpha *= 0.2F;
-  Color disabled_active = theme.colors.on_surface;
-  disabled_active.alpha *= 0.38F;
-  Color disabled_inactive = theme.colors.on_surface;
-  disabled_inactive.alpha *= 0.12F;
-  return {
-      .width = 160.0F,
-      .height = 32.0F,
-      .track_height = 4.0F,
-      .inactive_track = inactive_track,
-      .active_track = theme.colors.primary,
-      .thumb = theme.colors.primary,
-      .stop_indicator = theme.colors.primary,
-      .active_tick = theme.colors.surface,
-      .inactive_tick = theme.colors.primary,
-      .disabled_inactive_track = disabled_inactive,
-      .disabled_active_track = disabled_active,
-      .disabled_thumb = disabled_active,
-      .disabled_stop_indicator = disabled_active,
-      .disabled_active_tick = disabled_inactive,
-      .disabled_inactive_tick = disabled_active,
-      .thumb_width = 16.0F,
-      .thumb_height = 16.0F,
-      .hovered_thumb_width = 17.0F,
-      .hovered_thumb_height = 17.0F,
-      .pressed_thumb_width = 18.0F,
-      .pressed_thumb_height = 18.0F,
-      .thumb_track_gap = 0.0F,
-      .track_inside_corner_radius = 2.0F,
-      .stop_indicator_size = 0.0F,
-      .tick_size = 0.0F,
-      .focus_ring = std::nullopt,
-      .animation_duration = theme.motion.reduced_motion ? 0.0 : theme.motion.fast,
-  };
+  return HuxerSliderStyle(theme, ResolveHuxerTokens(theme));
 }
 
 SpinBoxStyle DefaultSpinBoxStyle(const ThemeSpec& theme) {
-  Color disabled = theme.colors.on_surface;
-  disabled.alpha *= theme.interactions.disabled_opacity;
-  Color hover_bg = theme.colors.on_surface;
-  hover_bg.alpha *= 0.06F;
-  Color press_bg = theme.colors.on_surface;
-  press_bg.alpha *= 0.12F;
-  Color divider = theme.colors.on_surface;
-  divider.alpha *= 0.24F;
-  return {
-      .variant = TextFieldVariant::Outlined,
-      .button_placement = SpinBoxButtonPlacement::Compact,
-      .minimum_height = 36.0F,
-      .padding = EdgeInsets::Symmetric(10.0F, 6.0F),
-      .button_width = 26.0F,
-      .split_button_width = 34.0F,
-      .icon_size = 12.0F,
-      .affix_spacing = 6.0F,
-      .button_foreground = theme.colors.on_surface_variant,
-      .hovered_button_foreground = theme.colors.on_surface,
-      .pressed_button_foreground = theme.colors.on_surface,
-      .disabled_button_foreground = disabled,
-      .button_hover_background = hover_bg,
-      .button_press_background = press_bg,
-      .divider = divider,
-      .affix_foreground = theme.colors.on_surface_variant,
-      .disabled_affix_foreground = disabled,
-      .repeat_delay = 0.4,
-      .repeat_interval = 0.075,
-  };
+  return HuxerSpinBoxStyle(theme, ResolveHuxerTokens(theme));
 }
 
 BreadcrumbStyle DefaultBreadcrumbStyle(const ThemeSpec& theme) {
-  Color disabled = theme.colors.on_surface;
-  disabled.alpha *= theme.interactions.disabled_opacity;
-  Color hover_bg = theme.colors.on_surface;
-  hover_bg.alpha *= 0.06F;
-  Color press_bg = theme.colors.on_surface;
-  press_bg.alpha *= 0.11F;
-  Color separator = theme.colors.on_surface_variant;
-  separator.alpha *= 0.55F;
-  return {
-      .item_text_style = TextStyle{
-          Font::FromFamily(theme.typography.family, theme.typography.body_medium),
-          theme.colors.on_surface_variant,
-      },
-      .current_text_style = TextStyle{
-          Font::FromFamily(theme.typography.family, theme.typography.body_medium).WithWeight(FontWeight::Medium),
-          theme.colors.on_surface,
-      },
-      .hovered_foreground = theme.colors.on_surface,
-      .disabled_foreground = disabled,
-      .hover_background = hover_bg,
-      .press_background = press_bg,
-      .separator_color = separator,
-      .minimum_item_height = 28.0F,
-      .item_padding = EdgeInsets::Symmetric(8.0F, 4.0F),
-      .icon_spacing = 6.0F,
-      .icon_size = 14.0F,
-      .separator_size = 12.0F,
-      .item_spacing = 2.0F,
-      .maximum_item_width = 220.0F,
-      .item_corner_radii = CornerRadii{theme.shapes.extra_small},
-      .indication = std::nullopt,
-  };
+  return HuxerBreadcrumbStyle(theme, ResolveHuxerTokens(theme));
+}
+
+ScrollBarStyle DefaultScrollBarStyle(const ThemeSpec& theme) {
+  return HuxerScrollBarStyle(theme);
 }
 
 } // namespace detail
@@ -1956,12 +2288,12 @@ SegmentedButtonStyle SegmentedButtonStyle::Default() {
   return detail::DefaultSegmentedButtonStyle(ThemeSpec::Default());
 }
 
-TreeViewStyle TreeViewStyle::Default() {
-  return detail::DefaultTreeViewStyle(ThemeSpec::Default());
-}
-
 TabsStyle TabsStyle::Default() {
   return detail::DefaultTabsStyle(ThemeSpec::Default());
+}
+
+TreeViewStyle TreeViewStyle::Default() {
+  return detail::DefaultTreeViewStyle(ThemeSpec::Default());
 }
 
 SelectStyle SelectStyle::Default() {
@@ -2024,92 +2356,240 @@ BreadcrumbStyle BreadcrumbStyle::Default() {
   return detail::DefaultBreadcrumbStyle(ThemeSpec::Default());
 }
 
+ScrollBarStyle ScrollBarStyle::Default() {
+  return detail::DefaultScrollBarStyle(ThemeSpec::Default());
+}
+
 ToastStyle ToastStyle::Default() {
-  return FlatToastStyle(FlatLightThemeSpec());
+  const ThemeSpec theme = HuxerLightThemeSpec();
+  return HuxerToastStyle(theme, ResolveHuxerTokens(theme));
 }
 
 SnackBarStyle SnackBarStyle::Default() {
-  return FlatSnackBarStyle(FlatLightThemeSpec());
+  const ThemeSpec theme = HuxerLightThemeSpec();
+  return HuxerSnackBarStyle(theme, ResolveHuxerTokens(theme));
 }
 
 TooltipStyle TooltipStyle::Default() {
-  return FlatTooltipStyle(FlatLightThemeSpec());
+  const ThemeSpec theme = HuxerLightThemeSpec();
+  return HuxerTooltipStyle(theme, ResolveHuxerTokens(theme));
 }
 
 DialogStyle DialogStyle::Default() {
-  return FlatDialogStyle(FlatLightThemeSpec());
+  const ThemeSpec theme = HuxerLightThemeSpec();
+  return HuxerDialogStyle(theme, ResolveHuxerTokens(theme));
 }
 
 BottomSheetStyle BottomSheetStyle::Default() {
-  return FlatBottomSheetStyle(FlatLightThemeSpec());
+  const ThemeSpec theme = HuxerLightThemeSpec();
+  return HuxerBottomSheetStyle(theme, ResolveHuxerTokens(theme));
 }
 
 PopupStyle PopupStyle::Default() {
-  return FlatPopupStyle(FlatLightThemeSpec());
+  return {};
 }
 
 MenuStyle MenuStyle::Default() {
-  return FlatMenuStyle(FlatLightThemeSpec());
+  const ThemeSpec theme = HuxerLightThemeSpec();
+  return HuxerMenuStyle(theme, ResolveHuxerTokens(theme));
 }
 
-ThemeSpec FlatLightThemeSpec() {
+NavigationStyle NavigationStyle::Default() {
+  return HuxerNavigationStyle(ThemeSpec::Default());
+}
+
+TopAppBarStyle TopAppBarStyle::Default() {
+  const ThemeSpec theme = HuxerLightThemeSpec();
+  return HuxerTopAppBarStyle(theme, ResolveHuxerTokens(theme));
+}
+
+NavigationBarStyle NavigationBarStyle::Default() {
+  const ThemeSpec theme = HuxerLightThemeSpec();
+  return HuxerNavigationBarStyle(theme, ResolveHuxerTokens(theme));
+}
+
+NavigationPaneStyle NavigationPaneStyle::Default() {
+  return HuxerNavigationPaneStyle(HuxerLightThemeSpec());
+}
+
+DrawerStyle DrawerStyle::Default() {
+  const ThemeSpec theme = HuxerLightThemeSpec();
+  return HuxerDrawerStyle(theme, ResolveHuxerTokens(theme));
+}
+
+Theme::Theme(ThemeDefinition definition, View content)
+    : detail::TypedView<Theme>(MakeThemeView(std::move(definition), std::move(content))) {}
+
+HuxerTheme::HuxerTheme(View content)
+    : detail::TypedView<HuxerTheme>(MakeThemeView(HuxerThemeDefinition(), std::move(content))) {}
+
+HuxerTheme::HuxerTheme(ThemeSpec theme, View content)
+    : detail::TypedView<HuxerTheme>(MakeThemeView(HuxerThemeDefinition(std::move(theme)), std::move(content))) {}
+
+HuxerDarkTheme::HuxerDarkTheme(View content)
+    : detail::TypedView<HuxerDarkTheme>(MakeThemeView(HuxerDarkThemeDefinition(), std::move(content))) {}
+
+MaterialTheme::MaterialTheme(View content)
+    : detail::TypedView<MaterialTheme>(MakeThemeView(MaterialThemeDefinition(), std::move(content))) {}
+
+MaterialTheme::MaterialTheme(ThemeSpec theme, View content)
+    : detail::TypedView<MaterialTheme>(MakeThemeView(MaterialThemeDefinition(std::move(theme)), std::move(content))) {}
+
+MaterialDarkTheme::MaterialDarkTheme(View content)
+    : detail::TypedView<MaterialDarkTheme>(MakeThemeView(MaterialDarkThemeDefinition(), std::move(content))) {}
+
+ThemeSpec HuxerLightThemeSpec() {
   ThemeSpec theme;
-  theme.shapes.large = 14.0F;
+  theme.brightness = ThemeBrightness::Light;
+  theme.colors = {
+      .primary = Color::Rgb(23, 99, 235),
+      .on_primary = Color::White(),
+      .primary_container = Color::Rgb(228, 239, 255),
+      .on_primary_container = Color::Rgb(20, 80, 186),
+      .secondary = Color::Rgb(110, 110, 128),
+      .on_secondary = Color::White(),
+      .secondary_container = Color::Rgb(241, 241, 246),
+      .on_secondary_container = Color::Rgb(28, 28, 41),
+      .tertiary_container = Color::Rgb(236, 253, 245),
+      .on_tertiary_container = Color::Rgb(4, 120, 87),
+      .background = Color::Rgb(244, 247, 252),
+      .surface = Color::White(),
+      .surface_container_low = Color::Rgb(250, 250, 252),
+      .surface_container = Color::Rgb(241, 241, 246),
+      .surface_container_high = Color::Rgb(234, 234, 241),
+      .surface_container_highest = Color::Rgb(226, 226, 235),
+      .on_surface = Color::Rgb(28, 28, 41),
+      .on_surface_variant = Color::Rgb(104, 104, 122),
+      .outline = Color::Rgb(0, 0, 0, 0.12F),
+      .inverse_surface = Color::Rgb(24, 24, 27),
+      .inverse_on_surface = Color::White(),
+      .scrim = Color::Rgb(0, 0, 0, 0.28F),
+      .error = Color::Rgb(220, 38, 38),
+  };
+  theme.typography = {
+      .body_large = 15.0F,
+      .body_medium = 13.5F,
+      .body_small = 12.0F,
+      .label_large = 13.5F,
+      .title_large = 17.0F,
+      .headline_small = 24.0F,
+      .title_weight = FontWeight::SemiBold,
+      .label_weight = FontWeight::Medium,
+  };
+  theme.shapes = {
+      .extra_small = 6.0F,
+      .small = 8.0F,
+      .medium = 10.0F,
+      .large = 14.0F,
+      .extra_large = 18.0F,
+      .full = 10000.0F,
+  };
+  theme.spacing = {
+      .extra_small = 4.0F,
+      .small = 8.0F,
+      .medium = 16.0F,
+      .large = 24.0F,
+      .extra_large = 32.0F,
+  };
+  theme.elevation = {
+      .low = 2.0F,
+      .medium = 12.0F,
+      .high = 24.0F,
+  };
+  theme.motion = {
+      .fast = 0.12,
+      .normal = 0.22,
+      .slow = 0.34,
+  };
   theme.interactions = {
-      .indication = FlatIndication(Color::Black(), theme),
+      .indication = HuxerIndication(Color::Black(), theme, 0.075F, 0.14F),
       .focus_ring = FocusRing{theme.colors.primary, 2.0F, 2.0F},
       .disabled_opacity = 0.42F,
   };
   return theme;
 }
 
-ThemeSpec FlatDarkThemeSpec() {
+ThemeSpec HuxerDarkThemeSpec() {
   ThemeSpec theme;
   theme.brightness = ThemeBrightness::Dark;
-  theme.shapes.large = 14.0F;
   theme.colors = {
-      .primary = Color::Rgb(88, 166, 255),
-      .on_primary = Color::Rgb(13, 17, 23),
-      .primary_container = Color::Rgb(25, 53, 85),
-      .on_primary_container = Color::Rgb(202, 225, 255),
-      .secondary = Color::Rgb(139, 148, 158),
-      .on_secondary = Color::Rgb(13, 17, 23),
-      .secondary_container = Color::Rgb(48, 54, 61),
-      .on_secondary_container = Color::Rgb(230, 237, 243),
-      .tertiary_container = Color::Rgb(67, 47, 84),
-      .on_tertiary_container = Color::Rgb(236, 216, 255),
-      .background = Color::Rgb(13, 17, 23),
-      .surface = Color::Rgb(22, 27, 34),
-      .surface_container_low = Color::Rgb(22, 27, 34),
-      .surface_container = Color::Rgb(27, 33, 42),
-      .surface_container_high = Color::Rgb(33, 40, 50),
-      .surface_container_highest = Color::Rgb(39, 47, 58),
-      .on_surface = Color::Rgb(230, 237, 243),
-      .on_surface_variant = Color::Rgb(177, 186, 196),
-      .outline = Color::Rgb(139, 148, 158),
-      .inverse_surface = Color::Rgb(230, 237, 243),
-      .inverse_on_surface = Color::Rgb(22, 27, 34),
-      .scrim = Color::Rgb(0, 0, 0, 0.62F),
-      .error = Color::Rgb(248, 81, 73),
+      .primary = Color::Rgb(60, 130, 246),
+      .on_primary = Color::White(),
+      .primary_container = Color::Rgb(24, 51, 96),
+      .on_primary_container = Color::Rgb(155, 199, 255),
+      .secondary = Color::Rgb(160, 160, 178),
+      .on_secondary = Color::Rgb(17, 17, 22),
+      .secondary_container = Color::Rgb(38, 38, 48),
+      .on_secondary_container = Color::Rgb(242, 242, 247),
+      .tertiary_container = Color::Rgb(6, 58, 45),
+      .on_tertiary_container = Color::Rgb(110, 231, 183),
+      .background = Color::Rgb(16, 16, 21),
+      .surface = Color::Rgb(27, 27, 34),
+      .surface_container_low = Color::Rgb(21, 21, 27),
+      .surface_container = Color::Rgb(33, 33, 41),
+      .surface_container_high = Color::Rgb(41, 41, 51),
+      .surface_container_highest = Color::Rgb(51, 51, 63),
+      .on_surface = Color::Rgb(242, 242, 247),
+      .on_surface_variant = Color::Rgb(160, 160, 178),
+      .outline = Color::Rgb(255, 255, 255, 0.12F),
+      .inverse_surface = Color::Rgb(244, 244, 245),
+      .inverse_on_surface = Color::Rgb(18, 18, 20),
+      .scrim = Color::Rgb(0, 0, 0, 0.56F),
+      .error = Color::Rgb(248, 113, 113),
+  };
+  theme.typography = {
+      .body_large = 15.0F,
+      .body_medium = 13.5F,
+      .body_small = 12.0F,
+      .label_large = 13.5F,
+      .title_large = 17.0F,
+      .headline_small = 24.0F,
+      .title_weight = FontWeight::SemiBold,
+      .label_weight = FontWeight::Medium,
+  };
+  theme.shapes = {
+      .extra_small = 6.0F,
+      .small = 8.0F,
+      .medium = 10.0F,
+      .large = 14.0F,
+      .extra_large = 18.0F,
+      .full = 10000.0F,
+  };
+  theme.spacing = {
+      .extra_small = 4.0F,
+      .small = 8.0F,
+      .medium = 16.0F,
+      .large = 24.0F,
+      .extra_large = 32.0F,
+  };
+  theme.elevation = {
+      .low = 2.0F,
+      .medium = 12.0F,
+      .high = 24.0F,
+  };
+  theme.motion = {
+      .fast = 0.12,
+      .normal = 0.22,
+      .slow = 0.34,
   };
   theme.interactions = {
-      .indication = FlatIndication(Color::White(), theme, 0.12F, 0.18F),
+      .indication = HuxerIndication(Color::White(), theme, 0.07F, 0.13F),
       .focus_ring = FocusRing{theme.colors.primary, 2.0F, 2.0F},
       .disabled_opacity = 0.42F,
   };
   return theme;
 }
 
-ThemeDefinition FlatThemeDefinition(ThemeSpec theme) {
-  return FlatDefinition(std::move(theme));
+ThemeDefinition HuxerThemeDefinition(ThemeSpec theme, HuxerThemeOptions options) {
+  return HuxerDefinition(std::move(theme), options);
 }
 
-ThemeDefinition FlatThemeDefinition() {
-  return FlatThemeDefinition(FlatLightThemeSpec());
+ThemeDefinition HuxerThemeDefinition() {
+  return HuxerThemeDefinition(HuxerLightThemeSpec());
 }
 
-ThemeDefinition FlatDarkThemeDefinition() {
-  return FlatDefinition(FlatDarkThemeSpec());
+ThemeDefinition HuxerDarkThemeDefinition() {
+  return HuxerThemeDefinition(HuxerDarkThemeSpec());
 }
 
 ThemeSpec MaterialLightThemeSpec() {

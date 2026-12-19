@@ -93,10 +93,11 @@ void ValidateComboBoxStyle(const ComboBoxStyle& style) {
     return std::isfinite(insets.top) && insets.top >= 0.0F && std::isfinite(insets.right) && insets.right >= 0.0F &&
            std::isfinite(insets.bottom) && insets.bottom >= 0.0F && std::isfinite(insets.left) && insets.left >= 0.0F;
   };
-  const bool valid_shadow = std::isfinite(style.popup_shadow.offset.x) && std::isfinite(style.popup_shadow.offset.y) &&
-                             std::isfinite(style.popup_shadow.blur_radius) && style.popup_shadow.blur_radius >= 0.0F &&
-                             std::isfinite(style.popup_shadow.spread);
-  const CornerRadii& radii = style.popup_corner_radii;
+  const Shadow shadow = style.popup_surface.shadow.value_or(Shadow{});
+  const bool valid_shadow = std::isfinite(shadow.offset.x) && std::isfinite(shadow.offset.y) &&
+                             std::isfinite(shadow.blur_radius) && shadow.blur_radius >= 0.0F &&
+                             std::isfinite(shadow.spread);
+  const CornerRadii& radii = style.popup_surface.corner_radii.value_or(CornerRadii{});
   const bool valid_radii = std::isfinite(radii.top_left) && radii.top_left >= 0.0F &&
                            std::isfinite(radii.top_right) && radii.top_right >= 0.0F &&
                            std::isfinite(radii.bottom_right) && radii.bottom_right >= 0.0F &&
@@ -467,20 +468,19 @@ View ComboBoxPopupContent(detail::ComboBoxSuggestionSource source, ComboBoxStyle
   Semantics semantics;
   semantics.role = SemanticRole::List;
   semantics.collection = SemanticCollection{.item_count = source.size};
-  return ScrollView(std::move(content))
-      .ScrollAxis(Axis::Vertical)
-      .Controller(scroll_controller)
-      .With(
-          Frame{.min_width = minimum_width, .max_height = style.maximum_popup_height},
-          Padding{style.popup_padding},
-          Background{style.popup_background},
-          Foreground{style.foreground},
-          CornerRadius{style.popup_corner_radii},
-          ClipChildren{},
-          style.popup_shadow,
-          detail::BuiltInSemantics{std::move(semantics)},
-          ComboBoxPopupBehavior{.state = state, .scroll_controller = scroll_controller}
-      );
+  View popup = ScrollView(std::move(content))
+                   .ScrollAxis(Axis::Vertical)
+                   .Controller(scroll_controller)
+                   .With(
+                       Frame{.min_width = minimum_width, .max_height = style.maximum_popup_height},
+                       Padding{style.popup_padding},
+                       style.popup_surface,
+                       Foreground{style.foreground},
+                       ClipChildren{},
+                       detail::BuiltInSemantics{std::move(semantics)},
+                       ComboBoxPopupBehavior{.state = state, .scroll_controller = scroll_controller}
+                   );
+  return popup;
 }
 
 PopupFactory ComboBoxPopupContentFactory(const std::shared_ptr<ComboBoxSession>& session) {

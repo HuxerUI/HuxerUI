@@ -305,7 +305,7 @@ View ReconciliationThemeApp() {
   };
 
   ButtonStyle style = ButtonStyle::Default();
-  style.background = Color::Rgb(20, 90, 170);
+  style.normal.background = Color::Rgb(20, 90, 170);
   style.padding = EdgeInsets::All(9.0F);
   style.label_style = {
       Font::Monospace(19.0F).WithWeight(FontWeight::Bold),
@@ -322,7 +322,7 @@ View SharedDeclarationThemeApp() {
   View shared = Button("shared");
   const auto themed = [](View content, Color background) {
     ButtonStyle style = ButtonStyle::Default();
-    style.background = background;
+    style.normal.background = background;
     ThemeDefinition definition;
     definition.Set(std::move(style));
     return Theme {std::move(definition), std::move(content)};

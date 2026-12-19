@@ -296,12 +296,33 @@ struct NodePresentation {
   const RenderNode* overlay = nullptr;
 };
 
+struct AnimatedSurface {
+  std::optional<Border> border;
+  CornerRadii corner_radii;
+  std::optional<Shadow> shadow;
+
+  bool operator==(const AnimatedSurface&) const = default;
+};
+
 // MountedNode is the retained counterpart of ViewSpec. UiWindow reads copied component payloads only from matching
 // NodeKind branches, while layout, paint, interaction, and extension state persist across compatible declarations.
 struct MountedNode final : public huxerui::ViewNode {
   ~MountedNode() override;
 
   void PublishViewBinding();
+
+  const SurfaceStyle* DisabledSurface() const {
+    return applies_disabled_appearance ? properties.disabled_surface.get() : nullptr;
+  }
+
+  AnimatedSurface BaseSurface() const {
+    const auto* disabled = DisabledSurface();
+    return {
+        disabled && disabled->border ? disabled->border : properties.border,
+        disabled && disabled->corner_radii ? *disabled->corner_radii : properties.corner_radii,
+        disabled && disabled->shadow ? disabled->shadow : properties.shadow,
+    };
+  }
 
   UiWindow* ui_window = nullptr;
   NodeKind kind = NodeKind::Layout;
@@ -373,12 +394,11 @@ struct MountedNode final : public huxerui::ViewNode {
   // True only for the node that first disables an otherwise enabled subtree. Stateful controls use their disabled
   // colors at this boundary; inherited disabled descendants remain visually enabled under the boundary group opacity.
   bool applies_disabled_appearance = false;
-  // Declarative border and radii remain stable targets; these fields hold the current animated surface presentation.
-  std::optional<Border> resolved_border;
-  CornerRadii resolved_corner_radii;
+  // Only interpolated properties need a presentation value separate from the declaration.
+  AnimatedSurface resolved_surface;
   // Re-resolved during geometry preparation from static indication geometry or a component's dynamic control bounds.
   std::optional<Rect> indication_bounds_override;
-  std::shared_ptr<const Indication> foreground_indication;
+  std::shared_ptr<const Indication> surface_indication;
   std::optional<Color> resolved_foreground;
   bool declared_focusable = false;
   std::shared_ptr<ViewHandleBinding> view_handle;
@@ -680,6 +700,8 @@ void ResolvePresentationTree(MountedNode& node, const std::optional<Rect>& keybo
 MountedNode& ChildInPaintOrder(const MountedNode& node, std::size_t index);
 
 void ValidateBorder(const Border& border);
+
+void ValidateShadow(const Shadow& shadow);
 
 void UpdateRenderScene(MountedNode& node, Rect clip, const RenderNode* overlay = nullptr);
 

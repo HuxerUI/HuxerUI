@@ -112,7 +112,7 @@ View MaterialSelectableChipApp() {
 }
 
 View AsymmetricSegmentedButtonApp() {
-  SegmentedButtonStyle style = SegmentedButtonStyle::Default();
+  SegmentedButtonStyle style{};
   style.corner_radii = {16.0F, 4.0F, 12.0F, 8.0F};
   ThemeDefinition definition;
   definition.Set(style);
@@ -159,9 +159,9 @@ View MaterialIconButtonApp() {
   };
 }
 
-View FlatIconButtonApp() {
+View HuxerIconButtonApp() {
   return Row {
-    IconButton(ControlIcon(), "Flat play").OnClick([] {}),
+    IconButton(ControlIcon(), "Huxer play").OnClick([] {}),
   };
 }
 
@@ -277,7 +277,7 @@ TEST_CASE("TestMaterialSwitchStateLayerFollowsTheAnimatedThumb") {
   const Rect bounds = switch_node->PresentationBounds();
   ClickAt(runtime, {bounds.x + bounds.width * 0.5F, bounds.y + bounds.height * 0.5F}, 120);
   runtime.BuildFrame();
-  platform.AdvanceTime(ThemeDefinitionValue<SwitchStyle>(MaterialThemeDefinition()).animation_duration * 0.5);
+  platform.AdvanceTime(MaterialLightThemeSpec().motion.normal * 0.5);
   runtime.BuildFrame();
 
   switch_node = FindMountedKind(*runtime.RootNode(), detail::NodeKind::Switch);
@@ -287,6 +287,24 @@ TEST_CASE("TestMaterialSwitchStateLayerFollowsTheAnimatedThumb") {
       switch_node->indication_bounds_override->x + switch_node->indication_bounds_override->width * 0.5F;
   REQUIRE(animated_center > initial_center);
   REQUIRE(animated_center < initial_center + 20.0F);
+}
+
+TEST_CASE("Switch thumb stays inside a track narrower than its height") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return Switch(true).OnChanged([](bool) {});
+  }, platform};
+  const auto style = SwitchStyle::Default();
+  for (float width : {20.0F, 3.0F}) {
+    runtime.SetWindowMetrics({.viewport = {width, style.height}});
+    const auto& scene = runtime.BuildFrame();
+    const auto* thumb = FindRectWithColor(scene, style.checked_thumb);
+    REQUIRE(thumb != nullptr);
+    CHECK(thumb->rect.width > 0.0F);
+    CHECK(thumb->rect.x >= 0.0F);
+    CHECK(thumb->rect.x + thumb->rect.width <= width);
+    CHECK(thumb->rect.x + thumb->rect.width * 0.5F == width * 0.5F);
+  }
 }
 
 TEST_CASE("TestLabeledTogglesUseVisualSpacingAndOneActivationTarget") {
@@ -428,19 +446,16 @@ TEST_CASE("TestControlledTogglesAndAnimation") {
   REQUIRE(checkbox->IsFocusable());
   REQUIRE(switch_node->IsFocusable());
   REQUIRE(radio->IsFocusable());
-  REQUIRE(checkbox->measured_size.width == 20.0F);
-  REQUIRE(switch_node->measured_size.width == 40.0F);
-  REQUIRE(radio->measured_size.width == 20.0F);
+  REQUIRE(checkbox->measured_size.width == 36.0F);
+  REQUIRE(switch_node->measured_size.width == 44.0F);
+  REQUIRE(radio->measured_size.width == 36.0F);
 
-  const huxerui::DrawCircleCommand* initial_thumb = nullptr;
-  for (const auto& command : initial.Commands()) {
-    if (const auto* circle = std::get_if<huxerui::DrawCircleCommand>(&command)) {
-      initial_thumb = circle;
-      break;
-    }
-  }
-  REQUIRE(initial_thumb != nullptr);
-  const float initial_thumb_x = initial_thumb->center.x;
+  const auto thumb_center = [](const FlattenedScene& scene) {
+    const auto* thumb = FindRectWithColor(scene, SwitchStyle::Default().unchecked_thumb);
+    REQUIRE(thumb != nullptr);
+    return thumb->rect.x + thumb->rect.width * 0.5F;
+  };
+  const float initial_thumb_x = thumb_center(initial);
 
   const std::uint64_t checkbox_identity = checkbox->identity;
   const Rect checkbox_bounds = checkbox->PresentationBounds();
@@ -471,40 +486,15 @@ TEST_CASE("TestControlledTogglesAndAnimation") {
   REQUIRE(switch_changes == 1);
   REQUIRE(switch_checked.Get());
 
-  const huxerui::DrawCircleCommand* start_thumb = nullptr;
-  for (const auto& command : switch_start.Commands()) {
-    if (const auto* circle = std::get_if<huxerui::DrawCircleCommand>(&command)) {
-      start_thumb = circle;
-      break;
-    }
-  }
-  REQUIRE(start_thumb != nullptr);
-  REQUIRE(std::abs(start_thumb->center.x - initial_thumb_x) < 0.001F);
+  REQUIRE(std::abs(thumb_center(switch_start) - initial_thumb_x) < 0.001F);
 
   platform.AdvanceTime(0.1);
-  const FlattenedScene& switch_middle = runtime.BuildFrame();
-  const huxerui::DrawCircleCommand* middle_thumb = nullptr;
-  for (const auto& command : switch_middle.Commands()) {
-    if (const auto* circle = std::get_if<huxerui::DrawCircleCommand>(&command)) {
-      middle_thumb = circle;
-      break;
-    }
-  }
-  REQUIRE(middle_thumb != nullptr);
-  REQUIRE(middle_thumb->center.x > initial_thumb_x);
-  const float middle_thumb_x = middle_thumb->center.x;
+  const float middle_thumb_x = thumb_center(runtime.BuildFrame());
+  REQUIRE(middle_thumb_x > initial_thumb_x);
 
   platform.AdvanceTime(0.2);
   const FlattenedScene& switch_end = runtime.BuildFrame();
-  const huxerui::DrawCircleCommand* end_thumb = nullptr;
-  for (const auto& command : switch_end.Commands()) {
-    if (const auto* circle = std::get_if<huxerui::DrawCircleCommand>(&command)) {
-      end_thumb = circle;
-      break;
-    }
-  }
-  REQUIRE(end_thumb != nullptr);
-  REQUIRE(end_thumb->center.x > middle_thumb_x);
+  REQUIRE(thumb_center(switch_end) > middle_thumb_x);
 
   runtime.HandleKeyEvent(KeyEvent{
       .type = KeyEventType::Down,
@@ -601,7 +591,7 @@ TEST_CASE("TestActionSelectableAndDisabledChips") {
   REQUIRE(initial_selectable->style.foreground == ChipStyle::Default().label_style.foreground);
   const DrawTextCommand* initial_disabled = FindText(initial, "Disabled");
   REQUIRE(initial_disabled != nullptr);
-  REQUIRE(initial_disabled->style.foreground == ChipStyle::Default().disabled_label);
+  REQUIRE(initial_disabled->style.foreground == ChipStyle::Default().disabled.foreground);
 
   const Rect action_bounds = action->PresentationBounds();
   ClickAt(runtime, {action_bounds.x + action_bounds.width * 0.5F, action_bounds.y + action_bounds.height * 0.5F});
@@ -620,10 +610,10 @@ TEST_CASE("TestActionSelectableAndDisabledChips") {
   REQUIRE(selectable_chip_changes == 1);
   REQUIRE(chip_selected.Get());
   REQUIRE(runtime.RootNode()->children[1]->identity == selectable_identity);
-  REQUIRE(FindRectWithColor(selected, ChipStyle::Default().selected_background) != nullptr);
+  REQUIRE(FindRectWithColor(selected, *ChipStyle::Default().selected.background) != nullptr);
   const DrawTextCommand* selected_label = FindText(selected, "Selectable");
   REQUIRE(selected_label != nullptr);
-  REQUIRE(selected_label->style.foreground == ChipStyle::Default().selected_label);
+  REQUIRE(selected_label->style.foreground == ChipStyle::Default().selected.foreground);
 
   disabled = runtime.RootNode()->children[2].get();
   const Rect disabled_bounds = disabled->PresentationBounds();
@@ -662,16 +652,17 @@ TEST_CASE("TestMaterialChipGeometryAndColors") {
   REQUIRE(row->children[1]->measured_size.height == style.minimum_height);
   REQUIRE(MountedIndication(*row->children[1]) != nullptr);
   REQUIRE(*MountedIndication(*row->children[1]) == *style.selected_indication);
-  REQUIRE(FindRectWithColor(scene, style.selected_background) != nullptr);
+  REQUIRE(FindRectWithColor(scene, *style.selected.background) != nullptr);
   const DrawTextCommand* action = FindText(scene, "Action");
   const DrawTextCommand* selected = FindText(scene, "Selected");
   REQUIRE(action != nullptr);
   REQUIRE(selected != nullptr);
   REQUIRE(action->style.foreground == style.label_style.foreground);
-  REQUIRE(selected->style.foreground == style.selected_label);
+  REQUIRE(selected->style.foreground == style.selected.foreground);
   const bool paints_outline = std::ranges::any_of(scene.Commands(), [&style](const PaintCommand& command) {
     const auto* border = std::get_if<DrawBorderCommand>(&command);
-    return border != nullptr && border->color == style.border.color && border->style.width == style.border.width;
+    return border != nullptr && border->color == style.normal.border->color &&
+           border->style.width == style.normal.border->width;
   });
   REQUIRE(paints_outline);
 }
@@ -685,7 +676,7 @@ TEST_CASE("TestMaterialSelectableChipTransitionsBetweenPresentAndAbsentBorders")
   const ChipStyle style = ThemeDefinitionValue<ChipStyle>(MaterialThemeDefinition());
   const auto* chip = FindMountedKind(*runtime.RootNode(), detail::NodeKind::Chip);
   REQUIRE(chip != nullptr);
-  REQUIRE(chip->resolved_border == style.border);
+  REQUIRE(chip->resolved_surface.border == style.normal.border);
 
   const Rect bounds = chip->PresentationBounds();
   const Point pointer{bounds.x + bounds.width * 0.5F, bounds.y + bounds.height * 0.5F};
@@ -698,13 +689,13 @@ TEST_CASE("TestMaterialSelectableChipTransitionsBetweenPresentAndAbsentBorders")
   runtime.BuildFrame();
   chip = FindMountedKind(*runtime.RootNode(), detail::NodeKind::Chip);
   REQUIRE(chip != nullptr);
-  REQUIRE(chip->resolved_border.has_value());
-  REQUIRE(chip->resolved_border->width < style.border.width);
+  REQUIRE(chip->resolved_surface.border.has_value());
+  REQUIRE(chip->resolved_surface.border->width < style.normal.border->width);
   platform.AdvanceTime(MaterialLightThemeSpec().motion.fast);
   runtime.BuildFrame();
   chip = FindMountedKind(*runtime.RootNode(), detail::NodeKind::Chip);
   REQUIRE(chip != nullptr);
-  REQUIRE(chip->resolved_border == style.selected_border);
+  REQUIRE(chip->resolved_surface.border == style.selected.border);
 
   ClickAt(runtime, pointer, 97);
   runtime.BuildFrame();
@@ -713,13 +704,13 @@ TEST_CASE("TestMaterialSelectableChipTransitionsBetweenPresentAndAbsentBorders")
   runtime.BuildFrame();
   chip = FindMountedKind(*runtime.RootNode(), detail::NodeKind::Chip);
   REQUIRE(chip != nullptr);
-  REQUIRE(chip->resolved_border.has_value());
-  REQUIRE(chip->resolved_border->width < style.border.width);
+  REQUIRE(chip->resolved_surface.border.has_value());
+  REQUIRE(chip->resolved_surface.border->width < style.normal.border->width);
   platform.AdvanceTime(MaterialLightThemeSpec().motion.fast);
   runtime.BuildFrame();
   chip = FindMountedKind(*runtime.RootNode(), detail::NodeKind::Chip);
   REQUIRE(chip != nullptr);
-  REQUIRE(chip->resolved_border == style.border);
+  REQUIRE(chip->resolved_surface.border == style.normal.border);
 }
 
 TEST_CASE("TestHorizontalAndVerticalDividerGeometry") {
@@ -781,12 +772,12 @@ TEST_CASE("SegmentedButton preserves layout and controlled interaction contracts
     REQUIRE(group->children[0]->measured_size == group->children[1]->measured_size);
     REQUIRE(group->children[1]->measured_size == group->children[2]->measured_size);
     REQUIRE(group->children[0]->measured_size.height >= SegmentedButtonStyle::Default().minimum_height);
-    REQUIRE(
-        group->children[1]->layout_offset.x ==
-        group->children[0]->measured_size.width - SegmentedButtonStyle::Default().border.width
-    );
-    REQUIRE(group->children[0]->properties.background == SegmentedButtonStyle::Default().selected_background);
-    REQUIRE(group->children[1]->properties.background == SegmentedButtonStyle::Default().background);
+    const SegmentedButtonStyle style = SegmentedButtonStyle::Default();
+    REQUIRE(group->properties.background == *style.track_background);
+    REQUIRE(group->children[1]->layout_offset.x == style.track_padding.left + group->children[0]->measured_size.width);
+    REQUIRE(FindRectWithColor(initial, style.selected_background) != nullptr);
+    REQUIRE(group->children[0]->properties.background == style.background);
+    REQUIRE(group->children[1]->properties.background == style.background);
     REQUIRE(disabled_scope->render_node.opacity == ThemeSpec::Default().interactions.disabled_opacity);
     REQUIRE(narrow_group->measured_size.width == 0.5F);
     REQUIRE(narrow_group->children.size() == 3);
@@ -822,6 +813,22 @@ TEST_CASE("SegmentedButton preserves layout and controlled interaction contracts
     REQUIRE(segmented_button_selection.Get() == 0);
   }
 
+  SECTION("Programmatic selection animates without pointer input") {
+    const auto fill = SegmentedButtonStyle::Default().selected_background;
+    const auto start = FindPresentedRectWithColor(initial, fill);
+    REQUIRE(start.has_value());
+    segmented_button_selection = 1;
+    REQUIRE(runtime.BuildCommit().next_frame_deadline == platform.current_time);
+    platform.AdvanceTime(0.016);
+    REQUIRE(runtime.BuildCommit().next_frame_deadline == platform.current_time);
+    platform.AdvanceTime(0.080);
+    const auto moved = FindPresentedRectWithColor(runtime.BuildFrame(), fill);
+    REQUIRE(moved.has_value());
+    REQUIRE(moved->x > start->x);
+    platform.AdvanceTime(2.0);
+    REQUIRE_FALSE(runtime.BuildCommit().next_frame_deadline.has_value());
+  }
+
   SECTION("Accepted selection updates retained content") {
     const auto* week = FindMountedText(*runtime.RootNode(), "Week");
     REQUIRE(week != nullptr);
@@ -833,7 +840,7 @@ TEST_CASE("SegmentedButton preserves layout and controlled interaction contracts
     week = FindMountedText(*runtime.RootNode(), "Week");
     REQUIRE(week != nullptr);
     REQUIRE(week->identity == identity);
-    REQUIRE(week->properties.background == SegmentedButtonStyle::Default().selected_background);
+    REQUIRE(FindRectWithColor(selected, SegmentedButtonStyle::Default().selected_background) != nullptr);
     const auto* label = FindText(selected, "Week");
     REQUIRE(label != nullptr);
     REQUIRE(label->style.foreground == SegmentedButtonStyle::Default().selected_label);
@@ -1071,7 +1078,7 @@ TEST_CASE("TestMaterialTabsStyleAndValidation") {
   const DrawRectCommand* divider = nullptr;
   const std::vector<DrawRectCommand> rectangles = DrawRectangles(scene);
   for (const DrawRectCommand& rectangle : rectangles) {
-    if (BrushIsColor(rectangle.brush, style.indicator) && rectangle.rect.height == style.indicator_height) {
+    if (rectangle.brush == style.indicator && rectangle.rect.height == style.indicator_height) {
       indicator = &rectangle;
     }
     if (BrushIsColor(rectangle.brush, style.divider_color) && rectangle.rect.height == style.divider_height) {
@@ -1083,9 +1090,9 @@ TEST_CASE("TestMaterialTabsStyleAndValidation") {
   REQUIRE(divider != nullptr);
   REQUIRE(divider->rect.width == tabs->measured_size.width);
 
-  const TabsStyle flat_style = TabsStyle::Default();
-  REQUIRE(flat_style.indicator_sizing == TabIndicatorSizing::Item);
-  REQUIRE(flat_style.divider_height == 0.0F);
+  const TabsStyle huxer_style = TabsStyle::Default();
+  REQUIRE(huxer_style.indicator_sizing == TabIndicatorSizing::Content);
+  REQUIRE(huxer_style.divider_height == 1.0F);
 
   TestPlatform overflow_platform;
   UiWindow overflow{MaterialTabsApp, overflow_platform};
@@ -1192,8 +1199,8 @@ TEST_CASE("TestIconButtonGeometryInteractionAndValidation") {
   REQUIRE(FindText(scene, "Disabled play") == nullptr);
 
   const IconButtonStyle style = ThemeDefinitionValue<IconButtonStyle>(MaterialThemeDefinition());
-  REQUIRE(FindPresentedRectWithColor(scene, style.foreground).has_value());
-  REQUIRE(FindPresentedRectWithColor(scene, style.disabled_foreground).has_value());
+  REQUIRE(FindPresentedRectWithColor(scene, *style.normal.foreground).has_value());
+  REQUIRE(FindPresentedRectWithColor(scene, *style.disabled.foreground).has_value());
 
   const Rect active_bounds = active->PresentationBounds();
   ClickAt(runtime, {active_bounds.x + active_bounds.width * 0.5F, active_bounds.y + active_bounds.height * 0.5F});
@@ -1205,22 +1212,22 @@ TEST_CASE("TestIconButtonGeometryInteractionAndValidation") {
   );
   REQUIRE(icon_button_clicks == 1);
 
-  TestPlatform flat_platform;
-  UiWindow flat_runtime{FlatIconButtonApp, flat_platform};
-  flat_runtime.SetWindowMetrics({.viewport = {64.0F, 64.0F}});
-  flat_runtime.BuildFrame();
-  const auto* flat_root = flat_runtime.RootNode();
-  REQUIRE(flat_root != nullptr);
-  REQUIRE(flat_root->children.size() == 1);
-  const auto* flat = flat_root->children[0].get();
-  REQUIRE(flat->kind == detail::NodeKind::IconButton);
-  REQUIRE(flat->measured_size == Size{40.0F, 40.0F});
-  REQUIRE(MountedIndication(*flat) != nullptr);
-  REQUIRE(MountedIndication(*flat)->geometry.layer_size == Size{32.0F, 32.0F});
-  REQUIRE(MountedIndication(*flat)->geometry.clip_corner_radii == CornerRadii{4.0F});
-  REQUIRE(flat->properties.corner_radii == CornerRadii{4.0F});
-  const detail::LabelContentMetrics flat_content = flat->LayoutValueOr<detail::LabelContentMetrics>({});
-  REQUIRE(flat_content.icon_size == Size{20.0F, 20.0F});
+  TestPlatform huxer_platform;
+  UiWindow huxer_runtime{HuxerIconButtonApp, huxer_platform};
+  huxer_runtime.SetWindowMetrics({.viewport = {64.0F, 64.0F}});
+  huxer_runtime.BuildFrame();
+  const auto* huxer_root = huxer_runtime.RootNode();
+  REQUIRE(huxer_root != nullptr);
+  REQUIRE(huxer_root->children.size() == 1);
+  const auto* huxer = huxer_root->children[0].get();
+  REQUIRE(huxer->kind == detail::NodeKind::IconButton);
+  REQUIRE(huxer->measured_size == Size{38.0F, 38.0F});
+  REQUIRE(MountedIndication(*huxer) != nullptr);
+  REQUIRE(MountedIndication(*huxer)->geometry.layer_size == Size{36.0F, 36.0F});
+  REQUIRE(MountedIndication(*huxer)->geometry.clip_corner_radii == CornerRadii{18.0F});
+  REQUIRE(huxer->properties.corner_radii == CornerRadii{19.0F});
+  const detail::LabelContentMetrics huxer_content = huxer->LayoutValueOr<detail::LabelContentMetrics>({});
+  REQUIRE(huxer_content.icon_size == Size{20.0F, 20.0F});
 }
 
 TEST_CASE("TestDisabledRadioButtonDoesNotSelect") {

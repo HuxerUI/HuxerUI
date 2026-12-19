@@ -448,31 +448,20 @@ const detail::ModifierDescriptor& SnackBarActionPause::Descriptor() {
   return detail::ModifierDescriptorFor<SnackBarActionPause, SnackBarActionPauseExtension>();
 }
 
-template <class Style>
-Style ResolvePresentationStyle(const std::shared_ptr<const Environment>& environment, Style fallback) {
-  if (const std::any* value = detail::FindThemeStyleValue(environment, typeid(Style))) {
-    if (const auto* style = std::any_cast<Style>(value)) {
-      return *style;
-    }
-    throw std::logic_error("HuxerUI presentation style environment value has an invalid type");
-  }
-  return fallback;
-}
-
 ToastStyle ResolveToastStyle(const std::shared_ptr<const Environment>& environment) {
-  return ResolvePresentationStyle<ToastStyle>(environment, ToastStyle::Default());
+  return detail::ResolveStyle(environment, ToastStyle::Default);
 }
 
 SnackBarStyle ResolveSnackBarStyle(const std::shared_ptr<const Environment>& environment) {
-  return ResolvePresentationStyle<SnackBarStyle>(environment, SnackBarStyle::Default());
+  return detail::ResolveStyle(environment, SnackBarStyle::Default);
 }
 
 DialogStyle ResolveDialogStyle(const std::shared_ptr<const Environment>& environment) {
-  return ResolvePresentationStyle<DialogStyle>(environment, DialogStyle::Default());
+  return detail::ResolveStyle(environment, DialogStyle::Default);
 }
 
 BottomSheetStyle ResolveBottomSheetStyle(const std::shared_ptr<const Environment>& environment) {
-  return ResolvePresentationStyle<BottomSheetStyle>(environment, BottomSheetStyle::Default());
+  return detail::ResolveStyle(environment, BottomSheetStyle::Default);
 }
 
 bool ShowsBottomSheetDragHandle(const BottomSheetStyle& style) {
@@ -480,11 +469,11 @@ bool ShowsBottomSheetDragHandle(const BottomSheetStyle& style) {
 }
 
 PopupStyle ResolvePopupStyle(const std::shared_ptr<const Environment>& environment) {
-  return ResolvePresentationStyle<PopupStyle>(environment, PopupStyle::Default());
+  return detail::ResolveStyle(environment, PopupStyle::Default);
 }
 
 MenuStyle ResolveMenuStyle(const std::shared_ptr<const Environment>& environment) {
-  return ResolvePresentationStyle<MenuStyle>(environment, MenuStyle::Default());
+  return detail::ResolveStyle(environment, MenuStyle::Default);
 }
 
 struct BottomSheetDragState {
@@ -766,14 +755,19 @@ bool ValidCornerRadii(const CornerRadii& radii) noexcept {
          std::isfinite(radii.bottom_left) && radii.bottom_left >= 0.0F;
 }
 
+bool ValidSurfaceGeometry(const SurfaceStyle& surface) noexcept {
+  return (!surface.corner_radii || ValidCornerRadii(*surface.corner_radii)) &&
+         (!surface.shadow || ValidShadow(*surface.shadow));
+}
+
 bool ValidMotion(const PresentationMotion& motion) noexcept {
   return std::isfinite(motion.initial_scale) && motion.initial_scale > 0.0F && std::isfinite(motion.slide_distance) &&
          motion.slide_distance >= 0.0F;
 }
 
 void ValidateToastStyle(const ToastStyle& style) {
-  if (!ValidInsets(style.padding) || !ValidInsets(style.viewport_padding) || !ValidShadow(style.shadow) ||
-      !ValidCornerRadii(style.corner_radii) || !std::isfinite(style.minimum_height) || style.minimum_height < 0.0F ||
+  if (!ValidInsets(style.padding) || !ValidInsets(style.viewport_padding) || !ValidSurfaceGeometry(style.surface) ||
+      !std::isfinite(style.minimum_height) || style.minimum_height < 0.0F ||
       !std::isfinite(style.maximum_width) || style.maximum_width <= 0.0F ||
       (style.motion.has_value() && !ValidMotion(*style.motion))) {
     throw std::invalid_argument(
@@ -784,8 +778,8 @@ void ValidateToastStyle(const ToastStyle& style) {
 
 void ValidateSnackBarStyle(const SnackBarStyle& style) {
   if (!ValidInsets(style.padding) || !ValidInsets(style.viewport_padding) || !ValidInsets(style.action_padding) ||
-      !ValidShadow(style.shadow) || !std::isfinite(style.content_spacing) || style.content_spacing < 0.0F ||
-      !ValidCornerRadii(style.corner_radii) || !std::isfinite(style.minimum_height) || style.minimum_height < 0.0F ||
+      !ValidSurfaceGeometry(style.surface) || !std::isfinite(style.content_spacing) ||
+      style.content_spacing < 0.0F || !std::isfinite(style.minimum_height) || style.minimum_height < 0.0F ||
       !std::isfinite(style.maximum_width) || style.maximum_width <= 0.0F ||
       !std::isfinite(style.action_minimum_height) || style.action_minimum_height < 0.0F ||
       !ValidCornerRadii(style.action_corner_radii) ||
@@ -798,12 +792,12 @@ void ValidateSnackBarStyle(const SnackBarStyle& style) {
 }
 
 void ValidateDialogStyle(const DialogStyle& style) {
-  if (!ValidInsets(style.content_padding) || !ValidInsets(style.action_padding) || !ValidShadow(style.shadow) ||
-      !std::isfinite(style.content_spacing) || style.content_spacing < 0.0F || !std::isfinite(style.action_spacing) ||
-      style.action_spacing < 0.0F || !std::isfinite(style.action_separator_thickness) ||
+  if (!ValidInsets(style.content_padding) || !ValidInsets(style.action_padding) ||
+      !ValidSurfaceGeometry(style.surface) || !std::isfinite(style.content_spacing) || style.content_spacing < 0.0F ||
+      !std::isfinite(style.action_spacing) || style.action_spacing < 0.0F ||
+      !std::isfinite(style.action_separator_thickness) ||
       style.action_separator_thickness < 0.0F || !ValidCornerRadii(style.action_corner_radii) ||
       !std::isfinite(style.minimum_action_height) || style.minimum_action_height < 0.0F ||
-      !ValidCornerRadii(style.corner_radii) ||
       !std::isfinite(style.minimum_width) || style.minimum_width < 0.0F || !std::isfinite(style.maximum_width) ||
       style.maximum_width <= 0.0F || style.minimum_width > style.maximum_width ||
       !std::isfinite(style.viewport_margin) || style.viewport_margin < 0.0F ||
@@ -825,10 +819,11 @@ std::shared_ptr<detail::LayerTransitionState> BottomSheetTransition(const Bottom
 }
 
 void ValidateBottomSheetStyle(const BottomSheetStyle& style) {
-  if (!ValidCornerRadii(style.corner_radii) || !std::isfinite(style.maximum_width) || style.maximum_width <= 0.0F ||
+  if (!std::isfinite(style.maximum_width) || style.maximum_width <= 0.0F ||
       !std::isfinite(style.drag_handle_size.width) ||
       style.drag_handle_size.width < 0.0F || !std::isfinite(style.drag_handle_size.height) ||
-      style.drag_handle_size.height < 0.0F || !ValidInsets(style.drag_handle_padding) || !ValidShadow(style.shadow)) {
+      style.drag_handle_size.height < 0.0F || !ValidInsets(style.drag_handle_padding) ||
+      !ValidSurfaceGeometry(style.surface)) {
     throw std::invalid_argument(
         "HuxerUI bottom sheet geometry and shadow must be finite with positive maximum width and non-negative extents"
     );
@@ -930,13 +925,10 @@ ViewFactory SnackBarContent(
                                });
       ThemeDefinition action_theme;
       action_theme.Set(ButtonStyle{
-          .background = style.action_background,
+          .normal = {.background = style.action_background, .corner_radii = style.action_corner_radii},
           .label_style = style.action_text_style,
-          .disabled_background = style.action_background,
-          .disabled_label = style.action_text_style.foreground,
           .padding = style.action_padding,
           .minimum_height = style.action_minimum_height,
-          .corner_radii = style.action_corner_radii,
           .indication = style.action_indication,
       });
       children.push_back(Theme {std::move(action_theme), std::move(action_button)});
@@ -945,18 +937,17 @@ ViewFactory SnackBarContent(
     Frame surface_frame;
     surface_frame.min_height = style.minimum_height;
     surface_frame.max_width = style.maximum_width;
+    View bar = Flow {std::move(children)}.With(
+        surface_frame,
+        Spacing{style.content_spacing},
+        CrossAlign{CrossAxisAlignment::Center},
+        Padding{style.padding},
+        style.surface,
+        ClipChildren{},
+        SnackBarLifetime{service, pause, *id, duration, application_active}
+    );
     View result = Stack {
-      Flow {std::move(children)}.With(
-          surface_frame,
-          Spacing{style.content_spacing},
-          CrossAlign{CrossAxisAlignment::Center},
-          Padding{style.padding},
-          Background{style.background},
-          CornerRadius{style.corner_radii},
-          ClipChildren{},
-          style.shadow,
-          SnackBarLifetime{service, pause, *id, duration, application_active}
-      ),
+      std::move(bar),
     }.With(Padding{style.viewport_padding});
     if (!transition) {
       return result;
@@ -1051,11 +1042,9 @@ ViewFactory BottomSheetContent(
     children.push_back(Scope(content).Key("sheet-content"));
     View result = Column {std::move(children)}.With(
         CrossAlign{CrossAxisAlignment::Stretch},
-        Background{style.background},
+        style.surface,
         SafeAreaPadding{.top = false, .right = false, .left = false},
-        CornerRadius{style.corner_radii},
         ClipChildren{},
-        style.shadow,
         PresentationContentMotion{
             .state = transition,
             .bottom_sheet_drag = drag,
@@ -1268,13 +1257,14 @@ LayerOptions MenuLayerOptions(MenuOptions options, bool submenu) {
 }
 
 void ValidateMenuStyle(const MenuStyle& style) {
-  if (!ValidCornerRadii(style.corner_radii) || !std::isfinite(style.minimum_width) ||
-      style.minimum_width < 0.0F || !std::isfinite(style.minimum_item_height) || style.minimum_item_height < 0.0F ||
+  if (!std::isfinite(style.minimum_width) || style.minimum_width < 0.0F ||
+      !std::isfinite(style.minimum_item_height) || style.minimum_item_height < 0.0F ||
       !std::isfinite(style.separator_thickness) || style.separator_thickness < 0.0F ||
       !std::isfinite(style.item_content_spacing) || style.item_content_spacing < 0.0F ||
       !std::isfinite(style.shortcut_spacing) || style.shortcut_spacing < 0.0F ||
       !std::isfinite(style.icon_size) || style.icon_size < 0.0F || !ValidInsets(style.separator_padding) ||
-      !ValidInsets(style.content_padding) || !ValidInsets(style.item_padding) || !ValidShadow(style.shadow) ||
+      !ValidInsets(style.content_padding) || !ValidInsets(style.item_padding) ||
+      !ValidSurfaceGeometry(style.surface) || !ValidCornerRadii(style.item_corner_radii) ||
       (style.motion.has_value() && !ValidMotion(*style.motion))) {
     throw std::invalid_argument("HuxerUI menu geometry, shadow, and motion must be finite and non-negative");
   }
@@ -2796,20 +2786,26 @@ View MenuService::ItemView(
       }.With(Spacing{style.shortcut_spacing});
     }
   }
-  return std::move(result)
-      .With(
-          item_frame,
-          Padding{style.item_padding},
-          Enabled{item.enabled_},
-          style.item_indication,
-          Focusable{},
-          item_semantics
-      )
-      .On<ViewEvents::KeyDown>([chain, depth](const KeyEvent& event) { return chain->Navigate(event, depth); })
-      .OnClick([chain, action = std::move(action)] {
-        chain->DismissFrom(0);
-        action();
-      });
+  View item_view = std::move(result)
+                       .With(
+                           item_frame,
+                           Padding{style.item_padding},
+                           Enabled{item.enabled_},
+                           style.item_indication,
+                           Focusable{},
+                           item_semantics
+                       )
+                       .On<ViewEvents::KeyDown>([chain, depth](const KeyEvent& event) {
+                         return chain->Navigate(event, depth);
+                       })
+                       .OnClick([chain, action = std::move(action)] {
+                         chain->DismissFrom(0);
+                         action();
+                       });
+  if (style.item_corner_radii != CornerRadii{}) {
+    item_view = std::move(item_view).With(CornerRadius{style.item_corner_radii});
+  }
+  return item_view;
 }
 
 View MenuService::SeparatorView(const MenuStyle& style) {
@@ -2871,10 +2867,8 @@ View MenuService::Surface(
       surface_frame,
       Padding{style.content_padding},
       CrossAlign{CrossAxisAlignment::Stretch},
-      Background{style.background},
-      CornerRadius{style.corner_radii},
+      style.surface,
       ClipChildren{},
-      style.shadow,
       detail::BuiltInSemantics{MenuContainerSemantics(item_index)}
   );
   if (request_dismiss) {
@@ -3065,6 +3059,12 @@ View DialogService::StandardContent(
                                on_click();
                              }
                            });
+    if (is_positive && style.positive_action_shadow.has_value()) {
+      action_view = std::move(action_view).With(*style.positive_action_shadow);
+    }
+    if (!is_positive && style.negative_action_border.has_value()) {
+      action_view = std::move(action_view).With(*style.negative_action_border);
+    }
     if (style.action_layout == Axis::Horizontal && style.action_alignment == HorizontalAlignment::Stretch) {
       action_view = std::move(action_view).With(Grow{});
     }
@@ -3097,7 +3097,7 @@ View DialogService::StandardContent(
   Frame surface_frame;
   surface_frame.min_width = style.minimum_width;
   surface_frame.max_width = style.maximum_width;
-  return Column {
+  View surface = Column {
     std::move(body),
     std::move(actions),
   }.With(
@@ -3105,10 +3105,9 @@ View DialogService::StandardContent(
       Padding{style.content_padding},
       Spacing{style.content_spacing},
       CrossAlign{CrossAxisAlignment::Stretch},
-      Background{style.background},
-      CornerRadius{style.corner_radii},
-      style.shadow
+      style.surface
   );
+  return surface;
 }
 
 class DebugOverlayInstaller {
@@ -3378,22 +3377,21 @@ LayerId detail::ToastService::Show(
         surface_frame.max_width = style.maximum_width;
         Semantics toast_semantics;
         toast_semantics.live_region = SemanticLiveRegion::Polite;
+        View pill = Text(std::move(resolved_message))
+                        .Style(style.text_style)
+                        .With(
+                            surface_frame,
+                            Padding{style.padding},
+                            style.surface,
+                            ToastLifetime{
+                                service,
+                                *id,
+                                options.duration,
+                            },
+                            detail::BuiltInSemantics{std::move(toast_semantics)}
+                        );
         View result = Stack {
-          Text(std::move(resolved_message))
-              .Style(style.text_style)
-              .With(
-                  surface_frame,
-                  Padding{style.padding},
-                  Background{style.background},
-                  CornerRadius{style.corner_radii},
-                  style.shadow,
-                  ToastLifetime{
-                      service,
-                      *id,
-                      options.duration,
-                  },
-                  detail::BuiltInSemantics{std::move(toast_semantics)}
-              ),
+          std::move(pill),
         }.With(Padding{style.viewport_padding});
         detail::LayerPlacement placement;
         placement.kind = VerticalLayerPlacementKind(style.placement);
@@ -4075,13 +4073,11 @@ View MenuBar(std::vector<MenuItem> menus) {
     disabled_label.alpha *= theme.interactions.disabled_opacity;
     ThemeDefinition heading_theme;
     heading_theme.Set(ButtonStyle{
-        .background = Color::Transparent(),
+        .normal = {.background = Color::Transparent(), .corner_radii = CornerRadii{theme.shapes.extra_small}},
+        .disabled = {.foreground = disabled_label},
         .label_style = {Font::FromFamily(theme.typography.family, theme.typography.label_large), style.foreground},
-        .disabled_background = Color::Transparent(),
-        .disabled_label = disabled_label,
         .padding = EdgeInsets::Symmetric(10.0F, 4.0F),
         .minimum_height = 28.0F,
-        .corner_radii = CornerRadii{theme.shapes.extra_small},
         .indication = indication,
     });
     Color expanded_color = style.foreground;

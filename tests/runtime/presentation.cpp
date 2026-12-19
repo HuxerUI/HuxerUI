@@ -83,10 +83,9 @@ View PresentationThemeApp() {
   ThemeDefinition definition;
   definition.Set(
       huxerui::ToastStyle{
-          .background = Color::Rgb(20, 30, 40, 0.9F),
+          .surface = {.background = Color::Rgb(20, 30, 40, 0.9F), .corner_radii = CornerRadii{9.0F}},
           .text_style = TextStyle{Font::System(14.0F), Color::Rgb(240, 245, 250)},
           .padding = EdgeInsets::All(10.0F),
-          .corner_radii = CornerRadii{9.0F},
       }
   );
   definition.Set(
@@ -114,7 +113,7 @@ View DialogUpdateEnvironmentContent() {
 
 View DialogUpdateEnvironmentApp() {
   alternate_dialog_update_environment = UseState(false);
-  ThemeSpec theme = FlatLightThemeSpec();
+  ThemeSpec theme = HuxerLightThemeSpec();
   theme.colors.primary =
       alternate_dialog_update_environment ? updated_dialog_update_theme : initial_dialog_update_theme;
 
@@ -129,7 +128,7 @@ View DialogUpdateEnvironmentApp() {
 
 View ThemedPresentationPolicyApp() {
   DialogStyle dialog_style = DialogStyle::Default();
-  dialog_style.background = policy_dialog_background;
+  dialog_style.surface.background = policy_dialog_background;
   dialog_style.action_separator_color = policy_dialog_separator;
   dialog_style.action_separator_thickness = 2.0F;
   dialog_style.placement = VerticalPlacement::Bottom;
@@ -139,7 +138,7 @@ View ThemedPresentationPolicyApp() {
   dialog_style.motion.reset();
 
   ToastStyle toast_style = ToastStyle::Default();
-  toast_style.background = policy_toast_background;
+  toast_style.surface.background = policy_toast_background;
   toast_style.placement = VerticalPlacement::Top;
   toast_style.motion.reset();
 
@@ -149,8 +148,8 @@ View ThemedPresentationPolicyApp() {
   return Theme {std::move(definition), PresentationApp()};
 }
 
-View FlatDarkPresentationApp() {
-  return huxerui::FlatDarkTheme {PresentationApp()};
+View HuxerDarkPresentationApp() {
+  return huxerui::HuxerDarkTheme {PresentationApp()};
 }
 
 View DeclarativeDialogApp() {
@@ -642,7 +641,7 @@ TEST_CASE("TestStandardDialogKeepsNaturalWidthAndRejectsEmptyLiteralContent") {
   runtime.BuildFrame();
   SettlePresentation(platform, runtime);
   const DialogStyle style = ThemeDefinitionValue<DialogStyle>(MaterialThemeDefinition());
-  const std::optional<Rect> surface = FindPresentedRectWithColor(runtime.BuildFrame(), style.background);
+  const std::optional<Rect> surface = FindPresentedRectWithColor(runtime.BuildFrame(), *style.surface.background);
   REQUIRE(surface.has_value());
   REQUIRE(surface->width < style.maximum_width);
 }
@@ -764,24 +763,24 @@ TEST_CASE("TestDialogRetainsExitPresentationWithoutRetainingInput") {
   REQUIRE(!ContainsText(runtime.BuildFrame(), "revived dialog"));
 }
 
-TEST_CASE("TestFlatDarkPresentationStyles") {
+TEST_CASE("TestHuxerDarkPresentationStyles") {
   saved_toast.reset();
   saved_dialogs.reset();
 
   TestPlatform platform;
-  UiWindow runtime{FlatDarkPresentationApp, platform};
+  UiWindow runtime{HuxerDarkPresentationApp, platform};
   runtime.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
   runtime.BuildFrame();
 
-  const ThemeSpec dark = huxerui::FlatDarkThemeSpec();
-  Color toast_background = dark.colors.on_surface;
-  toast_background.alpha *= 0.94F;
+  const ToastStyle style = ThemeDefinitionValue<ToastStyle>(HuxerDarkThemeDefinition());
+  REQUIRE(style.surface.background.has_value());
+  const ThemeSpec dark = huxerui::HuxerDarkThemeSpec();
   saved_toast->Show("dark toast", huxerui::ToastOptions{10.0});
   const FlattenedScene& toast = runtime.BuildFrame();
-  REQUIRE(FindRectWithColor(toast, toast_background) != nullptr);
+  REQUIRE(FindRectWithColor(toast, *style.surface.background) != nullptr);
   const DrawTextCommand* toast_text = FindText(toast, "dark toast");
   REQUIRE(toast_text != nullptr);
-  REQUIRE(toast_text->style.foreground.red == dark.colors.surface.red);
+  REQUIRE(toast_text->style.foreground.red == dark.colors.on_surface.red);
 
   saved_dialogs->Show([] { return Text("dark dialog"); }, huxerui::DialogOptions{.dismiss_on_outside_press = false});
   runtime.BuildFrame();

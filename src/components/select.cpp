@@ -94,9 +94,17 @@ void ValidateSelectStyle(const SelectStyle& style) {
     return std::isfinite(insets.top) && insets.top >= 0.0F && std::isfinite(insets.right) && insets.right >= 0.0F &&
            std::isfinite(insets.bottom) && insets.bottom >= 0.0F && std::isfinite(insets.left) && insets.left >= 0.0F;
   };
-  const bool valid_shadow = std::isfinite(style.popup_shadow.offset.x) && std::isfinite(style.popup_shadow.offset.y) &&
-                             std::isfinite(style.popup_shadow.blur_radius) && style.popup_shadow.blur_radius >= 0.0F &&
-                             std::isfinite(style.popup_shadow.spread);
+  if (style.focus_ring) {
+    detail::ValidateFocusRing(*style.focus_ring);
+  }
+  if (style.focused_border) {
+    detail::ValidateBorder(style.border);
+    detail::ValidateBorder(*style.focused_border);
+  }
+  const Shadow shadow = style.popup_surface.shadow.value_or(Shadow{});
+  const bool valid_shadow = std::isfinite(shadow.offset.x) && std::isfinite(shadow.offset.y) &&
+                             std::isfinite(shadow.blur_radius) && shadow.blur_radius >= 0.0F &&
+                             std::isfinite(shadow.spread);
   const auto valid_radii = [](const CornerRadii& radii) {
     return std::isfinite(radii.top_left) && radii.top_left >= 0.0F && std::isfinite(radii.top_right) &&
            radii.top_right >= 0.0F && std::isfinite(radii.bottom_right) && radii.bottom_right >= 0.0F &&
@@ -111,7 +119,8 @@ void ValidateSelectStyle(const SelectStyle& style) {
                      std::isfinite(style.maximum_popup_height) && style.maximum_popup_height > 0.0F &&
                      std::isfinite(style.indicator_size) && style.indicator_size >= 0.0F &&
                      std::isfinite(style.validation_spacing) && style.validation_spacing >= 0.0F &&
-                     valid_radii(style.corner_radii) && valid_radii(style.popup_corner_radii) &&
+                     valid_radii(style.corner_radii) &&
+                     (!style.popup_surface.corner_radii || valid_radii(*style.popup_surface.corner_radii)) &&
                      std::isfinite(style.border.width) && style.border.width >= 0.0F;
   if (!valid) {
     throw std::invalid_argument(
@@ -503,23 +512,22 @@ View SelectPopupContent(detail::ViewItemSource source, SelectStyle style,
   Semantics semantics;
   semantics.role = SemanticRole::List;
   semantics.collection = SemanticCollection{.item_count = source.size};
-  return ScrollView(Column {std::move(items)}.With(CrossAlign{CrossAxisAlignment::Stretch}))
-      .ScrollAxis(Axis::Vertical)
-      .Controller(scroll_controller)
-      .With(
-          Frame{
-              .min_width = style.minimum_width,
-              .max_height = style.maximum_popup_height,
-          },
-          Padding{style.popup_padding},
-          Background{style.popup_background},
-          Foreground{style.foreground},
-          CornerRadius{style.popup_corner_radii},
-          ClipChildren{},
-          style.popup_shadow,
-          detail::BuiltInSemantics{std::move(semantics)},
-          SelectPopupBehavior{.state = state, .scroll_controller = scroll_controller}
-      );
+  View popup = ScrollView(Column {std::move(items)}.With(CrossAlign{CrossAxisAlignment::Stretch}))
+                   .ScrollAxis(Axis::Vertical)
+                   .Controller(scroll_controller)
+                   .With(
+                       Frame{
+                           .min_width = style.minimum_width,
+                           .max_height = style.maximum_popup_height,
+                       },
+                       Padding{style.popup_padding},
+                       style.popup_surface,
+                       Foreground{style.foreground},
+                       ClipChildren{},
+                       detail::BuiltInSemantics{std::move(semantics)},
+                       SelectPopupBehavior{.state = state, .scroll_controller = scroll_controller}
+                   );
+  return popup;
 }
 
 struct SelectTriggerBehavior {
@@ -640,6 +648,20 @@ public:
       return true;
     }
     return false;
+  }
+
+  void PaintAboveContent(const ViewNode& node, PaintContext& context) const override {
+    // An indication with its own border has already painted it as part of the surface.
+    const auto& surface = static_cast<const detail::MountedNode&>(node).resolved_surface;
+    if (!style_.focused_border || surface.border) {
+      return;
+    }
+    const bool focused = node.IsEnabled() && node.Interaction().focus_visible;
+    const Border& border = focused ? *style_.focused_border : style_.border;
+    const Color color = invalid_ ? style_.validation_error : border.color;
+    if (border.width > 0.0F && color.alpha > 0.0F) {
+      context.DrawBorder(node.Bounds(), color, StrokeStyle{.width = border.width}, surface.corner_radii);
+    }
   }
 
   void BuildSemantics(SemanticBuilder& builder) const override {
@@ -773,7 +795,21 @@ private:
 };
 
 const detail::ModifierDescriptor& SelectTriggerBehavior::Descriptor() {
-  return detail::ModifierDescriptorFor<SelectTriggerBehavior, SelectTriggerBehaviorExtension>();
+  static const detail::ModifierDescriptor descriptor = [] {
+    auto result = detail::ModifierDescriptorFor<SelectTriggerBehavior, SelectTriggerBehaviorExtension>();
+    result.compile = [](detail::ViewSpec& spec, detail::ModifierSpec& modifier,
+                        const std::shared_ptr<const Environment>&, detail::AppResources&) {
+      const auto& trigger = *static_cast<const SelectTriggerBehavior*>(modifier.value.get());
+      if (trigger.style.focus_ring) {
+        spec.properties.focus_ring = *trigger.style.focus_ring;
+        if (trigger.invalid && trigger.style.focused_border) {
+          spec.properties.focus_ring.width = 0.0F;
+        }
+      }
+    };
+    return result;
+  }();
+  return descriptor;
 }
 
 std::function<View()> MakeSelectScopeFactory(SelectConfiguration configuration) {
@@ -806,10 +842,6 @@ std::function<View()> MakeSelectScopeFactory(SelectConfiguration configuration) 
                          .Tint(style.indicator)
                          .With(indicator_frame, detail::BuiltInSemantics{Semantics{.hidden = true}});
 
-    Border border = style.border;
-    if (configuration.validation.IsInvalid()) {
-      border.color = style.validation_error;
-    }
     View trigger = Row {
       std::move(selected),
       std::move(indicator),
@@ -819,11 +851,17 @@ std::function<View()> MakeSelectScopeFactory(SelectConfiguration configuration) 
         Spacing{style.content_spacing},
         CrossAlign{CrossAxisAlignment::Center},
         Background{style.background},
-        border,
         CornerRadius{style.corner_radii},
         ClipChildren{},
         Foreground{style.foreground}
     );
+    if (!style.focused_border) {
+      const Color color = configuration.validation.IsInvalid() ? style.validation_error : style.border.color;
+      trigger = std::move(trigger).With(Border{color, style.border.width});
+    }
+    if (style.trigger_shadow.has_value()) {
+      trigger = std::move(trigger).With(*style.trigger_shadow);
+    }
     trigger = std::move(trigger).With(detail::DefaultIndication{style.indication});
     trigger = std::move(trigger).With(
         Focusable{},

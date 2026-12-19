@@ -823,10 +823,9 @@ void ApplyViewDeclaration(MountedNode& mounted, ViewSpec& compiled, std::shared_
   mounted.kind = compiled.kind;
   mounted.key = std::move(compiled.key);
   mounted.text = std::move(compiled_text);
-  mounted.resolved_border = compiled.properties.border;
-  mounted.resolved_corner_radii = compiled.properties.corner_radii;
   mounted.properties = std::move(compiled.properties);
-  mounted.foreground_indication = std::move(compiled.foreground_indication);
+  mounted.resolved_surface = mounted.BaseSurface();
+  mounted.surface_indication = std::move(compiled.surface_indication);
   mounted.component_semantics = std::move(compiled.component_semantics);
   mounted.author_semantics = std::move(compiled.author_semantics);
   mounted.scope_factory = std::move(compiled.scope_factory);
@@ -1068,12 +1067,9 @@ void ResolveEnabledTree(MountedNode& node, bool parent_enabled) {
   if (disabled_appearance_changed) {
     node.content_paint_dirty = true;
     node.foreground_paint_dirty = true;
-    node.resolved_border = applies_disabled_appearance && node.properties.disabled_border.has_value()
-                               ? node.properties.disabled_border
-                               : node.properties.border;
-    node.resolved_corner_radii = node.properties.corner_radii;
+    node.applies_disabled_appearance = applies_disabled_appearance;
+    node.resolved_surface = node.BaseSurface();
   }
-  node.applies_disabled_appearance = applies_disabled_appearance;
   if (node.interaction.enabled && !enabled && node.scroll_state) {
     StopScrollNodeMotion(node);
   }
@@ -3972,6 +3968,12 @@ bool UiWindow::Reconcile(std::unique_ptr<detail::MountedNode>& mounted, const st
     environment_transaction.reset();
   }
 
+  // Preserve value equality for extension inputs when a control rebuilds the same disabled appearance.
+  auto& disabled = compiled.properties.disabled_surface;
+  const auto& previous = mounted->properties.disabled_surface;
+  if (disabled && previous && *disabled == *previous) {
+    disabled = previous;
+  }
   bool layout_changed = !LayoutInputsEqual(*mounted, compiled);
   if (!ContentPaintInputsEqual(*mounted, compiled)) {
     mounted->content_paint_dirty = true;

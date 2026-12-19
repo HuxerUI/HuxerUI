@@ -608,9 +608,9 @@ TEST_CASE("SharedLocalImmediateAndReducedMotionExecuteWithoutRetention") {
     State<bool> value;
     std::optional<SharedTransitionHandle> handle;
     shared_root_factory = [&]() -> View {
-      auto theme = FlatLightThemeSpec();
+      auto theme = HuxerLightThemeSpec();
       theme.motion.reduced_motion = reduced;
-      return FlatTheme{theme, Scope([&]() -> View {
+      return HuxerTheme{theme, Scope([&]() -> View {
         value = UseState(false);
         handle = UseSharedTransition();
         return Stack {SharedBox(40.0F, value.Get() ? 60.0F : 0.0F)}.With(Frame{200.0F, 100.0F}, handle->Scope());

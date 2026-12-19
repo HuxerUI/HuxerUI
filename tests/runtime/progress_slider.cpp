@@ -33,7 +33,7 @@ View FullProgressCircleApp() {
 }
 
 View ReducedMotionProgressTheme(View content) {
-  ThemeSpec spec = huxerui::FlatLightThemeSpec();
+  ThemeSpec spec = huxerui::HuxerLightThemeSpec();
   spec.motion.reduced_motion = true;
   return Theme {ThemeDefinition{spec}, std::move(content)};
 }
@@ -216,8 +216,8 @@ TEST_CASE("TestProgressCircleDrawingStateAndAnimation") {
   REQUIRE(root->children.size() == 1);
   const auto* progress_node = root->children[0].get();
   REQUIRE(progress_node->kind == huxerui::detail::NodeKind::ProgressCircle);
-  REQUIRE(progress_node->measured_size.width == 24.0F);
-  REQUIRE(progress_node->measured_size.height == 24.0F);
+  REQUIRE(progress_node->measured_size.width == ProgressCircleStyle::Default().size);
+  REQUIRE(progress_node->measured_size.height == ProgressCircleStyle::Default().size);
   const std::uint64_t identity = progress_node->identity;
 
   progress_circle_value = 0.75F;
@@ -317,7 +317,7 @@ TEST_CASE("TestProgressBarDrawingStateAndAnimation") {
   TestPlatform platform;
   platform.platform_resources = BuiltinTestResources();
   UiWindow determinate{DeterminateProgressBarApp, platform};
-  determinate.SetWindowMetrics({.viewport = {200.0F, 20.0F}});
+  determinate.SetWindowMetrics({.viewport = {style.width, 20.0F}});
   const auto initial_rectangles = DrawRectangles(determinate.BuildFrame());
   REQUIRE(initial_rectangles.size() == 2);
   REQUIRE(initial_rectangles[0].rect.width == style.width);
@@ -342,12 +342,12 @@ TEST_CASE("TestProgressBarDrawingStateAndAnimation") {
 
   TestPlatform empty_platform{platform.platform_resources};
   UiWindow empty{EmptyProgressBarApp, empty_platform};
-  empty.SetWindowMetrics({.viewport = {200.0F, 20.0F}});
+  empty.SetWindowMetrics({.viewport = {style.width, 20.0F}});
   REQUIRE(DrawRectangles(empty.BuildFrame()).size() == 1);
 
   TestPlatform full_platform{platform.platform_resources};
   UiWindow full{FullProgressBarApp, full_platform};
-  full.SetWindowMetrics({.viewport = {200.0F, 20.0F}});
+  full.SetWindowMetrics({.viewport = {style.width, 20.0F}});
   const auto full_rectangles = DrawRectangles(full.BuildFrame());
   REQUIRE(full_rectangles.size() == 2);
   REQUIRE(full_rectangles[1].rect.width == style.width);
@@ -355,7 +355,7 @@ TEST_CASE("TestProgressBarDrawingStateAndAnimation") {
   TestPlatform animated_platform;
   animated_platform.platform_resources = BuiltinTestResources();
   UiWindow animated{IndeterminateProgressBarApp, animated_platform};
-  animated.SetWindowMetrics({.viewport = {200.0F, 20.0F}});
+  animated.SetWindowMetrics({.viewport = {style.width, 20.0F}});
   const int requests_before = animated_platform.requested_frames;
   const auto animated_initial = DrawRectangles(animated.BuildFrame());
   REQUIRE(animated_initial.size() == 2);
@@ -397,7 +397,7 @@ TEST_CASE("TestProgressBarDrawingStateAndAnimation") {
   TestPlatform reduced_platform;
   reduced_platform.platform_resources = BuiltinTestResources();
   UiWindow reduced{ReducedMotionProgressBarApp, reduced_platform};
-  reduced.SetWindowMetrics({.viewport = {200.0F, 20.0F}});
+  reduced.SetWindowMetrics({.viewport = {style.width, 20.0F}});
   const int reduced_requests_before = reduced_platform.requested_frames;
   const auto reduced_rectangles = DrawRectangles(reduced.BuildFrame());
   REQUIRE(reduced_rectangles.size() == 2);
@@ -410,7 +410,7 @@ TEST_CASE("TestProgressBarStyleChangesSpeedWithoutResettingPhase") {
   TestPlatform platform;
   platform.platform_resources = BuiltinTestResources();
   UiWindow runtime{AdjustableProgressBarApp, platform};
-  runtime.SetWindowMetrics({.viewport = {200.0F, 20.0F}});
+  runtime.SetWindowMetrics({.viewport = {style.width, 20.0F}});
   runtime.BuildFrame();
 
   platform.AdvanceTime(style.animation_duration * 0.25);
@@ -449,11 +449,11 @@ TEST_CASE("TestMaterialProgressBarUsesSeparatedTrackStopAndSegmentedMotion") {
     if (const auto* rectangle = std::get_if<DrawRectCommand>(&command)) {
       if (BrushIsColor(rectangle->brush, style.track_color)) {
         track = rectangle;
-      } else if (BrushIsColor(rectangle->brush, style.indicator_color)) {
+      } else if (rectangle->brush == style.indicator) {
         indicator = rectangle;
       }
     } else if (const auto* circle = std::get_if<DrawCircleCommand>(&command)) {
-      if (circle->color == style.indicator_color && circle->radius == style.stop_indicator_size * 0.5F) {
+      if (style.indicator == circle->color && circle->radius == style.stop_indicator_size * 0.5F) {
         stop = circle;
       }
     }
@@ -475,7 +475,7 @@ TEST_CASE("TestMaterialProgressBarUsesSeparatedTrackStopAndSegmentedMotion") {
   const FlattenedScene& animated_scene = animated.BuildFrame();
   const auto indicator_segments = std::ranges::count_if(animated_scene.Commands(), [&](const PaintCommand& command) {
     const auto* rectangle = std::get_if<DrawRectCommand>(&command);
-    return rectangle != nullptr && BrushIsColor(rectangle->brush, style.indicator_color);
+    return rectangle != nullptr && rectangle->brush == style.indicator;
   });
   REQUIRE(indicator_segments == 2);
 
@@ -487,7 +487,7 @@ TEST_CASE("TestMaterialProgressBarUsesSeparatedTrackStopAndSegmentedMotion") {
   const FlattenedScene& reduced_scene = reduced.BuildFrame();
   REQUIRE(std::ranges::count_if(reduced_scene.Commands(), [&](const PaintCommand& command) {
             const auto* rectangle = std::get_if<DrawRectCommand>(&command);
-            return rectangle != nullptr && BrushIsColor(rectangle->brush, style.indicator_color);
+            return rectangle != nullptr && rectangle->brush == style.indicator;
           }) == 2);
   REQUIRE(reduced_platform.requested_frames == requests_before);
   REQUIRE_FALSE(reduced.LastCommit().next_frame_deadline.has_value());

@@ -177,7 +177,7 @@ View AnimatedDisclosureIconApp(bool reduced_motion) {
   if (!reduced_motion) {
     return tree;
   }
-  ThemeSpec theme = FlatLightThemeSpec();
+  ThemeSpec theme = HuxerLightThemeSpec();
   theme.motion.reduced_motion = true;
   return Theme {ThemeDefinition{theme}, std::move(tree)};
 }
@@ -435,7 +435,7 @@ TEST_CASE("TreeView applies its configured default indication", "[tree]") {
 }
 
 TEST_CASE("TreeView default style uses the theme disabled opacity", "[tree]") {
-  ThemeSpec theme = FlatLightThemeSpec();
+  ThemeSpec theme = HuxerLightThemeSpec();
   theme.colors.on_surface.alpha = 0.8F;
   theme.interactions.disabled_opacity = 0.25F;
   const TreeViewStyle style = detail::DefaultTreeViewStyle(theme);

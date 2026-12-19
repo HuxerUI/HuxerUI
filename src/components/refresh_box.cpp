@@ -22,7 +22,7 @@ namespace huxerui {
 
 namespace {
 
-using detail::ResolveStyleOverride;
+using detail::ResolveStyle;
 using detail::LoopingPhase;
 using detail::PaintProgressCircle;
 
@@ -335,8 +335,7 @@ const detail::ModifierDescriptor& RefreshBoxBehavior::Descriptor() {
          detail::AppResources&) {
         RefreshBoxBehavior behavior = *static_cast<const RefreshBoxBehavior*>(modifier.value.get());
         const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-        behavior.style =
-            ResolveStyleOverride<RefreshBoxStyle>(environment).value_or(detail::DefaultRefreshBoxStyle(theme));
+        behavior.style = ResolveStyle(environment, detail::DefaultRefreshBoxStyle, theme);
         ValidateRefreshBoxStyle(behavior.style);
         spec.layout_values.insert_or_assign(
             typeid(ScrollPhysics),

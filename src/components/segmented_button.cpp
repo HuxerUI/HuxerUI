@@ -9,9 +9,11 @@
 #include <utility>
 #include <vector>
 
+#include <huxerui/animation.h>
 #include <huxerui/semantics.h>
 #include <huxerui/theme.h>
 
+#include "graphics/paint_internal.h"
 #include "internal_access.h"
 #include "runtime/mounted_node_internal.h"
 #include "indication_internal.h"
@@ -51,7 +53,7 @@ void InternalAccess::ValidateIcon(const SegmentedButtonItem& item) {
 
 namespace {
 
-using detail::ResolveStyleOverride;
+using detail::ResolveStyle;
 
 struct SegmentedButtonBorderWidth {
   using Value = float;
@@ -61,6 +63,7 @@ struct SegmentedButtonBehavior {
   static const detail::ModifierDescriptor& Descriptor();
 
   std::size_t selected_index;
+  SegmentedButtonStyle style;
   EventEmitter events;
 };
 
@@ -71,8 +74,87 @@ public:
   }
 
   void Update(ViewNode&, const SegmentedButtonBehavior& modifier) {
+    const bool selection_changed = initialized_ && selected_index_ != modifier.selected_index;
     selected_index_ = modifier.selected_index;
+    style_ = modifier.style;
     events_ = modifier.events;
+    if (selection_changed) {
+      animate_glider_ = true;
+    }
+    initialized_ = true;
+    InvalidatePaint(PaintInvalidation::Content);
+  }
+
+  PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
+    if (!style_.track_background.has_value() || selected_index_ >= node.ChildCount()) {
+      return PaintInvalidation::None;
+    }
+    const ViewNode& selected = node.ChildAt(selected_index_);
+    const Point offset = selected.LayoutOffset();
+    const Size size = selected.LayoutSize();
+    bool changed = false;
+    glider_y_ = offset.y;
+    glider_height_ = size.height;
+    if (!glider_initialized_) {
+      glider_x_.Set(offset.x);
+      glider_width_.Set(size.width);
+      glider_initialized_ = true;
+      changed = true;
+    } else if (glider_x_.Target() != offset.x || glider_width_.Target() != size.width) {
+      if (animate_glider_ && style_.selection_animation.has_value()) {
+        glider_x_.AnimateTo(offset.x, *style_.selection_animation);
+        glider_width_.AnimateTo(size.width, *style_.selection_animation);
+      } else {
+        glider_x_.Set(offset.x);
+        glider_width_.Set(size.width);
+      }
+      changed = true;
+    }
+    animate_glider_ = false;
+    return changed ? PaintInvalidation::Content : PaintInvalidation::None;
+  }
+
+  FrameResult OnFrame(ViewNode&, const FrameInfo& frame) override {
+    if (!style_.track_background.has_value() || !glider_initialized_) {
+      return {};
+    }
+    const float prev_x = glider_x_.Value();
+    const float prev_w = glider_width_.Value();
+    const MotionAdvanceResult rx = glider_x_.Advance(frame);
+    const MotionAdvanceResult rw = glider_width_.Advance(frame);
+    if (glider_x_.Value() != prev_x || glider_width_.Value() != prev_w) {
+      InvalidatePaint(PaintInvalidation::Content);
+    }
+    // PrepareGeometry sets the new target after OnFrame, so the first sample needs another frame.
+    return {
+        .needs_frame = (animate_glider_ && style_.selection_animation.has_value()) || rx.needs_frame || rw.needs_frame,
+        .wake_after = detail::EarliestWakeAfter(rx.wake_after, rw.wake_after),
+    };
+  }
+
+  void PaintBehindContent(const ViewNode& node, PaintContext& context) const override {
+    if (!style_.track_background.has_value() || !glider_initialized_) {
+      return;
+    }
+    const Rect frame = node.Bounds();
+    const Rect pill{
+        frame.x + glider_x_.Value(),
+        frame.y + glider_y_,
+        std::max(0.0F, glider_width_.Value()),
+        std::max(0.0F, glider_height_),
+    };
+    if (pill.width <= 0.0F || pill.height <= 0.0F) {
+      return;
+    }
+    const CornerRadii radii = style_.segment_corner_radii.value_or(style_.corner_radii);
+    if (style_.selected_shadow.has_value() && style_.selected_shadow->color.alpha > 0.0F) {
+      const Shadow& s = *style_.selected_shadow;
+      context.DrawShadow(pill, s.color, s.offset, s.blur_radius, s.spread, radii);
+    }
+    detail::PaintVisualFill(context, pill, style_.selected_background, radii);
+    if (style_.selected_border.width > 0.0F && style_.selected_border.color.alpha > 0.0F) {
+      context.DrawBorder(pill, style_.selected_border.color, StrokeStyle{.width = style_.selected_border.width}, radii);
+    }
   }
 
   bool OnKey(ViewNode& node, const KeyEvent& event) override {
@@ -99,7 +181,15 @@ public:
 
 private:
   EventEmitter events_;
+  SegmentedButtonStyle style_;
+  MotionController glider_x_;
+  MotionController glider_width_;
+  float glider_y_ = 0.0F;
+  float glider_height_ = 0.0F;
   std::size_t selected_index_ = 0;
+  bool initialized_ = false;
+  bool glider_initialized_ = false;
+  bool animate_glider_ = false;
 };
 
 const detail::ModifierDescriptor& SegmentedButtonBehavior::Descriptor() {
@@ -182,6 +272,9 @@ public:
     TextStyle text_style = style.label_style;
     if (selected) {
       text_style.foreground = style.selected_label;
+      if (style.track_background.has_value()) {
+        text_style.font = text_style.font.WithWeight(FontWeight::SemiBold);
+      }
     }
     SetTextStyle(std::move(text_style));
   }
@@ -209,10 +302,17 @@ private:
           })
       );
     }
+    const bool capsule_track = style.track_background.has_value();
     spec->properties.padding = style.padding;
-    spec->properties.background = selected ? style.selected_background : style.background;
-    spec->properties.border = selected ? style.selected_border : style.border;
-    spec->properties.corner_radii = SegmentCornerRadii(index, count, style.corner_radii);
+    if (capsule_track) {
+      spec->properties.background = Color::Transparent();
+      spec->properties.border = std::nullopt;
+      spec->properties.corner_radii = style.segment_corner_radii.value_or(style.corner_radii);
+    } else {
+      spec->properties.background = selected ? style.selected_background : style.background;
+      spec->properties.border = selected ? style.selected_border : style.border;
+      spec->properties.corner_radii = SegmentCornerRadii(index, count, style.corner_radii);
+    }
     spec->properties.frame.min_width = std::max(0.0F, style.minimum_segment_width);
     spec->properties.frame.min_height = std::max(0.0F, style.minimum_height);
     spec->properties.text_layout_options = {
@@ -221,8 +321,7 @@ private:
         .vertical_align = TextVerticalAlign::Center,
         .wrap = TextWrap::NoWrap,
     };
-    spec->default_indication =
-        selected && style.selected_indication.has_value() ? style.selected_indication : style.indication;
+    const auto& indication = selected && style.selected_indication ? style.selected_indication : style.indication;
     spec->component_semantics.role = SemanticRole::RadioButton;
     spec->component_semantics.label = detail::StringLiteral(spec->text);
     spec->component_semantics.checked =
@@ -233,7 +332,7 @@ private:
         .row_index = 0,
         .column_index = index,
     };
-    spec->modifiers.push_back(detail::MakeModifierSpec(detail::DefaultIndication{spec->default_indication}));
+    spec->modifiers.push_back(detail::MakeModifierSpec(detail::DefaultIndication{indication}));
     return spec;
   }
 };
@@ -262,14 +361,26 @@ private:
         .row_count = 1,
         .column_count = spec->children.size(),
     };
+    const bool capsule_track = style.track_background.has_value();
     spec->properties.corner_radii = SegmentCornerRadii(0, 1, style.corner_radii);
-    spec->properties.clip_children = true;
-    spec->layout_values.insert_or_assign(
-        typeid(SegmentedButtonBorderWidth),
-        detail::MakeErasedLayoutValue(std::max(0.0F, std::max(style.border.width, style.selected_border.width)))
-    );
+    if (capsule_track) {
+      spec->properties.background = *style.track_background;
+      spec->properties.border = style.track_border;
+      spec->properties.shadow = style.track_shadow;
+      spec->properties.backdrop = style.track_backdrop;
+      spec->properties.padding = style.track_padding;
+      spec->properties.clip_children = false;
+      spec->layout_values.insert_or_assign(typeid(SegmentedButtonBorderWidth), detail::MakeErasedLayoutValue(0.0F));
+    } else {
+      spec->properties.clip_children = true;
+      spec->layout_values.insert_or_assign(
+          typeid(SegmentedButtonBorderWidth),
+          detail::MakeErasedLayoutValue(std::max(0.0F, std::max(style.border.width, style.selected_border.width)))
+      );
+    }
     spec->modifiers.push_back(detail::MakeModifierSpec(SegmentedButtonBehavior{
         selected_index,
+        style,
         std::move(events),
     }));
     return spec;
@@ -312,8 +423,7 @@ MakeSegmentedButtonSpec(std::vector<SegmentedButtonItem> items, std::size_t sele
 
     const std::shared_ptr<const Environment> environment = detail::CurrentEnvironment();
     const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-    const SegmentedButtonStyle style =
-        ResolveStyleOverride<SegmentedButtonStyle>(environment).value_or(detail::DefaultSegmentedButtonStyle(theme));
+    const SegmentedButtonStyle style = ResolveStyle(environment, detail::DefaultSegmentedButtonStyle, theme);
     const EventEmitter events = UseEvents();
 
     std::vector<View> segments;

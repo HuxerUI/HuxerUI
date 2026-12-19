@@ -343,7 +343,7 @@ TEST_CASE("Overlay docked keyboard constrains presentation layers without recomp
     BottomSheetStyle custom_sheet = BottomSheetStyle::Default();
     custom_sheet.enter = SnapSpec{};
     custom_sheet.exit = SnapSpec{};
-    ThemeDefinition theme = FlatThemeDefinition();
+    ThemeDefinition theme = HuxerThemeDefinition();
     theme.Set(custom_snack);
     theme.Set(custom_dialog);
     theme.Set(custom_sheet);

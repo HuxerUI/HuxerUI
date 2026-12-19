@@ -354,7 +354,7 @@ TEST_CASE("DatePickerYearGridKeepsBrowsingSeparateFromControlledSelection") {
 }
 
 TEST_CASE("DatePickerYearGridPreservesValidGeometryWhenNarrowedAndRestored") {
-  for (const auto& theme : {FlatThemeDefinition(), MaterialThemeDefinition()}) {
+  for (const auto& theme : {HuxerThemeDefinition(), MaterialThemeDefinition()}) {
     picker_theme = theme;
     for (const std::string locale : {"en-US", "ar"}) {
       picker_locale = locale;
@@ -674,27 +674,27 @@ TEST_CASE("DatePickerValidationRemainsApplicationOwned") {
   REQUIRE(FindBorderWithColor(scene, DatePickerStyle::Default().validation_error) != nullptr);
 }
 
-TEST_CASE("DateAndTimePickerStylesFollowFlatAndMaterialThemes") {
+TEST_CASE("DateAndTimePickerStylesFollowHuxerAndMaterialThemes") {
   for (bool dark : {false, true}) {
-    const ThemeSpec flat_spec = dark ? FlatDarkThemeSpec() : FlatLightThemeSpec();
+    const ThemeSpec huxer_spec = dark ? HuxerDarkThemeSpec() : HuxerLightThemeSpec();
     const ThemeSpec material_spec = dark ? MaterialDarkThemeSpec() : MaterialLightThemeSpec();
-    const DatePickerStyle flat_date = detail::DefaultDatePickerStyle(flat_spec);
-    const TimePickerStyle flat_time = detail::DefaultTimePickerStyle(flat_spec);
+    const DatePickerStyle huxer_date = detail::DefaultDatePickerStyle(huxer_spec);
+    const TimePickerStyle huxer_time = detail::DefaultTimePickerStyle(huxer_spec);
     const ThemeDefinition material = MaterialThemeDefinition(material_spec);
     const DatePickerStyle material_date = ThemeDefinitionValue<DatePickerStyle>(material);
     const TimePickerStyle material_time = ThemeDefinitionValue<TimePickerStyle>(material);
 
-    REQUIRE(SolidFillColor(flat_date.background) != nullptr);
-    REQUIRE(*SolidFillColor(flat_date.background) == flat_spec.colors.surface);
-    REQUIRE(flat_date.cell_size < material_date.cell_size);
-    REQUIRE(flat_date.selection_corner_radius < flat_date.cell_size * 0.5F);
-    REQUIRE(flat_time.dial_size < material_time.dial_size);
-    REQUIRE(flat_time.header_height < material_time.header_height);
-    REQUIRE(flat_time.border.has_value());
-    REQUIRE(flat_time.border->width > 0.0F);
-    REQUIRE(SolidFillColor(flat_time.selected_field_background) != nullptr);
-    REQUIRE(*SolidFillColor(flat_time.selected_field_background) == flat_spec.colors.primary_container);
-    REQUIRE(flat_time.selected_field_foreground == flat_spec.colors.on_primary_container);
+    REQUIRE(SolidFillColor(huxer_date.background) != nullptr);
+    REQUIRE(*SolidFillColor(huxer_date.background) == huxer_spec.colors.surface);
+    REQUIRE(huxer_date.cell_size < material_date.cell_size);
+    REQUIRE(huxer_date.selection_corner_radius == huxer_spec.shapes.full);
+    REQUIRE(huxer_time.dial_size < material_time.dial_size);
+    REQUIRE(huxer_time.header_height < material_time.header_height);
+    REQUIRE(huxer_time.border.has_value());
+    REQUIRE(huxer_time.border->width > 0.0F);
+    REQUIRE(SolidFillColor(huxer_time.selected_field_background) != nullptr);
+  REQUIRE(SolidFillColor(huxer_time.selected_field_background)->alpha == (dark ? 0.18F : 0.10F));
+    REQUIRE(huxer_time.selected_field_foreground == huxer_spec.colors.on_primary_container);
     REQUIRE(SolidFillColor(material_date.background) != nullptr);
     REQUIRE(*SolidFillColor(material_date.background) == material_spec.colors.surface_container_high);
     REQUIRE_FALSE(material_date.border.has_value());
@@ -770,7 +770,7 @@ TEST_CASE("PickersRefreshLocalizedLabelsWhenTheLocaleChanges") {
 }
 
 TEST_CASE("DatePickerChevronsPointInTheVisualPagingDirection") {
-  picker_theme = FlatThemeDefinition();
+  picker_theme = HuxerThemeDefinition();
   for (const std::string locale : {"en-US", "ar"}) {
     picker_locale = locale;
     TestPlatform platform{BuiltinTestResources()};
@@ -799,8 +799,8 @@ TEST_CASE("DatePickerChevronsPointInTheVisualPagingDirection") {
 TEST_CASE("TimePickerPaintsIndependentFieldsAndOnePeriodGroup") {
   picker_locale = "en-US";
   for (const auto& [theme, style] : {
-           std::pair{FlatThemeDefinition(), detail::DefaultTimePickerStyle(FlatLightThemeSpec())},
-           std::pair{FlatDarkThemeDefinition(), detail::DefaultTimePickerStyle(FlatDarkThemeSpec())},
+           std::pair{HuxerThemeDefinition(), detail::DefaultTimePickerStyle(HuxerLightThemeSpec())},
+           std::pair{HuxerDarkThemeDefinition(), detail::DefaultTimePickerStyle(HuxerDarkThemeSpec())},
            std::pair{MaterialThemeDefinition(), ThemeDefinitionValue<TimePickerStyle>(MaterialThemeDefinition())},
            std::pair{MaterialDarkThemeDefinition(),
                      ThemeDefinitionValue<TimePickerStyle>(MaterialDarkThemeDefinition())},
@@ -852,7 +852,7 @@ TEST_CASE("TimePickerMeasuresTheEntireHeaderAndOmitsThePeriodIn24HourLocales") {
   style.field_width = 112.0F;
   style.period_width = 68.0F;
   style.period_spacing = 20.0F;
-  picker_theme = FlatThemeDefinition();
+  picker_theme = HuxerThemeDefinition();
   picker_theme.Set(style);
   for (const std::string locale : {"en-US", "en-GB"}) {
     picker_locale = locale;
@@ -879,7 +879,7 @@ TEST_CASE("TimePickerRejectsInvalidHeaderGeometry") {
   for (float invalid : {0.0F, -1.0F, std::numeric_limits<float>::infinity()}) {
     TimePickerStyle style = TimePickerStyle::Default();
     style.field_width = invalid;
-    picker_theme = FlatThemeDefinition();
+    picker_theme = HuxerThemeDefinition();
     picker_theme.Set(style);
     TestPlatform platform{BuiltinTestResources()};
     UiWindow runtime{StyledTimePickerApp, platform};

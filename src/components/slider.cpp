@@ -13,13 +13,14 @@
 #include <huxerui/animation.h>
 #include <huxerui/theme.h>
 
+#include "graphics/paint_internal.h"
 #include "runtime/mounted_node_internal.h"
 
 namespace huxerui {
 
 namespace {
 
-using detail::ResolveStyleOverride;
+using detail::ResolveStyle;
 using detail::AppliesDisabledAppearance;
 using detail::ValidateFocusRing;
 
@@ -233,14 +234,14 @@ public:
     const float active_end = std::clamp(thumb_x - gap, track.x, track.x + track.width);
     const float inactive_start = std::clamp(thumb_x + gap, track.x, track.x + track.width);
     const bool disabled = AppliesDisabledAppearance(node);
-    const Color active_track = disabled ? style_.disabled_active_track : style_.active_track;
     const Color inactive_track = disabled ? style_.disabled_inactive_track : style_.inactive_track;
     const Color active_tick = disabled ? style_.disabled_active_tick : style_.active_tick;
     const Color inactive_tick = disabled ? style_.disabled_inactive_tick : style_.inactive_tick;
     const Color stop_indicator = disabled ? style_.disabled_stop_indicator : style_.stop_indicator;
     const Color thumb = disabled ? style_.disabled_thumb : style_.thumb;
 
-    DrawTrackSegment(context, {track.x, track.y, active_end - track.x, track.height}, active_track, true, false);
+    const Brush active_fill = disabled ? Brush{style_.disabled_active_track} : style_.active_track;
+    DrawTrackSegment(context, {track.x, track.y, active_end - track.x, track.height}, active_fill, true, false);
     DrawTrackSegment(
         context,
         {inactive_start, track.y, track.x + track.width - inactive_start, track.height},
@@ -252,22 +253,30 @@ public:
     DrawStopIndicator(context, track, thumb_x, gap, stop_indicator);
 
     if (thumb_width > 0.0F && thumb_height > 0.0F && thumb.alpha > 0.0F) {
-      context.DrawRect(
-          {
-              thumb_x - thumb_half_width,
-              frame.y + (frame.height - thumb_height) * 0.5F,
-              thumb_width,
-              thumb_height,
-          },
-          thumb,
-          std::min(thumb_width, thumb_height) * 0.5F
-      );
+      const Rect thumb_rect{
+          thumb_x - thumb_half_width,
+          frame.y + (frame.height - thumb_height) * 0.5F,
+          thumb_width,
+          thumb_height,
+      };
+      const CornerRadii thumb_radii{std::min(thumb_width, thumb_height) * 0.5F};
+      if (!disabled && style_.thumb_shadow.has_value() && style_.thumb_shadow->color.alpha > 0.0F) {
+        const Shadow& s = *style_.thumb_shadow;
+        context.DrawShadow(thumb_rect, s.color, s.offset, s.blur_radius, s.spread, thumb_radii);
+      }
+      context.DrawRect(thumb_rect, thumb, thumb_radii);
+      if (!disabled && style_.thumb_border.has_value() && style_.thumb_border->width > 0.0F &&
+          style_.thumb_border->color.alpha > 0.0F) {
+        context.DrawBorder(thumb_rect, style_.thumb_border->color, StrokeStyle{.width = style_.thumb_border->width},
+                           thumb_radii);
+      }
     }
   }
 
 private:
-  void DrawTrackSegment(PaintContext& context, Rect segment, Color color, bool rounded_start, bool rounded_end) const {
-    if (segment.width <= 0.0F || segment.height <= 0.0F || color.alpha <= 0.0F) {
+  void DrawTrackSegment(PaintContext& context, Rect segment, const Brush& brush, bool rounded_start,
+                        bool rounded_end) const {
+    if (segment.width <= 0.0F || segment.height <= 0.0F || !detail::BrushIsVisible(brush)) {
       return;
     }
     const float outer_radius = segment.height * 0.5F;
@@ -293,7 +302,7 @@ private:
         .LineTo({segment.x, segment.y + start_radius})
         .QuadraticTo({segment.x, segment.y}, {segment.x + start_radius, segment.y})
         .Close();
-    context.FillPath(std::move(path), color);
+    context.FillPath(std::move(path), brush, segment);
   }
 
   void DrawTicks(
@@ -448,7 +457,7 @@ const detail::ModifierDescriptor& SliderVisual::Descriptor() {
 
 void ApplySliderDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment) {
   const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-  const SliderStyle style = ResolveStyleOverride<SliderStyle>(environment).value_or(detail::DefaultSliderStyle(theme));
+  const SliderStyle style = ResolveStyle(environment, detail::DefaultSliderStyle, theme);
   spec.layout_values.insert_or_assign(typeid(SliderStyleBinding), detail::MakeErasedLayoutValue(style));
   spec.properties.frame.width = std::max(0.0F, style.width);
   spec.properties.frame.height = std::max(0.0F, style.height);

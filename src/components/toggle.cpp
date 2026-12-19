@@ -22,7 +22,7 @@ namespace huxerui {
 
 namespace {
 
-using detail::ResolveStyleOverride;
+using detail::ResolveStyle;
 using detail::ResolveComponentLabel;
 using detail::AppliesDisabledAppearance;
 
@@ -80,10 +80,15 @@ public:
     } else {
       checkmark_ = {};
       switch_style_ = node.LayoutValueOr<SwitchStyleBinding>(SwitchStyle::Default());
+      if (switch_style_.pressed_thumb_extension <= 0.0F) {
+        pressed_ = false;
+        press_stretch_.Set(0.0F);
+      }
     }
     if (!initialized_) {
       checked_ = modifier.checked;
       progress_.Set(checked_ ? 1.0F : 0.0F);
+      press_stretch_.Set(0.0F);
       initialized_ = true;
       return;
     }
@@ -93,8 +98,24 @@ public:
     }
   }
 
+  void OnInteraction(ViewNode&, const InteractionState& interaction, const std::optional<InteractionEvent>&) override {
+    if (kind_ != ToggleVisualKind::Switch || switch_style_.pressed_thumb_extension <= 0.0F) {
+      return;
+    }
+    const bool next_pressed = interaction.enabled && interaction.pressed;
+    if (pressed_ == next_pressed) {
+      return;
+    }
+    pressed_ = next_pressed;
+    press_stretch_.AnimateTo(
+        pressed_ ? switch_style_.pressed_thumb_extension : 0.0F,
+        TweenSpec{.duration = 0.12, .easing = Easing::EaseOut}
+    );
+  }
+
   NodeExtension::FrameResult OnFrame(ViewNode&, const FrameInfo& frame) override {
     const float previous_progress = progress_.Value();
+    const float previous_stretch = press_stretch_.Value();
     if (kind_ == ToggleVisualKind::Checkbox) {
       progress_.Set(checked_ ? 1.0F : 0.0F);
       target_pending_ = false;
@@ -104,18 +125,21 @@ public:
       return {};
     }
     if (target_pending_) {
-      const double duration = kind_ == ToggleVisualKind::RadioButton ? radio_button_style_.animation_duration
-                                                                     : switch_style_.animation_duration;
-      progress_.AnimateTo(checked_ ? 1.0F : 0.0F, TweenSpec{duration});
+      if (kind_ == ToggleVisualKind::Switch) {
+        progress_.AnimateTo(checked_ ? 1.0F : 0.0F, switch_style_.motion);
+      } else {
+        progress_.AnimateTo(checked_ ? 1.0F : 0.0F, TweenSpec{radio_button_style_.animation_duration});
+      }
       target_pending_ = false;
     }
     const MotionAdvanceResult result = progress_.Advance(frame);
-    if (progress_.Value() != previous_progress) {
+    const MotionAdvanceResult stretch_result = press_stretch_.Advance(frame);
+    if (progress_.Value() != previous_progress || press_stretch_.Value() != previous_stretch) {
       InvalidatePaint();
     }
     return {
-        .needs_frame = result.needs_frame,
-        .wake_after = result.wake_after,
+        .needs_frame = result.needs_frame || stretch_result.needs_frame,
+        .wake_after = detail::EarliestWakeAfter(result.wake_after, stretch_result.wake_after),
     };
   }
 
@@ -127,7 +151,8 @@ public:
       const float state_layer_size =
           std::min(std::max(0.0F, switch_style_.state_layer_size), std::min(node.Bounds().width, node.Bounds().height));
       const float thumb_center_x =
-          track.x + track.height * 0.5F + std::max(0.0F, track.width - track.height) * progress_.Value();
+          track.x + std::min(track.width, track.height) * 0.5F +
+          std::max(0.0F, track.width - track.height) * std::clamp(progress_.Value(), 0.0F, 1.0F);
       indication_bounds = Rect{
           thumb_center_x - state_layer_size * 0.5F,
           track.y + (track.height - state_layer_size) * 0.5F,
@@ -211,13 +236,9 @@ private:
 
   void PaintSwitch(const ViewNode& node, PaintContext& context) const {
     const Rect frame = detail::ResolveToggleControlBounds(static_cast<const detail::MountedNode&>(node));
-    const float progress = progress_.Value();
+    const float progress = std::clamp(progress_.Value(), 0.0F, 1.0F);
     const bool disabled = AppliesDisabledAppearance(node);
-    const Color track =
-        disabled
-            ? detail::InterpolateColor(
-                  switch_style_.disabled_unchecked_track, switch_style_.disabled_checked_track, progress)
-            : detail::InterpolateColor(switch_style_.unchecked_track, switch_style_.checked_track, progress);
+    const float track_radius = std::max(0.0F, switch_style_.corner_radius);
     const Color border =
         disabled ? detail::InterpolateColor(
                        switch_style_.disabled_unchecked_track_border,
@@ -226,7 +247,25 @@ private:
                    )
                  : detail::InterpolateColor(
                        switch_style_.unchecked_track_border, switch_style_.checked_track_border, progress);
-    context.DrawRect(frame, track, std::max(0.0F, switch_style_.corner_radius));
+    if (disabled) {
+      const Color track = detail::InterpolateColor(
+          switch_style_.disabled_unchecked_track, switch_style_.disabled_checked_track, progress);
+      context.DrawRect(frame, track, track_radius);
+    } else if (const auto* color = std::get_if<Color>(&switch_style_.checked_track.Get())) {
+      context.DrawRect(frame, detail::InterpolateColor(switch_style_.unchecked_track, *color, progress), track_radius);
+    } else {
+      if (progress < 0.999F) {
+        Color base = switch_style_.unchecked_track;
+        base.alpha *= (1.0F - progress);
+        if (base.alpha > 0.0F) {
+          context.DrawRect(frame, base, track_radius);
+        }
+      }
+      if (progress > 0.001F) {
+        const Brush brush = detail::ModulateBrush(switch_style_.checked_track, std::nullopt, progress);
+        context.DrawRect(frame, brush, track_radius);
+      }
+    }
 
     if (switch_style_.track_border_width > 0.0F && border.alpha > 0.0F) {
       context.DrawBorder(frame, border, StrokeStyle{.width = switch_style_.track_border_width},
@@ -240,21 +279,35 @@ private:
         0.0F,
         maximum_radius
     );
-    const float start_x = frame.x + frame.height * 0.5F;
+    const float start_x = frame.x + std::min(frame.width, frame.height) * 0.5F;
     const float travel = std::max(0.0F, frame.width - frame.height);
     const Color thumb =
         disabled
             ? detail::InterpolateColor(
                   switch_style_.disabled_unchecked_thumb, switch_style_.disabled_checked_thumb, progress)
             : detail::InterpolateColor(switch_style_.unchecked_thumb, switch_style_.checked_thumb, progress);
-    context.DrawCircle(
-        {
-            start_x + travel * progress,
-            frame.y + frame.height * 0.5F,
-        },
-        radius,
-        thumb
-    );
+    const float stretch = std::clamp(press_stretch_.Value(), 0.0F, travel);
+    const float diameter = radius * 2.0F;
+    const float thumb_width = diameter + stretch;
+    const float offset = std::clamp(travel * progress - (checked_ ? stretch : 0.0F), 0.0F, travel - stretch);
+    const float thumb_x = start_x - radius + offset;
+    const Rect thumb_rect{
+        thumb_x,
+        frame.y + frame.height * 0.5F - radius,
+        thumb_width,
+        diameter,
+    };
+    const CornerRadii thumb_radii{radius};
+    if (!disabled && switch_style_.thumb_shadow.has_value() && switch_style_.thumb_shadow->color.alpha > 0.0F) {
+      const Shadow& s = *switch_style_.thumb_shadow;
+      context.DrawShadow(thumb_rect, s.color, s.offset, s.blur_radius, s.spread, thumb_radii);
+    }
+    context.DrawRect(thumb_rect, thumb, thumb_radii);
+    if (switch_style_.thumb_border.has_value() && switch_style_.thumb_border->width > 0.0F &&
+        switch_style_.thumb_border->color.alpha > 0.0F) {
+      context.DrawBorder(thumb_rect, switch_style_.thumb_border->color,
+                         StrokeStyle{.width = switch_style_.thumb_border->width}, thumb_radii);
+    }
   }
 
   ToggleVisualKind kind_ = ToggleVisualKind::Checkbox;
@@ -263,7 +316,9 @@ private:
   SwitchStyle switch_style_;
   VectorAsset checkmark_;
   MotionController progress_;
+  MotionController press_stretch_;
   bool checked_ = false;
+  bool pressed_ = false;
   bool initialized_ = false;
   bool target_pending_ = false;
 };
@@ -341,8 +396,7 @@ void ApplyToggleLayoutDefaults(
 
   spec.properties.frame.min_width = metrics.interactive_size.width;
   spec.properties.frame.min_height = metrics.interactive_size.height;
-  spec.properties.text_style =
-      ResolveStyleOverride<TextStyle>(environment).value_or(detail::DefaultTextStyle(theme, TextRole::Body));
+  spec.properties.text_style = ResolveStyle(environment, detail::DefaultTextStyle, theme, TextRole::Body);
   spec.properties.text_layout_options = {
       .shaping = {},
       .vertical_align = TextVerticalAlign::Center,
@@ -350,13 +404,12 @@ void ApplyToggleLayoutDefaults(
   };
   Color disabled_label = spec.properties.text_style.foreground;
   disabled_label.alpha *= spec.properties.disabled_opacity;
-  spec.properties.disabled_foreground = disabled_label;
+  spec.properties.disabled_surface = std::make_shared<SurfaceStyle>(SurfaceStyle{.foreground = disabled_label});
 }
 
 void ApplyCheckboxDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment) {
   const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-  const CheckboxStyle style =
-      ResolveStyleOverride<CheckboxStyle>(environment).value_or(detail::DefaultCheckboxStyle(theme));
+  const CheckboxStyle style = ResolveStyle(environment, detail::DefaultCheckboxStyle, theme);
   spec.layout_values.insert_or_assign(typeid(CheckboxStyleBinding), detail::MakeErasedLayoutValue(style));
   const float interactive_size = std::max(0.0F, std::max(style.size, style.minimum_interactive_size));
   const float state_layer_size = std::min(std::max(0.0F, style.state_layer_size), interactive_size);
@@ -370,15 +423,14 @@ void ApplyCheckboxDefaults(detail::ViewSpec& spec, const std::shared_ptr<const E
   Indication indication = theme.interactions.indication;
   indication.geometry.layer_size = Size{state_layer_size, state_layer_size};
   indication.geometry.clip_corner_radii = CornerRadii{state_layer_size * 0.5F};
-  spec.default_indication = std::move(indication);
+  spec.default_indication = std::make_shared<Indication>(std::move(indication));
   spec.properties.disabled_opacity = 1.0F;
   ResolveComponentLabel(spec);
 }
 
 void ApplyRadioButtonDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment) {
   const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-  const RadioButtonStyle style =
-      ResolveStyleOverride<RadioButtonStyle>(environment).value_or(detail::DefaultRadioButtonStyle(theme));
+  const RadioButtonStyle style = ResolveStyle(environment, detail::DefaultRadioButtonStyle, theme);
   spec.layout_values.insert_or_assign(typeid(RadioButtonStyleBinding), detail::MakeErasedLayoutValue(style));
   const float interactive_size = std::max(0.0F, std::max(style.size, style.minimum_interactive_size));
   const float state_layer_size = std::min(std::max(0.0F, style.state_layer_size), interactive_size);
@@ -392,14 +444,14 @@ void ApplyRadioButtonDefaults(detail::ViewSpec& spec, const std::shared_ptr<cons
   Indication indication = theme.interactions.indication;
   indication.geometry.layer_size = Size{state_layer_size, state_layer_size};
   indication.geometry.clip_corner_radii = CornerRadii{state_layer_size * 0.5F};
-  spec.default_indication = std::move(indication);
+  spec.default_indication = std::make_shared<Indication>(std::move(indication));
   spec.properties.disabled_opacity = 1.0F;
   ResolveComponentLabel(spec);
 }
 
 void ApplySwitchDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment) {
   const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-  const SwitchStyle style = ResolveStyleOverride<SwitchStyle>(environment).value_or(detail::DefaultSwitchStyle(theme));
+  const SwitchStyle style = ResolveStyle(environment, detail::DefaultSwitchStyle, theme);
   spec.layout_values.insert_or_assign(typeid(SwitchStyleBinding), detail::MakeErasedLayoutValue(style));
   const float width = std::max(0.0F, style.width);
   const float height = std::max(0.0F, std::max(style.height, style.minimum_interactive_height));
@@ -414,7 +466,7 @@ void ApplySwitchDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Env
   Indication indication = theme.interactions.indication;
   indication.geometry.layer_size = Size{state_layer_size, state_layer_size};
   indication.geometry.clip_corner_radii = CornerRadii{state_layer_size * 0.5F};
-  spec.default_indication = std::move(indication);
+  spec.default_indication = std::make_shared<Indication>(std::move(indication));
   spec.properties.disabled_opacity = 1.0F;
   ResolveComponentLabel(spec);
 }

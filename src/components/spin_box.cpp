@@ -278,13 +278,12 @@ SpinBoxStyle ResolveSpinBoxStyle(const std::shared_ptr<const Environment>& envir
 }
 
 TextFieldStyle ResolveTextFieldStyle(const std::shared_ptr<const Environment>& environment) {
-  return detail::ResolveStyleOverride<TextFieldStyle>(environment)
-      .value_or(detail::DefaultTextFieldStyle(detail::ResolveThemeSpec(environment)));
+  return detail::ResolveStyle(environment, detail::DefaultTextFieldStyle, detail::ResolveThemeSpec(environment));
 }
 
 TextFieldStyle MakeEmbeddedTextFieldStyle(const TextFieldStyle& outer) {
   TextFieldStyle embedded = outer;
-  embedded.show_label = false;
+  embedded.label_placement = TextFieldLabelPlacement::Hidden;
   embedded.border_width = 0.0F;
   embedded.focused_border_width = 0.0F;
   embedded.validation_border_width = 0.0F;
@@ -292,14 +291,17 @@ TextFieldStyle MakeEmbeddedTextFieldStyle(const TextFieldStyle& outer) {
   embedded.padding = {};
   embedded.standard.background = Color::Transparent();
   embedded.standard.disabled_background = Color::Transparent();
+  embedded.standard.focused_shadow.reset();
   embedded.standard.minimum_height = 0.0F;
   embedded.standard.corner_radii = {};
   embedded.filled.background = Color::Transparent();
   embedded.filled.disabled_background = Color::Transparent();
+  embedded.filled.focused_shadow.reset();
   embedded.filled.minimum_height = 0.0F;
   embedded.filled.corner_radii = {};
   embedded.outlined.background = Color::Transparent();
   embedded.outlined.disabled_background = Color::Transparent();
+  embedded.outlined.focused_shadow.reset();
   embedded.outlined.minimum_height = 0.0F;
   embedded.outlined.corner_radii = {};
   return embedded;
@@ -575,6 +577,11 @@ public:
     const VisualFill& fill = (!node.IsEnabled() && variant_style.disabled_background.has_value())
                                  ? *variant_style.disabled_background
                                  : variant_style.background;
+    if (node.IsEnabled() && session_ && session_->focused && !invalid_ && variant_style.focused_shadow) {
+      const auto& shadow = *variant_style.focused_shadow;
+      context.DrawShadow(bounds, shadow.color, shadow.offset, shadow.blur_radius, shadow.spread,
+                         variant_style.corner_radii);
+    }
     detail::PaintVisualFill(context, bounds, fill, variant_style.corner_radii);
   }
 
@@ -1139,13 +1146,15 @@ std::function<View()> MakeSpinBoxScopeFactory(SpinBoxConfiguration configuration
 
     // Wrap the scope root in Theme rather than the embedded TextField directly: Environment nodes cannot carry layout
     // modifiers such as Grow, and inner_theme overrides only TextFieldStyle for the embedded editor.
-    if ((!has_label || !field_style.show_label) && !has_validation_message) {
+    const bool show_label = has_label && field_style.label_placement != TextFieldLabelPlacement::Hidden;
+    if (!show_label && !has_validation_message) {
       return Theme(inner_theme, std::move(field_box));
     }
 
     std::vector<View> root_children;
-    if (has_label && field_style.show_label) {
-      TextStyle label_style = field_style.floating_label_style;
+    if (show_label) {
+      TextStyle label_style = field_style.label_placement == TextFieldLabelPlacement::Above
+                                  ? field_style.label_style : field_style.floating_label_style;
       if (!session->enabled) {
         label_style.foreground = field_style.disabled_label;
       } else if (is_invalid) {

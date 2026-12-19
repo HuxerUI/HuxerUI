@@ -10,6 +10,7 @@
 #include <huxerui/semantics.h>
 #include <huxerui/theme.h>
 
+#include "graphics/geometry_internal.h"
 #include "runtime/view_internal.h"
 #include "indication_internal.h"
 #include "resources/resource_internal.h"
@@ -18,53 +19,83 @@ namespace huxerui {
 
 namespace {
 
-using detail::ResolveStyleOverride;
+using detail::ResolveStyle;
 using detail::ResolveComponentLabel;
+
+void ApplyControlSurface(detail::ViewSpec& spec, const SurfaceStyle& normal, const SurfaceStyle& disabled,
+                         const SurfaceStyle* selected = nullptr, const SurfaceStyle* disabled_selected = nullptr) {
+  detail::ApplySurfaceStyle(spec, normal);
+  if (selected) {
+    detail::ApplySurfaceStyle(spec, *selected);
+  }
+  // The disabled boundary depends on the parent, which is only known after reconciliation.
+  auto overrides = std::make_shared<SurfaceStyle>(disabled);
+  if (disabled_selected) {
+    if (disabled_selected->background) {
+      overrides->background = disabled_selected->background;
+    }
+    if (disabled_selected->foreground) {
+      overrides->foreground = disabled_selected->foreground;
+    }
+    if (disabled_selected->border) {
+      overrides->border = disabled_selected->border;
+    }
+    if (disabled_selected->corner_radii) {
+      overrides->corner_radii = disabled_selected->corner_radii;
+    }
+    if (disabled_selected->shadow) {
+      overrides->shadow = disabled_selected->shadow;
+    }
+    if (disabled_selected->backdrop) {
+      overrides->backdrop = disabled_selected->backdrop;
+    }
+  }
+  spec.properties.disabled_surface = std::move(overrides);
+}
 
 void ApplyButtonDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment) {
   const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-  const ButtonStyle style = ResolveStyleOverride<ButtonStyle>(environment).value_or(detail::DefaultButtonStyle(theme));
+  const ButtonStyle style = ResolveStyle(environment, detail::DefaultButtonStyle, theme);
   spec.properties.padding = style.padding;
-  spec.properties.background = style.background;
-  spec.properties.disabled_background = style.disabled_background;
   spec.properties.text_style = style.label_style;
+  ApplyControlSurface(spec, style.normal, style.disabled);
   spec.properties.text_layout_options.align = TextAlign::Center;
   spec.properties.text_layout_options.vertical_align = TextVerticalAlign::Center;
   spec.properties.text_layout_options.wrap = TextWrap::NoWrap;
-  spec.properties.disabled_foreground = style.disabled_label;
-  spec.properties.corner_radii = style.corner_radii;
   spec.properties.frame.min_width = std::max(0.0F, style.minimum_width);
   spec.properties.frame.min_height = std::max(0.0F, style.minimum_height);
-  spec.default_indication = style.indication;
+  if (style.indication) {
+    spec.default_indication = std::make_shared<Indication>(*style.indication);
+  }
   spec.properties.disabled_opacity = 1.0F;
   ResolveComponentLabel(spec);
 }
 
 void ApplyIconButtonDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment) {
   const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-  const IconButtonStyle style =
-      ResolveStyleOverride<IconButtonStyle>(environment).value_or(detail::DefaultIconButtonStyle(theme));
+  const IconButtonStyle style = ResolveStyle(environment, detail::DefaultIconButtonStyle, theme);
   const float icon_size = std::max(0.0F, style.icon_size);
   const float interactive_size = std::max(icon_size, std::max(0.0F, style.minimum_interactive_size));
   const float state_layer_size = std::min(std::max(0.0F, style.state_layer_size), interactive_size);
-  const float corner_radius = std::max(0.0F, style.corner_radius);
-  spec.properties.text_style =
-      TextStyle{Font::FromFamily(theme.typography.family, theme.typography.label_large), style.foreground};
+  spec.properties.text_style = TextStyle{
+      Font::FromFamily(theme.typography.family, theme.typography.label_large), theme.colors.on_surface,
+  };
+  ApplyControlSurface(spec, style.normal, style.disabled);
   spec.properties.text_layout_options.align = TextAlign::Leading;
   spec.properties.text_layout_options.vertical_align = TextVerticalAlign::Center;
   spec.properties.text_layout_options.wrap = TextWrap::NoWrap;
-  spec.properties.disabled_foreground = style.disabled_foreground;
   spec.layout_values.insert_or_assign(
       typeid(detail::LabelContentMetrics),
       detail::MakeErasedLayoutValue(detail::LabelContentMetrics{{icon_size, icon_size}, 0.0F, false})
   );
-  spec.properties.corner_radii = corner_radius;
   spec.properties.frame.min_width = interactive_size;
   spec.properties.frame.min_height = interactive_size;
   Indication indication = style.indication.value_or(theme.interactions.indication);
   indication.geometry.layer_size = Size{state_layer_size, state_layer_size};
-  indication.geometry.clip_corner_radii = CornerRadii{std::min(corner_radius, state_layer_size * 0.5F)};
-  spec.default_indication = std::move(indication);
+  indication.geometry.clip_corner_radii = detail::NormalizeCornerRadii(
+      {0.0F, 0.0F, state_layer_size, state_layer_size}, spec.properties.corner_radii
+  );
+  spec.default_indication = std::make_shared<Indication>(std::move(indication));
   if (spec.image_properties.IsVector()) {
     spec.properties.disabled_opacity = 1.0F;
   }
@@ -76,21 +107,16 @@ void ApplyIconButtonDefaults(detail::ViewSpec& spec, const std::shared_ptr<const
 
 void ApplyChipDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment) {
   const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-  const ChipStyle style = ResolveStyleOverride<ChipStyle>(environment).value_or(detail::DefaultChipStyle(theme));
+  const ChipStyle style = ResolveStyle(environment, detail::DefaultChipStyle, theme);
   const bool selected = spec.chip_selection.value_or(false);
   spec.properties.padding = style.padding;
-  spec.properties.background = selected ? style.selected_background : style.background;
-  spec.properties.disabled_background = selected ? style.disabled_selected_background : style.disabled_background;
-  spec.properties.border = selected ? style.selected_border : std::optional<Border>{style.border};
-  spec.properties.disabled_border =
-      selected ? style.disabled_selected_border : std::optional<Border>{style.disabled_border};
   spec.properties.text_style = style.label_style;
-  spec.properties.text_style.foreground = selected ? style.selected_label : style.label_style.foreground;
+  ApplyControlSurface(spec, style.normal, style.disabled, selected ? &style.selected : nullptr,
+                      selected ? &style.disabled_selected : nullptr);
   spec.properties.text_layout_options.align =
       spec.image_properties.HasValue() ? TextAlign::Leading : TextAlign::Center;
   spec.properties.text_layout_options.vertical_align = TextVerticalAlign::Center;
   spec.properties.text_layout_options.wrap = TextWrap::NoWrap;
-  spec.properties.disabled_foreground = selected ? style.disabled_selected_label : style.disabled_label;
   if (spec.image_properties.HasValue()) {
     spec.layout_values.insert_or_assign(
         typeid(detail::LabelContentMetrics),
@@ -101,10 +127,11 @@ void ApplyChipDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Envir
         })
     );
   }
-  spec.properties.corner_radii = style.corner_radii;
   spec.properties.frame.min_height = std::max(0.0F, style.minimum_height);
-  spec.default_indication =
-      selected && style.selected_indication.has_value() ? style.selected_indication : style.indication;
+  const auto& indication = selected && style.selected_indication ? style.selected_indication : style.indication;
+  if (indication) {
+    spec.default_indication = std::make_shared<Indication>(*indication);
+  }
   spec.properties.disabled_opacity = 1.0F;
   ResolveComponentLabel(spec);
   if (spec.image_properties.HasValue() && detail::StringLiteral(spec.text).empty()) {
@@ -114,8 +141,7 @@ void ApplyChipDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Envir
 
 void ApplyDividerDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment) {
   const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-  const DividerStyle style =
-      ResolveStyleOverride<DividerStyle>(environment).value_or(detail::DefaultDividerStyle(theme));
+  const DividerStyle style = ResolveStyle(environment, detail::DefaultDividerStyle, theme);
   spec.properties.background = style.color;
   spec.layout_values.insert_or_assign(
       typeid(detail::DividerThicknessBinding),

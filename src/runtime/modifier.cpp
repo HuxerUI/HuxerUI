@@ -26,21 +26,7 @@ ScrollBarStyle ResolveScrollBarStyle(
   if (explicit_style.has_value()) {
     return *explicit_style;
   }
-  if (const std::any* value = detail::FindThemeStyleValue(environment, typeid(ScrollBarStyle))) {
-    if (const auto* style = std::any_cast<ScrollBarStyle>(value)) {
-      return *style;
-    }
-    throw std::logic_error("HuxerUI scroll bar style environment value has an invalid type");
-  }
-  const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-  ScrollBarStyle style = ScrollBarStyle::Default();
-  style.fade_in_duration = theme.motion.reduced_motion ? 0.0F : static_cast<float>(theme.motion.fast);
-  style.fade_out_duration = theme.motion.reduced_motion ? 0.0F : static_cast<float>(theme.motion.normal);
-  style.track_color = theme.colors.on_surface;
-  style.track_color.alpha *= 0.08F;
-  style.thumb_color = theme.colors.on_surface;
-  style.thumb_color.alpha *= 0.55F;
-  return style;
+  return detail::ResolveStyle(environment, detail::DefaultScrollBarStyle, detail::ResolveThemeSpec(environment));
 }
 
 class ScrollBarExtension final : public NodeExtension {
@@ -287,10 +273,6 @@ void ApplyScrollPhysics(detail::ViewSpec& spec, const ScrollPhysics& physics) {
 
 } // namespace
 
-ScrollBarStyle ScrollBarStyle::Default() {
-  return {};
-}
-
 const detail::ModifierDescriptor& ScrollPhysics::Descriptor() {
   static const detail::ModifierDescriptor descriptor{
       [](detail::ViewSpec& spec,
@@ -402,6 +384,15 @@ void ValidateBorder(const Border& border) {
   }
 }
 
+void ValidateShadow(const Shadow& shadow) {
+  const bool color_finite = std::isfinite(shadow.color.red) && std::isfinite(shadow.color.green) &&
+                            std::isfinite(shadow.color.blue) && std::isfinite(shadow.color.alpha);
+  if (!color_finite || !std::isfinite(shadow.offset.x) || !std::isfinite(shadow.offset.y) ||
+      !std::isfinite(shadow.blur_radius) || shadow.blur_radius < 0.0F || !std::isfinite(shadow.spread)) {
+    throw std::invalid_argument("HuxerUI shadow values must be finite with non-negative blur");
+  }
+}
+
 } // namespace detail
 
 namespace {
@@ -482,12 +473,7 @@ void ApplyBorder(detail::ViewSpec& spec, const Border& modifier) {
 }
 
 void ApplyShadow(detail::ViewSpec& spec, const Shadow& modifier) {
-  const bool color_finite = std::isfinite(modifier.color.red) && std::isfinite(modifier.color.green) &&
-                            std::isfinite(modifier.color.blue) && std::isfinite(modifier.color.alpha);
-  if (!color_finite || !std::isfinite(modifier.offset.x) || !std::isfinite(modifier.offset.y) ||
-      !std::isfinite(modifier.blur_radius) || modifier.blur_radius < 0.0F || !std::isfinite(modifier.spread)) {
-    throw std::invalid_argument("HuxerUI shadow values must be finite with non-negative blur");
-  }
+  detail::ValidateShadow(modifier);
   spec.properties.shadow = modifier;
 }
 
@@ -589,6 +575,29 @@ void ApplyPointerCursor(detail::ViewSpec& spec, const PointerCursor& modifier) {
 
 } // namespace
 
+void detail::ApplySurfaceStyle(ViewSpec& spec, const SurfaceStyle& style) {
+  if (style.background) {
+    ApplyBackground(spec, Background{*style.background});
+  }
+  if (style.foreground) {
+    ValidateColor(*style.foreground, "HuxerUI surface foreground color must be finite");
+    ApplyForeground(spec, Foreground{*style.foreground});
+  }
+  if (style.border) {
+    ApplyBorder(spec, *style.border);
+  }
+  if (style.corner_radii) {
+    ValidateCornerRadii(*style.corner_radii, "HuxerUI surface corner radii must be finite and non-negative");
+    ApplyCornerRadius(spec, CornerRadius{*style.corner_radii});
+  }
+  if (style.shadow) {
+    ApplyShadow(spec, *style.shadow);
+  }
+  if (style.backdrop) {
+    ApplyBackdrop(spec, Backdrop{*style.backdrop});
+  }
+}
+
 Frame detail::MergeFrame(Frame frame, const Frame& modifier) {
   if (modifier.width.has_value()) {
     frame.width = modifier.width;
@@ -678,6 +687,10 @@ const detail::ModifierDescriptor& Frame::Descriptor() {
 
 const detail::ModifierDescriptor& CornerRadius::Descriptor() {
   return ApplyOnlyModifierDescriptor<CornerRadius, ApplyCornerRadius>();
+}
+
+const detail::ModifierDescriptor& SurfaceStyle::Descriptor() {
+  return ApplyOnlyModifierDescriptor<SurfaceStyle, detail::ApplySurfaceStyle>();
 }
 
 const detail::ModifierDescriptor& ClipChildren::Descriptor() {

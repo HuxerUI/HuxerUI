@@ -575,7 +575,7 @@ struct ScrollBarStyle {
   /// Color of the movable scroll thumb.
   Color thumb_color = Color::Rgb(137, 143, 152, 0.8F);
 
-  /// Returns the framework baseline style before Theme-specific resolution.
+  /// Returns the Huxer Design scroll bar used without a theme override.
   static ScrollBarStyle Default();
 
   bool operator==(const ScrollBarStyle&) const = default;
@@ -890,6 +890,39 @@ struct CornerRadius {
   CornerRadii value;
 
   bool operator==(const CornerRadius&) const = default;
+};
+
+/// Visual properties of a View's surface. Omitted fields preserve earlier values.
+/// @code
+/// auto panel = SurfaceStyle{
+///     .background = Color::White(),
+///     .corner_radii = CornerRadii{12.0F},
+/// };
+/// return Column {Text("Settings")}.With(panel, Padding(16.0F));
+/// @endcode
+struct SurfaceStyle {
+  /// Returns the modifier descriptor used by View::With().
+  static const detail::ModifierDescriptor& Descriptor();
+
+  /// Fill drawn over the filtered background.
+  std::optional<VisualFill> background{};
+  /// Content tint, also available to descendants using InheritForeground.
+  std::optional<Color> foreground{};
+  /// Inner outline. A zero width removes an inherited outline.
+  std::optional<Border> border{};
+  /// Shape of the surface and its optional descendant clip.
+  std::optional<CornerRadii> corner_radii{};
+  /// Outer shadow. A transparent shadow suppresses a previous shadow.
+  std::optional<Shadow> shadow{};
+  /// Filter applied to already painted content behind the surface.
+  std::optional<BackdropFilter> backdrop{};
+
+  /// Returns the unstyled surface when no surface is supplied by the environment.
+  static SurfaceStyle Default() {
+    return {};
+  }
+
+  bool operator==(const SurfaceStyle&) const = default;
 };
 
 /// Clips descendants to the modified View's resolved bounds and corner shape.

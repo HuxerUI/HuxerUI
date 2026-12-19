@@ -869,7 +869,7 @@ int disabled_clicks = 0;
 int underlying_clicks = 0;
 
 View InteractionTestTheme(View content) {
-  ThemeSpec spec = huxerui::FlatLightThemeSpec();
+  ThemeSpec spec = huxerui::HuxerLightThemeSpec();
   spec.motion.reduced_motion = true;
   spec.interactions.indication.hover = IndicationLayer{.fill = Color::Rgb(20, 80, 160, 0.2F)};
   spec.interactions.indication.press = IndicationLayer{.fill = Color::Rgb(200, 40, 60, 0.3F)};
@@ -881,7 +881,7 @@ View ThemedIndicationApp() {
 }
 
 View FallbackIndicationApp() {
-  ThemeSpec spec = huxerui::FlatLightThemeSpec();
+  ThemeSpec spec = huxerui::HuxerLightThemeSpec();
   spec.motion.reduced_motion = true;
   spec.interactions.indication.hover = IndicationLayer{.fill = Color::Rgb(20, 80, 160, 0.2F)};
   spec.interactions.indication.press.reset();
@@ -910,6 +910,28 @@ View SurfaceIndicationApp() {
 
 constexpr Color normal_action_foreground = Color::Rgb(20, 40, 80);
 constexpr Color pressed_action_foreground = Color::Rgb(120, 40, 60);
+
+View ButtonSurfaceApp() {
+  return Button("Preview")
+      .OnClick([] {})
+      .With(
+          SurfaceStyle{
+              .background = Color::Rgb(255, 255, 255, 0.72F),
+              .foreground = normal_action_foreground,
+              .shadow = Shadow{Color::Black(), {}, 3.0F},
+              .backdrop = BackdropFilter::GaussianBlur(4.0F),
+          },
+          Indication{
+              .press = IndicationLayer{
+                  .foreground = pressed_action_foreground,
+                  .shadow = Shadow{Color::Black(), {}, 8.0F},
+                  .backdrop = BackdropFilter::GaussianBlur(10.0F),
+                  .enter = SnapSpec{},
+                  .exit = SnapSpec{},
+              },
+          }
+      );
+}
 
 View TextForegroundIndicationApp() {
   return Text("Back")
@@ -953,11 +975,29 @@ View DisabledSubtreeApp() {
   }.With(Enabled{false});
 }
 
+State<bool> chip_parent_enabled;
+
+View DisabledSelectedChipApp() {
+  chip_parent_enabled = UseState(true);
+  ChipStyle style = ChipStyle::Default();
+  style.selected.corner_radii = CornerRadii{12.0F};
+  style.disabled.corner_radii = CornerRadii{6.0F};
+  style.disabled_selected.background = Color::Rgb(30, 80, 170);
+  ThemeDefinition definition;
+  definition.Set(style);
+  return Theme {
+    std::move(definition),
+    Row {
+      Chip("Filter", true).With(Enabled{false}),
+    }.With(Enabled{chip_parent_enabled}),
+  };
+}
+
 View DisabledButtonStyleUpdateApp() {
   auto alternate = UseState(false);
   alternate_disabled_button_style = alternate;
   ButtonStyle style = ButtonStyle::Default();
-  style.disabled_background = alternate ? Color::Rgb(180, 40, 60) : Color::Rgb(30, 80, 170);
+  style.disabled.background = alternate ? Color::Rgb(180, 40, 60) : Color::Rgb(30, 80, 170);
   ThemeDefinition definition;
   definition.Set(style);
   return Theme {std::move(definition), Button("disabled style").With(Enabled{false})};
@@ -1118,6 +1158,37 @@ TEST_CASE("TestRowIndicationForegroundRecolorsOptedInTextAndIconTogether") {
   check_colors(normal_action_foreground);
 }
 
+TEST_CASE("Button feedback replaces a single surface and restores it on cancel") {
+  TestPlatform platform;
+  UiWindow runtime{ButtonSurfaceApp, platform};
+  runtime.SetWindowMetrics({.viewport = {180.0F, 56.0F}});
+  const auto check = [&](Color foreground, float shadow_radius, float blur) {
+    const auto& scene = runtime.BuildFrame();
+    const auto* label = FindText(scene, "Preview");
+    REQUIRE(label);
+    CHECK(label->style.foreground == foreground);
+    int shadows = 0;
+    int backdrops = 0;
+    for (const auto& command : scene.Commands()) {
+      if (const auto* shadow = std::get_if<DrawShadowCommand>(&command)) {
+        ++shadows;
+        CHECK(shadow->blur_radius == shadow_radius);
+      }
+      if (const auto* backdrop = std::get_if<DrawBackdropCommand>(&command)) {
+        ++backdrops;
+        CHECK(backdrop->filter == BackdropFilter::GaussianBlur(blur));
+      }
+    }
+    CHECK(shadows == 1);
+    CHECK(backdrops == 1);
+  };
+  check(normal_action_foreground, 3.0F, 4.0F);
+  runtime.HandlePointerEvent({PointerEventType::Down, 1, {20.0F, 20.0F}, PointerDeviceKind::Touch});
+  check(pressed_action_foreground, 8.0F, 10.0F);
+  runtime.HandlePointerEvent({PointerEventType::Cancel, 1, {20.0F, 20.0F}, PointerDeviceKind::Touch});
+  check(normal_action_foreground, 3.0F, 4.0F);
+}
+
 TEST_CASE("TestIndicationReplacesResolvedBorderAndCornerRadii") {
   TestPlatform platform;
   UiWindow runtime{SurfaceIndicationApp, platform};
@@ -1191,6 +1262,28 @@ TEST_CASE("TestEnabledInheritanceAndHitTestBlocking") {
       103
   );
   REQUIRE(disabled_clicks == 0);
+}
+
+TEST_CASE("Selected chip surfaces follow the disabled boundary") {
+  TestPlatform platform;
+  UiWindow runtime{DisabledSelectedChipApp, platform};
+  runtime.SetWindowMetrics({.viewport = {200.0F, 64.0F}});
+
+  const ChipStyle style = ChipStyle::Default();
+  const auto check = [&](const VisualFill& fill, Color foreground, float radius) {
+    const auto& scene = runtime.BuildFrame();
+    const auto* surface = FindRectWithColor(scene, fill);
+    REQUIRE(surface != nullptr);
+    CHECK(surface->corner_radius == radius);
+    const auto* label = FindText(scene, "Filter");
+    REQUIRE(label != nullptr);
+    CHECK(label->style.foreground == foreground);
+  };
+  check(Color::Rgb(30, 80, 170), *style.disabled.foreground, 6.0F);
+  chip_parent_enabled = false;
+  check(*style.selected.background, *style.selected.foreground, 12.0F);
+  chip_parent_enabled = true;
+  check(Color::Rgb(30, 80, 170), *style.disabled.foreground, 6.0F);
 }
 
 TEST_CASE("TestDisabledButtonStyleChangeInvalidatesContentPaint") {

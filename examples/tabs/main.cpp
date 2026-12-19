@@ -19,7 +19,7 @@ View TabsDemo() {
   const ThemeSpec& theme = UseTheme();
   const ViewportClass viewport_class = UseViewportClass();
   auto selected = UseState<std::size_t>(0);
-  auto flat_selected = UseState<std::size_t>(1);
+  auto huxer_selected = UseState<std::size_t>(1);
   const std::vector<const char*> pages{"Overview", "Activity", "Reports", "Settings"};
 
   return Column {
@@ -35,12 +35,12 @@ View TabsDemo() {
         selected
     ).OnChanged([selected](std::size_t index) { selected = index; }),
     Text::Format("Selected page: {}", pages[selected]),
-    FlatTheme {
+    HuxerTheme {
       Scope([=] {
         return Column {
-          Text("Flat tabs", TextRole::Label),
-          Tabs({"Files", "Search", "History"}, flat_selected)
-              .OnChanged([flat_selected](std::size_t index) { flat_selected = index; }),
+          Text("Huxer tabs", TextRole::Label),
+          Tabs({"Files", "Search", "History"}, huxer_selected)
+              .OnChanged([huxer_selected](std::size_t index) { huxer_selected = index; }),
         }.With(
             Padding(theme.spacing.medium),
             Spacing(theme.spacing.small),

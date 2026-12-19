@@ -17,13 +17,14 @@
 #include <huxerui/theme.h>
 
 #include "huxerui_builtin_resources.h"
+#include "graphics/paint_internal.h"
 #include "runtime/mounted_node_internal.h"
 
 namespace huxerui {
 
 namespace {
 
-using detail::ResolveStyleOverride;
+using detail::ResolveStyle;
 using detail::ValidateFocusRing;
 
 constexpr float range_epsilon = 1e-6F;
@@ -487,16 +488,16 @@ public:
     const float right_start = std::clamp(end_x + end_gap, track.x, track.x + track.width);
 
     const bool disabled = !node.IsEnabled();
-    const Color active_track = disabled ? style_.disabled_active_track : style_.active_track;
     const Color inactive_track = disabled ? style_.disabled_inactive_track : style_.inactive_track;
     const Color active_tick = disabled ? style_.disabled_active_tick : style_.active_tick;
     const Color inactive_tick = disabled ? style_.disabled_inactive_tick : style_.inactive_tick;
     const Color stop_indicator = disabled ? style_.disabled_stop_indicator : style_.stop_indicator;
     const Color thumb = disabled ? style_.disabled_thumb : style_.thumb;
 
+    const Brush active_fill = disabled ? Brush{style_.disabled_active_track} : style_.active_track;
     DrawTrackSegment(context, {track.x, track.y, left_end - track.x, track.height}, inactive_track, true, false);
     if (active_end > active_start) {
-      DrawTrackSegment(context, {active_start, track.y, active_end - active_start, track.height}, active_track, false,
+      DrawTrackSegment(context, {active_start, track.y, active_end - active_start, track.height}, active_fill, false,
                        false);
     }
     DrawTrackSegment(context, {right_start, track.y, track.x + track.width - right_start, track.height}, inactive_track,
@@ -510,11 +511,11 @@ public:
                                            (session_->active_thumb == ActiveThumb::None && session_->start_focused &&
                                             !session_->end_focused));
     if (start_on_top) {
-      DrawThumb(context, frame, end_x, end_w, end_h, thumb);
-      DrawThumb(context, frame, start_x, start_w, start_h, thumb);
+      DrawThumb(context, frame, end_x, end_w, end_h, thumb, disabled);
+      DrawThumb(context, frame, start_x, start_w, start_h, thumb, disabled);
     } else {
-      DrawThumb(context, frame, start_x, start_w, start_h, thumb);
-      DrawThumb(context, frame, end_x, end_w, end_h, thumb);
+      DrawThumb(context, frame, start_x, start_w, start_h, thumb, disabled);
+      DrawThumb(context, frame, end_x, end_w, end_h, thumb, disabled);
     }
   }
 
@@ -576,24 +577,33 @@ private:
     }
   }
 
-  void DrawThumb(PaintContext& context, Rect frame, float center_x, float width, float height, Color color) const {
+  void DrawThumb(PaintContext& context, Rect frame, float center_x, float width, float height, Color color,
+                 bool disabled) const {
     if (width <= 0.0F || height <= 0.0F || color.alpha <= 0.0F) {
       return;
     }
-    context.DrawRect(
-        {
-            center_x - width * 0.5F,
-            frame.y + (frame.height - height) * 0.5F,
-            width,
-            height,
-        },
-        color,
-        std::min(width, height) * 0.5F
-    );
+    const Rect thumb_rect{
+        center_x - width * 0.5F,
+        frame.y + (frame.height - height) * 0.5F,
+        width,
+        height,
+    };
+    const CornerRadii thumb_radii{std::min(width, height) * 0.5F};
+    if (!disabled && style_.thumb_shadow.has_value() && style_.thumb_shadow->color.alpha > 0.0F) {
+      const Shadow& s = *style_.thumb_shadow;
+      context.DrawShadow(thumb_rect, s.color, s.offset, s.blur_radius, s.spread, thumb_radii);
+    }
+    context.DrawRect(thumb_rect, color, thumb_radii);
+    if (!disabled && style_.thumb_border.has_value() && style_.thumb_border->width > 0.0F &&
+        style_.thumb_border->color.alpha > 0.0F) {
+      context.DrawBorder(thumb_rect, style_.thumb_border->color, StrokeStyle{.width = style_.thumb_border->width},
+                         thumb_radii);
+    }
   }
 
-  void DrawTrackSegment(PaintContext& context, Rect segment, Color color, bool rounded_start, bool rounded_end) const {
-    if (segment.width <= 0.0F || segment.height <= 0.0F || color.alpha <= 0.0F) {
+  void DrawTrackSegment(PaintContext& context, Rect segment, const Brush& brush, bool rounded_start,
+                        bool rounded_end) const {
+    if (segment.width <= 0.0F || segment.height <= 0.0F || !detail::BrushIsVisible(brush)) {
       return;
     }
     const float outer_radius = segment.height * 0.5F;
@@ -619,7 +629,7 @@ private:
         .LineTo({segment.x, segment.y + start_radius})
         .QuadraticTo({segment.x, segment.y}, {segment.x + start_radius, segment.y})
         .Close();
-    context.FillPath(std::move(path), color);
+    context.FillPath(std::move(path), brush, segment);
   }
 
   void DrawTicks(
@@ -953,7 +963,7 @@ std::function<View()> MakeRangeSliderScopeFactory(RangeSliderConfiguration confi
     }
     const std::shared_ptr<const Environment> environment = detail::CurrentEnvironment();
     const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-    const SliderStyle style = ResolveStyleOverride<SliderStyle>(environment).value_or(detail::DefaultSliderStyle(theme));
+    const SliderStyle style = ResolveStyle(environment, detail::DefaultSliderStyle, theme);
 
     const EventEmitter events = UseEvents();
     auto session_state = UseState(std::make_shared<RangeSliderSession>());

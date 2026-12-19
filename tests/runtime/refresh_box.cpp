@@ -34,7 +34,7 @@ View RefreshBoxApp() {
 }
 
 View InvalidRefreshBoxStyleApp() {
-  ThemeDefinition definition = FlatThemeDefinition();
+  ThemeDefinition definition = HuxerThemeDefinition();
   huxerui::RefreshBoxStyle style = ThemeDefinitionValue<huxerui::RefreshBoxStyle>(definition);
   style.maximum_pull_distance = 40.0F;
   style.trigger_distance = 60.0F;
@@ -60,7 +60,7 @@ View NestedRefreshBoxApp() {
 View StationaryContentRefreshBoxApp() {
   auto refreshing = UseState(false);
   refresh_box_refreshing = refreshing;
-  ThemeDefinition definition = FlatThemeDefinition();
+  ThemeDefinition definition = HuxerThemeDefinition();
   huxerui::RefreshBoxStyle style = ThemeDefinitionValue<huxerui::RefreshBoxStyle>(definition);
   style.move_content_on_pull = false;
   refresh_indicator_radius = style.container_size * 0.5F;

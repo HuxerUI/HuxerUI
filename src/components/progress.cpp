@@ -10,6 +10,7 @@
 #include <huxerui/theme.h>
 
 #include "huxerui_builtin_resources.h"
+#include "graphics/paint_internal.h"
 #include "runtime/mounted_node_internal.h"
 #include "resources/resource_internal.h"
 
@@ -17,7 +18,7 @@ namespace huxerui {
 
 namespace {
 
-using detail::ResolveStyleOverride;
+using detail::ResolveStyle;
 using detail::LoopingPhase;
 using detail::PaintProgressCircle;
 
@@ -242,10 +243,11 @@ public:
     }
 
     const float track_radius = std::clamp(style_.corner_radius, 0.0F, frame.height * 0.5F);
-    const auto draw_segment = [&](float start, float end, Color color) {
+    const Brush& indicator_brush = style_.indicator;
+    const auto draw_segment = [&](float start, float end, const Brush& brush) {
       start = std::clamp(start, 0.0F, 1.0F);
       end = std::clamp(end, 0.0F, 1.0F);
-      if (end <= start || color.alpha <= 0.0F) {
+      if (end <= start || !detail::BrushIsVisible(brush)) {
         return;
       }
       const float x = frame.x + frame.width * start;
@@ -257,7 +259,7 @@ public:
               width,
               frame.height,
           },
-          color,
+          brush,
           std::min(track_radius, width * 0.5F)
       );
     };
@@ -271,14 +273,16 @@ public:
       } else {
         draw_segment(0.0F, 1.0F, style_.track_color);
       }
-      draw_segment(0.0F, progress, style_.indicator_color);
+      draw_segment(0.0F, progress, indicator_brush);
       const float stop_size = std::clamp(style_.stop_indicator_size, 0.0F, std::min(frame.width, frame.height));
-      if (stop_size > 0.0F && style_.indicator_color.alpha > 0.0F) {
-        context.DrawCircle(
-            {frame.x + frame.width - stop_size * 0.5F, frame.y + frame.height * 0.5F},
-            stop_size * 0.5F,
-            style_.indicator_color
-        );
+      if (stop_size > 0.0F && detail::BrushIsVisible(indicator_brush)) {
+        const float radius = stop_size * 0.5F;
+        const Point center{frame.x + frame.width - radius, frame.y + frame.height * 0.5F};
+        if (const auto* color = std::get_if<Color>(&indicator_brush.Get())) {
+          context.DrawCircle(center, radius, *color);
+        } else {
+          context.DrawRect({center.x - radius, center.y - radius, stop_size, stop_size}, indicator_brush, radius);
+        }
       }
       return;
     }
@@ -298,27 +302,27 @@ public:
       draw_segment(first_head > 0.0F ? first_head + gap : 0.0F, 1.0F, style_.track_color);
       draw_segment(second_head > 0.0F ? second_head + gap : 0.0F, first_tail - gap, style_.track_color);
       draw_segment(0.0F, second_tail - gap, style_.track_color);
-      draw_segment(first_tail, first_head, style_.indicator_color);
-      draw_segment(second_tail, second_head, style_.indicator_color);
+      draw_segment(first_tail, first_head, indicator_brush);
+      draw_segment(second_tail, second_head, indicator_brush);
       return;
     }
 
     draw_segment(0.0F, 1.0F, style_.track_color);
     const float indicator_width = frame.width * std::clamp(style_.indeterminate_fraction, 0.0F, 1.0F);
-    if (indicator_width <= 0.0F || style_.indicator_color.alpha <= 0.0F) {
+    if (indicator_width <= 0.0F || !detail::BrushIsVisible(indicator_brush)) {
       return;
     }
     const float indicator_x = frame.x + frame.width * phase_.Value();
     context.PushClip(frame, track_radius);
     context.DrawRect(
         {indicator_x, frame.y, indicator_width, frame.height},
-        style_.indicator_color,
+        indicator_brush,
         std::min(track_radius, indicator_width * 0.5F)
     );
     if (indicator_x + indicator_width > frame.x + frame.width) {
       context.DrawRect(
           {indicator_x - frame.width, frame.y, indicator_width, frame.height},
-          style_.indicator_color,
+          indicator_brush,
           std::min(track_radius, indicator_width * 0.5F)
       );
     }
@@ -346,8 +350,7 @@ void ResolveProgressStateDescription(detail::ViewSpec& spec, const std::shared_p
 
 void ApplyProgressCircleDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment) {
   const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-  const ProgressCircleStyle style =
-      ResolveStyleOverride<ProgressCircleStyle>(environment).value_or(detail::DefaultProgressCircleStyle(theme));
+  const ProgressCircleStyle style = ResolveStyle(environment, detail::DefaultProgressCircleStyle, theme);
   spec.layout_values.insert_or_assign(typeid(ProgressCircleStyleBinding), detail::MakeErasedLayoutValue(style));
   spec.properties.frame.width = std::max(0.0F, style.size);
   spec.properties.frame.height = std::max(0.0F, style.size);
@@ -356,8 +359,7 @@ void ApplyProgressCircleDefaults(detail::ViewSpec& spec, const std::shared_ptr<c
 
 void ApplyProgressBarDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment) {
   const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-  const ProgressBarStyle style =
-      ResolveStyleOverride<ProgressBarStyle>(environment).value_or(detail::DefaultProgressBarStyle(theme));
+  const ProgressBarStyle style = ResolveStyle(environment, detail::DefaultProgressBarStyle, theme);
   spec.layout_values.insert_or_assign(typeid(ProgressBarStyleBinding), detail::MakeErasedLayoutValue(style));
   spec.properties.frame.width = std::max(0.0F, style.width);
   spec.properties.frame.height = std::max(0.0F, style.height);

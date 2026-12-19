@@ -276,9 +276,10 @@ VectorAsset TextFieldVectorIcon() {
   return icon;
 }
 
-View FlatLabeledIconTextFieldApp() {
+View HuxerLabeledIconTextFieldApp() {
   return Column {
     TextField(TextEditingValue::FromText("Value"))
+        .Variant(TextFieldVariant::Standard)
         .Label("Account")
         .Placeholder("Placeholder")
         .LeadingIcon(TextFieldRasterIcon())
@@ -310,7 +311,7 @@ View DisabledTrailingIconTextFieldApp() {
       .With(huxerui::Frame{180.0F, 40.0F}, Enabled(false));
 }
 
-View FlatLabeledTextFieldApp() {
+View HuxerLabeledTextFieldApp() {
   return Column {
     TextField(TextEditingValue::FromText("Value"))
         .Label("Account")
@@ -318,7 +319,7 @@ View FlatLabeledTextFieldApp() {
   };
 }
 
-View FlatFilledTextFieldApp() {
+View HuxerFilledTextFieldApp() {
   return Column {
     TextField(TextEditingValue::FromText("Value"))
         .Label("Account")
@@ -327,10 +328,10 @@ View FlatFilledTextFieldApp() {
   };
 }
 
-View FlatHiddenVisualLabelTextFieldApp() {
+View HuxerHiddenVisualLabelTextFieldApp() {
   TextFieldStyle style = TextFieldStyle::Default();
   style.variant = TextFieldVariant::Outlined;
-  style.show_label = false;
+  style.label_placement = TextFieldLabelPlacement::Hidden;
   style.outlined.background = Color::Rgb(248, 249, 250);
   ThemeDefinition definition;
   definition.Set(style);
@@ -530,10 +531,10 @@ TEST_CASE("TestTextFieldRendersPlaceholderAndThemeStyle") {
       placeholder->style.foreground.alpha == TextFieldStyle::Default().placeholder_style.foreground.alpha
   );
 
-  const TextFieldStyle flat_style = TextFieldStyle::Default();
-  REQUIRE(flat_style.variant == TextFieldVariant::Standard);
-  REQUIRE(flat_style.caret_width == 2.0F);
-  REQUIRE(FindTextFieldIndicator(scene, flat_style.standard.border, 160.0F, flat_style.border_width) != nullptr);
+  const TextFieldStyle huxer_style = TextFieldStyle::Default();
+  REQUIRE(huxer_style.variant == TextFieldVariant::Outlined);
+  REQUIRE(huxer_style.caret_width == 2.0F);
+  REQUIRE(FindBorderWithColor(scene, huxer_style.outlined.border) != nullptr);
 
   const ThemeDefinition material = huxerui::MaterialThemeDefinition();
   const TextFieldStyle style = ThemeDefinitionValue<TextFieldStyle>(material);
@@ -691,13 +692,13 @@ TEST_CASE("TextFieldUsesUnboundedLogicalLayoutForAlignedSingleLineGeometry") {
 }
 
 TEST_CASE("TestTextFieldUsesThemeCaretWidth") {
-  TestPlatform flat_platform;
-  UiWindow flat{EmptyTextFieldApp, flat_platform};
-  flat.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
-  flat.BuildFrame();
-  TextFieldPointer(flat, PointerEventType::Down, 20.0F);
-  const TextFieldStyle flat_style = TextFieldStyle::Default();
-  REQUIRE(FindTextFieldCaret(flat.BuildFrame(), flat_style.caret, flat_style.caret_width) != nullptr);
+  TestPlatform huxer_platform;
+  UiWindow huxer{EmptyTextFieldApp, huxer_platform};
+  huxer.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
+  huxer.BuildFrame();
+  TextFieldPointer(huxer, PointerEventType::Down, 20.0F);
+  const TextFieldStyle huxer_style = TextFieldStyle::Default();
+  REQUIRE(FindTextFieldCaret(huxer.BuildFrame(), huxer_style.caret, huxer_style.caret_width) != nullptr);
 
   TestPlatform material_platform;
   UiWindow material{MaterialLabeledTextFieldApp, material_platform};
@@ -891,9 +892,55 @@ TEST_CASE("TestMaterialTextFieldSupportsStandardVariant") {
   REQUIRE(FindBorderWithColor(scene, style.standard.border) == nullptr);
 }
 
-TEST_CASE("TestFlatTextFieldLaysOutAndTintsDecorativeIcons") {
+TEST_CASE("Huxer text fields keep the label above a stable outline on focus") {
   TestPlatform platform;
-  UiWindow runtime{FlatLabeledIconTextFieldApp, platform};
+  UiWindow runtime{[]() -> View {
+    return Column {
+      TextField(TextEditingValue::FromText(""))
+          .Label("Account")
+          .Placeholder("Email address")
+          .With(huxerui::Frame{.width = 180.0F}),
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {220.0F, 100.0F}});
+  const TextFieldStyle style = TextFieldStyle::Default();
+  REQUIRE(style.label_placement == TextFieldLabelPlacement::Above);
+  const auto& resting = runtime.BuildFrame();
+  const auto* label = FindText(resting, "Account");
+  const auto* placeholder = FindText(resting, "Email address");
+  const auto* border = FindBorderWithColor(resting, style.outlined.border);
+  REQUIRE(label != nullptr);
+  REQUIRE(placeholder != nullptr);
+  REQUIRE(border != nullptr);
+  const Rect label_rect = label->rect;
+  const Rect placeholder_rect = placeholder->rect;
+  const Rect outline = border->rect;
+  CHECK(outline.y == label_rect.y + label_rect.height + style.label_spacing);
+  CHECK(outline.height == 40.0F);
+  CHECK(placeholder_rect.x == outline.x + style.padding.left);
+
+  TextFieldPointer(runtime, PointerEventType::Down, 40.0F, outline.y + 20.0F);
+  const auto& focused = runtime.BuildFrame();
+  const auto* focused_border = FindBorderWithColor(focused, style.outlined.focused_border);
+  REQUIRE(focused_border != nullptr);
+  CHECK(focused_border->rect == outline);
+  CHECK(focused_border->style.width == style.focused_border_width);
+  label = FindText(focused, "Account");
+  placeholder = FindText(focused, "Email address");
+  REQUIRE(label != nullptr);
+  REQUIRE(placeholder != nullptr);
+  CHECK(label->rect == label_rect);
+  CHECK(placeholder->rect == placeholder_rect);
+  CHECK(label->style.foreground == style.focused_label);
+  CHECK(std::ranges::any_of(focused.Commands(), [&](const PaintCommand& command) {
+    const auto* shadow = std::get_if<DrawShadowCommand>(&command);
+    return shadow && shadow->rect == outline && shadow->spread > 0.0F;
+  }));
+}
+
+TEST_CASE("TestHuxerTextFieldLaysOutAndTintsDecorativeIcons") {
+  TestPlatform platform;
+  UiWindow runtime{HuxerLabeledIconTextFieldApp, platform};
   runtime.SetWindowMetrics({.viewport = {220.0F, 100.0F}});
   const FlattenedScene& scene = runtime.BuildFrame();
   const TextFieldStyle style = TextFieldStyle::Default();
@@ -902,12 +949,12 @@ TEST_CASE("TestFlatTextFieldLaysOutAndTintsDecorativeIcons") {
   const DrawTextCommand* text = FindText(scene, "Value");
   REQUIRE(label != nullptr);
   REQUIRE(text != nullptr);
-  REQUIRE(label->style.font == style.floating_label_style.font);
+  REQUIRE(label->style.font == style.label_style.font);
   REQUIRE(label->rect.y + label->rect.height <= text->rect.y);
   REQUIRE(FindText(scene, "Placeholder") == nullptr);
   const detail::MountedNode* field = FindMountedKind(*runtime.RootNode(), detail::NodeKind::TextField);
   REQUIRE(field != nullptr);
-  REQUIRE(field->bounds.height == style.standard.minimum_height);
+  REQUIRE(field->bounds.height == style.standard.minimum_height + label->rect.height + style.label_spacing);
   REQUIRE(field->properties.corner_radii == CornerRadii{});
 
   const auto raster = std::ranges::find_if(scene.Commands(), [](const PaintCommand& command) {
@@ -928,7 +975,7 @@ TEST_CASE("TestFlatTextFieldLaysOutAndTintsDecorativeIcons") {
 
 TEST_CASE("TestTextFieldCanHideItsVisualLabelWithoutDroppingSemantics") {
   TestPlatform platform;
-  UiWindow runtime{FlatHiddenVisualLabelTextFieldApp, platform};
+  UiWindow runtime{HuxerHiddenVisualLabelTextFieldApp, platform};
   runtime.SetWindowMetrics({.viewport = {220.0F, 100.0F}});
   const FlattenedScene& scene = runtime.BuildFrame();
   const TextFieldStyle style = TextFieldStyle::Default();
@@ -963,7 +1010,7 @@ TEST_CASE("TestTextFieldIconsOffsetSharedInputGeometry") {
   TextFieldPlatformInput plain_text_input;
   TestPlatform plain_platform;
   plain_platform.platform_text_input = &plain_text_input;
-  UiWindow plain{FlatLabeledTextFieldApp, plain_platform};
+  UiWindow plain{HuxerLabeledTextFieldApp, plain_platform};
   plain.SetWindowMetrics({.viewport = {220.0F, 100.0F}});
   plain.BuildFrame();
   TextFieldPointer(plain, PointerEventType::Down, 50.0F);
@@ -972,7 +1019,7 @@ TEST_CASE("TestTextFieldIconsOffsetSharedInputGeometry") {
   TextFieldPlatformInput icon_text_input;
   TestPlatform icon_platform;
   icon_platform.platform_text_input = &icon_text_input;
-  UiWindow icons{FlatLabeledIconTextFieldApp, icon_platform};
+  UiWindow icons{HuxerLabeledIconTextFieldApp, icon_platform};
   icons.SetWindowMetrics({.viewport = {220.0F, 100.0F}});
   icons.BuildFrame();
   TextFieldPointer(icons, PointerEventType::Down, 50.0F);
@@ -1006,16 +1053,18 @@ TEST_CASE("TestMaterialTextFieldUsesIndependentIconStateColors") {
   REQUIRE(style.error_leading_icon != style.error_trailing_icon);
 }
 
-TEST_CASE("TestFlatTextFieldSupportsFilledVariant") {
+TEST_CASE("TestHuxerTextFieldSupportsFilledVariant") {
   TestPlatform platform;
-  UiWindow runtime{FlatFilledTextFieldApp, platform};
+  UiWindow runtime{HuxerFilledTextFieldApp, platform};
   runtime.SetWindowMetrics({.viewport = {220.0F, 100.0F}});
   const FlattenedScene& scene = runtime.BuildFrame();
   const TextFieldStyle style = TextFieldStyle::Default();
 
   const detail::MountedNode* field = FindMountedKind(*runtime.RootNode(), detail::NodeKind::TextField);
   REQUIRE(field != nullptr);
-  REQUIRE(field->bounds.height == style.filled.minimum_height);
+  const auto* label = FindText(scene, "Account");
+  REQUIRE(label != nullptr);
+  REQUIRE(field->bounds.height == style.filled.minimum_height + label->rect.height + style.label_spacing);
   REQUIRE(field->properties.corner_radii == style.filled.corner_radii);
   REQUIRE(FindPresentedRectWithColor(scene, style.filled.background, Size{180.0F, 44.0F}).has_value());
   REQUIRE(FindTextFieldIndicator(scene, style.filled.border, 180.0F, style.border_width) != nullptr);
@@ -1107,9 +1156,11 @@ TEST_CASE("TestTextFieldValidationRendersSupportingMessageAndErrorBorder") {
   REQUIRE(message->style.foreground.green == style.validation_text_style.foreground.green);
   REQUIRE(message->style.foreground.blue == style.validation_text_style.foreground.blue);
   REQUIRE(message->style.font == style.validation_text_style.font);
-  REQUIRE(runtime.RootNode()->children.front()->bounds.height == style.standard.minimum_height + 44.0F);
+  REQUIRE(runtime.RootNode()->children.front()->bounds.height == style.outlined.minimum_height + 44.0F);
 
-  REQUIRE(FindTextFieldIndicator(scene, style.validation_error, 160.0F, style.validation_border_width) != nullptr);
+  const auto* error_border = FindBorderWithColor(scene, style.validation_error);
+  REQUIRE(error_border != nullptr);
+  REQUIRE(error_border->style.width == style.validation_border_width);
 
   TextFieldPointer(runtime, PointerEventType::Down, 20.0F);
   runtime.HandleKeyEvent({
@@ -1120,7 +1171,7 @@ TEST_CASE("TestTextFieldValidationRendersSupportingMessageAndErrorBorder") {
   const FlattenedScene& valid_scene = runtime.BuildFrame();
   REQUIRE(TextFieldShared().value.Get() == TextEditingValue::FromText("x"));
   REQUIRE(FindText(valid_scene, "Email is required") == nullptr);
-  REQUIRE(runtime.RootNode()->children.front()->bounds.height == style.standard.minimum_height);
+  REQUIRE(runtime.RootNode()->children.front()->bounds.height == style.outlined.minimum_height);
 }
 
 TEST_CASE("TestMaterialSecureTextFieldReservesValidationHeight") {
@@ -1166,10 +1217,10 @@ TEST_CASE("TestInvalidTextFieldDoesNotDrawASecondFocusRingAroundSupportingMessag
   const FlattenedScene& scene = runtime.BuildFrame();
 
   const TextFieldStyle style = TextFieldStyle::Default();
-  REQUIRE(
-      FindTextFieldIndicator(scene, style.validation_error, 160.0F, style.focused_validation_border_width) != nullptr
-  );
-  REQUIRE(FindBorderWithColor(scene, style.standard.focused_border) == nullptr);
+  const auto* error_border = FindBorderWithColor(scene, style.validation_error);
+  REQUIRE(error_border != nullptr);
+  REQUIRE(error_border->style.width == style.focused_validation_border_width);
+  REQUIRE(FindBorderWithColor(scene, style.outlined.focused_border) == nullptr);
 }
 
 TEST_CASE("TestMaterialTextFieldUsesHoverErrorAndDisabledStateColors") {
@@ -1258,11 +1309,11 @@ TEST_CASE("TestTextFieldDoesNotApplyGenericHoverIndication") {
       {20.0F, 20.0F},
       PointerDeviceKind::Mouse,
   });
-  platform.AdvanceTime(FlatLightThemeSpec().motion.fast);
+  platform.AdvanceTime(HuxerLightThemeSpec().motion.fast);
   const FlattenedScene& scene = runtime.BuildFrame();
 
   REQUIRE(FindText(scene, "Email is required") != nullptr);
-  const auto& hover = FlatLightThemeSpec().interactions.indication.hover;
+  const auto& hover = HuxerLightThemeSpec().interactions.indication.hover;
   REQUIRE(hover.has_value());
   REQUIRE(hover->fill.has_value());
   const Brush* hover_brush = std::get_if<Brush>(&hover->fill->Get());
@@ -1280,7 +1331,7 @@ TEST_CASE("TestTextFieldValidResultDoesNotReserveSupportingSpace") {
   const FlattenedScene& scene = runtime.BuildFrame();
 
   REQUIRE(FindText(scene, "Email is required") == nullptr);
-  REQUIRE(runtime.RootNode()->children.front()->bounds.height == TextFieldStyle::Default().standard.minimum_height);
+  REQUIRE(runtime.RootNode()->children.front()->bounds.height == TextFieldStyle::Default().outlined.minimum_height);
   REQUIRE(FindBorderWithColor(scene, TextFieldStyle::Default().validation_error) == nullptr);
 }
 
@@ -1298,7 +1349,7 @@ TEST_CASE("TestTextFieldPendingResultRendersNeutralSupportingMessage") {
   REQUIRE(message->style.foreground.green == style.placeholder_style.foreground.green);
   REQUIRE(message->style.foreground.blue == style.placeholder_style.foreground.blue);
   REQUIRE(FindBorderWithColor(scene, style.validation_error) == nullptr);
-  REQUIRE(runtime.RootNode()->children.front()->bounds.height == style.standard.minimum_height + 24.0F);
+  REQUIRE(runtime.RootNode()->children.front()->bounds.height == style.outlined.minimum_height + 24.0F);
 }
 
 TEST_CASE("TestSecureTextFieldMasksGraphemesAndPreservesEditingOffsets") {
@@ -1320,7 +1371,7 @@ TEST_CASE("TestSecureTextFieldMasksGraphemesAndPreservesEditingOffsets") {
   TextFieldPointer(runtime, PointerEventType::Down, 230.0F);
   REQUIRE(text_input.started_configurations.back().secure);
   REQUIRE(secure_text_field_value.Get().selection == TextSelection{5, 5});
-  REQUIRE(runtime.QueryTextInputGeometry(1, {5, 5}).caret.x == 40.0F);
+  REQUIRE(runtime.QueryTextInputGeometry(1, {5, 5}).caret.x == TextFieldStyle::Default().padding.left + 30.0F);
 
   runtime.HandleKeyEvent({
       KeyEventType::Down,

@@ -258,7 +258,7 @@ View LayerKeyCollisionApp() {
 
 View NestedAnchorContent() {
   MenuStyle style = MenuStyle::Default();
-  style.background = nested_menu_color;
+  style.surface.background = nested_menu_color;
   ThemeDefinition definition;
   definition.Set(style);
   return Theme {std::move(definition), Scope([] {
@@ -323,16 +323,16 @@ View BottomSheetThemeContent() {
 }
 
 View BottomSheetThemeApp() {
-  ThemeSpec spec = FlatLightThemeSpec();
+  ThemeSpec spec = HuxerLightThemeSpec();
   spec.colors.scrim = Color::Rgb(20, 80, 160, 0.25F);
-  ThemeDefinition definition = FlatThemeDefinition(spec);
+  ThemeDefinition definition = HuxerThemeDefinition(spec);
   definition.Set(DialogStyle{.scrim = Color::Rgb(180, 20, 20, 0.75F)});
   return Theme {std::move(definition), Scope(BottomSheetThemeContent)};
 }
 
 View BottomSheetWidthApp() {
   BottomSheetStyle style = BottomSheetStyle::Default();
-  style.background = bottom_sheet_width_color;
+  style.surface.background = bottom_sheet_width_color;
   style.maximum_width = 320.0F;
   ThemeDefinition definition;
   definition.Set(style);
@@ -340,14 +340,14 @@ View BottomSheetWidthApp() {
 }
 
 View ReducedMotionLayerApp() {
-  ThemeSpec spec = FlatLightThemeSpec();
+  ThemeSpec spec = HuxerLightThemeSpec();
   spec.motion.reduced_motion = true;
   return Theme {ThemeDefinition{spec}, LayerApp()};
 }
 
 View InvalidMenuShadowApp() {
   MenuStyle style = MenuStyle::Default();
-  style.shadow.blur_radius = -1.0F;
+  style.surface.shadow->blur_radius = -1.0F;
   ThemeDefinition definition;
   definition.Set(style);
   return Theme {std::move(definition), LayerApp()};
@@ -355,7 +355,7 @@ View InvalidMenuShadowApp() {
 
 View InvalidBottomSheetShadowApp() {
   BottomSheetStyle style = BottomSheetStyle::Default();
-  style.shadow.spread = std::numeric_limits<float>::infinity();
+  style.surface.shadow->spread = std::numeric_limits<float>::infinity();
   ThemeDefinition definition;
   definition.Set(style);
   return Theme {std::move(definition), LayerApp()};
@@ -809,7 +809,7 @@ TEST_CASE("TestMenuCheckedAndDisabledItemsKeepTheirSemantics") {
   const FlattenedScene& shown = runtime.BuildFrame();
   REQUIRE(ContainsText(shown, "Checked"));
   REQUIRE_FALSE(ContainsText(shown, "\xE2\x9C\x93"));
-  REQUIRE(FindPresentedStrokePathRect(shown, MenuStyle::Default().foreground).has_value());
+  REQUIRE(FindPresentedStrokePathRect(shown, MenuStyle::Default().icon_tint).has_value());
   const std::optional<Rect> disabled = FindPresentedTextRect(shown, "Disabled");
   REQUIRE(disabled.has_value());
 
@@ -1003,14 +1003,14 @@ TEST_CASE("TestMenuUsesNaturalOrExplicitSurfaceWidthAndOptionalImages") {
       MenuItem("No icon", [] {}),
   });
   const FlattenedScene& natural = runtime.BuildFrame();
-  const std::optional<Rect> natural_surface = FindPresentedRectWithColor(natural, MenuStyle::Default().background);
+  const auto natural_surface = FindPresentedRectWithColor(natural, *MenuStyle::Default().surface.background);
   REQUIRE(natural_surface.has_value());
   REQUIRE(natural_surface->width >= MenuStyle::Default().minimum_width);
   REQUIRE(natural_surface->width < 300.0F);
 
   const auto menu_clip = std::ranges::find_if(natural.Commands(), [](const PaintCommand& command) {
     const auto* clip = std::get_if<PushClipCommand>(&command);
-    return clip && clip->corner_radius == MenuStyle::Default().corner_radii.top_left;
+    return clip && clip->corner_radius == MenuStyle::Default().surface.corner_radii->top_left;
   });
   REQUIRE(menu_clip != natural.Commands().end());
 
@@ -1025,7 +1025,7 @@ TEST_CASE("TestMenuUsesNaturalOrExplicitSurfaceWidthAndOptionalImages") {
 
   layer_menu->Show(*layer_menu_target, TestMenu("Fixed width"), MenuOptions{.width = 240.0F});
   const std::optional<Rect> fixed_surface =
-      FindPresentedRectWithColor(runtime.BuildFrame(), MenuStyle::Default().background);
+      FindPresentedRectWithColor(runtime.BuildFrame(), *MenuStyle::Default().surface.background);
   REQUIRE(fixed_surface.has_value());
   REQUIRE(fixed_surface->width == Catch::Approx(240.0F));
 
@@ -1037,7 +1037,7 @@ TEST_CASE("TestMenuUsesNaturalOrExplicitSurfaceWidthAndOptionalImages") {
   const FlattenedScene& fixed_submenu = runtime.BuildFrame();
   const std::optional<Rect> submenu_label = FindPresentedTextRect(fixed_submenu, "Fixed submenu");
   const std::optional<Rect> submenu_arrow =
-      FindPresentedStrokePathRect(fixed_submenu, MenuStyle::Default().foreground);
+      FindPresentedStrokePathRect(fixed_submenu, MenuStyle::Default().icon_tint);
   REQUIRE(submenu_label.has_value());
   REQUIRE(submenu_arrow.has_value());
   REQUIRE(submenu_arrow->x > fixed_surface->x + fixed_surface->width * 0.75F);
@@ -1045,9 +1045,9 @@ TEST_CASE("TestMenuUsesNaturalOrExplicitSurfaceWidthAndOptionalImages") {
   layer_menu->Show(*layer_menu_target, {MenuItem("Natural submenu", std::vector<MenuEntry>{MenuItem("Child", [] {})})});
   const FlattenedScene& natural_submenu = runtime.BuildFrame();
   const std::optional<Rect> natural_submenu_surface =
-      FindPresentedRectWithColor(natural_submenu, MenuStyle::Default().background);
+      FindPresentedRectWithColor(natural_submenu, *MenuStyle::Default().surface.background);
   const std::optional<Rect> natural_submenu_arrow =
-      FindPresentedStrokePathRect(natural_submenu, MenuStyle::Default().foreground);
+      FindPresentedStrokePathRect(natural_submenu, MenuStyle::Default().icon_tint);
   REQUIRE(natural_submenu_surface.has_value());
   REQUIRE(natural_submenu_surface->width < 300.0F);
   REQUIRE(natural_submenu_arrow.has_value());
@@ -1091,7 +1091,7 @@ TEST_CASE("TestBottomSheetPlacementContextAndBackDismissal") {
     return Text("bottom sheet").With(huxerui::Frame{80.0F, 30.0F}, huxerui::Background{sheet_color});
   });
   runtime.BuildFrame();
-  SettlePresentation(platform, runtime);
+  SettlePresentation(platform, runtime, 1.0);
   const FlattenedScene& shown = runtime.BuildFrame();
   REQUIRE(layer_bottom_sheet_context.has_value());
   REQUIRE(layer_bottom_sheet_context->Id() == sheet);
@@ -1142,7 +1142,7 @@ TEST_CASE("TestMaterialBottomSheetPlacesItsDragHandleWithVerticalPadding") {
   SettlePresentation(platform, runtime);
   const FlattenedScene& scene = runtime.BuildFrame();
   const BottomSheetStyle style = ThemeDefinitionValue<BottomSheetStyle>(MaterialThemeDefinition());
-  const std::optional<Rect> surface = FindPresentedRectWithColor(scene, style.background);
+  const std::optional<Rect> surface = FindPresentedRectWithColor(scene, *style.surface.background);
   const std::optional<Rect> handle = FindPresentedRectWithColor(scene, style.drag_handle, style.drag_handle_size);
   const std::optional<Rect> content = FindPresentedRectWithColor(scene, content_color);
   REQUIRE(surface.has_value());
@@ -1170,7 +1170,7 @@ TEST_CASE("TestMaterialBottomSheetDragHandleMovesSettlesCancelsAndDismisses") {
 
   const BottomSheetStyle style = ThemeDefinitionValue<BottomSheetStyle>(MaterialThemeDefinition());
   const std::optional<Rect> initial_surface =
-      FindPresentedRectWithColor(runtime.BuildFrame(), style.background);
+      FindPresentedRectWithColor(runtime.BuildFrame(), *style.surface.background);
   const std::optional<Rect> initial_handle =
       FindPresentedRectWithColor(runtime.BuildFrame(), style.drag_handle, style.drag_handle_size);
   REQUIRE(initial_surface.has_value());
@@ -1185,7 +1185,7 @@ TEST_CASE("TestMaterialBottomSheetDragHandleMovesSettlesCancelsAndDismisses") {
       {PointerEventType::Move, 901, {handle_center.x, handle_center.y + 24.0F}, PointerDeviceKind::Touch}
   );
   const std::optional<Rect> dragged_surface =
-      FindPresentedRectWithColor(runtime.BuildFrame(), style.background);
+      FindPresentedRectWithColor(runtime.BuildFrame(), *style.surface.background);
   REQUIRE(dragged_surface.has_value());
   REQUIRE(dragged_surface->y == Catch::Approx(initial_surface->y + 24.0F));
 
@@ -1195,7 +1195,7 @@ TEST_CASE("TestMaterialBottomSheetDragHandleMovesSettlesCancelsAndDismisses") {
   runtime.BuildFrame();
   SettlePresentation(platform, runtime);
   const std::optional<Rect> settled_surface =
-      FindPresentedRectWithColor(runtime.BuildFrame(), style.background);
+      FindPresentedRectWithColor(runtime.BuildFrame(), *style.surface.background);
   REQUIRE(settled_surface.has_value());
   REQUIRE(settled_surface->y == Catch::Approx(initial_surface->y));
 
@@ -1223,7 +1223,7 @@ TEST_CASE("TestMaterialBottomSheetDragHandleMovesSettlesCancelsAndDismisses") {
   runtime.BuildFrame();
   SettlePresentation(platform, runtime);
   const std::optional<Rect> cancelled_surface =
-      FindPresentedRectWithColor(runtime.BuildFrame(), style.background);
+      FindPresentedRectWithColor(runtime.BuildFrame(), *style.surface.background);
   REQUIRE(cancelled_surface.has_value());
   REQUIRE(cancelled_surface->y == Catch::Approx(initial_surface->y));
 
@@ -1265,7 +1265,7 @@ TEST_CASE("TestBottomSheetDragUsesDismissRequestCallback") {
 
   const BottomSheetStyle style = ThemeDefinitionValue<BottomSheetStyle>(MaterialThemeDefinition());
   const std::optional<Rect> initial_surface =
-      FindPresentedRectWithColor(runtime.BuildFrame(), style.background);
+      FindPresentedRectWithColor(runtime.BuildFrame(), *style.surface.background);
   const std::optional<Rect> handle =
       FindPresentedRectWithColor(runtime.BuildFrame(), style.drag_handle, style.drag_handle_size);
   REQUIRE(initial_surface.has_value());
@@ -1288,7 +1288,7 @@ TEST_CASE("TestBottomSheetDragUsesDismissRequestCallback") {
 
   SettlePresentation(platform, runtime);
   const std::optional<Rect> settled_surface =
-      FindPresentedRectWithColor(runtime.BuildFrame(), style.background);
+      FindPresentedRectWithColor(runtime.BuildFrame(), *style.surface.background);
   REQUIRE(settled_surface.has_value());
   REQUIRE(settled_surface->y == Catch::Approx(initial_surface->y));
 }
@@ -1873,7 +1873,7 @@ TEST_CASE("TestDebugOverlayUsesSystemLayerScope") {
   };
   UiWindow runtime{DebugOverlayApp, platform, std::move(options)};
   runtime.SetWindowMetrics({
-      .viewport = {360.0F, 260.0F},
+      .viewport = {360.0F, 280.0F},
       .safe_area = {.top = 72.0F, .right = 40.0F, .bottom = 24.0F, .left = 64.0F},
       .title_bar = WindowTitleBarMetrics{.height = 80.0F, .left_inset = 20.0F, .right_inset = 100.0F},
   });
@@ -1930,7 +1930,7 @@ TEST_CASE("TestDebugOverlayUsesSystemLayerScope") {
 
   const FlattenedScene& initialized = runtime.BuildFrame();
   REQUIRE(ContainsText(initialized, "64.0 MiB"));
-  REQUIRE(ContainsText(initialized, "Damage 0.0%  /  360 x 260"));
+  REQUIRE(ContainsText(initialized, "Damage 0.0%  /  360 x 280"));
 
   platform.AdvanceTime(1.0);
   platform.process_metrics = ProcessMetrics{

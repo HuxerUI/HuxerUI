@@ -72,7 +72,7 @@ View MultilineTextFieldApp() {
             value = changed;
           })
           .OnSubmitted([] { ++TextFieldShared().submissions; })
-          .With(huxerui::Frame{80.0F, 56.0F}),
+          .With(huxerui::Frame{80.0F, 40.0F + TextFieldStyle::Default().padding.Vertical()}),
   };
 }
 
@@ -145,7 +145,7 @@ View NestedMultilineTextFieldApp() {
           TextField(value)
               .LineLimits(TextFieldLineLimits::MultiLine())
               .OnChanged([value](const TextEditingValue& changed) mutable { value = changed; })
-              .With(huxerui::Frame{80.0F, 56.0F}),
+              .With(huxerui::Frame{80.0F, 40.0F + TextFieldStyle::Default().padding.Vertical()}),
           Spacer{}.With(huxerui::Frame{80.0F, 160.0F}),
       },
   };
@@ -698,10 +698,10 @@ TEST_CASE("TestMultilineTextFieldWrapsAndGrowsWithoutAHeight") {
 
   const DrawTextCommand* text = FindText(scene, "abcdefgh");
   REQUIRE(text != nullptr);
-  REQUIRE(text->rect.width == 60.0F);
-  REQUIRE(text->rect.height == 40.0F);
   const TextFieldStyle style = TextFieldStyle::Default();
-  REQUIRE(FindTextFieldIndicator(scene, style.standard.border, 80.0F, style.border_width) != nullptr);
+  REQUIRE(text->rect.width == 80.0F - style.padding.Horizontal());
+  REQUIRE(text->rect.height == 40.0F);
+  REQUIRE(FindBorderWithColor(scene, style.outlined.border) != nullptr);
 }
 
 TEST_CASE("TestMultilineTextFieldEditingInvalidatesLayout") {
@@ -771,14 +771,14 @@ TEST_CASE("TestMultilineTextFieldAppliesIntrinsicLineLimits") {
   UiWindow minimum{MinimumLinesTextFieldApp, platform};
   minimum.SetWindowMetrics({.viewport = {200.0F, 120.0F}});
   minimum.BuildFrame();
-  REQUIRE(minimum.RootNode()->children.front()->bounds.height == 76.0F);
+  REQUIRE(minimum.RootNode()->children.front()->bounds.height == 60.0F + TextFieldStyle::Default().padding.Vertical());
 
   TestPlatform maximum_platform;
   UiWindow maximum{MaximumLinesTextFieldApp, maximum_platform};
   maximum.SetWindowMetrics({.viewport = {200.0F, 140.0F}});
   maximum.BuildFrame();
   const auto* field = maximum.RootNode()->children.front().get();
-  REQUIRE(field->bounds.height == 76.0F);
+  REQUIRE(field->bounds.height == 60.0F + TextFieldStyle::Default().padding.Vertical());
   REQUIRE(field->scroll_state != nullptr);
   REQUIRE(field->scroll_state->content_height == 100.0F);
 }
@@ -829,8 +829,8 @@ TEST_CASE("TestMultilineTextFieldNavigatesLinesAndKeepsCaretVisible") {
   runtime.BuildFrame();
   const TextInputGeometry geometry = runtime.QueryTextInputGeometry(1, {7, 7});
   REQUIRE(geometry.result_code == TextInputResultCode::Ok);
-  REQUIRE(geometry.caret.y >= 8.0F);
-  REQUIRE(geometry.caret.y + geometry.caret.height <= 48.0F);
+  REQUIRE(geometry.caret.y >= TextFieldStyle::Default().padding.top);
+  REQUIRE(geometry.caret.y + geometry.caret.height <= TextFieldStyle::Default().padding.top + 40.0F);
 
   runtime.HandleKeyEvent({
       KeyEventType::Down,

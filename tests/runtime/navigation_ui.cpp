@@ -161,7 +161,7 @@ View EdgeControlsDrawerApp() {
   if (no_edge_drag.Get()) {
     style.edge_drag_width = 0.0F;
   }
-  ThemeDefinition definition = FlatThemeDefinition();
+  ThemeDefinition definition = HuxerThemeDefinition();
   definition.Set(style);
 
   return Theme {
@@ -319,7 +319,7 @@ const detail::MountedNode* FindBackground(const detail::MountedNode& node, Color
 }
 
 const detail::MountedNode*
-FindBackgroundContaining(const detail::MountedNode& node, Color color, std::string_view text) {
+FindBackgroundContaining(const detail::MountedNode& node, const VisualFill& color, std::string_view text) {
   if (node.properties.background == color && ContainsMountedText(node, text)) {
     return &node;
   }
@@ -377,13 +377,13 @@ TEST_CASE("TopAppBarMeasuresSlotsAndPreservesActionBehavior") {
   REQUIRE(root != nullptr);
   const detail::MountedNode* bar = FindTopAppBar(*root, "Library");
   REQUIRE(bar != nullptr);
-  REQUIRE((bar->LayoutSize() == Size{320.0F, 48.0F}));
+  REQUIRE((bar->LayoutSize() == Size{320.0F, 62.0F}));
   const auto& leading = static_cast<const detail::MountedNode&>(bar->ChildAt(0));
   const auto& title = static_cast<const detail::MountedNode&>(bar->ChildAt(1));
   const auto& actions = static_cast<const detail::MountedNode&>(bar->ChildAt(2));
-  REQUIRE(leading.LayoutOffset().x == 8.0F);
-  REQUIRE(title.LayoutOffset().x == 52.0F);
-  REQUIRE(actions.LayoutOffset().x == 272.0F);
+  REQUIRE(leading.LayoutOffset().x == 14.0F);
+  REQUIRE(title.LayoutOffset().x == 60.0F);
+  REQUIRE(actions.LayoutOffset().x == 268.0F);
 
   const detail::MountedNode* action = FindClickableContaining(*bar, "More actions");
   REQUIRE(action != nullptr);
@@ -468,6 +468,34 @@ TEST_CASE("NavigationSelectionControlsEmitTypedChanges") {
   REQUIRE(navigation_selection->Get() == 1);
 }
 
+TEST_CASE("Programmatic navigation selection animates without pointer input") {
+  const bool pane = GENERATE(false, true);
+  CAPTURE(pane);
+  ResetNavigationUiState();
+  TestPlatform platform;
+  const auto pane_app = []() -> View {
+    auto selected = UseState<std::size_t>(0);
+    navigation_selection = selected;
+    return NavigationPane({NavigationItem("Home"), NavigationItem("Search")}, selected, true);
+  };
+  UiWindow runtime(pane ? pane_app : NavigationBarApp, platform);
+  runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
+  const Color color = pane ? NavigationPaneStyle::Default().indicator : NavigationBarStyle::Default().indicator;
+  const auto start = FindPresentedRectWithColor(runtime.BuildFrame(), color);
+  REQUIRE(start.has_value());
+  REQUIRE(navigation_selection.has_value());
+  *navigation_selection = 1;
+  REQUIRE(runtime.BuildCommit().next_frame_deadline == platform.current_time);
+  platform.AdvanceTime(0.016);
+  REQUIRE(runtime.BuildCommit().next_frame_deadline == platform.current_time);
+  platform.AdvanceTime(0.080);
+  const auto moved = FindPresentedRectWithColor(runtime.BuildFrame(), color);
+  REQUIRE(moved.has_value());
+  REQUIRE((pane ? moved->y > start->y : moved->x > start->x));
+  platform.AdvanceTime(2.0);
+  REQUIRE_FALSE(runtime.BuildCommit().next_frame_deadline.has_value());
+}
+
 TEST_CASE("NavigationBarKeyboardSelectionSkipsDisabledItems") {
   ResetNavigationUiState();
   TestPlatform platform;
@@ -491,7 +519,7 @@ TEST_CASE("NavigationPaneExpandedConfigurationUpdatesItsComposedContent") {
   REQUIRE(expanded_root != nullptr);
   const detail::MountedNode* expanded_item = FindClickableContaining(*expanded_root, "Home");
   REQUIRE(expanded_item != nullptr);
-  REQUIRE(expanded_item->LayoutSize().width == Catch::Approx(304.0F));
+  REQUIRE(expanded_item->LayoutSize().width == Catch::Approx(296.0F));
 
   TestPlatform compact_platform;
   UiWindow compact_runtime(CompactNavigationPaneWithoutIconsApp, compact_platform);
@@ -680,8 +708,8 @@ TEST_CASE("DrawerLayoutAdaptsModalAndInlinePlacementByViewportClass") {
   const detail::MountedNode* root = runtime.RootNode();
   REQUIRE(root != nullptr);
   const detail::MountedNode* layout = FindDrawerLayout(*root);
-  const detail::MountedNode* start = FindBackgroundContaining(*root, DrawerStyle::Default().background, "Start panel");
-  const detail::MountedNode* end = FindBackgroundContaining(*root, DrawerStyle::Default().background, "End panel");
+  const auto* start = FindBackgroundContaining(*root, *DrawerStyle::Default().surface.background, "Start panel");
+  const auto* end = FindBackgroundContaining(*root, *DrawerStyle::Default().surface.background, "End panel");
   REQUIRE(layout != nullptr);
   REQUIRE(start != nullptr);
   REQUIRE(end != nullptr);
@@ -711,7 +739,7 @@ TEST_CASE("DrawerLayoutAdaptsModalAndInlinePlacementByViewportClass") {
   runtime.BuildFrame();
   root = runtime.RootNode();
   REQUIRE(root != nullptr);
-  end = FindBackgroundContaining(*root, DrawerStyle::Default().background, "End panel");
+  end = FindBackgroundContaining(*root, *DrawerStyle::Default().surface.background, "End panel");
   REQUIRE(end != nullptr);
   REQUIRE(end->interaction.enabled);
   REQUIRE(end->PresentationBounds().x == 400.0F);
@@ -723,8 +751,8 @@ TEST_CASE("DrawerLayoutAdaptsModalAndInlinePlacementByViewportClass") {
   root = runtime.RootNode();
   REQUIRE(root != nullptr);
   layout = FindDrawerLayout(*root);
-  start = FindBackgroundContaining(*root, DrawerStyle::Default().background, "Start panel");
-  end = FindBackgroundContaining(*root, DrawerStyle::Default().background, "End panel");
+  start = FindBackgroundContaining(*root, *DrawerStyle::Default().surface.background, "Start panel");
+  end = FindBackgroundContaining(*root, *DrawerStyle::Default().surface.background, "End panel");
   REQUIRE(layout != nullptr);
   REQUIRE(start != nullptr);
   REQUIRE(end != nullptr);
@@ -759,8 +787,8 @@ TEST_CASE("DrawerLayoutAutomaticallyRevealsPersistentDrawersAfterExpansion") {
 
   const detail::MountedNode* root = runtime.RootNode();
   REQUIRE(root != nullptr);
-  const detail::MountedNode* start = FindBackgroundContaining(*root, DrawerStyle::Default().background, "Start panel");
-  const detail::MountedNode* end = FindBackgroundContaining(*root, DrawerStyle::Default().background, "End panel");
+  const auto* start = FindBackgroundContaining(*root, *DrawerStyle::Default().surface.background, "Start panel");
+  const auto* end = FindBackgroundContaining(*root, *DrawerStyle::Default().surface.background, "End panel");
   REQUIRE(start != nullptr);
   REQUIRE(end != nullptr);
   REQUIRE_FALSE(start->interaction.enabled);
@@ -772,8 +800,8 @@ TEST_CASE("DrawerLayoutAutomaticallyRevealsPersistentDrawersAfterExpansion") {
   runtime.BuildFrame();
   root = runtime.RootNode();
   REQUIRE(root != nullptr);
-  start = FindBackgroundContaining(*root, DrawerStyle::Default().background, "Start panel");
-  end = FindBackgroundContaining(*root, DrawerStyle::Default().background, "End panel");
+  start = FindBackgroundContaining(*root, *DrawerStyle::Default().surface.background, "Start panel");
+  end = FindBackgroundContaining(*root, *DrawerStyle::Default().surface.background, "End panel");
   REQUIRE(start != nullptr);
   REQUIRE(end != nullptr);
   REQUIRE(start->identity == start_identity);
@@ -803,8 +831,8 @@ TEST_CASE("InlineDrawersRemainVisibleWithoutChangingControlledModalState") {
 
   const detail::MountedNode* root = runtime.RootNode();
   REQUIRE(root != nullptr);
-  const detail::MountedNode* start = FindBackgroundContaining(*root, DrawerStyle::Default().background, "Start panel");
-  const detail::MountedNode* end = FindBackgroundContaining(*root, DrawerStyle::Default().background, "End panel");
+  const auto* start = FindBackgroundContaining(*root, *DrawerStyle::Default().surface.background, "Start panel");
+  const auto* end = FindBackgroundContaining(*root, *DrawerStyle::Default().surface.background, "End panel");
   REQUIRE(start != nullptr);
   REQUIRE(end != nullptr);
   REQUIRE(start->interaction.enabled);
@@ -859,8 +887,8 @@ TEST_CASE("DrawerLayoutFallsBackFromTheEndWhenLocalWidthIsConstrained") {
   REQUIRE(content.LayoutOffset().x == 320.0F);
   REQUIRE(content.LayoutSize().width == 380.0F);
 
-  const detail::MountedNode* start = FindBackgroundContaining(*root, DrawerStyle::Default().background, "Start panel");
-  const detail::MountedNode* end = FindBackgroundContaining(*root, DrawerStyle::Default().background, "End panel");
+  const auto* start = FindBackgroundContaining(*root, *DrawerStyle::Default().surface.background, "Start panel");
+  const auto* end = FindBackgroundContaining(*root, *DrawerStyle::Default().surface.background, "End panel");
   REQUIRE(start != nullptr);
   REQUIRE(end != nullptr);
   REQUIRE(start->interaction.enabled);
@@ -889,7 +917,7 @@ TEST_CASE("DrawerLayoutOmitsEmptyDrawersAndPreservesRemainingDrawerIdentity") {
   const detail::MountedNode* root = runtime.RootNode();
   REQUIRE(root != nullptr);
   REQUIRE_FALSE(ContainsMountedText(*root, "Dynamic start"));
-  const detail::MountedNode* end = FindBackgroundContaining(*root, DrawerStyle::Default().background, "Dynamic end");
+  const auto* end = FindBackgroundContaining(*root, *DrawerStyle::Default().surface.background, "Dynamic end");
   REQUIRE(end != nullptr);
   const std::uint64_t end_identity = end->identity;
 
@@ -922,7 +950,7 @@ TEST_CASE("DrawerLayoutOmitsEmptyDrawersAndPreservesRemainingDrawerIdentity") {
   root = runtime.RootNode();
   REQUIRE(root != nullptr);
   REQUIRE(ContainsMountedText(*root, "Dynamic start"));
-  end = FindBackgroundContaining(*root, DrawerStyle::Default().background, "Dynamic end");
+  end = FindBackgroundContaining(*root, *DrawerStyle::Default().surface.background, "Dynamic end");
   REQUIRE(end != nullptr);
   REQUIRE(end->identity == end_identity);
   REQUIRE(dynamic_end_open->Get());
@@ -955,23 +983,23 @@ TEST_CASE("NavigationUiValidatesRequiredConfiguration") {
 }
 
 TEST_CASE("BuiltInThemesProvideNavigationSelectionAndDrawerStyles") {
-  const ThemeDefinition flat = FlatThemeDefinition();
+  const ThemeDefinition huxer = HuxerThemeDefinition();
   const ThemeDefinition material = MaterialThemeDefinition();
-  const TopAppBarStyle flat_top_bar = ThemeDefinitionValue<TopAppBarStyle>(flat);
+  const TopAppBarStyle huxer_top_bar = ThemeDefinitionValue<TopAppBarStyle>(huxer);
   const TopAppBarStyle material_top_bar = ThemeDefinitionValue<TopAppBarStyle>(material);
-  const huxerui::NavigationBarStyle flat_bar = ThemeDefinitionValue<huxerui::NavigationBarStyle>(flat);
+  const huxerui::NavigationBarStyle huxer_bar = ThemeDefinitionValue<huxerui::NavigationBarStyle>(huxer);
   const huxerui::NavigationBarStyle material_bar = ThemeDefinitionValue<huxerui::NavigationBarStyle>(material);
   const huxerui::NavigationPaneStyle material_pane = ThemeDefinitionValue<huxerui::NavigationPaneStyle>(material);
   const huxerui::DrawerStyle material_drawer = ThemeDefinitionValue<huxerui::DrawerStyle>(material);
 
-  REQUIRE(flat_top_bar.height == 48.0F);
+  REQUIRE(huxer_top_bar.height == 62.0F);
   REQUIRE(material_top_bar.height == 64.0F);
-  REQUIRE(flat_top_bar.background == FlatLightThemeSpec().colors.surface);
-  REQUIRE(material_top_bar.background == MaterialLightThemeSpec().colors.surface);
-  REQUIRE(flat_bar.height < material_bar.height);
+  REQUIRE(huxer_top_bar.surface.backdrop.has_value());
+  REQUIRE(material_top_bar.surface.background == MaterialLightThemeSpec().colors.surface);
+  REQUIRE(huxer_bar.height < material_bar.height);
   REQUIRE(
-      flat_bar.minimum_item_width >=
-      flat_bar.indicator_size.width + flat_bar.item_padding.left + flat_bar.item_padding.right
+      huxer_bar.minimum_item_width >=
+      huxer_bar.indicator_size.width + huxer_bar.item_padding.left + huxer_bar.item_padding.right
   );
   REQUIRE(
       material_bar.minimum_item_width >=
@@ -979,7 +1007,7 @@ TEST_CASE("BuiltInThemesProvideNavigationSelectionAndDrawerStyles") {
   );
   REQUIRE(material_bar.indicator_corner_radius == MaterialLightThemeSpec().shapes.full);
   REQUIRE(material_pane.item_height == 56.0F);
-  REQUIRE(material_pane.background == material_drawer.background);
+  REQUIRE(material_pane.surface.background == material_drawer.surface.background);
   REQUIRE(
       material_pane.compact_width >=
       material_pane.compact_indicator_size.width + material_pane.item_margin.left + material_pane.item_margin.right
@@ -1032,7 +1060,7 @@ TEST_CASE("BuiltInThemesProvideNavigationSelectionAndDrawerStyles") {
   REQUIRE(drawer_root != nullptr);
   const detail::MountedNode* drawer = FindBackgroundContaining(
       *drawer_root,
-      material_drawer.background,
+      *material_drawer.surface.background,
       "Material drawer"
   );
   REQUIRE(drawer != nullptr);

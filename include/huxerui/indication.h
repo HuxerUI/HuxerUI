@@ -22,20 +22,26 @@ enum class IndicationPlacement {
 struct IndicationLayer {
   /// Optional fill drawn within the indication bounds at the selected placement.
   std::optional<VisualFill> fill{};
+  /// Overrides the foreground of labels, text and vector images while this layer is active.
+  ///
+  /// The color switches immediately as the interaction state changes. Descendants can opt in with InheritForeground.
+  std::optional<Color> foreground{};
   /// Overrides the View's ordinary border while this layer is active.
   std::optional<Border> border{};
   /// Overrides the corner radii of the View's surface while this layer is active.
   std::optional<CornerRadii> corner_radii{};
+  /// Overrides the View's outer shadow, using the layer's enter and exit transitions.
+  std::optional<Shadow> shadow{};
+  /// Replaces the View's backdrop filter immediately, before its background is painted.
+  /// The filter uses the entire surface regardless of fill placement or indication geometry.
+  std::optional<BackdropFilter> backdrop{};
+
   /// Paint placement of the layer's fill.
   IndicationPlacement placement = IndicationPlacement::AboveContent;
   /// Transition into the layer's surface appearance.
   AnimationSpec enter = TweenSpec{.duration = 0.08, .easing = Easing::EaseOut};
   /// Transition away from the layer's surface appearance.
   AnimationSpec exit = TweenSpec{.duration = 0.16, .easing = Easing::EaseOut};
-  /// Overrides the foreground of text and vector images while this layer is active.
-  ///
-  /// The color switches immediately as the interaction state changes. Descendants can opt in with InheritForeground.
-  std::optional<Color> foreground{};
 
   bool operator==(const IndicationLayer&) const = default;
 };

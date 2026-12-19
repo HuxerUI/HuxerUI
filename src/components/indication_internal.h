@@ -23,7 +23,9 @@ bool IsDefaultIndicationDescriptor(const ModifierDescriptor* descriptor) noexcep
 
 bool IsExplicitIndicationDescriptor(const ModifierDescriptor* descriptor) noexcept;
 
-std::optional<Color> ResolveIndicationForeground(const Indication& indication, const InteractionState& state);
+bool HasIndicationForeground(const Indication& indication);
+
+const IndicationLayer* ActiveIndicationLayer(const Indication& indication, const InteractionState& state);
 
 struct IndicationRippleState {
   std::uint64_t press_id = 0;
@@ -38,6 +40,10 @@ struct IndicationRippleState {
 
 class IndicationController {
 public:
+  const Indication& Spec() const {
+    return spec_;
+  }
+
   void Update(Indication spec);
 
   void Reset();

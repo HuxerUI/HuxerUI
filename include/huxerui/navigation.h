@@ -100,7 +100,7 @@ struct PageTransition {
 
 /// Supplies inherited default transition policy to NavigationStack.
 ///
-/// A default-constructed style has no motion; Default() provides the generic slide policy.
+/// A default-constructed style has no motion. Default() provides the Huxer Design slide policy.
 /// @code
 /// NavigationStyle style = NavigationStyle::Default();
 /// style.motion = PageTransition{};
@@ -109,7 +109,7 @@ struct NavigationStyle {
   /// Default complete page policy. An absent value disables page motion unless the page supplies PageTransition.
   std::optional<PageTransition> motion;
 
-  /// Returns a generic slide policy for Push, Pop, and Replace.
+  /// Returns the Huxer Design slide policy for Push, Pop, and Replace.
   /// @return A standalone default; active themes may supply different effects and timing.
   static NavigationStyle Default();
 
@@ -130,8 +130,10 @@ enum class TopAppBarTitleAlignment {
 /// style.height = 56.0F;
 /// @endcode
 struct TopAppBarStyle {
-  /// Background fill of the complete app bar.
-  Color background = Color::White();
+  /// Container appearance, including optional background filtering.
+  SurfaceStyle surface{
+      .background = Color::White(),
+  };
   /// Typography and color of the title.
   TextStyle title_style{Font::System(20.0F).WithWeight(FontWeight::Bold), Color::Rgb(31, 35, 40)};
   /// Preferred bar height in logical units.
@@ -144,9 +146,12 @@ struct TopAppBarStyle {
   float title_spacing = 4.0F;
   /// Gap between adjacent actions in logical units.
   float action_spacing = 0.0F;
+  /// Outer margin around a floating app bar capsule.
+  EdgeInsets outer_margin{};
+  /// Indicates that shells may overlay this translucent bar above scrolling content.
+  bool floating = false;
 
-  /// Returns the standalone baseline style.
-  /// @return Default field values; active themes may provide different values.
+  /// Returns the standalone Huxer Design light style.
   static TopAppBarStyle Default();
 
   bool operator==(const TopAppBarStyle&) const = default;
@@ -158,8 +163,10 @@ struct TopAppBarStyle {
 /// style.show_unselected_labels = false;
 /// @endcode
 struct NavigationBarStyle {
-  /// Background of the horizontal navigation bar.
-  Color background = Color::Transparent();
+  /// Container appearance, including optional background filtering.
+  SurfaceStyle surface{
+      .background = Color::Transparent(),
+  };
   /// Typography and unselected label color.
   TextStyle label_style{Font::System(12.0F), Color::Rgb(87, 96, 106)};
   /// Selected label and tintable icon color.
@@ -170,6 +177,18 @@ struct NavigationBarStyle {
   Color indicator = Color::Rgb(31, 111, 235, 0.12F);
   /// Preferred indicator dimensions in logical units.
   Size indicator_size{56.0F, 32.0F};
+  /// Uniform selected-indicator corner radius in logical units.
+  float indicator_corner_radius = 16.0F;
+  /// Optional border on the selected indicator pill.
+  std::optional<Border> indicator_border{};
+  /// Optional shadow on the selected indicator pill.
+  std::optional<Shadow> indicator_shadow{};
+  /// Slides one continuous pill indicator between destinations when enabled.
+  bool sliding_indicator = false;
+  /// Outer margin around a floating bar surface.
+  EdgeInsets outer_margin{};
+  /// Inner padding around the bar item row.
+  EdgeInsets bar_padding{};
   /// Insets around each item's content in logical units.
   EdgeInsets item_padding = EdgeInsets::Symmetric(4.0F, 6.0F);
   /// Icon width and height in logical units.
@@ -180,8 +199,6 @@ struct NavigationBarStyle {
   float minimum_item_width = 64.0F;
   /// Preferred bar height in logical units.
   float height = 64.0F;
-  /// Uniform selected-indicator corner radius in logical units.
-  float indicator_corner_radius = 16.0F;
   /// Whether unselected items retain visible labels.
   bool show_unselected_labels = true;
   /// Optional pointer and keyboard interaction feedback; absence disables the indication.
@@ -189,8 +206,7 @@ struct NavigationBarStyle {
   /// Timing used when the controlled selected item changes.
   AnimationSpec selection_animation = TweenSpec{.duration = 0.16};
 
-  /// Returns the standalone baseline style.
-  /// @return Default field values; active themes may provide different values.
+  /// Returns the standalone Huxer Design light style.
   static NavigationBarStyle Default();
 
   bool operator==(const NavigationBarStyle&) const = default;
@@ -202,8 +218,10 @@ struct NavigationBarStyle {
 /// style.expanded_min_width = 280.0F;
 /// @endcode
 struct NavigationPaneStyle {
-  /// Background of the vertical navigation pane.
-  Color background = Color::Transparent();
+  /// Container appearance, including optional background filtering.
+  SurfaceStyle surface{
+      .background = Color::Transparent(),
+  };
   /// Typography and unselected label color.
   TextStyle label_style{Font::System(14.0F), Color::Rgb(87, 96, 106)};
   /// Selected label and tintable icon color.
@@ -212,6 +230,18 @@ struct NavigationPaneStyle {
   Color disabled_content = Color::Rgb(31, 35, 40, 0.38F);
   /// Fill of the selected item's animated indicator.
   Color indicator = Color::Rgb(31, 111, 235, 0.12F);
+  /// Preferred indicator dimensions in compact mode, in logical units.
+  Size compact_indicator_size{56.0F, 32.0F};
+  /// Uniform selected-indicator corner radius in logical units.
+  float indicator_corner_radius = 16.0F;
+  /// Optional border on the selected indicator pill.
+  std::optional<Border> indicator_border{};
+  /// Optional shadow on the selected indicator pill.
+  std::optional<Shadow> indicator_shadow{};
+  /// Optional leading vertical accent pill bar drawn with the sliding indicator.
+  std::optional<Brush> indicator_accent_bar{};
+  /// Slides one continuous pill indicator between destinations when enabled.
+  bool sliding_indicator = false;
   /// Outer item spacing in logical units.
   EdgeInsets item_margin = EdgeInsets::Symmetric(8.0F, 0.0F);
   /// Insets around each item's content in logical units.
@@ -226,17 +256,12 @@ struct NavigationPaneStyle {
   float icon_size = 24.0F;
   /// Gap between the icon and expanded label in logical units.
   float icon_spacing = 12.0F;
-  /// Preferred indicator dimensions in compact mode, in logical units.
-  Size compact_indicator_size{56.0F, 32.0F};
-  /// Uniform selected-indicator corner radius in logical units.
-  float indicator_corner_radius = 16.0F;
   /// Optional pointer and keyboard interaction feedback; absence disables the indication.
   std::optional<Indication> indication;
   /// Timing used when the controlled selected item changes.
   AnimationSpec selection_animation = TweenSpec{.duration = 0.16};
 
-  /// Returns the standalone baseline style.
-  /// @return Default field values; active themes may provide different values.
+  /// Returns the standalone Huxer Design light style.
   static NavigationPaneStyle Default();
 
   bool operator==(const NavigationPaneStyle&) const = default;
@@ -264,12 +289,13 @@ struct DrawerMotion {
 /// style.motion = std::nullopt;
 /// @endcode
 struct DrawerStyle {
-  /// Drawer panel background.
-  Color background = Color::White();
+  /// Container appearance, including optional background filtering.
+  SurfaceStyle surface{
+      .background = Color::White(),
+      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.2F), {}, 16.0F, 0.0F},
+  };
   /// Backdrop color used while a modal drawer covers application content.
   Color scrim = Color::Rgb(0, 0, 0, 0.4F);
-  /// Modal panel shadow; persistent inline drawers remain flat.
-  Shadow shadow{Color::Rgb(0, 0, 0, 0.2F), {}, 16.0F, 0.0F};
   /// Preferred panel width in logical units; inline panels may shrink toward minimum_width.
   float preferred_width = 320.0F;
   /// Minimum inline panel width before falling back to modal placement, in logical units.
@@ -285,8 +311,7 @@ struct DrawerStyle {
   /// Optional modal opening and closing timing; absence disables motion.
   std::optional<DrawerMotion> motion = DrawerMotion{};
 
-  /// Returns the standalone baseline style.
-  /// @return Default field values; active themes may provide different values.
+  /// Returns the standalone Huxer Design light style.
   static DrawerStyle Default();
 
   bool operator==(const DrawerStyle&) const = default;

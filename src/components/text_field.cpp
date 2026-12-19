@@ -538,8 +538,11 @@ public:
     const TextFieldVariantStyle next_variant_style = detail::ResolveTextFieldVariantStyle(next_style, next_variant);
     next_style.text_style = node.properties.text_style;
     corner_radii_ = node.properties.corner_radii;
-    if (!initialized_ || text_layout_mode_changed || text_shaping_changed ||
-        next_style.show_label != style_.show_label ||
+    const bool placement_changed = next_style.label_placement != style_.label_placement;
+    if (placement_changed) {
+      label_progress_initialized_ = false;
+    }
+    if (!initialized_ || text_layout_mode_changed || text_shaping_changed || placement_changed ||
         next_style.text_style.font != style_.text_style.font ||
         next_style.label_style.font != style_.label_style.font ||
         next_style.floating_label_style.font != style_.floating_label_style.font ||
@@ -637,10 +640,13 @@ public:
       placeholder_layout_.reset();
       RequestCaretReveal();
     }
-    const float next_validation_width =
+    const float next_supporting_width =
         constraints.HasBoundedWidth() ? std::max(1.0F, constraints.max_width) : std::numeric_limits<float>::infinity();
-    if (next_validation_width != validation_text_layout_width_) {
-      validation_text_layout_width_ = next_validation_width;
+    if (next_supporting_width != supporting_layout_width_) {
+      supporting_layout_width_ = next_supporting_width;
+      if (style_.label_placement == TextFieldLabelPlacement::Above) {
+        label_layout_.reset();
+      }
       validation_layout_.reset();
     }
     EnsureLayouts(ui_window);
@@ -649,11 +655,13 @@ public:
     const Size floating_label_size = floating_label_layout_ ? floating_label_layout_->Measure() : Size{};
     const Size placeholder_size = placeholder_layout_ ? placeholder_layout_->Measure() : Size{};
     const Size validation_size = validation_layout_ ? validation_layout_->Measure() : Size{};
+    const bool above = style_.label_placement == TextFieldLabelPlacement::Above;
+    const Size inline_label = above ? Size{} : label_size;
     const float editor_content_width =
-        std::max({text_size.width, label_size.width, floating_label_size.width, placeholder_size.width}) +
+        std::max({text_size.width, inline_label.width, floating_label_size.width, placeholder_size.width}) +
         IconContentWidth();
-    const float content_width = std::max(editor_content_width, validation_size.width);
-    const float full_editor_height = std::max({text_size.height, label_size.height, placeholder_size.height});
+    const float content_width = std::max({editor_content_width, label_size.width, validation_size.width});
+    const float full_editor_height = std::max({text_size.height, inline_label.height, placeholder_size.height});
     if (node.scroll_state) {
       node.scroll_state->content_width = configuration_.multiline ? text_size.width : SingleLineContentWidth();
       node.scroll_state->content_height = full_editor_height + ValidationAreaHeight();
@@ -673,6 +681,9 @@ public:
         variant_style_.minimum_height + FloatingLabelTopInset() - node.resolved_padding.Vertical();
     const float minimum_editor_height = std::max(0.0F, intrinsic_editor_height);
     editor_height = std::max(editor_height, minimum_editor_height);
+    if (above) {
+      editor_height += AboveLabelHeight();
+    }
     return constraints.Constrain({
         content_width,
         editor_height + ValidationAreaHeight(),
@@ -722,6 +733,10 @@ public:
     const VisualFill& background = disabled_appearance && variant_style_.disabled_background.has_value()
                                        ? *variant_style_.disabled_background
                                        : variant_style_.background;
+    if (enabled && node.interaction.focused && !invalid && variant_style_.focused_shadow) {
+      const auto& shadow = *variant_style_.focused_shadow;
+      context.DrawShadow(editor_frame, shadow.color, shadow.offset, shadow.blur_radius, shadow.spread, corner_radii_);
+    }
     detail::PaintVisualFill(context, editor_frame, background, corner_radii_);
     context.PushClip(editor_frame, corner_radii_);
     context.PushClip(content);
@@ -732,7 +747,7 @@ public:
       }
     }
 
-    const float placeholder_opacity = HasVisualLabel() ? label_progress : 1.0F;
+    const float placeholder_opacity = floating_label_layout_ ? label_progress : 1.0F;
     if (editing_.value.text.empty() && !placeholder_.empty() && placeholder_layout_ && placeholder_opacity > 0.0F) {
       const Size size = placeholder_layout_->Measure();
       const float placeholder_y = TextVerticalOrigin(node, size);
@@ -822,9 +837,8 @@ public:
           const Rect state_layer{state_layer_x, state_layer_y, state_layer_size, state_layer_size};
           Color state_color = icon_color;
           state_color.alpha *= trailing_icon_pressed ? 0.12F : 0.08F;
-          const float corner_radius =
-              std::min(std::max(0.0F, trailing_icon_action_style_.corner_radius), state_layer_size * 0.5F);
-          context.DrawRect(state_layer, state_color, corner_radius);
+          const auto& radii = trailing_icon_action_style_.normal.corner_radii;
+          context.DrawRect(state_layer, state_color, radii.value_or(CornerRadii{}));
         }
       }
       PaintTextFieldIcon(context, *trailing_icon_, IconBounds(node, false), icon_color);
@@ -904,7 +918,18 @@ public:
       }
     }
 
-    if (label_layout_ && floating_label_layout_) {
+    if (label_layout_ && style_.label_placement == TextFieldLabelPlacement::Above) {
+      const float height = label_layout_->Measure().height;
+      if (editor_frame.y - node.bounds.y >= height) {
+        label_style.foreground = ResolveLabelColor(node, invalid, false);
+        context.DrawText(
+            {node.bounds.x, node.bounds.y, node.bounds.width, height},
+            label_,
+            std::move(label_style),
+            TextLayoutOptions{.shaping = text_layout_options_.shaping, .wrap = TextWrap::NoWrap}
+        );
+      }
+    } else if (label_layout_ && floating_label_layout_) {
       TextStyle animated_label_style = label_progress < 0.5F ? std::move(label_style) : std::move(floating_label_style);
       animated_label_style.font = animated_label_style.font.WithSize(
           style_.label_style.font.Size() +
@@ -1483,16 +1508,20 @@ private:
       label_layout_.reset();
       floating_label_layout_.reset();
       laid_out_label_.clear();
-    } else if (!label_layout_ || !floating_label_layout_ || laid_out_label_ != label_) {
+    } else if (!label_layout_ || laid_out_label_ != label_) {
       const TextLayoutOptions label_options{
           .shaping = text_layout_options_.shaping,
           .wrap = TextWrap::NoWrap,
       };
-      label_layout_ = ui_window.CreatePlatformTextLayout(label_, style_.label_style, text_layout_width_, label_options);
-      floating_label_layout_ =
-          ui_window.CreatePlatformTextLayout(label_, style_.floating_label_style, text_layout_width_, label_options);
+      const bool floating = style_.label_placement == TextFieldLabelPlacement::Floating;
+      const float width = floating ? text_layout_width_ : supporting_layout_width_;
+      label_layout_ = ui_window.CreatePlatformTextLayout(label_, style_.label_style, width, label_options);
+      if (floating) {
+        floating_label_layout_ =
+            ui_window.CreatePlatformTextLayout(label_, style_.floating_label_style, width, label_options);
+      }
       laid_out_label_ = label_;
-      if (!label_layout_ || !floating_label_layout_) {
+      if (!label_layout_ || (floating && !floating_label_layout_)) {
         throw std::logic_error("HuxerUI platform does not provide TextField label layout");
       }
     }
@@ -1515,7 +1544,7 @@ private:
       validation_layout_ = ui_window.CreatePlatformTextLayout(
           validation_.message,
           style_.validation_text_style,
-          validation_text_layout_width_,
+          supporting_layout_width_,
           TextLayoutOptions{.shaping = text_layout_options_.shaping, .wrap = TextWrap::Word}
       );
       laid_out_validation_message_ = validation_.message;
@@ -1538,12 +1567,20 @@ private:
   }
 
   bool HasVisualLabel() const {
-    return style_.show_label && !label_.empty();
+    return style_.label_placement != TextFieldLabelPlacement::Hidden && !label_.empty();
+  }
+
+  float AboveLabelHeight() const {
+    return label_layout_ ? label_layout_->Measure().height + std::max(0.0F, style_.label_spacing) : 0.0F;
   }
 
   Rect EditorFrame(const detail::MountedNode& node) const {
     Rect frame = node.bounds;
-    const float label_inset = std::min(frame.height, FloatingLabelTopInset());
+    // A constrained field gives the editor priority over the external label.
+    const float available = std::max(0.0F, frame.height - variant_style_.minimum_height);
+    const float label_inset = style_.label_placement == TextFieldLabelPlacement::Above
+                                  ? std::min(AboveLabelHeight(), available)
+                                  : std::min(frame.height, FloatingLabelTopInset());
     frame.y += label_inset;
     frame.height = std::max(0.0F, frame.height - label_inset);
     const float minimum_height = std::min(frame.height, std::max(0.0F, variant_style_.minimum_height));
@@ -2394,7 +2431,7 @@ private:
       } while (start <= text.size());
     };
     measure_lines(editing_.value.text, style_.text_style);
-    if (HasVisualLabel()) {
+    if (HasVisualLabel() && style_.label_placement == TextFieldLabelPlacement::Floating) {
       measure_lines(label_, style_.label_style);
       measure_lines(label_, style_.floating_label_style);
     }
@@ -2414,7 +2451,7 @@ private:
   }
 
   void UpdateLabelTarget(bool focused) {
-    if (!HasVisualLabel()) {
+    if (!HasVisualLabel() || style_.label_placement != TextFieldLabelPlacement::Floating) {
       label_progress_.Set(0.0F);
       label_progress_initialized_ = true;
       return;
@@ -2482,7 +2519,7 @@ private:
 #endif
   TextLayoutOptions text_layout_options_;
   float text_layout_width_ = std::numeric_limits<float>::infinity();
-  float validation_text_layout_width_ = std::numeric_limits<float>::infinity();
+  float supporting_layout_width_ = std::numeric_limits<float>::infinity();
   bool initialized_ = false;
   bool label_progress_initialized_ = false;
   bool caret_reset_pending_ = true;
@@ -2687,10 +2724,9 @@ TextFieldExtension& FindTextFieldExtension(detail::MountedNode& node) {
 
 void ApplyTextFieldDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment) {
   const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-  const TextFieldStyle style = detail::ResolveStyleOverride<TextFieldStyle>(environment)
-                                   .value_or(detail::DefaultTextFieldStyle(theme));
-  const IconButtonStyle trailing_icon_action_style = detail::ResolveStyleOverride<IconButtonStyle>(environment)
-                                                          .value_or(detail::DefaultIconButtonStyle(theme));
+  const TextFieldStyle style = detail::ResolveStyle(environment, detail::DefaultTextFieldStyle, theme);
+  const IconButtonStyle trailing_icon_action_style =
+      detail::ResolveStyle(environment, detail::DefaultIconButtonStyle, theme);
   const TextFieldVariantStyle& variant_style = detail::ResolveTextFieldVariantStyle(style, style.variant);
   spec.layout_values.insert_or_assign(typeid(detail::TextFieldStyleBinding), detail::MakeErasedLayoutValue(style));
   spec.layout_values.insert_or_assign(typeid(detail::TextFieldTrailingIconActionStyleBinding),

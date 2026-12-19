@@ -71,7 +71,7 @@ Root viewport class (`UseViewportClass()`, computed from `AppOptions::viewport_b
 
 ## Theme, resources, layers, and composables
 
-`MaterialTheme`, `FlatTheme`, their dark variants, and generic `Theme` are `Environment` boundaries with direct `View` content. An explicit `ThemeSpec` defines a complete token and style boundary, while a `ThemeDefinition` carrying component overrides inherits unspecified tokens and styles. Built-in controls project the effective `Theme` during `CompileViewSpec`; reusable components that call `UseTheme()` directly must be composable.
+`MaterialTheme`, `HuxerTheme`, their dark variants, and generic `Theme` are `Environment` boundaries with direct `View` content. An explicit `ThemeSpec` defines a complete token and style boundary, while a `ThemeDefinition` carrying component overrides inherits unspecified tokens and styles. The default light styles and explicit Huxer Design themes use the same component factories. Surface overrides resolve before transient indication layers. Built-in controls project the effective `Theme` during `CompileViewSpec`; reusable components that call `UseTheme()` directly must be composable.
 
 `Text(StringResource)` retains a `StringVariant` (resource ID plus formatting arguments), and `Image(ImageResource)` and resource-backed `VisualFill` retain raw image sources. `CompileViewSpec` resolves strings and selects density/platform image variants through `AppResources` caches. `UseString()` performs immediate lookup inside a composable context.
 

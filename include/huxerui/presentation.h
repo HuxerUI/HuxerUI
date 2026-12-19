@@ -100,16 +100,16 @@ enum class VerticalPlacement {
 
 /// Defines the themed appearance and viewport placement of passive Toast feedback.
 struct ToastStyle {
-  /// Surface fill.
-  VisualFill background = Color::Rgb(31, 35, 40, 0.94F);
+  /// Container appearance, including optional background filtering.
+  SurfaceStyle surface{
+      .background = Color::Rgb(31, 35, 40, 0.94F),
+      .corner_radii = CornerRadii{8.0F},
+      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.24F), {}, 10.0F, 0.0F},
+  };
   /// Message typography and foreground color.
   TextStyle text_style{Font::System(14.0F), Color::White()};
   /// Insets between the message and surface edges.
   EdgeInsets padding = EdgeInsets::Symmetric(16.0F, 12.0F);
-  /// Surface shadow.
-  Shadow shadow{Color::Rgb(0, 0, 0, 0.24F), {}, 10.0F, 0.0F};
-  /// Surface corner radii in DIPs.
-  CornerRadii corner_radii{8.0F};
   /// Minimum surface height in DIPs.
   float minimum_height = 0.0F;
   /// Maximum surface width in DIPs.
@@ -119,9 +119,9 @@ struct ToastStyle {
   /// Vertical viewport placement.
   VerticalPlacement placement = VerticalPlacement::Bottom;
   /// Optional enter and exit motion; std::nullopt disables transitions.
-  std::optional<PresentationMotion> motion;
+  std::optional<PresentationMotion> motion{};
 
-  /// Returns the default Flat Toast appearance.
+  /// Returns the default Huxer Design Toast appearance.
   static ToastStyle Default();
 
   bool operator==(const ToastStyle&) const = default;
@@ -131,8 +131,12 @@ struct ToastStyle {
 ///
 /// The action remains an ordinary Button; these fields only provide its component-specific appearance.
 struct SnackBarStyle {
-  /// Surface fill.
-  VisualFill background = Color::Rgb(31, 35, 40);
+  /// Container appearance, including optional background filtering.
+  SurfaceStyle surface{
+      .background = Color::Rgb(31, 35, 40),
+      .corner_radii = CornerRadii{8.0F},
+      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.24F), {}, 10.0F, 0.0F},
+  };
   /// Message typography and foreground color.
   TextStyle message_style{Font::System(14.0F), Color::White()};
   /// Action label typography and foreground color.
@@ -151,10 +155,6 @@ struct SnackBarStyle {
   EdgeInsets padding = EdgeInsets::Symmetric(16.0F, 8.0F);
   /// Spacing between the message and optional action in DIPs.
   float content_spacing = 8.0F;
-  /// Surface shadow.
-  Shadow shadow{Color::Rgb(0, 0, 0, 0.24F), {}, 10.0F, 0.0F};
-  /// Surface corner radii in DIPs.
-  CornerRadii corner_radii{8.0F};
   /// Minimum surface height in DIPs.
   float minimum_height = 48.0F;
   /// Maximum surface width in DIPs.
@@ -162,9 +162,9 @@ struct SnackBarStyle {
   /// Minimum distance from viewport safe-area edges.
   EdgeInsets viewport_padding = EdgeInsets{16.0F, 16.0F, 24.0F, 16.0F};
   /// Optional enter and exit motion; std::nullopt disables transitions.
-  std::optional<PresentationMotion> motion;
+  std::optional<PresentationMotion> motion{};
 
-  /// Returns the default Flat SnackBar appearance.
+  /// Returns the default Huxer Design SnackBar appearance.
   static SnackBarStyle Default();
 
   bool operator==(const SnackBarStyle&) const = default;
@@ -174,10 +174,12 @@ struct SnackBarStyle {
 struct DialogStyle {
   /// Full-viewport modal barrier fill color.
   Color scrim = Color::Rgb(0, 0, 0, 0.42F);
-  /// Dialog surface fill.
-  VisualFill background = Color::White();
-  /// Dialog surface shadow.
-  Shadow shadow{Color::Rgb(0, 0, 0, 0.24F), {}, 24.0F, 0.0F};
+  /// Container appearance, including optional background filtering.
+  SurfaceStyle surface{
+      .background = Color::White(),
+      .corner_radii = CornerRadii{12.0F},
+      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.24F), {}, 24.0F, 0.0F},
+  };
   /// Title typography and foreground color.
   TextStyle title_style{Font::System(20.0F).WithWeight(FontWeight::Bold), Color::Rgb(31, 35, 40)};
   /// Message typography and foreground color.
@@ -188,8 +190,12 @@ struct DialogStyle {
   TextStyle negative_action_style{Font::System(14.0F), Color::Rgb(31, 35, 40)};
   /// Positive action button fill.
   VisualFill positive_action_background = Color::Rgb(31, 111, 235);
+  /// Optional shadow on the positive action button.
+  std::optional<Shadow> positive_action_shadow{};
   /// Negative action button fill.
   VisualFill negative_action_background = Color::Transparent();
+  /// Optional border on the negative action button.
+  std::optional<Border> negative_action_border{};
   /// Positive action interaction indication.
   Indication positive_action_indication{
       .hover = IndicationLayer{.fill = Color::Rgb(255, 255, 255, 0.1F)},
@@ -216,8 +222,6 @@ struct DialogStyle {
   CornerRadii action_corner_radii{6.0F};
   /// Minimum standard action button height in DIPs.
   float minimum_action_height = 36.0F;
-  /// Dialog surface corner radii in DIPs.
-  CornerRadii corner_radii{12.0F};
   /// Minimum Dialog width in DIPs.
   float minimum_width = 0.0F;
   /// Maximum Dialog width in DIPs.
@@ -235,7 +239,7 @@ struct DialogStyle {
   /// Optional enter and exit motion; std::nullopt disables transitions.
   std::optional<PresentationMotion> motion = PresentationMotion{};
 
-  /// Returns the default Flat Dialog appearance.
+  /// Returns the default Huxer Design Dialog appearance.
   static DialogStyle Default();
 
   bool operator==(const DialogStyle&) const = default;
@@ -245,12 +249,12 @@ struct DialogStyle {
 struct BottomSheetStyle {
   /// Full-viewport modal barrier fill color.
   Color scrim = Color::Rgb(0, 0, 0, 0.42F);
-  /// BottomSheet surface fill.
-  VisualFill background = Color::White();
-  /// BottomSheet surface shadow.
-  Shadow shadow{Color::Rgb(0, 0, 0, 0.22F), {}, 18.0F, 0.0F};
-  /// Surface corner radii, normally applied only to the top edge.
-  CornerRadii corner_radii = CornerRadii::Top(14.0F);
+  /// Container appearance, including optional background filtering.
+  SurfaceStyle surface{
+      .background = Color::White(),
+      .corner_radii = CornerRadii::Top(14.0F),
+      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.22F), {}, 18.0F, 0.0F},
+  };
   /// Drag-handle fill color; transparent disables the visible handle.
   Color drag_handle = Color::Transparent();
   /// Drag-handle dimensions in DIPs.
@@ -264,7 +268,7 @@ struct BottomSheetStyle {
   /// Animation used when the BottomSheet is dismissed.
   AnimationSpec exit = TweenSpec{.duration = 0.18};
 
-  /// Returns the default Flat BottomSheet appearance.
+  /// Returns the default Huxer Design BottomSheet appearance.
   static BottomSheetStyle Default();
 
   bool operator==(const BottomSheetStyle&) const = default;
@@ -273,9 +277,9 @@ struct BottomSheetStyle {
 /// Defines the themed enter and exit motion of Popup content.
 struct PopupStyle {
   /// Optional enter and exit motion; std::nullopt disables transitions.
-  std::optional<PresentationMotion> motion;
+  std::optional<PresentationMotion> motion{};
 
-  /// Returns the default Flat Popup appearance.
+  /// Returns the default Huxer Design Popup appearance.
   static PopupStyle Default();
 
   bool operator==(const PopupStyle&) const = default;
@@ -293,8 +297,12 @@ enum class MenuSeparatorMode {
 
 /// Defines the themed appearance and sizing of Menu content.
 struct MenuStyle {
-  /// Menu surface fill.
-  VisualFill background = Color::White();
+  /// Container appearance, including optional background filtering.
+  SurfaceStyle surface{
+      .background = Color::White(),
+      .corner_radii = CornerRadii{8.0F},
+      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.2F), {}, 16.0F, 0.0F},
+  };
   /// Default item label color.
   Color foreground = Color::Rgb(31, 35, 40);
   /// Default item shortcut label color.
@@ -318,24 +326,22 @@ struct MenuStyle {
   EdgeInsets content_padding = EdgeInsets::All(4.0F);
   /// Insets inside each Menu item.
   EdgeInsets item_padding = EdgeInsets::Symmetric(12.0F, 8.0F);
+  /// Corner radii applied to individual menu items.
+  CornerRadii item_corner_radii{};
   /// Spacing between an item's icon, label, state, and submenu indicator in DIPs.
   float item_content_spacing = 8.0F;
   /// Minimum spacing between an item's content and its shortcut label in DIPs.
   float shortcut_spacing = 24.0F;
   /// Item icon size in DIPs.
   float icon_size = 18.0F;
-  /// Menu surface shadow.
-  Shadow shadow{Color::Rgb(0, 0, 0, 0.2F), {}, 16.0F, 0.0F};
-  /// Menu surface corner radii in DIPs.
-  CornerRadii corner_radii{8.0F};
   /// Minimum Menu width in DIPs.
   float minimum_width = 180.0F;
   /// Minimum item height in DIPs.
   float minimum_item_height = 36.0F;
   /// Optional enter and exit motion; std::nullopt disables transitions.
-  std::optional<PresentationMotion> motion;
+  std::optional<PresentationMotion> motion{};
 
-  /// Returns the default Flat Menu appearance.
+  /// Returns the default Huxer Design Menu appearance.
   static MenuStyle Default();
 
   bool operator==(const MenuStyle&) const = default;
@@ -676,16 +682,16 @@ struct AnchorPlacement {
 
 /// Defines the themed appearance, placement, and timing of Tooltip content.
 struct TooltipStyle {
-  /// Tooltip surface fill.
-  VisualFill background = Color::Rgb(31, 35, 40, 0.94F);
+  /// Container appearance, including optional background filtering.
+  SurfaceStyle surface{
+      .background = Color::Rgb(31, 35, 40, 0.94F),
+      .corner_radii = CornerRadii{4.0F},
+      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.18F), {}, 6.0F, 0.0F},
+  };
   /// Message typography and foreground color.
   TextStyle text_style{Font::System(13.0F), Color::White()};
   /// Insets between the message and surface edges.
   EdgeInsets padding = EdgeInsets::Symmetric(8.0F, 4.0F);
-  /// Tooltip surface shadow.
-  Shadow shadow{Color::Rgb(0, 0, 0, 0.18F), {}, 6.0F, 0.0F};
-  /// Surface corner radii in DIPs.
-  CornerRadii corner_radii{4.0F};
   /// Minimum Tooltip height in DIPs.
   float minimum_height = 24.0F;
   /// Maximum Tooltip width in DIPs.
@@ -705,7 +711,7 @@ struct TooltipStyle {
   /// Visible duration in seconds for a touch-owned Tooltip.
   double touch_show_duration = 1.5;
 
-  /// Returns the default Flat Tooltip appearance.
+  /// Returns the default Huxer Design Tooltip appearance.
   static TooltipStyle Default();
 
   bool operator==(const TooltipStyle&) const = default;

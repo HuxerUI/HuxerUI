@@ -84,8 +84,8 @@ View ThemedScrollBarApp() {
   return Theme {std::move(definition), Scope(DragScrollApp)};
 }
 
-View FlatDarkScrollBarApp() {
-  return huxerui::FlatDarkTheme {Scope(DragScrollApp)};
+View HuxerDarkScrollBarApp() {
+  return huxerui::HuxerDarkTheme {Scope(DragScrollApp)};
 }
 
 View DynamicScrollBarApp() {
@@ -939,13 +939,9 @@ TEST_CASE("TestScrollBarGeometryRenderingAndDragging") {
   const auto vertical_bar = huxerui::detail::ResolveScrollBarGeometry(*vertical.RootNode(), Axis::Vertical);
   REQUIRE(vertical_bar.has_value());
   REQUIRE(vertical_bar->axis == Axis::Vertical);
-  REQUIRE(vertical_bar->track.x == 91.0F);
-  REQUIRE(vertical_bar->track.y == 3.0F);
-  REQUIRE(vertical_bar->track.width == 6.0F);
-  REQUIRE(vertical_bar->track.height == 94.0F);
-  REQUIRE(vertical_bar->thumb.x == 91.0F);
-  REQUIRE(vertical_bar->thumb.y == 3.0F);
-  REQUIRE(vertical_bar->thumb.height == 24.0F);
+  REQUIRE(vertical_bar->style == ThemeDefinitionValue<ScrollBarStyle>(HuxerThemeDefinition()));
+  REQUIRE(vertical_bar->track == Rect{92.5F, 4.0F, 3.5F, 92.0F});
+  REQUIRE(vertical_bar->thumb == Rect{92.5F, 4.0F, 3.5F, 28.0F});
   REQUIRE(ContainsRect(vertical_display, vertical_bar->thumb));
 
   vertical.HandlePointerEvent(
@@ -986,13 +982,14 @@ TEST_CASE("TestScrollBarGeometryRenderingAndDragging") {
           {94.0F, 40.0F},
       }
   );
-  REQUIRE(std::abs(drag_scroll.Offset() - 1671.4286F) < 0.01F);
+  const float expected_offset = 3900.0F * 30.0F / (92.0F - 28.0F);
+  REQUIRE(std::abs(drag_scroll.Offset() - expected_offset) < 0.01F);
   REQUIRE(drag_item_clicks == 0);
   REQUIRE(drag_item_cancels == 0);
   vertical.BuildFrame();
   const auto moved_vertical_bar = huxerui::detail::ResolveScrollBarGeometry(*vertical.RootNode(), Axis::Vertical);
   REQUIRE(moved_vertical_bar.has_value());
-  REQUIRE(std::abs(moved_vertical_bar->thumb.y - 33.0F) < 0.01F);
+  REQUIRE(std::abs(moved_vertical_bar->thumb.y - 34.0F) < 0.01F);
 
   TestPlatform horizontal_platform{platform.platform_resources};
   UiWindow horizontal{HorizontalDragScrollApp, horizontal_platform};
@@ -1001,11 +998,8 @@ TEST_CASE("TestScrollBarGeometryRenderingAndDragging") {
   const auto horizontal_bar = huxerui::detail::ResolveScrollBarGeometry(*horizontal.RootNode(), Axis::Horizontal);
   REQUIRE(horizontal_bar.has_value());
   REQUIRE(horizontal_bar->axis == Axis::Horizontal);
-  REQUIRE(horizontal_bar->track.x == 3.0F);
-  REQUIRE(horizontal_bar->track.y == 31.0F);
-  REQUIRE(horizontal_bar->track.width == 94.0F);
-  REQUIRE(horizontal_bar->track.height == 6.0F);
-  REQUIRE(horizontal_bar->thumb.width == 24.0F);
+  REQUIRE(horizontal_bar->track == Rect{4.0F, 32.5F, 92.0F, 3.5F});
+  REQUIRE(horizontal_bar->thumb == Rect{4.0F, 32.5F, 28.0F, 3.5F});
   REQUIRE(ContainsRect(horizontal_display, horizontal_bar->thumb));
 
   horizontal.HandlePointerEvent(
@@ -1029,7 +1023,7 @@ TEST_CASE("TestScrollBarGeometryRenderingAndDragging") {
           {40.0F, 34.0F},
       }
   );
-  REQUIRE(std::abs(horizontal_drag_scroll.Offset() - 1671.4286F) < 0.01F);
+  REQUIRE(std::abs(horizontal_drag_scroll.Offset() - expected_offset) < 0.01F);
 
   TestPlatform short_content_platform{platform.platform_resources};
   UiWindow short_content{ShortScrollBarApp, short_content_platform};
@@ -1066,7 +1060,7 @@ TEST_CASE("TestScrollBarGeometryRenderingAndDragging") {
   REQUIRE(themed_bar->style.corner_radius == 4.5F);
 
   TestPlatform dark_platform{platform.platform_resources};
-  UiWindow dark{FlatDarkScrollBarApp, dark_platform};
+  UiWindow dark{HuxerDarkScrollBarApp, dark_platform};
   dark.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
   dark.BuildFrame();
   const auto* dark_root = dark.RootNode();
@@ -1074,9 +1068,9 @@ TEST_CASE("TestScrollBarGeometryRenderingAndDragging") {
   REQUIRE(dark_root->children.size() == 1);
   const auto dark_bar = FindScrollBarGeometry(*dark_root);
   REQUIRE(dark_bar.has_value());
-  const ThemeSpec dark_theme = huxerui::FlatDarkThemeSpec();
+  const ThemeSpec dark_theme = huxerui::HuxerDarkThemeSpec();
   REQUIRE(dark_bar->style.thumb_color.red == dark_theme.colors.on_surface.red);
-  REQUIRE(dark_bar->style.thumb_color.alpha == 0.55F);
+  REQUIRE(dark_bar->style.thumb_color.alpha == 0.18F);
   REQUIRE(dark_bar->style.fade_in_duration == static_cast<float>(dark_theme.motion.fast));
 
   alternate_scroll_bar_style = State<bool>{};
@@ -1118,20 +1112,21 @@ TEST_CASE("TestFrameClockAndScrollBarAutoHide") {
   REQUIRE(geometry.has_value());
   REQUIRE(ContainsRect(initial, geometry->thumb));
   REQUIRE(runtime.LastCommit().next_frame_deadline.has_value());
-  REQUIRE(std::abs(*runtime.LastCommit().next_frame_deadline - 0.7) < 0.001);
+  const auto& style = geometry->style;
+  REQUIRE(std::abs(*runtime.LastCommit().next_frame_deadline - style.fade_out_delay) < 0.001);
 
-  platform.AdvanceTime(0.7);
+  platform.AdvanceTime(style.fade_out_delay);
   runtime.BuildFrame();
   REQUIRE(runtime.LastCommit().next_frame_deadline == platform.current_time);
 
-  platform.AdvanceTime(0.11);
+  platform.AdvanceTime(style.fade_out_duration * 0.5);
   const FlattenedScene& fading = runtime.BuildFrame();
   const auto fading_alpha = RectAlpha(fading, geometry->thumb);
   REQUIRE(fading_alpha.has_value());
   REQUIRE(*fading_alpha > 0.0F);
   REQUIRE(*fading_alpha < geometry->style.thumb_color.alpha);
 
-  platform.AdvanceTime(0.11);
+  platform.AdvanceTime(style.fade_out_duration * 0.5);
   const FlattenedScene& hidden = runtime.BuildFrame();
   REQUIRE(!ContainsRect(hidden, geometry->thumb));
 
@@ -1146,7 +1141,7 @@ TEST_CASE("TestFrameClockAndScrollBarAutoHide") {
       }
   );
   runtime.BuildFrame();
-  platform.AdvanceTime(0.12);
+  platform.AdvanceTime(style.fade_in_duration);
   const FlattenedScene& shown = runtime.BuildFrame();
   const auto shown_geometry = huxerui::detail::ResolveScrollBarGeometry(*runtime.RootNode(), Axis::Vertical);
   REQUIRE(shown_geometry.has_value());
@@ -1172,9 +1167,9 @@ TEST_CASE("TestFrameClockAndScrollBarAutoHide") {
       }
   );
   runtime.BuildFrame();
-  platform.AdvanceTime(0.7);
+  platform.AdvanceTime(style.fade_out_delay);
   runtime.BuildFrame();
-  platform.AdvanceTime(0.22);
+  platform.AdvanceTime(style.fade_out_duration);
   const FlattenedScene& hidden_after_exit = runtime.BuildFrame();
   REQUIRE(!ContainsRect(hidden_after_exit, shown_geometry->thumb));
 }

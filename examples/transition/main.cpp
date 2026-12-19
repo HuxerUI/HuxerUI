@@ -14,7 +14,7 @@ namespace {
 using namespace huxerui;
 
 ThemeDefinition StudioTheme(bool daylight) {
-  auto theme = daylight ? FlatLightThemeSpec() : FlatDarkThemeSpec();
+  auto theme = daylight ? HuxerLightThemeSpec() : HuxerDarkThemeSpec();
   theme.colors.primary = daylight ? Color::Rgb(158, 62, 30) : Color::Rgb(187, 168, 255);
   theme.colors.on_primary = daylight ? Color::White() : Color::Rgb(24, 15, 48);
   theme.colors.background = daylight ? Color::Rgb(247, 241, 230) : Color::Rgb(12, 13, 22);
@@ -25,7 +25,7 @@ ThemeDefinition StudioTheme(bool daylight) {
   theme.colors.outline = daylight ? Color::Rgb(89, 67, 45, 0.17F) : Color::Rgb(218, 207, 255, 0.15F);
   theme.shapes.medium = 14.0F;
   theme.shapes.large = 24.0F;
-  return FlatThemeDefinition(theme);
+  return HuxerThemeDefinition(theme);
 }
 
 View Artwork(bool daylight, bool destination) {

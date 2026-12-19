@@ -401,16 +401,22 @@ void detail::TextInteraction::PaintTextSelectionOverlay() {
     if (overlay.toolbar_rect.IsEmpty()) {
       return;
     }
-    context.DrawShadow(
-        overlay.toolbar_rect,
-        overlay.toolbar_shadow.color,
-        overlay.toolbar_shadow.offset,
-        overlay.toolbar_shadow.blur_radius,
-        overlay.toolbar_shadow.spread,
-        overlay.toolbar_corner_radii
-    );
-    detail::PaintVisualFill(context, overlay.toolbar_rect, overlay.toolbar_background, overlay.toolbar_corner_radii);
-    context.PushClip(overlay.toolbar_rect, overlay.toolbar_corner_radii);
+    const auto& surface = overlay.toolbar_surface;
+    const Rect bounds = overlay.toolbar_rect;
+    const auto radii = surface.corner_radii.value_or(CornerRadii{});
+    if (const auto& shadow = surface.shadow) {
+      context.DrawShadow(bounds, shadow->color, shadow->offset, shadow->blur_radius, shadow->spread, radii);
+    }
+    if (surface.backdrop) {
+      context.DrawBackdrop(bounds, *surface.backdrop, radii);
+    }
+    if (surface.background) {
+      detail::PaintVisualFill(context, bounds, *surface.background, radii);
+    }
+    if (const auto& border = surface.border) {
+      context.DrawBorder(bounds, border->color, StrokeStyle{.width = border->width}, radii);
+    }
+    context.PushClip(bounds, radii);
     for (std::size_t index = 0; index < overlay.action_rects.size(); ++index) {
       if (index < overlay.action_indications.size() && overlay.action_indications[index]) {
         overlay.action_indications[index]->Paint(context, overlay.action_rects[index], CornerRadii{},
@@ -662,11 +668,12 @@ void detail::TextInteraction::PaintTextSelectionOverlay() {
     toolbar_y = std::max(minimum_toolbar_y, keyboard->y - viewport_padding - toolbar_height);
   }
   overlay.toolbar_rect = {toolbar_x, toolbar_y, toolbar_width, toolbar_height};
-  overlay.toolbar_background = detail::ResolveVisualFill(menu_style.background, *runtime_state_.app_resources_, locale);
+  overlay.toolbar_surface = menu_style.surface;
+  if (const auto& background = menu_style.surface.background) {
+    overlay.toolbar_surface.background = detail::ResolveVisualFill(*background, *runtime_state_.app_resources_, locale);
+  }
   overlay.toolbar_separator = menu_style.separator_color;
-  overlay.toolbar_shadow = menu_style.shadow;
   overlay.toolbar_separator_padding = menu_style.separator_padding;
-  overlay.toolbar_corner_radii = menu_style.corner_radii;
   overlay.toolbar_separator_thickness = menu_style.separator_thickness;
   overlay.toolbar_separators =
       menu_style.separator_mode == MenuSeparatorMode::BetweenItems && menu_style.separator_thickness > 0.0F;

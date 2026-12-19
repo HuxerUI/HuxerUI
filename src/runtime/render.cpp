@@ -306,7 +306,7 @@ std::vector<RenderClip> ResolveChildClips(const MountedNode& node) {
     clips.push_back(InternalAccess::RenderClipShape(shape));
   }
   if (node.properties.clip_children) {
-    const CornerRadii corner_radii = NormalizeCornerRadii(node.bounds, node.resolved_corner_radii);
+    const CornerRadii corner_radii = NormalizeCornerRadii(node.bounds, node.resolved_surface.corner_radii);
     if (corner_radii.IsUniform()) {
       clips.emplace_back(PushClipCommand{node.bounds, corner_radii.top_left});
     } else {
@@ -624,11 +624,11 @@ struct ForegroundContext {
 };
 
 ForegroundContext ResolveForeground(MountedNode& node, ForegroundContext inherited) {
-  const auto local = node.foreground_indication
-                         ? ResolveIndicationForeground(*node.foreground_indication, node.interaction)
-                         : std::nullopt;
+  const bool has_foreground = node.surface_indication && HasIndicationForeground(*node.surface_indication);
+  const auto* layer = has_foreground ? ActiveIndicationLayer(*node.surface_indication, node.interaction) : nullptr;
+  const auto local = layer ? layer->foreground : std::nullopt;
   // An independent activation target starts its own feedback while keeping the ordinary inherited color.
-  if (node.foreground_indication || (inherited.indication &&
+  if (has_foreground || (inherited.indication &&
       (!node.interaction.enabled || node.activation || HasEventBinding<ViewEvents::Click>(node.event_bindings)))) {
     inherited.indication = local;
   }
@@ -636,7 +636,7 @@ ForegroundContext ResolveForeground(MountedNode& node, ForegroundContext inherit
   if (node.properties.inherit_foreground && !color) {
     color = inherited.indication ? inherited.indication : inherited.normal;
   }
-  if (color && node.kind != NodeKind::Text && (node.kind != NodeKind::Image || !node.image_properties.IsVector())) {
+  if (color && node.text.PlainText().empty() && !node.image_properties.IsVector()) {
     color.reset();
   }
   if (node.resolved_foreground != color) {
@@ -725,7 +725,7 @@ void PaintFocusRing(const MountedNode& node, PaintContext& context) {
   const Rect frame = node.indication_bounds_override.value_or(node.bounds);
   const float width = std::max(0.0F, ring.width);
   const float outset = std::max(0.0F, ring.offset) + width;
-  CornerRadii radii = node.resolved_corner_radii;
+  CornerRadii radii = node.resolved_surface.corner_radii;
   radii.top_left += outset;
   radii.top_right += outset;
   radii.bottom_right += outset;
@@ -799,34 +799,33 @@ void RecordNodePaint(MountedNode& node) {
     );
     std::optional<VisualFill> background = node.properties.background;
     TextStyle text_style = node.properties.text_style;
-    if (node.applies_disabled_appearance) {
-      if (node.properties.disabled_background.has_value()) {
-        background = node.properties.disabled_background;
-      }
-      if (node.properties.disabled_foreground.has_value()) {
-        text_style.foreground = *node.properties.disabled_foreground;
-      }
+    const auto* disabled = node.DisabledSurface();
+    if (disabled && disabled->background) {
+      background = disabled->background;
+    }
+    if (disabled && disabled->foreground) {
+      text_style.foreground = *disabled->foreground;
     }
     if (node.resolved_foreground) {
       text_style.foreground = *node.resolved_foreground;
     }
-    if (node.properties.shadow.has_value() && node.properties.shadow->color.alpha > 0.0F) {
-      const Shadow& shadow = *node.properties.shadow;
-      content.DrawShadow(bounds, shadow.color, shadow.offset, shadow.blur_radius, shadow.spread,
-                         node.resolved_corner_radii);
+    const auto& [border, radii, shadow] = node.resolved_surface;
+    if (shadow && shadow->color.alpha > 0.0F) {
+      content.DrawShadow(bounds, shadow->color, shadow->offset, shadow->blur_radius, shadow->spread, radii);
     }
-    if (node.properties.backdrop.has_value()) {
-      content.DrawBackdrop(bounds, *node.properties.backdrop, node.resolved_corner_radii);
+    const auto* layer = node.surface_indication ? ActiveIndicationLayer(*node.surface_indication, node.interaction)
+                                                : nullptr;
+    const auto& backdrop = disabled && disabled->backdrop ? disabled->backdrop
+                           : layer && layer->backdrop ? layer->backdrop : node.properties.backdrop;
+    if (backdrop) {
+      content.DrawBackdrop(bounds, *backdrop, radii);
     }
     if (background.has_value()) {
-      PaintVisualFill(content, node.kind == NodeKind::Divider ? node.ContentBounds() : bounds, *background,
-                      node.resolved_corner_radii);
+      PaintVisualFill(content, node.kind == NodeKind::Divider ? node.ContentBounds() : bounds, *background, radii);
     }
     PaintNodeExtensionsBehindContent(node, content);
-    if (node.resolved_border.has_value() && node.resolved_border->color.alpha > 0.0F &&
-        node.resolved_border->width > 0.0F) {
-      content.DrawBorder(bounds, node.resolved_border->color, StrokeStyle{.width = node.resolved_border->width},
-                         node.resolved_corner_radii);
+    if (border && border->color.alpha > 0.0F && border->width > 0.0F) {
+      content.DrawBorder(bounds, border->color, StrokeStyle{.width = border->width}, radii);
     }
     if (node.kind == NodeKind::Text) {
       if (node.image_properties.HasValue() || node.layout_values.contains(typeid(LabelContentMetrics))) {

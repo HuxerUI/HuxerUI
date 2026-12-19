@@ -24,13 +24,13 @@ const std::array<Story, 2> stories{{
 }};
 
 ThemeDefinition ReadingTheme() {
-  auto theme = FlatLightThemeSpec();
+  auto theme = HuxerLightThemeSpec();
   theme.colors.primary = Color::Rgb(47, 107, 102);
   theme.colors.background = Color::Rgb(245, 242, 235);
   theme.colors.surface = Color::Rgb(255, 253, 248);
   theme.colors.on_surface = Color::Rgb(37, 47, 45);
   theme.colors.on_surface_variant = Color::Rgb(104, 113, 105);
-  return FlatThemeDefinition(theme);
+  return HuxerThemeDefinition(theme);
 }
 
 TweenSpec Timing(bool slow) { return {slow ? 2.4 : 0.7, Easing::EaseInOut}; }

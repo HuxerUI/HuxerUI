@@ -60,6 +60,8 @@ struct TypographyScheme {
 
   /// Family used by theme-derived text; role sizes and component emphasis remain independent.
   FontFamily family = FontFamily::System();
+  FontWeight title_weight = FontWeight::Regular;
+  FontWeight label_weight = FontWeight::Regular;
 
   bool operator==(const TypographyScheme&) const = default;
 };
@@ -126,57 +128,60 @@ struct ThemeSpec {
   bool operator==(const ThemeSpec&) const = default;
 };
 
+/// Button surfaces, label metrics and transient feedback.
 struct ButtonStyle {
-  VisualFill background = Color::Rgb(31, 111, 235);
+  /// Base appearance before local modifiers and interaction feedback.
+  SurfaceStyle normal{};
+  /// Overrides applied at the disabled boundary.
+  SurfaceStyle disabled{};
   TextStyle label_style{Font::System(14.0F), Color::White()};
-  VisualFill disabled_background = Color::Rgb(31, 35, 40, 0.1F);
-  Color disabled_label = Color::Rgb(31, 35, 40, 0.38F);
   EdgeInsets padding = EdgeInsets::Symmetric(14.0F, 8.0F);
   float minimum_width = 0.0F;
   float minimum_height = 0.0F;
-  CornerRadii corner_radii{8.0F};
   std::optional<Indication> indication{};
 
+  /// Returns the default Huxer Design button style.
   static ButtonStyle Default();
 
   bool operator==(const ButtonStyle&) const = default;
 };
 
+/// Icon button surfaces and independent hit and feedback dimensions.
 struct IconButtonStyle {
-  Color foreground = Color::Rgb(31, 35, 40);
-  Color disabled_foreground = Color::Rgb(31, 35, 40, 0.38F);
+  /// Base appearance including the icon tint.
+  SurfaceStyle normal{};
+  /// Overrides applied at the disabled boundary.
+  SurfaceStyle disabled{};
   float icon_size = 20.0F;
   float minimum_interactive_size = 40.0F;
   float state_layer_size = 32.0F;
-  float corner_radius = 4.0F;
   std::optional<Indication> indication;
 
+  /// Returns the default Huxer Design icon button style.
   static IconButtonStyle Default();
 
   bool operator==(const IconButtonStyle&) const = default;
 };
 
+/// Chip surfaces are applied in declaration order for the current selection and enabled state.
 struct ChipStyle {
-  VisualFill background = Color::White();
-  VisualFill selected_background = Color::Rgb(31, 111, 235);
+  /// Base appearance shared by all chips.
+  SurfaceStyle normal{};
+  /// Overrides for a selected chip.
+  SurfaceStyle selected{};
+  /// Overrides at the disabled boundary, regardless of selection.
+  SurfaceStyle disabled{};
+  /// Additional overrides when both disabled and selected.
+  SurfaceStyle disabled_selected{};
   TextStyle label_style{Font::System(14.0F), Color::Rgb(31, 35, 40)};
-  Color selected_label = Color::White();
-  VisualFill disabled_background = Color::Rgb(31, 35, 40, 0.08F);
-  VisualFill disabled_selected_background = Color::Rgb(31, 35, 40, 0.12F);
-  Color disabled_label = Color::Rgb(31, 35, 40, 0.38F);
-  Color disabled_selected_label = Color::Rgb(31, 35, 40, 0.38F);
-  Border border{Color::Rgb(31, 35, 40, 0.24F), 1.0F};
-  std::optional<Border> selected_border;
-  Border disabled_border{Color::Rgb(31, 35, 40, 0.12F), 1.0F};
-  std::optional<Border> disabled_selected_border;
   EdgeInsets padding = EdgeInsets::Symmetric(12.0F, 5.0F);
   float icon_size = 16.0F;
   float icon_spacing = 8.0F;
   float minimum_height = 28.0F;
-  CornerRadii corner_radii{14.0F};
   std::optional<Indication> indication;
   std::optional<Indication> selected_indication;
 
+  /// Returns the default Huxer Design chip style.
   static ChipStyle Default();
 
   bool operator==(const ChipStyle&) const = default;
@@ -192,20 +197,28 @@ struct DividerStyle {
 };
 
 struct SegmentedButtonStyle {
+  std::optional<VisualFill> track_background{};
+  std::optional<Border> track_border{};
+  CornerRadii corner_radii{8.0F};
+  std::optional<Shadow> track_shadow{};
+  std::optional<BackdropFilter> track_backdrop{};
+  EdgeInsets track_padding{};
   VisualFill background = Color::White();
   VisualFill selected_background = Color::Rgb(31, 111, 235);
   TextStyle label_style{Font::System(14.0F), Color::Rgb(31, 35, 40)};
   Color selected_label = Color::White();
   Border border{Color::Rgb(31, 35, 40, 0.24F), 1.0F};
   Border selected_border{Color::Rgb(31, 111, 235), 1.0F};
+  std::optional<CornerRadii> segment_corner_radii{};
+  std::optional<Shadow> selected_shadow{};
   EdgeInsets padding = EdgeInsets::Symmetric(14.0F, 7.0F);
   float icon_size = 16.0F;
   float icon_spacing = 8.0F;
   float minimum_segment_width = 48.0F;
   float minimum_height = 32.0F;
-  CornerRadii corner_radii{8.0F};
   std::optional<Indication> indication;
   std::optional<Indication> selected_indication;
+  std::optional<AnimationSpec> selection_animation{};
 
   static SegmentedButtonStyle Default();
 
@@ -217,16 +230,27 @@ enum class TabIndicatorSizing {
   Content,
 };
 
+enum class TabIndicatorStyle {
+  Underline,
+  Pill,
+};
+
 struct TabsStyle {
   VisualFill background = Color::Transparent();
+  std::optional<Border> container_border{};
+  CornerRadii container_corner_radii{};
+  EdgeInsets container_padding{};
   TextStyle label_style{Font::System(14.0F), Color::Rgb(31, 35, 40)};
   Color selected_label = Color::Rgb(31, 111, 235);
   Color disabled_label = Color::Rgb(31, 35, 40, 0.38F);
-  Color indicator = Color::Rgb(31, 111, 235);
+  TabIndicatorStyle indicator_style = TabIndicatorStyle::Underline;
+  Brush indicator = Color::Rgb(31, 111, 235);
   TabIndicatorSizing indicator_sizing = TabIndicatorSizing::Item;
   float indicator_min_width = 0.0F;
   float indicator_height = 2.0F;
   float indicator_corner_radius = 1.0F;
+  std::optional<Border> indicator_border{};
+  std::optional<Shadow> indicator_shadow{};
   Color divider_color = Color::Transparent();
   float divider_height = 0.0F;
   EdgeInsets item_padding = EdgeInsets::Symmetric(12.0F, 8.0F);
@@ -236,7 +260,7 @@ struct TabsStyle {
   float minimum_height = 36.0F;
   bool expand_items = false;
   std::optional<Indication> indication;
-  double indicator_animation_duration = 0.16;
+  AnimationSpec indicator_motion = TweenSpec{.duration = 0.16};
 
   static TabsStyle Default();
 
@@ -266,8 +290,18 @@ struct SelectStyle {
   VisualFill background = Color::White();
   Color foreground = Color::Rgb(31, 35, 40);
   Border border{Color::Rgb(87, 96, 106, 0.55F), 1.0F};
+  /// Inner border shown when the trigger has visible focus. Invalid choices retain their error color.
+  std::optional<Border> focused_border{};
+  std::optional<Shadow> trigger_shadow{};
+  /// Optional replacement for the theme focus ring around the trigger.
+  std::optional<FocusRing> focus_ring{};
   Color indicator = Color::Rgb(87, 96, 106);
-  VisualFill popup_background = Color::White();
+  /// Surface of the choices popup.
+  SurfaceStyle popup_surface{
+      .background = Color::White(),
+      .corner_radii = CornerRadii{6.0F},
+      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.2F), {}, 8.0F, 0.0F},
+  };
   Color active_item_background = Color::Rgb(31, 111, 235, 0.10F);
   Color selected_item_background = Color::Rgb(31, 111, 235, 0.14F);
   Color validation_error = Color::Rgb(207, 34, 46);
@@ -275,7 +309,6 @@ struct SelectStyle {
   EdgeInsets trigger_padding = EdgeInsets::Symmetric(12.0F, 8.0F);
   EdgeInsets item_padding = EdgeInsets::Symmetric(12.0F, 8.0F);
   EdgeInsets popup_padding;
-  Shadow popup_shadow{Color::Rgb(0, 0, 0, 0.2F), {}, 8.0F, 0.0F};
   float content_spacing = 8.0F;
   float validation_spacing = 4.0F;
   float minimum_width = 120.0F;
@@ -284,7 +317,6 @@ struct SelectStyle {
   float maximum_popup_height = 320.0F;
   float indicator_size = 16.0F;
   CornerRadii corner_radii{6.0F};
-  CornerRadii popup_corner_radii{6.0F};
   std::optional<Indication> indication;
   std::optional<Indication> item_indication;
 
@@ -302,6 +334,7 @@ struct DatePickerStyle {
   Color selected_foreground = Color::White();
   Color hover_background = Color::Rgb(31, 111, 235, 0.08F);
   std::optional<Border> border = Border{Color::Rgb(31, 35, 40, 0.18F), 1.0F};
+  std::optional<Shadow> shadow{};
   Color validation_error = Color::Rgb(207, 34, 46);
   TextStyle title_style{Font::System(16.0F).WithWeight(FontWeight::Medium), Color::Rgb(31, 35, 40)};
   TextStyle weekday_style{Font::System(12.0F), Color::Rgb(87, 96, 106)};
@@ -339,6 +372,7 @@ struct TimePickerStyle {
   Border period_border{Color::Rgb(31, 35, 40, 0.18F), 1.0F};
   Color hand = Color::Rgb(31, 111, 235);
   std::optional<Border> border = Border{Color::Rgb(31, 35, 40, 0.18F), 1.0F};
+  std::optional<Shadow> shadow{};
   Color validation_error = Color::Rgb(207, 34, 46);
   TextStyle header_style{Font::System(32.0F), Color::Rgb(31, 35, 40)};
   TextStyle period_style{Font::System(12.0F).WithWeight(FontWeight::Medium), Color::Rgb(87, 96, 106)};
@@ -374,16 +408,28 @@ struct TextFieldVariantStyle {
   Color hovered_border = Color::Rgb(31, 35, 40);
   Color focused_border = Color::Rgb(31, 111, 235);
   Color disabled_border = Color::Rgb(31, 35, 40, 0.12F);
+  /// Outer shadow shown while the field is focused, enabled and valid.
+  std::optional<Shadow> focused_shadow{};
   CornerRadii corner_radii{6.0F};
   float minimum_height = 36.0F;
 
   bool operator==(const TextFieldVariantStyle&) const = default;
 };
 
+/// Placement of the visual label supplied to a text field.
+enum class TextFieldLabelPlacement {
+  /// Move the label from the empty editor to the top edge on focus or input.
+  Floating,
+  /// Keep the label above the editor without interrupting the outline.
+  Above,
+  /// Expose the label only to accessibility services.
+  Hidden,
+};
+
 struct TextFieldStyle {
   TextFieldVariant variant = TextFieldVariant::Standard;
-  // Visual label presentation is independent from the label exposed through accessibility semantics.
-  bool show_label = true;
+  /// Controls the visual label independently of the accessibility label.
+  TextFieldLabelPlacement label_placement = TextFieldLabelPlacement::Floating;
   TextFieldVariantStyle standard{.corner_radii = {}, .minimum_height = 40.0F};
   TextFieldVariantStyle filled{
       .background = Color::Rgb(239, 241, 243),
@@ -445,15 +491,18 @@ struct TextFieldStyle {
 /// theme.Set(style);
 /// @endcode
 struct ComboBoxStyle {
-  VisualFill popup_background = Color::White();
+  /// Surface of the choices popup.
+  SurfaceStyle popup_surface{
+      .background = Color::White(),
+      .corner_radii = CornerRadii{6.0F},
+      .shadow = Shadow{Color::Rgb(0, 0, 0, 0.2F), {}, 8.0F, 0.0F},
+  };
   Color foreground = Color::Rgb(31, 35, 40);
   Color active_item_background = Color::Rgb(31, 111, 235, 0.10F);
   EdgeInsets item_padding = EdgeInsets::Symmetric(12.0F, 8.0F);
   EdgeInsets popup_padding;
-  Shadow popup_shadow{Color::Rgb(0, 0, 0, 0.2F), {}, 8.0F, 0.0F};
   float minimum_item_height = 36.0F;
   float maximum_popup_height = 320.0F;
-  CornerRadii popup_corner_radii{6.0F};
   std::optional<Indication> item_indication;
 
   static ComboBoxStyle Default();
@@ -501,22 +550,25 @@ struct SwitchStyle {
   float minimum_interactive_height = 24.0F;
   float state_layer_size = 24.0F;
   Color unchecked_track = Color::Rgb(87, 96, 106, 0.38F);
-  Color checked_track = Color::Rgb(31, 111, 235);
+  Brush checked_track = Color::Rgb(31, 111, 235);
   Color unchecked_track_border = Color::Transparent();
   Color checked_track_border = Color::Transparent();
+  float track_border_width = 0.0F;
+  float corner_radius = 12.0F;
   Color unchecked_thumb = Color::White();
   Color checked_thumb = Color::White();
+  float unchecked_thumb_radius = 8.0F;
+  float checked_thumb_radius = 8.0F;
+  std::optional<Border> thumb_border{};
+  std::optional<Shadow> thumb_shadow{};
+  float pressed_thumb_extension = 0.0F;
   Color disabled_unchecked_track = Color::Rgb(31, 35, 40, 0.12F);
   Color disabled_checked_track = Color::Rgb(31, 35, 40, 0.12F);
   Color disabled_unchecked_track_border = Color::Rgb(31, 35, 40, 0.12F);
   Color disabled_checked_track_border = Color::Transparent();
   Color disabled_unchecked_thumb = Color::Rgb(31, 35, 40, 0.38F);
   Color disabled_checked_thumb = Color::Rgb(31, 35, 40, 0.38F);
-  float unchecked_thumb_radius = 8.0F;
-  float checked_thumb_radius = 8.0F;
-  float track_border_width = 0.0F;
-  float corner_radius = 12.0F;
-  double animation_duration = 0.2;
+  AnimationSpec motion = TweenSpec{.duration = 0.2};
 
   static SwitchStyle Default();
 
@@ -580,7 +632,7 @@ struct ProgressBarStyle {
   float width = 160.0F;
   float height = 4.0F;
   Color track_color = Color::Rgb(87, 96, 106, 0.16F);
-  Color indicator_color = Color::Rgb(31, 111, 235);
+  Brush indicator = Color::Rgb(31, 111, 235);
   float corner_radius = 2.0F;
   float track_gap = 0.0F;
   float stop_indicator_size = 0.0F;
@@ -599,8 +651,10 @@ struct SliderStyle {
   float height = 32.0F;
   float track_height = 4.0F;
   Color inactive_track = Color::Rgb(87, 96, 106, 0.2F);
-  Color active_track = Color::Rgb(31, 111, 235);
+  Brush active_track = Color::Rgb(31, 111, 235);
   Color thumb = Color::Rgb(31, 111, 235);
+  std::optional<Border> thumb_border{};
+  std::optional<Shadow> thumb_shadow{};
   Color stop_indicator = Color::Rgb(31, 111, 235);
   Color active_tick = Color::Rgb(218, 225, 232);
   Color inactive_tick = Color::Rgb(31, 111, 235);
@@ -679,7 +733,7 @@ struct SpinBoxStyle {
   /// Interval in seconds between consecutive auto-repeat steps while holding a button; must be positive and finite.
   double repeat_interval = 0.075;
 
-  /// Returns the default flat light SpinBoxStyle.
+  /// Returns the default Huxer Design light SpinBoxStyle.
   static SpinBoxStyle Default();
 
   bool operator==(const SpinBoxStyle&) const = default;
@@ -726,7 +780,7 @@ struct BreadcrumbStyle {
   /// Optional hover/press indication layer applied to interactive items and the overflow trigger.
   std::optional<Indication> indication;
 
-  /// Returns the default flat light BreadcrumbStyle.
+  /// Returns the default Huxer Design light BreadcrumbStyle.
   static BreadcrumbStyle Default();
 
   bool operator==(const BreadcrumbStyle&) const = default;
@@ -767,15 +821,28 @@ public:
   Theme(ThemeDefinition definition, View content);
 };
 
-ThemeSpec FlatLightThemeSpec();
+/// Controls the materials generated by Huxer Design.
+struct HuxerThemeOptions {
+  /// Use translucent, blurred floating surfaces. Disable to use opaque surfaces without background filtering.
+  bool glass = true;
 
-ThemeSpec FlatDarkThemeSpec();
+  bool operator==(const HuxerThemeOptions&) const = default;
+};
 
-ThemeDefinition FlatThemeDefinition(ThemeSpec theme);
+/// Returns the default light Huxer Design palette, typography and interaction settings.
+ThemeSpec HuxerLightThemeSpec();
 
-ThemeDefinition FlatThemeDefinition();
+/// Returns the dark Huxer Design palette, typography and interaction settings.
+ThemeSpec HuxerDarkThemeSpec();
 
-ThemeDefinition FlatDarkThemeDefinition();
+/// Builds Huxer Design component styles using the supplied tokens and material options.
+ThemeDefinition HuxerThemeDefinition(ThemeSpec theme, HuxerThemeOptions options = {});
+
+/// Returns the default light Huxer Design theme.
+ThemeDefinition HuxerThemeDefinition();
+
+/// Returns the default dark Huxer Design theme.
+ThemeDefinition HuxerDarkThemeDefinition();
 
 ThemeSpec MaterialLightThemeSpec();
 
@@ -787,15 +854,20 @@ ThemeDefinition MaterialThemeDefinition();
 
 ThemeDefinition MaterialDarkThemeDefinition();
 
-class FlatTheme final : public detail::TypedView<FlatTheme> {
+/// Provides Huxer Design to a subtree without adding a layout node.
+class HuxerTheme final : public detail::TypedView<HuxerTheme> {
 public:
-  explicit FlatTheme(View content);
-  FlatTheme(ThemeSpec theme, View content);
+  /// Uses the default light palette.
+  explicit HuxerTheme(View content);
+  /// Uses customized tokens with the Huxer Design component styles.
+  HuxerTheme(ThemeSpec theme, View content);
 };
 
-class FlatDarkTheme final : public detail::TypedView<FlatDarkTheme> {
+/// Provides dark Huxer Design to a subtree.
+class HuxerDarkTheme final : public detail::TypedView<HuxerDarkTheme> {
 public:
-  explicit FlatDarkTheme(View content);
+  /// Uses the default dark palette.
+  explicit HuxerDarkTheme(View content);
 };
 
 class MaterialTheme final : public detail::TypedView<MaterialTheme> {
@@ -858,6 +930,8 @@ SliderStyle DefaultSliderStyle(const ThemeSpec& theme);
 SpinBoxStyle DefaultSpinBoxStyle(const ThemeSpec& theme);
 
 BreadcrumbStyle DefaultBreadcrumbStyle(const ThemeSpec& theme);
+
+ScrollBarStyle DefaultScrollBarStyle(const ThemeSpec& theme);
 
 } // namespace detail
 

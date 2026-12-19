@@ -192,6 +192,11 @@ void ValidateGradient(const RadialGradient& gradient);
 
 void ValidateBrush(const Brush& brush);
 
+inline bool BrushIsVisible(const Brush& brush) {
+  const auto* color = std::get_if<Color>(&brush.Get());
+  return !color || color->alpha > 0.0F;
+}
+
 Brush ModulateBrush(const Brush& brush, std::optional<Color> tint, float opacity);
 
 Transform2D ResolveGradientTransform(Rect rect, const LinearGradient& gradient) noexcept;

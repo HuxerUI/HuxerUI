@@ -195,7 +195,7 @@ View NavigationApp() {
 }
 
 View ReducedMotionNavigationApp() {
-  ThemeSpec spec = FlatLightThemeSpec();
+  ThemeSpec spec = HuxerLightThemeSpec();
   spec.motion.reduced_motion = true;
   return Theme {ThemeDefinition{spec}, NavigationStack(RootPage)};
 }
@@ -944,18 +944,18 @@ TEST_CASE("UseNavigationRequiresAnEnclosingStack") {
 }
 
 TEST_CASE("BuiltInThemesProvideNavigationMotion") {
-  const huxerui::NavigationStyle flat = ThemeDefinitionValue<huxerui::NavigationStyle>(FlatThemeDefinition());
+  const huxerui::NavigationStyle huxer = ThemeDefinitionValue<huxerui::NavigationStyle>(HuxerThemeDefinition());
   const huxerui::NavigationStyle material = ThemeDefinitionValue<huxerui::NavigationStyle>(MaterialThemeDefinition());
-  REQUIRE(flat.motion.has_value());
+  REQUIRE(huxer.motion.has_value());
   REQUIRE(material.motion.has_value());
   const TransitionContext halfway{0.5F, {0.0F, 0.0F, 100.0F, 100.0F}, std::nullopt};
-  const auto flat_frame = flat.motion->push.Evaluate(halfway);
+  const auto huxer_frame = huxer.motion->push.Evaluate(halfway);
   const auto material_frame = material.motion->push.Evaluate(halfway);
   REQUIRE(material_frame.incoming.transform.m11 == 1.0F);
   REQUIRE(material_frame.outgoing.transform.m11 == 1.0F);
   REQUIRE(material_frame.incoming.opacity == 1.0F);
   REQUIRE(material_frame.outgoing.opacity == 1.0F);
-  REQUIRE(flat_frame.outgoing.transform.translate_x == -50.0F);
+  REQUIRE(huxer_frame.outgoing.transform.translate_x == -50.0F);
   REQUIRE(material_frame.incoming.transform.translate_x == 50.0F);
   REQUIRE(material_frame.outgoing.transform.translate_x == -10.0F);
   REQUIRE(std::get<TweenSpec>(material.motion->pop.Animation()).duration <
@@ -1055,7 +1055,7 @@ TEST_CASE("PageTransitionRecognizesTransparentRootsAndCompleteImmediateOverrides
   runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
   runtime.BuildFrame();
   navigation->Push([] {
-    return FlatTheme {Scope([] {
+    return HuxerTheme {Scope([] {
       return Text("Immediate page").With(
           PageTransition{TransitionSpec{SlideTransition{}, TweenSpec{10.0}}}, PageTransition{}
       );

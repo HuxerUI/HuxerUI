@@ -9,10 +9,9 @@ View AccentTheme(View content) {
   const ThemeSpec& theme = UseTheme();
   ThemeDefinition definition;
   definition.Set(ButtonStyle{
-      .background = theme.colors.error,
+      .normal = {.background = theme.colors.error, .corner_radii = CornerRadii{theme.shapes.large}},
       .label_style = TextStyle{Font::System(theme.typography.label_large), theme.colors.on_primary},
       .padding = EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.small),
-      .corner_radii = CornerRadii{theme.shapes.large},
   });
   return Theme {std::move(definition), content};
 }
@@ -21,7 +20,7 @@ View AccentTheme(View content) {
 View TextFieldDemo() {
   const auto theme = UseTheme();
   auto material_value = UseState(TextEditingValue::FromText(""));
-  auto flat_value = UseState(TextEditingValue::FromText(""));
+  auto huxer_value = UseState(TextEditingValue::FromText(""));
   auto message = UseState(TextEditingValue::FromText(""));
   auto submission = UseState(std::string{"Type, drag to select, then press Enter to submit."});
 
@@ -39,15 +38,15 @@ View TextFieldDemo() {
           .Placeholder("Multiline message")
           .OnChanged([message](const TextEditingValue& value) { message = value; })
           .With(Frame{.height = 140.0F}),
-      FlatTheme {
+      HuxerTheme {
         Scope([=] {
           return Column {
-            Text("Flat text field", TextRole::Label),
-            TextField(flat_value)
-                .Placeholder("Flat text field")
-                .OnChanged([flat_value](const TextEditingValue& value) { flat_value = value; })
-                .OnSubmitted([flat_value, submission] {
-                  submission = std::string{"Flat submitted: "} + flat_value->text;
+            Text("Huxer text field", TextRole::Label),
+            TextField(huxer_value)
+                .Placeholder("Huxer text field")
+                .OnChanged([huxer_value](const TextEditingValue& value) { huxer_value = value; })
+                .OnSubmitted([huxer_value, submission] {
+                  submission = std::string{"Huxer submitted: "} + huxer_value->text;
                 }),
           }.With(
               Padding(UseTheme().spacing.medium),
@@ -121,11 +120,11 @@ View ThemeContent() {
           );
         }),
       },
-      FlatTheme {
+      HuxerTheme {
         Scope([] {
           return Column {
-            Text("Nested Flat theme", TextRole::Title),
-            Button("Flat theme button").OnClick([] {}),
+            Text("Nested Huxer theme", TextRole::Title),
+            Button("Huxer theme button").OnClick([] {}),
           }.With(
               Padding(UseTheme().spacing.medium),
               Spacing(UseTheme().spacing.small),

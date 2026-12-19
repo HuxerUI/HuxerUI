@@ -372,9 +372,9 @@ TEST_CASE("SceneTransitionReplacesCommittedVisualAcrossSameFrameRequests") {
 TEST_CASE("SceneTransitionReducedMotionRunsMutationWithoutRetainingVisuals") {
   TestPlatform platform;
   UiWindow runtime([]() -> View {
-    auto theme = FlatLightThemeSpec();
+    auto theme = HuxerLightThemeSpec();
     theme.motion.reduced_motion = true;
-    return FlatTheme{theme, Scope(SceneTransitionApp)};
+    return HuxerTheme{theme, Scope(SceneTransitionApp)};
   }, platform);
   runtime.SetWindowMetrics({.viewport = {240.0F, 160.0F}});
   const auto identity = runtime.BuildRenderFrame().scene.root->id;
@@ -1106,7 +1106,7 @@ TEST_CASE("Configured modifiers follow the mounted environment and replace only 
     }
   }
   REQUIRE(extension != nullptr);
-  CHECK(static_cast<bool>(mounted->foreground_indication) == !configure_feedback);
+  CHECK(static_cast<bool>(mounted->surface_indication) == !configure_feedback);
 
   alternate_surface = true;
   CHECK(FindRectWithColor(runtime.BuildFrame(), Color::White()) != nullptr);

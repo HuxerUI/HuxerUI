@@ -148,7 +148,7 @@ View SpinBoxGeometryApp() {
   if (geometry_use_material) {
     return MaterialTheme(std::move(content));
   }
-  return FlatTheme(std::move(content));
+  return HuxerTheme(std::move(content));
 }
 
 Point CenterOf(Rect bounds) {
@@ -248,20 +248,20 @@ TEST_CASE("SpinBoxCompactHeightAndSplitEditorWidthStayWellProportioned") {
   }
 }
 
-TEST_CASE("SpinBoxProvidesFlatAndMaterialDefaultStyles") {
-  const ThemeSpec flat_light_spec = FlatLightThemeSpec();
-  const ThemeSpec flat_dark_spec = FlatDarkThemeSpec();
-  const SpinBoxStyle flat_light = detail::DefaultSpinBoxStyle(flat_light_spec);
-  const SpinBoxStyle flat_dark = detail::DefaultSpinBoxStyle(flat_dark_spec);
+TEST_CASE("SpinBoxProvidesHuxerAndMaterialDefaultStyles") {
+  const ThemeSpec huxer_light_spec = HuxerLightThemeSpec();
+  const ThemeSpec huxer_dark_spec = HuxerDarkThemeSpec();
+  const SpinBoxStyle huxer_light = detail::DefaultSpinBoxStyle(huxer_light_spec);
+  const SpinBoxStyle huxer_dark = detail::DefaultSpinBoxStyle(huxer_dark_spec);
   const SpinBoxStyle material_light = ThemeDefinitionValue<SpinBoxStyle>(MaterialThemeDefinition());
   const SpinBoxStyle material_dark = ThemeDefinitionValue<SpinBoxStyle>(MaterialDarkThemeDefinition());
 
-  REQUIRE(flat_light.variant == TextFieldVariant::Outlined);
-  REQUIRE(flat_dark.variant == TextFieldVariant::Outlined);
-  REQUIRE(flat_light.button_placement == SpinBoxButtonPlacement::Compact);
-  REQUIRE(flat_dark.button_width > 0.0F);
-  REQUIRE(flat_light.repeat_delay > 0.0);
-  REQUIRE(flat_light.repeat_interval > 0.0);
+  REQUIRE(huxer_light.variant == TextFieldVariant::Outlined);
+  REQUIRE(huxer_dark.variant == TextFieldVariant::Outlined);
+  REQUIRE(huxer_light.button_placement == SpinBoxButtonPlacement::Compact);
+  REQUIRE(huxer_dark.button_width > 0.0F);
+  REQUIRE(huxer_light.repeat_delay > 0.0);
+  REQUIRE(huxer_light.repeat_interval > 0.0);
   REQUIRE(material_light.variant == TextFieldVariant::Filled);
   REQUIRE(material_dark.variant == TextFieldVariant::Filled);
   REQUIRE(material_light.button_placement == SpinBoxButtonPlacement::Compact);

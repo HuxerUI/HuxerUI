@@ -35,24 +35,26 @@ int invalid_combo_box_style_case = 0;
 View ComboBoxApp() {
   combo_box_value = UseState(TextEditingValue::FromText(""));
   combo_box_suggestions = UseState(std::vector<Suggestion>{{"Alpha"}, {"Beta", false}, {"Gamma"}});
-  return ComboBox(
-             combo_box_value, combo_box_suggestions.Get(), [](const Suggestion& suggestion) { return suggestion.text; },
-             [](const Suggestion& suggestion) {
-               return Text(suggestion.text).Key(suggestion.text).With(Enabled{suggestion.enabled});
-             }
-         )
-      .Label("Language")
-      .Placeholder("Search")
-      .OnChanged([](const TextEditingValue& value) {
-        combo_box_changes.push_back(value);
-        combo_box_value = value;
-      })
-      .OnSelected([](std::size_t index, const TextEditingValue& value) {
-        combo_box_selections.emplace_back(index, value);
-        combo_box_value = value;
-      })
-      .OnSubmitted([] { ++combo_box_submissions; })
-      .With(Frame{.width = 220.0F});
+  return Stack {
+    ComboBox(
+        combo_box_value, combo_box_suggestions.Get(), [](const Suggestion& suggestion) { return suggestion.text; },
+        [](const Suggestion& suggestion) {
+          return Text(suggestion.text).Key(suggestion.text).With(Enabled{suggestion.enabled});
+        }
+    )
+        .Label("Language")
+        .Placeholder("Search")
+        .OnChanged([](const TextEditingValue& value) {
+          combo_box_changes.push_back(value);
+          combo_box_value = value;
+        })
+        .OnSelected([](std::size_t index, const TextEditingValue& value) {
+          combo_box_selections.emplace_back(index, value);
+          combo_box_value = value;
+        })
+        .OnSubmitted([] { ++combo_box_submissions; })
+        .With(Frame{.width = 220.0F}),
+  };
 }
 
 View EmptyComboBoxApp() {
@@ -148,7 +150,7 @@ View InvalidComboBoxStyleApp() {
   } else if (invalid_combo_box_style_case == 1) {
     style.maximum_popup_height = 0.0F;
   } else {
-    style.popup_shadow.blur_radius = -1.0F;
+    style.popup_surface.shadow->blur_radius = -1.0F;
   }
   ThemeDefinition definition;
   definition.Set(style);
@@ -244,20 +246,21 @@ TEST_CASE("ComboBoxRejectsEmptyOrIndependentlyInteractivePopupContent") {
   }
 }
 
-TEST_CASE("ComboBoxProvidesFlatAndMaterialPopupStyles") {
-  const ThemeSpec flat_light_spec = FlatLightThemeSpec();
-  const ThemeSpec flat_dark_spec = FlatDarkThemeSpec();
-  const ComboBoxStyle flat_light = detail::DefaultComboBoxStyle(flat_light_spec);
-  const ComboBoxStyle flat_dark = detail::DefaultComboBoxStyle(flat_dark_spec);
+TEST_CASE("ComboBoxProvidesHuxerAndMaterialPopupStyles") {
+  const ThemeSpec huxer_light_spec = HuxerLightThemeSpec();
+  const ThemeSpec huxer_dark_spec = HuxerDarkThemeSpec();
+  const ComboBoxStyle huxer_light = detail::DefaultComboBoxStyle(huxer_light_spec);
+  const ComboBoxStyle huxer_dark = detail::DefaultComboBoxStyle(huxer_dark_spec);
   const ThemeSpec material_light_spec = MaterialLightThemeSpec();
   const ThemeSpec material_dark_spec = MaterialDarkThemeSpec();
   const ComboBoxStyle material_light = ThemeDefinitionValue<ComboBoxStyle>(MaterialThemeDefinition());
   const ComboBoxStyle material_dark = ThemeDefinitionValue<ComboBoxStyle>(MaterialDarkThemeDefinition());
 
-  REQUIRE(flat_light.popup_background == flat_light_spec.colors.surface);
-  REQUIRE(flat_dark.foreground == flat_dark_spec.colors.on_surface);
-  REQUIRE_FALSE(flat_light.item_indication.has_value());
-  REQUIRE(material_light.popup_background == material_light_spec.colors.surface_container);
+  REQUIRE(huxer_light.popup_surface.backdrop.has_value());
+  REQUIRE(huxer_light.foreground == huxer_light_spec.colors.on_surface);
+  REQUIRE(huxer_dark.foreground == huxer_dark_spec.colors.on_surface);
+  REQUIRE(huxer_light.item_indication.has_value());
+  REQUIRE(material_light.popup_surface.background == material_light_spec.colors.surface_container);
   REQUIRE(material_dark.foreground == material_dark_spec.colors.on_surface);
   REQUIRE(material_light.item_indication.has_value());
 }

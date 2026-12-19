@@ -231,8 +231,16 @@ ViewSpec CompileViewSpec(const ViewSpec& declaration, const std::shared_ptr<cons
   if (compiled.properties.background.has_value()) {
     compiled.properties.background = compile_fill(*compiled.properties.background);
   }
-  if (compiled.properties.disabled_background.has_value()) {
-    compiled.properties.disabled_background = compile_fill(*compiled.properties.disabled_background);
+  // Only locally disabled nodes can own the disabled boundary. An ancestor may suppress it later.
+  if (!compiled.local_enabled) {
+    if (const auto& disabled = compiled.properties.disabled_surface; disabled && disabled->background &&
+        NeedsResourceResolution(*disabled->background)) {
+      auto resolved = std::make_shared<SurfaceStyle>(*disabled);
+      resolved->background = compile_fill(*disabled->background);
+      compiled.properties.disabled_surface = std::move(resolved);
+    }
+  } else {
+    compiled.properties.disabled_surface.reset();
   }
   TextShapingOptions& shaping = compiled.properties.text_layout_options.shaping;
   if (shaping.locale.empty() && NeedsDefaultShapingLocale(compiled)) {

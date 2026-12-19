@@ -182,9 +182,8 @@ struct ViewProperties {
   Frame frame;
   std::optional<BackdropFilter> backdrop;
   std::optional<VisualFill> background;
-  std::optional<VisualFill> disabled_background;
+  std::shared_ptr<const SurfaceStyle> disabled_surface;
   std::optional<Border> border;
-  std::optional<Border> disabled_border;
   std::optional<Shadow> shadow;
   TextStyle text_style;
   std::optional<Color> foreground;
@@ -192,7 +191,6 @@ struct ViewProperties {
   TextLayoutOptions text_layout_options;
   std::optional<std::size_t> text_line_limit;
   TextOverflow text_overflow = TextOverflow::Clip;
-  std::optional<Color> disabled_foreground;
   CornerRadii corner_radii;
   // The Theme supplies the ordinary value; specialized controls may override or suppress the generic focus ring.
   FocusRing focus_ring;
@@ -220,13 +218,14 @@ struct ViewProperties {
   }
 
   bool ContentPaintEquals(const ViewProperties& other) const {
+    const bool same_disabled = disabled_surface == other.disabled_surface ||
+        (disabled_surface && other.disabled_surface && *disabled_surface == *other.disabled_surface);
     return padding == other.padding && safe_area_padding == other.safe_area_padding && backdrop == other.backdrop &&
-           background == other.background && disabled_background == other.disabled_background &&
-           border == other.border && disabled_border == other.disabled_border && shadow == other.shadow &&
+           background == other.background && same_disabled && border == other.border && shadow == other.shadow &&
            text_style == other.text_style &&
            text_layout_options == other.text_layout_options &&
            text_line_limit == other.text_line_limit && text_overflow == other.text_overflow &&
-           disabled_foreground == other.disabled_foreground && corner_radii == other.corner_radii;
+           corner_radii == other.corner_radii;
   }
 
   bool ForegroundPaintEquals(const ViewProperties& other) const {
@@ -348,8 +347,8 @@ struct ViewSpec {
   // Modifiers remain one ordered declaration sequence; each mounted phase selects the capabilities it consumes.
   std::vector<ModifierSpec> modifiers;
   // Component Theme resolution supplies this value to a retained DefaultIndication declaration.
-  std::optional<Indication> default_indication;
-  std::shared_ptr<const Indication> foreground_indication;
+  std::shared_ptr<const Indication> default_indication;
+  std::shared_ptr<const Indication> surface_indication;
   // Environment nodes retain only their local declaration values; UiWindow attaches the inherited parent at mount.
   std::optional<Environment> local_environment;
   std::optional<bool> chip_selection;
@@ -370,6 +369,8 @@ void ValidateGrow(Grow grow);
 
 // Resolve a validated Frame within the incoming limits. Conflicting bounds collapse to the nearest incoming limit.
 Constraints ResolveFrameConstraints(const Frame& frame, const Constraints& constraints);
+
+void ApplySurfaceStyle(ViewSpec& spec, const SurfaceStyle& style);
 
 ViewSpec CompileViewSpec(const ViewSpec& declaration, const std::shared_ptr<const Environment>& environment,
                          AppResources& resources);
@@ -414,15 +415,16 @@ private:
 
 const std::any* FindThemeStyleValue(std::shared_ptr<const Environment> environment, std::type_index key);
 
-template <class Style>
-std::optional<Style> ResolveStyleOverride(const std::shared_ptr<const Environment>& environment) {
-  if (const std::any* value = detail::FindThemeStyleValue(environment, typeid(Style))) {
+template <class Factory, class... Args>
+auto ResolveStyle(const std::shared_ptr<const Environment>& environment, Factory fallback, const Args&... args) {
+  using Style = decltype(fallback(args...));
+  if (const std::any* value = FindThemeStyleValue(environment, typeid(Style))) {
     if (const auto* style = std::any_cast<Style>(value)) {
       return *style;
     }
     throw std::logic_error("HuxerUI component style environment value has an invalid type");
   }
-  return std::nullopt;
+  return fallback(args...);
 }
 
 inline void ResolveComponentLabel(detail::ViewSpec& spec) {

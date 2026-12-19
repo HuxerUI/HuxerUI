@@ -2,9 +2,9 @@
 
 ## Theme
 
-`ThemeSpec` groups color, typography, shape, spacing, elevation, motion, interaction (focus ring), and semantic brightness. Built-in boundaries: `FlatTheme`, `FlatDarkTheme`, `MaterialTheme`, `MaterialDarkTheme`. Never use `ThemeDefinition{ThemeSpec}` to construct Flat or Material—it omits their component-style mappings.
+`ThemeSpec` groups color, typography, shape, spacing, elevation, motion, interaction (focus ring), and semantic brightness. Built-in boundaries: `HuxerTheme`, `HuxerDarkTheme`, `MaterialTheme`, `MaterialDarkTheme`. Never use `ThemeDefinition{ThemeSpec}` to construct Huxer Design or Material—it omits their component-style mappings.
 
-Customization order: built-in theme → customize built-in `ThemeSpec` tokens → override a complete typed component style → define a new typed style for a custom app component → build a new theme system. Read tokens with `UseTheme()` and avoid hardcoding Material visuals under Flat or custom themes.
+Customization order: built-in theme → customize built-in `ThemeSpec` tokens → override a complete typed component style → define a new typed style for a custom app component → build a new theme system. Read tokens with `UseTheme()` and avoid hardcoding Material visuals under Huxer Design or custom themes.
 
 ## System appearance
 
@@ -23,7 +23,7 @@ return MaterialTheme {
 ```
 
 - Setting an override unsubscribes from host changes; resetting to `std::nullopt` resubscribes. Share across windows via an app model.
-- Changing `ThemeSpec::brightness` alone does not invert the palette—start from `FlatLightThemeSpec()`, `FlatDarkThemeSpec()`, `MaterialLightThemeSpec()`, or `MaterialDarkThemeSpec()`, edit tokens, and pass to `FlatTheme` or `MaterialTheme`.
+- Changing `ThemeSpec::brightness` alone does not invert the palette—start from `HuxerLightThemeSpec()`, `HuxerDarkThemeSpec()`, `MaterialLightThemeSpec()`, or `MaterialDarkThemeSpec()`, edit tokens, and pass to `HuxerTheme` or `MaterialTheme`.
 - Customize tonal pairs (`primary_container`/`on_primary_container`, `tertiary_container`/`on_tertiary_container`) together for light/dark contrast. `ThemeBrightness` is distinct from `SystemBarContentBrightness` (system icon/text contrast).
 
 ## Typed component styles
@@ -32,22 +32,23 @@ Component styles are typed `Environment` values (verify fields in active SDK hea
 
 | Area | Styles | Header |
 | --- | --- | --- |
-| Text & controls | `TextStyle`, `ButtonStyle`, `IconButtonStyle`, `ChipStyle`, `DividerStyle`, `SegmentedButtonStyle`, `TabsStyle`, `BreadcrumbStyle`, `TreeViewStyle`, `SelectStyle`, `TextFieldStyle` (contains `TextFieldVariantStyle`), `ComboBoxStyle`, `CheckboxStyle`, `RadioButtonStyle`, `SwitchStyle`, `ProgressCircleStyle`, `ProgressBarStyle`, `RefreshBoxStyle`, `SliderStyle`, `SpinBoxStyle`, `DatePickerStyle`, `TimePickerStyle` | `text.h`, `theme.h` |
+| Text & controls | `TextStyle`, `ButtonStyle`, `IconButtonStyle`, `ChipStyle`, `DividerStyle`, `SegmentedButtonStyle`, `TabsStyle`, `BreadcrumbStyle`, `TreeViewStyle`, `SelectStyle`, `TextFieldStyle` (`TextFieldVariantStyle` and `TextFieldLabelPlacement`), `ComboBoxStyle`, `CheckboxStyle`, `RadioButtonStyle`, `SwitchStyle`, `ProgressCircleStyle`, `ProgressBarStyle`, `RefreshBoxStyle`, `SliderStyle`, `SpinBoxStyle`, `DatePickerStyle`, `TimePickerStyle` | `text.h`, `theme.h` |
 | Scrolling | `ScrollBarStyle` | `modifier.h` |
 | Navigation | `NavigationStyle`, `TopAppBarStyle`, `NavigationBarStyle`, `NavigationPaneStyle`, `DrawerStyle` | `navigation.h` |
 | Presentation | `ToastStyle`, `SnackBarStyle`, `TooltipStyle`, `DialogStyle`, `BottomSheetStyle`, `PopupStyle`, `MenuStyle` | `presentation.h` |
 | System bars | `SystemBarsAppearance` | `window.h` |
 
 - Surface types: `VisualFill` (color/gradient/image fill), `Border` / `std::optional<Border>`, and `CornerRadii` (plain geometry, distinct from the `CornerRadius` modifier in [modifiers.md](modifiers.md#corner-radii-and-shadows)). Use `Color` for text, icons, indicators, dividers, scrims, and tracks. Preserve `TimePickerStyle`'s distinct active-field, AM/PM, and dial selection roles.
-- `ThemeDefinition::Set(value)` replaces the entire style (not a partial patch; `Style::Default()` is a generic light baseline, not Flat/Material). Under `FlatTheme`, most component styles are derived lazily from `ThemeSpec` rather than stored in `Environment`, so `UseEnvironment<XStyle>()` falls back to light `Style::Default()`—whenever you override a style with `ThemeDefinition::Set(style)` in a dark or custom theme, populate its surface, border, and text colors from `UseTheme().colors`.
-  - App-wide override: start from `MaterialThemeDefinition(tokens)` / `MaterialDarkThemeDefinition()` or `FlatThemeDefinition(tokens)` / `FlatDarkThemeDefinition()`, call `.Set(...)`, wrap in `Theme { definition, AppContent() }`.
+- `ThemeDefinition::Set(value)` replaces a complete style. Read `UseEnvironment<ButtonStyle>()` inside the active theme before customizing `normal` or `disabled`. Chips also support `selected` and `disabled_selected`. Each `SurfaceStyle` preserves unspecified fields when resolving states or applying it in `.With(...)`.
+- Huxer Design is the default. Use `HuxerThemeDefinition(tokens, {.glass = false})` for opaque floating surfaces. Customize `DialogStyle::surface`, `MenuStyle::surface` or `SelectStyle::popup_surface` for local changes.
+  - App-wide override: start from `MaterialThemeDefinition(tokens)` / `MaterialDarkThemeDefinition()` or `HuxerThemeDefinition(tokens)` / `HuxerDarkThemeDefinition()`, call `.Set(...)`, wrap in `Theme { definition, AppContent() }`.
   - Local subtree override: create an empty `ThemeDefinition overrides; overrides.Set(style);` and wrap in `Theme { overrides, Subtree() }` (inherits outer `ThemeSpec` and all unset styles). Never chain `.With(...)` or `.On<...>()` onto `Theme { ... }` itself—attach modifiers to the inner View.
 
-For exact default heights, hit areas, and corner radii of `FlatTheme` vs `MaterialTheme`, see [Built-in theme metrics reference](ui-patterns.md#built-in-theme-metrics-reference).
+For exact default heights, hit areas, and corner radii of `HuxerTheme` vs `MaterialTheme`, see [Built-in theme metrics reference](ui-patterns.md#built-in-theme-metrics-reference).
 
 ## Indication
 
-`Indication` controls transient focus, hover, press, and ripple layers (`IndicationLayer` with `fill`, `border`, `corner_radii`, `placement` `IndicationPlacement::{BehindContent, AboveContent}`, `enter`/`exit` specs, and optional `foreground` paired with `InheritForeground{}`, plus `RippleEffect`, `FocusRing`, `IndicationGeometry`); normal backgrounds/borders belong in component styles. Keep focus visible and disabled states clear.
+`Indication` controls transient focus, hover, press, and ripple layers (`IndicationLayer` with `fill`, `foreground`, `border`, `corner_radii`, `shadow`, `backdrop`, `placement` and `enter`/`exit` specs, plus `RippleEffect`, `FocusRing`, `IndicationGeometry`); normal backgrounds/borders belong in component styles. Keep focus visible and disabled states clear.
 
 ## Animation
 

@@ -115,7 +115,7 @@ View InvalidSelectStyleApp() {
   } else if (invalid_select_style_case == 1) {
     style.trigger_padding.left = -1.0F;
   } else {
-    style.popup_shadow.blur_radius = -1.0F;
+    style.popup_surface.shadow->blur_radius = -1.0F;
   }
   ThemeDefinition definition;
   definition.Set(style);
@@ -270,24 +270,59 @@ TEST_CASE("SelectRejectsInvalidThemeGeometry") {
   }
 }
 
-TEST_CASE("SelectProvidesFlatAndMaterialLightAndDarkStyles") {
-  const ThemeSpec flat_light_spec = FlatLightThemeSpec();
-  const ThemeSpec flat_dark_spec = FlatDarkThemeSpec();
-  const SelectStyle flat_light = detail::DefaultSelectStyle(flat_light_spec);
-  const SelectStyle flat_dark = detail::DefaultSelectStyle(flat_dark_spec);
+TEST_CASE("SelectProvidesHuxerAndMaterialLightAndDarkStyles") {
+  const ThemeSpec huxer_light_spec = HuxerLightThemeSpec();
+  const ThemeSpec huxer_dark_spec = HuxerDarkThemeSpec();
+  const SelectStyle huxer_light = detail::DefaultSelectStyle(huxer_light_spec);
+  const SelectStyle huxer_dark = detail::DefaultSelectStyle(huxer_dark_spec);
   const ThemeSpec material_light_spec = MaterialLightThemeSpec();
   const ThemeSpec material_dark_spec = MaterialDarkThemeSpec();
   const SelectStyle material_light = ThemeDefinitionValue<SelectStyle>(MaterialThemeDefinition());
   const SelectStyle material_dark = ThemeDefinitionValue<SelectStyle>(MaterialDarkThemeDefinition());
 
-  REQUIRE(flat_light.background == flat_light_spec.colors.surface);
-  REQUIRE(flat_dark.foreground == flat_dark_spec.colors.on_surface);
-  REQUIRE_FALSE(flat_light.indication.has_value());
-  REQUIRE_FALSE(flat_dark.item_indication.has_value());
+  REQUIRE(huxer_light.background == huxer_light_spec.colors.surface);
+  REQUIRE(huxer_dark.foreground == huxer_dark_spec.colors.on_surface);
+  REQUIRE_FALSE(huxer_light.indication.has_value());
+  REQUIRE(huxer_dark.item_indication.has_value());
   REQUIRE(material_light.background == material_light_spec.colors.surface_container_highest);
-  REQUIRE(material_dark.popup_background == material_dark_spec.colors.surface_container);
+  REQUIRE(material_dark.popup_surface.background == material_dark_spec.colors.surface_container);
+  REQUIRE_FALSE(material_light.focused_border);
+  REQUIRE_FALSE(material_light.focus_ring);
   REQUIRE(material_light.indication.has_value());
   REQUIRE(material_dark.item_indication.has_value());
+}
+
+TEST_CASE("Select keeps a single field focus treatment through keyboard navigation") {
+  TestPlatform platform{BuiltinTestResources()};
+  UiWindow runtime{ReconfiguredSelectApp, platform};
+  runtime.SetWindowMetrics({.viewport = {320.0F, 160.0F}});
+  const auto field = TextFieldStyle::Default();
+  const auto style = SelectStyle::Default();
+  REQUIRE(field.outlined.focused_shadow);
+  const auto& resting = runtime.BuildFrame();
+  const auto* border = FindBorderWithColor(resting, style.border.color);
+  REQUIRE(border != nullptr);
+  const Rect bounds = border->rect;
+  REQUIRE(FindBorderWithColor(resting, field.outlined.focused_border) == nullptr);
+  runtime.HandleKeyEvent(KeyEvent{.type = KeyEventType::Down, .key = Key::Tab});
+  const auto& focused = runtime.BuildFrame();
+  const auto* outline = FindBorderWithColor(focused, field.outlined.focused_border);
+  REQUIRE(outline != nullptr);
+  CHECK(FindBorderWithColor(focused, style.border.color) == nullptr);
+  CHECK(outline->rect == bounds);
+  CHECK(outline->style.width == field.focused_border_width);
+  const auto* halo = FindBorderWithColor(focused, field.outlined.focused_shadow->color);
+  REQUIRE(halo != nullptr);
+  CHECK(halo->style.width == field.outlined.focused_shadow->spread);
+  CHECK(halo->rect.width == bounds.width + halo->style.width * 2.0F);
+
+  select_configuration_updated = true;
+  const auto& invalid = runtime.BuildFrame();
+  CHECK(FindBorderWithColor(invalid, field.outlined.focused_border) == nullptr);
+  CHECK(FindBorderWithColor(invalid, field.outlined.focused_shadow->color) == nullptr);
+  const auto* error = FindBorderWithColor(invalid, style.validation_error);
+  REQUIRE(error != nullptr);
+  CHECK(error->style.width == field.focused_validation_border_width);
 }
 
 TEST_CASE("SelectUsesTheThemeIndicationAndForegroundAcrossItsPopup") {
@@ -486,7 +521,7 @@ TEST_CASE("Select closes a stale popup during resize without relying on unsolici
   options.window_hooks.push_back([&](WindowContext& root) { layers = root.Layers(); });
   TestPlatform platform{BuiltinTestResources()};
   UiWindow runtime{[]() -> View {
-    ThemeSpec theme = FlatLightThemeSpec();
+    ThemeSpec theme = HuxerLightThemeSpec();
     theme.motion.reduced_motion = true;
     return Theme {ThemeDefinition{theme}, SelectApp()};
   }, platform, std::move(options)};
@@ -539,6 +574,8 @@ TEST_CASE("SelectPointerChoiceCommitsAndRestoresTriggerFocus") {
   const SemanticNode& collapsed = FindRole(*runtime.BuildCommit().semantic_frame, SemanticRole::ComboBox);
   REQUIRE(collapsed.expanded == false);
   REQUIRE(collapsed.focused);
+  const auto& restored = runtime.BuildFrame();
+  CHECK(FindBorderWithColor(restored, TextFieldStyle::Default().outlined.focused_border) == nullptr);
 }
 
 TEST_CASE("SelectPointerCancelDoesNotOpenItsPopup") {

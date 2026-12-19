@@ -39,7 +39,7 @@ View TestButtonTheme(std::function<View()> content) {
   ThemeDefinition definition;
   definition.Set(
       ButtonStyle{
-          .background = Color::Rgb(130, 80, 210),
+          .normal = {.background = Color::Rgb(130, 80, 210), .corner_radii = CornerRadii{13.0F}},
           .label_style =
               huxerui::TextStyle{
                   huxerui::Font::Monospace(21.0F)
@@ -49,7 +49,6 @@ View TestButtonTheme(std::function<View()> content) {
                   huxerui::TextDecoration::Underline,
               },
           .padding = huxerui::EdgeInsets::All(11.0F),
-          .corner_radii = CornerRadii{13.0F},
       }
   );
   return Theme {std::move(definition), Scope(std::move(content))};
@@ -70,9 +69,9 @@ View ThemeApp() {
   return TestThemeProvider(ThemedReader);
 }
 
-View FlatDarkThemeApp() {
+View HuxerDarkThemeApp() {
   return TestButtonTheme([=] {
-    return huxerui::FlatDarkTheme {
+    return huxerui::HuxerDarkTheme {
       Column {
         Text("dark body"),
         Text("dark title", TextRole::Title),
@@ -82,8 +81,8 @@ View FlatDarkThemeApp() {
   });
 }
 
-View FlatThemeInteractionApp() {
-  return huxerui::FlatTheme {Button("flat interaction").OnClick([] {})};
+View HuxerThemeInteractionApp() {
+  return huxerui::HuxerTheme {Button("huxer interaction").OnClick([] {})};
 }
 
 View MaterialThemeApp() {
@@ -133,8 +132,9 @@ TEST_CASE("TestThemeProviderUpdatesNestedContent") {
   REQUIRE(theme_button->style.font.Size() == 16.0F);
   const DrawRectCommand* theme_button_background = FindRect(initial, theme_button->rect);
   REQUIRE(theme_button_background != nullptr);
-  REQUIRE(SolidBrushColor(theme_button_background->brush) != nullptr);
-  REQUIRE(SolidBrushColor(theme_button_background->brush)->blue == Color::Rgb(40, 100, 220).blue);
+  const auto* theme_button_background_gradient = std::get_if<LinearGradient>(&theme_button_background->brush.Get());
+  REQUIRE(theme_button_background_gradient != nullptr);
+  REQUIRE(theme_button_background_gradient->stops.back().color == Color::Rgb(40, 100, 220));
 
   const DrawTextCommand* nested_button = FindText(initial, "nested button");
   REQUIRE(nested_button != nullptr);
@@ -159,17 +159,18 @@ TEST_CASE("TestThemeProviderUpdatesNestedContent") {
   REQUIRE(updated_button != nullptr);
   const DrawRectCommand* updated_button_background = FindRect(updated, updated_button->rect);
   REQUIRE(updated_button_background != nullptr);
-  REQUIRE(SolidBrushColor(updated_button_background->brush) != nullptr);
-  REQUIRE(SolidBrushColor(updated_button_background->brush)->red == Color::Rgb(220, 70, 50).red);
+  const auto* updated_button_background_gradient = std::get_if<LinearGradient>(&updated_button_background->brush.Get());
+  REQUIRE(updated_button_background_gradient != nullptr);
+  REQUIRE(updated_button_background_gradient->stops.back().color == Color::Rgb(220, 70, 50));
 }
 
-TEST_CASE("TestFlatDarkThemeAndSemanticTextRoles") {
+TEST_CASE("TestHuxerDarkThemeAndSemanticTextRoles") {
   TestPlatform platform;
-  UiWindow runtime{FlatDarkThemeApp, platform};
+  UiWindow runtime{HuxerDarkThemeApp, platform};
   runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
   const FlattenedScene& scene = runtime.BuildFrame();
 
-  const ThemeSpec dark = huxerui::FlatDarkThemeSpec();
+  const ThemeSpec dark = huxerui::HuxerDarkThemeSpec();
   const DrawTextCommand* body = FindText(scene, "dark body");
   REQUIRE(body != nullptr);
   REQUIRE(body->style.foreground.red == dark.colors.on_surface.red);
@@ -184,13 +185,53 @@ TEST_CASE("TestFlatDarkThemeAndSemanticTextRoles") {
   REQUIRE(button->style.foreground.red == dark.colors.on_primary.red);
   const DrawRectCommand* background = FindRect(scene, button->rect);
   REQUIRE(background != nullptr);
-  REQUIRE(SolidBrushColor(background->brush) != nullptr);
-  REQUIRE(SolidBrushColor(background->brush)->blue == dark.colors.primary.blue);
+  const auto* background_gradient = std::get_if<LinearGradient>(&background->brush.Get());
+  REQUIRE(background_gradient != nullptr);
+  REQUIRE(background_gradient->stops.back().color == dark.colors.primary);
 }
 
-TEST_CASE("TestFlatThemeHoverAndPressedIndication") {
-  const ThemeSpec light = huxerui::FlatLightThemeSpec();
-  const ThemeSpec dark = huxerui::FlatDarkThemeSpec();
+TEST_CASE("Default scrolling and navigation match an explicit Huxer theme") {
+  const auto theme = HuxerThemeDefinition();
+  REQUIRE(ScrollBarStyle::Default() == ThemeDefinitionValue<ScrollBarStyle>(theme));
+  REQUIRE(NavigationStyle::Default() == ThemeDefinitionValue<NavigationStyle>(theme));
+}
+
+TEST_CASE("Huxer Design filters floating surfaces only and can switch to opaque materials") {
+  for (const auto& spec : {HuxerLightThemeSpec(), HuxerDarkThemeSpec()}) {
+    for (const bool glass : {true, false}) {
+      const auto definition = glass ? HuxerThemeDefinition(spec) : HuxerThemeDefinition(spec, {.glass = false});
+      const auto check = [glass](const SurfaceStyle& surface) {
+        REQUIRE(surface.backdrop.has_value() == glass);
+        REQUIRE(surface.background.has_value());
+        const auto* color = SolidFillColor(*surface.background);
+        REQUIRE(color != nullptr);
+        REQUIRE((color->alpha < 1.0F) == glass);
+      };
+      check(ThemeDefinitionValue<MenuStyle>(definition).surface);
+      check(ThemeDefinitionValue<DialogStyle>(definition).surface);
+      check(ThemeDefinitionValue<BottomSheetStyle>(definition).surface);
+      check(ThemeDefinitionValue<TooltipStyle>(definition).surface);
+      check(ThemeDefinitionValue<ToastStyle>(definition).surface);
+      check(ThemeDefinitionValue<SnackBarStyle>(definition).surface);
+      check(ThemeDefinitionValue<SelectStyle>(definition).popup_surface);
+      check(ThemeDefinitionValue<ComboBoxStyle>(definition).popup_surface);
+      check(ThemeDefinitionValue<TopAppBarStyle>(definition).surface);
+      check(ThemeDefinitionValue<NavigationBarStyle>(definition).surface);
+      REQUIRE_FALSE(ThemeDefinitionValue<ButtonStyle>(definition).normal.backdrop);
+      REQUIRE_FALSE(ThemeDefinitionValue<SurfaceStyle>(definition).backdrop);
+      const auto dialog = ThemeDefinitionValue<DialogStyle>(definition);
+      REQUIRE(dialog.motion.has_value());
+      REQUIRE(dialog.positive_action_indication.press.has_value());
+      REQUIRE(dialog.negative_action_indication.press.has_value());
+      REQUIRE(ThemeDefinitionValue<MenuStyle>(definition).item_indication.press.has_value());
+    }
+  }
+  REQUIRE_FALSE(ThemeDefinitionValue<MenuStyle>(MaterialThemeDefinition()).surface.backdrop);
+}
+
+TEST_CASE("TestHuxerThemeHoverAndPressedIndication") {
+  const ThemeSpec light = huxerui::HuxerLightThemeSpec();
+  const ThemeSpec dark = huxerui::HuxerDarkThemeSpec();
   const Color* light_hover = LayerFillColor(light.interactions.indication.hover);
   const Color* light_press = LayerFillColor(light.interactions.indication.press);
   const Color* dark_hover = LayerFillColor(dark.interactions.indication.hover);
@@ -199,69 +240,25 @@ TEST_CASE("TestFlatThemeHoverAndPressedIndication") {
   REQUIRE(light_press != nullptr);
   REQUIRE(dark_hover != nullptr);
   REQUIRE(dark_press != nullptr);
-  REQUIRE(std::abs(light_hover->alpha - 0.10F) < 0.001F);
-  REQUIRE(std::abs(light_press->alpha - 0.16F) < 0.001F);
+  REQUIRE(light_hover->alpha > 0.0F);
+  REQUIRE(light_press->alpha > light_hover->alpha);
+  REQUIRE(dark_hover->alpha > 0.0F);
+  REQUIRE(dark_press->alpha > dark_hover->alpha);
   REQUIRE(light.interactions.focus_ring.width == 2.0F);
   REQUIRE(light.interactions.focus_ring.offset == 2.0F);
-  REQUIRE(std::abs(dark_hover->alpha - 0.12F) < 0.001F);
-  REQUIRE(std::abs(dark_press->alpha - 0.18F) < 0.001F);
 
-  const ThemeDefinition definition = huxerui::FlatThemeDefinition();
-  const ToastStyle toast_style = ThemeDefinitionValue<ToastStyle>(definition);
-  REQUIRE(SolidFillColor(toast_style.background) != nullptr);
-  REQUIRE(SolidFillColor(toast_style.background)->red == light.colors.inverse_surface.red);
-  REQUIRE_FALSE(toast_style.motion.has_value());
-
-  const SnackBarStyle snack_bar_style = ThemeDefinitionValue<SnackBarStyle>(definition);
-  REQUIRE(SolidFillColor(snack_bar_style.background) != nullptr);
-  REQUIRE(SolidFillColor(snack_bar_style.background)->red == light.colors.inverse_surface.red);
-  REQUIRE(snack_bar_style.action_text_style.foreground == light.colors.primary);
-  REQUIRE_FALSE(snack_bar_style.motion.has_value());
-
-  const TooltipStyle tooltip_style = ThemeDefinitionValue<TooltipStyle>(definition);
-  REQUIRE(SolidFillColor(tooltip_style.background) != nullptr);
-  REQUIRE(SolidFillColor(tooltip_style.background)->red == light.colors.inverse_surface.red);
-  REQUIRE(SolidFillColor(tooltip_style.background)->alpha == light.colors.inverse_surface.alpha * 0.94F);
-  REQUIRE(tooltip_style.text_style.foreground == light.colors.inverse_on_surface);
-  REQUIRE(tooltip_style.maximum_width == 320.0F);
-  REQUIRE(tooltip_style.shadow.blur_radius == light.elevation.low);
-
-  const DialogStyle dialog_style = ThemeDefinitionValue<DialogStyle>(definition);
-  REQUIRE(SolidFillColor(dialog_style.background) != nullptr);
-  REQUIRE(SolidFillColor(dialog_style.background)->red == light.colors.surface.red);
-  REQUIRE(dialog_style.motion.has_value());
-  REQUIRE(dialog_style.positive_action_indication.press.has_value());
-  REQUIRE(dialog_style.negative_action_indication.press.has_value());
-
-  const BottomSheetStyle bottom_sheet_style = ThemeDefinitionValue<BottomSheetStyle>(definition);
-  REQUIRE(SolidFillColor(bottom_sheet_style.background) != nullptr);
-  REQUIRE(SolidFillColor(bottom_sheet_style.background)->red == light.colors.surface.red);
-
-  const PopupStyle popup_style = ThemeDefinitionValue<PopupStyle>(definition);
-  REQUIRE(popup_style == PopupStyle::Default());
-  REQUIRE_FALSE(popup_style.motion.has_value());
-
-  const MenuStyle menu_style = ThemeDefinitionValue<MenuStyle>(definition);
-  Color expected_flat_shortcut = light.colors.on_surface_variant;
-  expected_flat_shortcut.alpha *= 0.68F;
-  REQUIRE(menu_style.separator_mode == MenuSeparatorMode::BetweenItems);
-  REQUIRE(menu_style.shortcut_foreground == expected_flat_shortcut);
-  REQUIRE(menu_style.shortcut_spacing == light.spacing.large);
-  REQUIRE(menu_style.icon_tint == light.colors.on_surface);
-  REQUIRE(menu_style.content_padding == EdgeInsets{});
-  REQUIRE_FALSE(menu_style.motion.has_value());
-  REQUIRE(menu_style.item_indication.press.has_value());
-
-  const ThemeDefinition dark_definition = huxerui::FlatDarkThemeDefinition();
-  const DialogStyle dark_dialog_style = ThemeDefinitionValue<DialogStyle>(dark_definition);
-  REQUIRE(SolidFillColor(dark_dialog_style.background) != nullptr);
-  REQUIRE(SolidFillColor(dark_dialog_style.background)->red == dark.colors.surface.red);
+  const auto button_style = ThemeDefinitionValue<ButtonStyle>(HuxerThemeDefinition());
+  REQUIRE(button_style == ButtonStyle::Default());
+  const Color* button_hover = LayerFillColor(button_style.indication->hover);
+  const Color* button_press = LayerFillColor(button_style.indication->press);
+  REQUIRE(button_hover != nullptr);
+  REQUIRE(button_press != nullptr);
 
   TestPlatform platform;
-  UiWindow runtime{FlatThemeInteractionApp, platform};
+  UiWindow runtime{HuxerThemeInteractionApp, platform};
   runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
   const FlattenedScene& initial = runtime.BuildFrame();
-  const DrawTextCommand* button = FindText(initial, "flat interaction");
+  const DrawTextCommand* button = FindText(initial, "huxer interaction");
   REQUIRE(button != nullptr);
   const Point pointer{
       button->rect.x + button->rect.width * 0.5F,
@@ -276,7 +273,7 @@ TEST_CASE("TestFlatThemeHoverAndPressedIndication") {
   runtime.BuildFrame();
   platform.AdvanceTime(light.motion.fast);
   const FlattenedScene& hovered = runtime.BuildFrame();
-  REQUIRE(FindRectWithColor(hovered, *light_hover) != nullptr);
+  REQUIRE(FindRectWithColor(hovered, *button_hover) != nullptr);
 
   runtime.HandlePointerEvent(PointerEvent{
       PointerEventType::Down,
@@ -286,7 +283,7 @@ TEST_CASE("TestFlatThemeHoverAndPressedIndication") {
   runtime.BuildFrame();
   platform.AdvanceTime(light.motion.fast);
   const FlattenedScene& pressed = runtime.BuildFrame();
-  REQUIRE(FindRectWithColor(pressed, *light_press) != nullptr);
+  REQUIRE(FindRectWithColor(pressed, *button_press) != nullptr);
 }
 
 TEST_CASE("TestMaterialThemeDefinitionsAndIndication") {
@@ -308,7 +305,7 @@ TEST_CASE("TestMaterialThemeDefinitionsAndIndication") {
 
   const ThemeDefinition definition = huxerui::MaterialThemeDefinition();
   const ButtonStyle button_style = ThemeDefinitionValue<ButtonStyle>(definition);
-  REQUIRE(button_style.corner_radii == CornerRadii{20.0F});
+  REQUIRE(button_style.normal.corner_radii == CornerRadii{20.0F});
   REQUIRE(button_style.padding.left == 24.0F);
   REQUIRE(button_style.padding.top == 8.0F);
   REQUIRE(button_style.minimum_width == 58.0F);
@@ -319,11 +316,11 @@ TEST_CASE("TestMaterialThemeDefinitionsAndIndication") {
   REQUIRE(button_ripple.color.red == light.colors.on_primary.red);
 
   const IconButtonStyle icon_button_style = ThemeDefinitionValue<IconButtonStyle>(definition);
-  REQUIRE(icon_button_style.foreground == light.colors.on_surface_variant);
+  REQUIRE(icon_button_style.normal.foreground == light.colors.on_surface_variant);
   REQUIRE(icon_button_style.icon_size == 24.0F);
   REQUIRE(icon_button_style.minimum_interactive_size == 48.0F);
   REQUIRE(icon_button_style.state_layer_size == 40.0F);
-  REQUIRE(icon_button_style.corner_radius == 24.0F);
+  REQUIRE(icon_button_style.normal.corner_radii == CornerRadii{24.0F});
   REQUIRE(icon_button_style.indication.has_value());
   REQUIRE(icon_button_style.indication->ripple.has_value());
   const RippleEffect& icon_button_ripple = *icon_button_style.indication->ripple;
@@ -340,17 +337,17 @@ TEST_CASE("TestMaterialThemeDefinitionsAndIndication") {
   REQUIRE(SolidFillColor(checkbox_style.checked_background)->red == light.colors.primary.red);
 
   const ChipStyle chip_style = ThemeDefinitionValue<ChipStyle>(definition);
-  REQUIRE(SolidFillColor(chip_style.background) != nullptr);
-  REQUIRE(*SolidFillColor(chip_style.background) == Color::Transparent());
-  REQUIRE(SolidFillColor(chip_style.selected_background) != nullptr);
-  REQUIRE(*SolidFillColor(chip_style.selected_background) == light.colors.secondary_container);
+  REQUIRE(SolidFillColor(*chip_style.normal.background) != nullptr);
+  REQUIRE(*SolidFillColor(*chip_style.normal.background) == Color::Transparent());
+  REQUIRE(SolidFillColor(*chip_style.selected.background) != nullptr);
+  REQUIRE(*SolidFillColor(*chip_style.selected.background) == light.colors.secondary_container);
   REQUIRE(chip_style.label_style.foreground == light.colors.on_surface_variant);
-  REQUIRE(chip_style.selected_label == light.colors.on_secondary_container);
+  REQUIRE(chip_style.selected.foreground == light.colors.on_secondary_container);
   REQUIRE(chip_style.icon_size == 18.0F);
   REQUIRE(chip_style.icon_spacing == light.spacing.small);
   REQUIRE(chip_style.minimum_height == 32.0F);
-  REQUIRE(chip_style.corner_radii == CornerRadii{light.shapes.small});
-  REQUIRE(chip_style.border.color == light.colors.outline);
+  REQUIRE(chip_style.normal.corner_radii == CornerRadii{light.shapes.small});
+  REQUIRE(chip_style.normal.border->color == light.colors.outline);
   REQUIRE(chip_style.indication.has_value());
   REQUIRE(chip_style.selected_indication.has_value());
   REQUIRE(chip_style.selected_indication->ripple.has_value());
@@ -404,7 +401,7 @@ TEST_CASE("TestMaterialThemeDefinitionsAndIndication") {
   REQUIRE(progress_bar_style.width == 240.0F);
   REQUIRE(progress_bar_style.height == 4.0F);
   REQUIRE(progress_bar_style.track_color == light.colors.secondary_container);
-  REQUIRE(progress_bar_style.indicator_color.red == light.colors.primary.red);
+  REQUIRE(progress_bar_style.indicator == light.colors.primary);
   REQUIRE(progress_bar_style.track_gap == 4.0F);
   REQUIRE(progress_bar_style.stop_indicator_size == 4.0F);
   REQUIRE(progress_bar_style.indeterminate_motion == huxerui::ProgressBarIndeterminateMotion::Segmented);
@@ -420,7 +417,7 @@ TEST_CASE("TestMaterialThemeDefinitionsAndIndication") {
   REQUIRE(slider_style.thumb_track_gap == 6.0F);
   REQUIRE(slider_style.stop_indicator_size == 4.0F);
   REQUIRE(slider_style.tick_size == 4.0F);
-  REQUIRE(slider_style.active_track.red == light.colors.primary.red);
+  REQUIRE(slider_style.active_track == light.colors.primary);
   REQUIRE(slider_style.inactive_track == light.colors.secondary_container);
   REQUIRE(slider_style.disabled_active_track.alpha == 0.38F);
   REQUIRE(slider_style.disabled_inactive_track.alpha == 0.12F);
@@ -428,28 +425,28 @@ TEST_CASE("TestMaterialThemeDefinitionsAndIndication") {
   REQUIRE(slider_style.focus_ring.has_value());
   REQUIRE(slider_style.focus_ring->width == 0.0F);
   const huxerui::ToastStyle toast_style = ThemeDefinitionValue<huxerui::ToastStyle>(definition);
-  REQUIRE(SolidFillColor(toast_style.background) != nullptr);
-  REQUIRE(SolidFillColor(toast_style.background)->red == Color::Rgb(50, 47, 53).red);
+  REQUIRE(SolidFillColor(*toast_style.surface.background) != nullptr);
+  REQUIRE(SolidFillColor(*toast_style.surface.background)->red == Color::Rgb(50, 47, 53).red);
 
   const huxerui::SnackBarStyle snack_bar_style = ThemeDefinitionValue<huxerui::SnackBarStyle>(definition);
-  REQUIRE(SolidFillColor(snack_bar_style.background) != nullptr);
-  REQUIRE(*SolidFillColor(snack_bar_style.background) == light.colors.inverse_surface);
+  REQUIRE(SolidFillColor(*snack_bar_style.surface.background) != nullptr);
+  REQUIRE(*SolidFillColor(*snack_bar_style.surface.background) == light.colors.inverse_surface);
   REQUIRE(snack_bar_style.action_text_style.foreground == light.colors.primary);
   REQUIRE(snack_bar_style.motion.has_value());
 
   const huxerui::TooltipStyle tooltip_style = ThemeDefinitionValue<huxerui::TooltipStyle>(definition);
-  REQUIRE(SolidFillColor(tooltip_style.background) != nullptr);
-  REQUIRE(*SolidFillColor(tooltip_style.background) == light.colors.inverse_surface);
+  REQUIRE(SolidFillColor(*tooltip_style.surface.background) != nullptr);
+  REQUIRE(*SolidFillColor(*tooltip_style.surface.background) == light.colors.inverse_surface);
   REQUIRE(tooltip_style.text_style.foreground == light.colors.inverse_on_surface);
   REQUIRE(tooltip_style.maximum_width == 200.0F);
-  REQUIRE(tooltip_style.shadow == Shadow{});
+  REQUIRE(tooltip_style.surface.shadow == Shadow{});
 
   const huxerui::DialogStyle dialog_style = ThemeDefinitionValue<huxerui::DialogStyle>(definition);
   REQUIRE(dialog_style.scrim.alpha == light.colors.scrim.alpha);
-  REQUIRE(dialog_style.shadow.offset == Point{});
-  REQUIRE(dialog_style.shadow.blur_radius == light.elevation.medium * 4.0F);
+  REQUIRE(dialog_style.surface.shadow->offset == Point{});
+  REQUIRE(dialog_style.surface.shadow->blur_radius == light.elevation.medium * 4.0F);
   REQUIRE(dialog_style.minimum_width == 280.0F);
-  REQUIRE(dialog_style.shadow.spread == 0.0F);
+  REQUIRE(dialog_style.surface.shadow->spread == 0.0F);
   REQUIRE(dialog_style.motion.has_value());
   REQUIRE(dialog_style.motion->initial_scale == 0.94F);
   REQUIRE(std::get<TweenSpec>(dialog_style.motion->enter).duration == light.motion.normal);
@@ -459,8 +456,8 @@ TEST_CASE("TestMaterialThemeDefinitionsAndIndication") {
   REQUIRE(dialog_style.positive_action_indication.ripple->color.alpha < light.colors.primary.alpha);
 
   const huxerui::BottomSheetStyle bottom_sheet_style = ThemeDefinitionValue<huxerui::BottomSheetStyle>(definition);
-  REQUIRE(SolidFillColor(bottom_sheet_style.background) != nullptr);
-  REQUIRE(SolidFillColor(bottom_sheet_style.background)->red == light.colors.surface_container_low.red);
+  REQUIRE(SolidFillColor(*bottom_sheet_style.surface.background) != nullptr);
+  REQUIRE(SolidFillColor(*bottom_sheet_style.surface.background)->red == light.colors.surface_container_low.red);
 
   const huxerui::PopupStyle popup_style = ThemeDefinitionValue<huxerui::PopupStyle>(definition);
   REQUIRE(popup_style.motion.has_value());
@@ -489,13 +486,13 @@ TEST_CASE("TestMaterialThemeDefinitionsAndIndication") {
   brand.colors.primary = Color::Rgb(20, 110, 90);
   const ThemeDefinition brand_definition = huxerui::MaterialThemeDefinition(brand);
   const ButtonStyle brand_button_style = ThemeDefinitionValue<ButtonStyle>(brand_definition);
-  REQUIRE(SolidFillColor(brand_button_style.background) != nullptr);
-  REQUIRE(SolidFillColor(brand_button_style.background)->green == brand.colors.primary.green);
+  REQUIRE(SolidFillColor(*brand_button_style.normal.background) != nullptr);
+  REQUIRE(SolidFillColor(*brand_button_style.normal.background)->green == brand.colors.primary.green);
 
   const ThemeDefinition dark_definition = huxerui::MaterialDarkThemeDefinition();
   const DialogStyle dark_dialog_style = ThemeDefinitionValue<DialogStyle>(dark_definition);
-  REQUIRE(SolidFillColor(dark_dialog_style.background) != nullptr);
-  REQUIRE(SolidFillColor(dark_dialog_style.background)->red == dark.colors.surface_container_high.red);
+  REQUIRE(SolidFillColor(*dark_dialog_style.surface.background) != nullptr);
+  REQUIRE(SolidFillColor(*dark_dialog_style.surface.background)->red == dark.colors.surface_container_high.red);
 
   TestPlatform platform;
   platform.platform_resources = BuiltinTestResources();
@@ -625,8 +622,8 @@ View SystemThemeApp() { return system_theme_root(); }
 
 TEST_CASE("System theme reads are window-local composition dependencies without state slots") {
   REQUIRE_THROWS_AS(UseSystemThemeBrightness(), std::logic_error);
-  REQUIRE(FlatLightThemeSpec().brightness == ThemeBrightness::Light);
-  REQUIRE(FlatDarkThemeSpec().brightness == ThemeBrightness::Dark);
+  REQUIRE(HuxerLightThemeSpec().brightness == ThemeBrightness::Light);
+  REQUIRE(HuxerDarkThemeSpec().brightness == ThemeBrightness::Dark);
   REQUIRE(MaterialLightThemeSpec().brightness == ThemeBrightness::Light);
   REQUIRE(MaterialDarkThemeSpec().brightness == ThemeBrightness::Dark);
   TestPlatform platform;
@@ -682,7 +679,7 @@ TEST_CASE("System brightness stays distinct from nested Theme brightness and oth
   ThemeBrightness inherited = ThemeBrightness::Light;
   int compositions = 0;
   system_theme_root = [&] {
-    return FlatTheme {Scope([&] {
+    return HuxerTheme {Scope([&] {
       ++compositions;
       system = UseSystemThemeBrightness();
       inherited = UseTheme().brightness;
@@ -793,8 +790,8 @@ TEST_CASE("Theme updates preserve toast deadlines and a detached provider keeps 
     mounted = UseState(true);
     if (!mounted.Get()) return View(Text("provider removed"));
     const bool dark = UseSystemThemeBrightness() == ThemeBrightness::Dark;
-    return View(FlatTheme {
-      dark ? FlatDarkThemeSpec() : FlatLightThemeSpec(),
+    return View(HuxerTheme {
+      dark ? HuxerDarkThemeSpec() : HuxerLightThemeSpec(),
       Scope([&] { toast = UseToast(); return Text("provider"); }),
     });
   };
@@ -806,7 +803,7 @@ TEST_CASE("Theme updates preserve toast deadlines and a detached provider keeps 
   platform.AdvanceTime(0.3);
   platform.UpdateSystemThemeBrightness(ThemeBrightness::Dark);
   const auto& changed = window.BuildFrame();
-  const Color expected = ThemeDefinitionValue<ToastStyle>(FlatDarkThemeDefinition()).text_style.foreground;
+  const Color expected = ThemeDefinitionValue<ToastStyle>(HuxerDarkThemeDefinition()).text_style.foreground;
   REQUIRE(FindText(changed, "deadline")->style.foreground == expected);
   mounted = false;
   window.BuildFrame();
@@ -825,7 +822,7 @@ TEST_CASE("Open bottom sheet keeps content state when theme geometry inserts a d
   system_theme_root = [&] {
     const bool dark = UseSystemThemeBrightness() == ThemeBrightness::Dark;
     BottomSheetStyle style = BottomSheetStyle::Default();
-    style.background = surface_color;
+    style.surface.background = surface_color;
     style.maximum_width = dark ? 280.0F : 180.0F;
     style.drag_handle_size = dark ? Size{32.0F, 4.0F} : Size{};
     style.drag_handle = Color::Black();
@@ -858,7 +855,7 @@ TEST_CASE("Open bottom sheet keeps content state when theme geometry inserts a d
 }
 
 TEST_CASE("ThemeTypographyFamilyReachesComponentStylesWithoutReplacingExplicitFonts") {
-  auto spec = FlatLightThemeSpec();
+  auto spec = HuxerLightThemeSpec();
   const auto family = TestFontFamily();
   spec.typography.family = family;
   for (const auto role : {TextRole::Body, TextRole::Title, TextRole::Label}) {
@@ -867,7 +864,7 @@ TEST_CASE("ThemeTypographyFamilyReachesComponentStylesWithoutReplacingExplicitFo
   REQUIRE(detail::DefaultButtonStyle(spec).label_style.font.Family() == family);
   REQUIRE(detail::DefaultTextFieldStyle(spec).text_style.font.Family() == family);
   REQUIRE(detail::DefaultTextFieldStyle(spec).placeholder_style.font.Family() == family);
-  REQUIRE(ThemeDefinitionValue<DialogStyle>(FlatThemeDefinition(spec)).title_style.font.Family() == family);
+  REQUIRE(ThemeDefinitionValue<DialogStyle>(HuxerThemeDefinition(spec)).title_style.font.Family() == family);
   {
     const auto definition = MaterialThemeDefinition(spec);
     REQUIRE(ThemeDefinitionValue<ButtonStyle>(definition).label_style.font.Family() == family);
@@ -878,7 +875,7 @@ TEST_CASE("ThemeTypographyFamilyReachesComponentStylesWithoutReplacingExplicitFo
   }
   TestPlatform platform;
   UiWindow runtime{[]() -> View {
-    auto spec = FlatLightThemeSpec();
+    auto spec = HuxerLightThemeSpec();
     spec.typography.family = TestFontFamily();
     return Theme {ThemeDefinition{spec}, Column {
       Text("inherited"),

@@ -45,7 +45,7 @@ For Web ([web/navigation.h](../../include/huxerui/web/navigation.h)), `web::Brow
 
 ## Page transition customization
 
-Page motion uses `TransitionSpec` from [Animation](animation.md#extensible-transitions). `NavigationStyle::motion` supplies defaults (Flat: full-width slide; Material: parallax slide; both with reversed `Pop`). Attaching `PageTransition` to the page root (lookup crosses transparent `Scope` and `Environment` boundaries and rejects arbitrary descendants) replaces the themed policy; `PageTransition{}` or an absent theme policy selects immediate switches.
+Page motion uses `TransitionSpec` from [Animation](animation.md#extensible-transitions). `NavigationStyle::motion` supplies defaults (Huxer Design: full-width slide; Material: parallax slide; both with reversed `Pop`). Attaching `PageTransition` to the page root (lookup crosses transparent `Scope` and `Environment` boundaries and rejects arbitrary descendants) replaces the themed policy; `PageTransition{}` or an absent theme policy selects immediate switches.
 
 | Operation | Selected effect |
 | --- | --- |

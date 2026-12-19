@@ -314,7 +314,8 @@ TEST_CASE("DockLayout custom tabs bind drag sources and insertion targets indepe
       ForEach(bar.Items(), [&](const DockTabBarItem& item) {
         return bar.BindTabDrop(item.id, Row {
           bar.BindTabDrag(item.id, Button(item.title)),
-          item.closable ? Button("×").With(Semantics{.label = "Close " + std::string(item.title)}) : View{},
+          item.closable ? Button("×").With(Padding{0.0F}, Semantics{.label = "Close " + std::string(item.title)})
+                        : View{},
         }.With(Semantics{.role = SemanticRole::Tab, .label = item.title, .selected = item.id == bar.Selected()}))
             .Key(item.id);
       }),

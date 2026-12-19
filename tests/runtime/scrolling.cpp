@@ -311,7 +311,7 @@ View ProgrammaticRailApp() {
 }
 
 View ReducedMotionOverscrollApp() {
-  ThemeSpec theme = huxerui::FlatLightThemeSpec();
+  ThemeSpec theme = huxerui::HuxerLightThemeSpec();
   theme.motion.reduced_motion = true;
   return Theme {ThemeDefinition{theme}, ScrollActivityApp()};
 }

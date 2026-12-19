@@ -15,15 +15,78 @@
 
 using namespace huxerui;
 
-constexpr std::size_t actions_page = 0;
-constexpr std::size_t selection_page = 1;
-constexpr std::size_t pickers_page = 2;
-constexpr std::size_t text_input_page = 3;
-constexpr std::size_t feedback_page = 4;
-constexpr std::size_t navigation_page = 5;
-constexpr std::size_t content_page = 6;
-constexpr std::size_t layout_page = 7;
-constexpr std::size_t motion_page = 8;
+constexpr std::size_t overview_page = 0;
+constexpr std::size_t actions_page = 1;
+constexpr std::size_t selection_page = 2;
+constexpr std::size_t pickers_page = 3;
+constexpr std::size_t text_input_page = 4;
+constexpr std::size_t feedback_page = 5;
+constexpr std::size_t navigation_page = 6;
+constexpr std::size_t content_page = 7;
+constexpr std::size_t layout_page = 8;
+constexpr std::size_t motion_page = 9;
+
+constexpr float gallery_max_content_width = 1080.0F;
+constexpr float gallery_grid_gap = 20.0F;
+constexpr float gallery_min_column_width = 340.0F;
+
+/// Marks a GalleryGrid child that spans every column.
+struct GallerySpan {
+  using Value = bool;
+};
+
+// Masonry columns keep short specimen cards from stretching across wide windows.
+class GalleryGrid final : public Layout<GalleryGrid> {
+public:
+  using Layout::Layout;
+
+  static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
+    const float available = constraints.HasBoundedWidth() ? constraints.max_width : gallery_max_content_width;
+    const std::size_t columns = available >= gallery_min_column_width * 2.0F + gallery_grid_gap ? 2U : 1U;
+    const float column_width =
+        (available - gallery_grid_gap * static_cast<float>(columns - 1)) / static_cast<float>(columns);
+    std::vector<float> heights(columns, 0.0F);
+    LayoutResult result;
+    bool placed = false;
+    for (ViewNode& child : node.Children()) {
+      placed = true;
+      if (columns > 1 && child.LayoutValueOr<GallerySpan>(false)) {
+        const float top = *std::max_element(heights.begin(), heights.end());
+        const Size size = context.Measure(child, Constraints{.min_width = available, .max_width = available});
+        result.Place(child, {0.0F, top});
+        std::fill(heights.begin(), heights.end(), top + size.height + gallery_grid_gap);
+        continue;
+      }
+      const auto shortest = std::min_element(heights.begin(), heights.end());
+      const auto column = static_cast<float>(std::distance(heights.begin(), shortest));
+      const Size size = context.Measure(child, Constraints{.min_width = column_width, .max_width = column_width});
+      result.Place(child, {column * (column_width + gallery_grid_gap), *shortest});
+      *shortest += size.height + gallery_grid_gap;
+    }
+    const float height = placed ? std::max(0.0F, *std::max_element(heights.begin(), heights.end()) - gallery_grid_gap)
+                                : 0.0F;
+    return result.SetSize(constraints.Constrain({available, height}));
+  }
+};
+
+// Caps the readable content width and centers it inside wider viewports.
+class GalleryCentered final : public Layout<GalleryCentered> {
+public:
+  using Layout::Layout;
+
+  static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
+    const float available = constraints.HasBoundedWidth() ? constraints.max_width : gallery_max_content_width;
+    const float width = std::min(available, gallery_max_content_width);
+    LayoutResult result;
+    float height = 0.0F;
+    for (ViewNode& child : node.Children()) {
+      const Size size = context.Measure(child, Constraints{.min_width = width, .max_width = width});
+      result.Place(child, {(available - width) * 0.5F, 0.0F});
+      height = std::max(height, size.height);
+    }
+    return result.SetSize(constraints.Constrain({available, height}));
+  }
+};
 
 struct GalleryLiftTransition {
   float distance = 32.0F;
@@ -41,6 +104,8 @@ struct GalleryLiftTransition {
 
 const char* PageName(std::size_t page) {
   switch (page) {
+  case overview_page:
+    return "Overview";
   case actions_page:
     return "Actions";
   case selection_page:
@@ -60,27 +125,17 @@ const char* PageName(std::size_t page) {
   case motion_page:
     return "Motion";
   default:
-    return "Actions";
+    return "Overview";
   }
-}
-
-const char* ViewportName(ViewportClass viewport_class) {
-  switch (viewport_class) {
-  case ViewportClass::Compact:
-    return "Compact";
-  case ViewportClass::Medium:
-    return "Medium";
-  case ViewportClass::Expanded:
-    return "Expanded";
-  }
-  return "Unknown";
 }
 
 View Tag(std::string label, Color color) {
-  return Text(std::move(label)).With(
-      Padding(EdgeInsets::Symmetric(10.0F, 6.0F)),
-      Background(color),
-      Foreground(Color::White()),
+  Color fill = color;
+  fill.alpha *= 0.12F;
+  return Text(std::move(label), TextRole::Label).With(
+      Padding(EdgeInsets::Symmetric(10.0F, 5.0F)),
+      Background(fill),
+      Foreground(color),
       CornerRadius(8.0F)
   );
 }
@@ -346,19 +401,40 @@ View CanvasStudio() {
 }
 
 [[huxerui::composable]]
-View GallerySection(const char* title, const char* description, View content) {
+View GallerySurface(View content) {
   const ThemeSpec& theme = UseTheme();
-  return Column {
-    Text(title, TextRole::Title),
-    Text(description).With(Foreground(theme.colors.on_surface_variant)),
-    std::move(content),
-  }.With(
-      Padding(theme.spacing.large),
-      Spacing(theme.spacing.medium),
+  return View(content).With(
       Background(theme.colors.surface_container_low),
       CornerRadius(theme.shapes.extra_large),
-      CrossAlign(CrossAxisAlignment::Stretch)
+      UseEnvironment<SurfaceStyle>()
   );
+}
+
+[[huxerui::composable]]
+View GallerySection(const char* title, const char* description, View content, bool wide = false) {
+  const ThemeSpec& theme = UseTheme();
+  View card = GallerySurface(
+      Column {
+        Column {
+          Text(title, TextRole::Title).With(FontSize(15.5F)),
+          Text(description).With(FontSize(13.0F), Foreground(theme.colors.on_surface_variant)),
+        }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+        std::move(content),
+      }.With(
+          Padding(EdgeInsets::All(22.0F)),
+          Spacing(20.0F),
+          CrossAlign(CrossAxisAlignment::Stretch)
+      )
+  );
+  if (wide) {
+    return std::move(card).LayoutValue<GallerySpan>(true);
+  }
+  return card;
+}
+
+[[huxerui::composable]]
+View GallerySectionWide(const char* title, const char* description, View content) {
+  return GallerySection(title, description, std::move(content), true);
 }
 
 [[huxerui::composable]]
@@ -366,11 +442,10 @@ View ActionsDemo() {
   const ThemeSpec& theme = UseTheme();
   const auto clipboard = UseApplication().Clipboard();
   auto chip_selected = UseState(false);
-  return Column {
+  return GalleryGrid {
     GallerySection(
         "Buttons",
-        "Text and icon actions share typed click events, indication, focus, disabled state, and tooltips. The copy "
-        "action uses the application clipboard when available.",
+        "Typed click events, indication, focus, disabled state, and tooltips.",
         Flow {
           Button("Copy HuxerUI")
               .OnClick([clipboard] { clipboard->WriteText("HuxerUI"); })
@@ -384,7 +459,7 @@ View ActionsDemo() {
     ),
     GallerySection(
         "Chips",
-        "Action and selectable chips adapt their surface, icon, semantics, and indication to the active Theme.",
+        "Action and selectable chips that follow the active Theme.",
         Flow {
           Chip(ui_gallery::images::list, "Action").OnClick([] {}),
           Chip(chip_selected ? "Selected" : "Selectable", chip_selected)
@@ -394,7 +469,7 @@ View ActionsDemo() {
     ),
     GallerySection(
         "Pointer cursors",
-        "Hover these regions with a mouse or pen to see portable cursor declarations.",
+        "Hover each region to preview portable cursors.",
         Flow {
           Tag("Hand", theme.colors.primary).With(PointerCursor(PointerCursorKind::Hand)),
           Tag("Crosshair", theme.colors.primary).With(PointerCursor(PointerCursorKind::Crosshair)),
@@ -422,10 +497,10 @@ View SelectionDemo() {
   auto scale_percent = UseState(100.0);
   const std::vector<std::string> density_options{"Compact", "Comfortable", "Spacious"};
 
-  return Column {
+  return GalleryGrid {
     GallerySection(
         "Toggles",
-        "Checkbox, RadioButton, and Switch expose controlled values and requested changes.",
+        "Checkbox, RadioButton, and Switch with controlled values.",
         Column {
           Flow {
             Checkbox(checkbox_checked ? "Checked" : "Unchecked", checkbox_checked)
@@ -449,7 +524,7 @@ View SelectionDemo() {
     ),
     GallerySection(
         "Grouped selection",
-        "SegmentedButton, Tabs, and Select keep selection controlled across visible, navigational, and compact sets.",
+        "SegmentedButton, Tabs, and Select.",
         Column {
           SegmentedButton(
               {
@@ -479,7 +554,7 @@ View SelectionDemo() {
     ),
     GallerySection(
         "Continuous value",
-        "Slider and RangeSlider report controlled continuous or interval values with optional range, step, and separation constraints.",
+        "Slider and RangeSlider with step and separation.",
         Column {
           Row {
             Slider(value).Step(0.05F).OnChanged([value](float next) { value = next; }),
@@ -500,7 +575,7 @@ View SelectionDemo() {
     ),
     GallerySection(
         "Numeric stepper",
-        "SpinBox combines direct editing, step buttons, keyboard stepping, and optional affixes.",
+        "SpinBox with stepping, keyboard input, and affixes.",
         Flow {
           SpinBox(font_size)
               .Label("Font size")
@@ -532,11 +607,10 @@ View PickersDemo() {
   );
   auto time = UseState(std::chrono::minutes{13 * 60 + 30});
 
-  return Column {
-    GallerySection(
+  return GalleryGrid {
+    GallerySectionWide(
         "Date and time",
-        "DatePicker localizes its calendar and range while TimePicker presents the same controlled time on a clock "
-        "face without a time-zone policy.",
+        "Localized DatePicker and TimePicker sharing one controlled value.",
         Flow {
           ProvideEnvironment(
               Locale::FromLanguageTag("en-US"),
@@ -613,11 +687,10 @@ View TextInputDemo() {
     return city.find(query) != std::string::npos;
   });
 
-  return Column {
+  return GalleryGrid {
     GallerySection(
         "Field variants",
-        "Filled, outlined, and standard fields share editing, selection, composition, icons, trailing actions, and "
-        "floating labels.",
+        "Outlined, standard, secure, and validated fields.",
         Column {
           TextField(display_name)
               .Align(TextAlign::Center)
@@ -645,7 +718,7 @@ View TextInputDemo() {
     ),
     GallerySection(
         "Editable suggestions",
-        "ComboBox keeps TextField editing and IME behavior while the application owns filtering and acceptance.",
+        "ComboBox with application-owned filtering.",
         ComboBox(city_query, matching_cities)
             .Label("City")
             .Placeholder("Filter cities")
@@ -655,7 +728,7 @@ View TextInputDemo() {
     ),
     GallerySection(
         "Multiline editing",
-        "Line limits and maximum length constrain presentation while TextEditingValue remains authoritative.",
+        "Line limits and maximum length.",
         TextField(message)
             .LineLimits(TextFieldLineLimits::MultiLine(3, 5))
             .MaxLength(240)
@@ -680,9 +753,7 @@ View GalleryDialogCard(State<bool> visible) {
       Frame{.min_width = style.minimum_width, .max_width = style.maximum_width},
       Padding(theme.spacing.large),
       Spacing(theme.spacing.medium),
-      Background(style.background),
-      CornerRadius(style.corner_radii),
-      style.shadow
+      style.surface
   );
 }
 
@@ -724,19 +795,19 @@ View FeedbackDemo(MenuHandle menu) {
   auto popup_target = UseViewHandle();
   auto menu_target = UseViewHandle();
 
-  return Column {
+  return GalleryGrid {
     Text(
-        "Context menu is available across this page. Right-click anywhere, or focus an item and press Shift+F10.",
+        "Right-click anywhere on this page, or press Shift+F10, to open the context menu.",
         TextRole::Label
     ).With(
-        Padding(theme.spacing.medium),
+        Padding(EdgeInsets::Symmetric(theme.spacing.medium, 12.0F)),
         Foreground(theme.colors.on_secondary_container),
         Background(theme.colors.secondary_container),
         CornerRadius(theme.shapes.large)
-    ),
+    ).LayoutValue<GallerySpan>(true),
     GallerySection(
         "Progress",
-        "Determinate and indeterminate indicators share Theme motion, color, and accessibility semantics.",
+        "Determinate and indeterminate indicators.",
         Column {
           Flow {
             ProgressCircle(),
@@ -759,7 +830,7 @@ View FeedbackDemo(MenuHandle menu) {
     ),
     GallerySection(
         "Window-level presentation",
-        "Toast, Dialog, and BottomSheet present feedback outside the application layout tree.",
+        "Toast, Dialog, and BottomSheet layers.",
         Flow {
           Button("Show toast").OnClick([toast] { toast.Show("Changes saved"); }),
           Button("Open alert").OnClick([dialog] {
@@ -773,7 +844,7 @@ View FeedbackDemo(MenuHandle menu) {
     ),
     GallerySection(
         "Anchored presentation",
-        "Popup and Menu support stable anchor geometry or an explicit window-local interaction point.",
+        "Popup and Menu anchored to a view or point.",
         Flow {
           Button("Show popup").With(popup_target).OnClick([popup, popup_target] {
             popup.Show(popup_target, GalleryPopup);
@@ -855,11 +926,10 @@ View NavigationDemo() {
   const std::size_t depth = std::clamp<std::size_t>(trail_depth, 1, full_trail.size());
   std::vector<BreadcrumbItem> active_trail(full_trail.begin(), full_trail.begin() + static_cast<std::ptrdiff_t>(depth));
 
-  return Column {
-    GallerySection(
+  return GalleryGrid {
+    GallerySectionWide(
         "Breadcrumb",
-        "Breadcrumb shows hierarchical location trails, auto-collapses intermediate segments into an overflow menu "
-        "when width or MaxVisibleItems is exceeded, and keeps the trailing current segment non-interactive.",
+        "Hierarchical trails that collapse into an overflow menu.",
         Column {
           Breadcrumb(active_trail)
               .Label("Workspace path")
@@ -879,9 +949,9 @@ View NavigationDemo() {
           }.With(CrossAlign(CrossAxisAlignment::Center)),
         }.With(Spacing(theme.spacing.small), CrossAlign(CrossAxisAlignment::Stretch))
     ),
-    GallerySection(
+    GallerySectionWide(
         "Destination selection",
-        "NavigationBar shares NavigationItem data and controlled selection with the expanded pane on the left.",
+        "NavigationBar with a controlled destination.",
         Column {
           NavigationBar(
               {
@@ -896,13 +966,8 @@ View NavigationDemo() {
     ),
     GallerySection(
         "History navigation",
-        "NavigationStack owns retained push and pop history independently from destination selectors.",
+        "NavigationStack with retained push and pop history.",
         NavigationStack(GalleryStackRoot).With(Frame{.height = 180.0F})
-    ),
-    GallerySection(
-        "Responsive application shell",
-        "This gallery itself demonstrates TopAppBar, NavigationPane, StartDrawer, EndDrawer, and DrawerLayout.",
-        Text("Resize the window to move navigation and appearance tools between permanent and modal drawers.")
     ),
   }.With(Spacing(theme.spacing.medium), CrossAlign(CrossAxisAlignment::Stretch));
 }
@@ -910,10 +975,10 @@ View NavigationDemo() {
 [[huxerui::composable]]
 View ContentDemo() {
   const ThemeSpec& theme = UseTheme();
-  return Column {
+  return GalleryGrid {
     GallerySection(
         "Text and selection",
-        "Text roles resolve through Theme, while SelectionArea adds shared pointer and keyboard selection behavior.",
+        "Theme text roles inside a SelectionArea.",
         SelectionArea(
             Column {
               Text("Title role", TextRole::Title),
@@ -924,7 +989,7 @@ View ContentDemo() {
     ),
     GallerySection(
         "Images",
-        "Image accepts resources, decoded assets, vectors, textures, fitting, alignment, sampling, and tint.",
+        "Vector resources with fitting and tint.",
         Flow {
           Image(ui_gallery::images::content)
               .Fit(ImageFit::Contain)
@@ -945,9 +1010,9 @@ View ContentDemo() {
               ),
         }.With(Spacing(theme.spacing.large), CrossAlign(CrossAxisAlignment::Center))
     ),
-    GallerySection(
+    GallerySectionWide(
         "Canvas studio",
-        "Canvas combines gradients, paths, clipping, shadows, transforms, animation, and data-driven repainting.",
+        "Paths, clipping, shadows, transforms, and animation.",
         CanvasStudio()
     ),
   }.With(Spacing(theme.spacing.medium), CrossAlign(CrossAxisAlignment::Stretch));
@@ -957,10 +1022,10 @@ View ContentDemo() {
 View LayoutDemo() {
   const ThemeSpec& theme = UseTheme();
   auto preview_page = UseState<std::size_t>(0);
-  return Column {
+  return GalleryGrid {
     GallerySection(
         "Linear and wrapping layout",
-        "Column, Row, Flow, Spacer, Grow, and Divider describe reusable constraint-based structure.",
+        "Row, Flow, Grow, and Divider.",
         Column {
           Row {
             Tag("Fixed", theme.colors.error),
@@ -990,8 +1055,7 @@ View LayoutDemo() {
     ),
     GallerySection(
         "Shape geometry",
-        "Corner radii resolve against final bounds; the full shape produces circles and capsules "
-        "consistently across platforms.",
+        "Full radii resolve to circles and capsules.",
         Column {
           Row {
             Text("Full")
@@ -1030,7 +1094,7 @@ View LayoutDemo() {
     ),
     GallerySection(
         "Stack",
-        "Stack overlays children in one shared layout region and aligns them independently.",
+        "Overlaid children with independent alignment.",
         Stack {
           Column {}.With(
               Frame{.height = 112.0F},
@@ -1043,7 +1107,7 @@ View LayoutDemo() {
     ),
     GallerySection(
         "Retained paging",
-        "Swipe directly or use the buttons; each mounted page keeps its own local state.",
+        "Swipe between pages that keep local state.",
         Column {
           Row {
             Text::Format(TextRole::Label, "Page {} of 3", preview_page + 1),
@@ -1072,7 +1136,7 @@ View LayoutDemo() {
     ),
     GallerySection(
         "Virtual scrolling",
-        "VirtualList and VirtualGrid realize only viewport items while preserving keyed item state where required.",
+        "VirtualList and VirtualGrid realize only visible items.",
         Column {
           VirtualList(20, [theme](std::size_t index) {
             return Text::Format("Virtual row {}", index + 1)
@@ -1108,10 +1172,10 @@ View MotionDemo() {
   auto alternate_scene = UseState(false);
   auto scene_transition = UseSceneTransition();
 
-  return Column {
+  return GalleryGrid {
     GallerySection(
         "View motion",
-        "Presentation modifiers animate without recomposing every frame and respect the Theme reduced-motion policy.",
+        "Animated presentation that respects reduced motion.",
         Column {
           Button(transformed ? "Reset" : "Animate").OnClick([transformed] { transformed = !transformed; }),
           Flow {
@@ -1128,7 +1192,7 @@ View MotionDemo() {
     ),
     GallerySection(
         "Scene transition",
-        "Scene transitions capture the committed frame around an application-owned state mutation.",
+        "Transitions around an application state change.",
         Column {
           Button("Change scene").OnClick([alternate_scene, scene_transition] {
             scene_transition.RunFromCurrentInteraction(
@@ -1155,7 +1219,7 @@ View MotionDemo() {
     ),
     GallerySection(
         "Surface effects",
-        "Border, corner radius, shadow, background, and foreground compose as ordered presentation modifiers.",
+        "Border, radius, and shadow modifiers.",
         Flow {
           Text("Border").With(
               Padding(theme.spacing.medium),
@@ -1173,36 +1237,331 @@ View MotionDemo() {
   }.With(Spacing(theme.spacing.medium), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
+View HuxerUIBrandMark() {
+  return Canvas([](PaintContext& paint, Size size) {
+    const float sx = size.width / 240.0F;
+    const float sy = size.height / 240.0F;
+    const auto pt = [sx, sy](float x, float y) -> Point { return {x * sx, y * sy}; };
+    const Rect full{0.0F, 0.0F, size.width, size.height};
+
+    const Brush blue_grad = LinearGradient{
+        .start = {0.0F, 0.0F},
+        .end = {1.0F, 1.0F},
+        .stops = {{0.0F, Color::Rgb(56, 189, 248)}, {1.0F, Color::Rgb(37, 99, 235)}},
+    };
+    const Brush aqua_grad = LinearGradient{
+        .start = {0.0F, 1.0F},
+        .end = {1.0F, 0.0F},
+        .stops = {
+            {0.0F, Color::Rgb(52, 211, 153)},
+            {0.52F, Color::Rgb(34, 211, 238)},
+            {1.0F, Color::Rgb(56, 189, 248)},
+        },
+    };
+    const Brush sky_grad = LinearGradient{
+        .start = {1.0F, 0.0F},
+        .end = {0.0F, 1.0F},
+        .stops = {{0.0F, Color::Rgb(14, 165, 233)}, {1.0F, Color::Rgb(125, 211, 252)}},
+    };
+
+    paint.FillPath(
+        Path{}.MoveTo(pt(28, 81)).LineTo(pt(88, 21)).LineTo(pt(88, 81)).LineTo(pt(28, 141)).Close(),
+        blue_grad, full
+    );
+    paint.FillPath(
+        Path{}.MoveTo(pt(212, 159)).LineTo(pt(152, 219)).LineTo(pt(152, 159)).LineTo(pt(212, 99)).Close(),
+        blue_grad, full
+    );
+    paint.FillPath(
+        Path{}.MoveTo(pt(28, 155)).LineTo(pt(88, 95)).LineTo(pt(138, 95)).LineTo(pt(28, 205)).Close(),
+        aqua_grad, full
+    );
+    paint.FillPath(
+        Path{}.MoveTo(pt(212, 85)).LineTo(pt(152, 145)).LineTo(pt(102, 145)).LineTo(pt(212, 35)).Close(),
+        aqua_grad, full
+    );
+    paint.FillPath(
+        Path{}.MoveTo(pt(28, 219)).LineTo(pt(88, 159)).LineTo(pt(88, 219)).Close(),
+        sky_grad, full
+    );
+    paint.FillPath(
+        Path{}.MoveTo(pt(212, 21)).LineTo(pt(152, 81)).LineTo(pt(152, 21)).Close(),
+        sky_grad, full
+    );
+  }).With(Frame{.width = 28.0F, .height = 28.0F});
+}
+
+class GalleryEqualColumns final : public Layout<GalleryEqualColumns> {
+public:
+  using Layout::Layout;
+
+  static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
+    const float available = constraints.HasBoundedWidth() ? constraints.max_width : gallery_max_content_width;
+    const std::size_t count = node.ChildCount();
+    LayoutResult result;
+    if (count == 0) {
+      return result.SetSize(constraints.Constrain({available, 0.0F}));
+    }
+    const std::size_t columns = available >= gallery_min_column_width * 1.5F ? count : 1U;
+    const float width =
+        (available - gallery_grid_gap * static_cast<float>(columns - 1)) / static_cast<float>(columns);
+    float row_height = 0.0F;
+    for (ViewNode& child : node.Children()) {
+      const Size size = context.Measure(child, Constraints{.min_width = width, .max_width = width});
+      row_height = std::max(row_height, size.height);
+    }
+    float y = 0.0F;
+    std::size_t index = 0;
+    for (ViewNode& child : node.Children()) {
+      const std::size_t column = index % columns;
+      if (index > 0 && column == 0) {
+        y += row_height + gallery_grid_gap;
+      }
+      context.Measure(child, Constraints{
+          .min_width = width, .max_width = width, .min_height = row_height, .max_height = row_height,
+      });
+      result.Place(child, {static_cast<float>(column) * (width + gallery_grid_gap), y});
+      ++index;
+    }
+    return result.SetSize(constraints.Constrain({available, y + row_height}));
+  }
+};
+
 [[huxerui::composable]]
-View ToolValue(const char* label, const char* value) {
+View OverviewStat(const char* label, const char* value, const char* delta, bool positive, float progress) {
   const ThemeSpec& theme = UseTheme();
+  const Color delta_color = positive ? Color::Rgb(22, 163, 74) : theme.colors.error;
+  return GallerySurface(
+      Column {
+        Text(label, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
+        Row {
+          Text(value, TextRole::Title).With(FontSize(28.0F)),
+          Spacer(),
+          Tag(delta, delta_color),
+        }.With(CrossAlign(CrossAxisAlignment::Center)),
+        ProgressBar(progress),
+      }.With(
+          Padding(EdgeInsets::All(20.0F)),
+          Spacing(14.0F),
+          CrossAlign(CrossAxisAlignment::Stretch)
+      )
+  );
+}
+
+View OverviewSettingRow(const ThemeSpec& theme, const char* title, const char* detail, View control) {
   return Row {
-    Text(label, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
+    Column {
+      Text(title),
+      Text(detail).With(FontSize(12.5F), Foreground(theme.colors.on_surface_variant)),
+    }.With(Spacing(2.0F), Grow()),
+    std::move(control),
+  }.With(Spacing(16.0F), CrossAlign(CrossAxisAlignment::Center));
+}
+
+[[huxerui::composable]]
+View OverviewAccountCard() {
+  const ThemeSpec& theme = UseTheme();
+  auto push = UseState(true);
+  auto digest = UseState(false);
+  auto cellular = UseState(true);
+  return GallerySurface(
+      Column {
+        Row {
+          Text("AL")
+              .Align(TextAlign::Center)
+              .VerticalAlign(TextVerticalAlign::Center)
+              .With(
+                  Frame{.width = 44.0F, .height = 44.0F},
+                  FontSize(15.0F),
+                  Foreground(theme.colors.on_primary_container),
+                  Background(theme.colors.primary_container),
+                  CornerRadius(theme.shapes.full)
+              ),
+          Column {
+            Text("Ada Lin", TextRole::Title).With(FontSize(15.5F)),
+            Text("ada@huxerui.dev").With(FontSize(13.0F), Foreground(theme.colors.on_surface_variant)),
+          }.With(Spacing(2.0F), Grow()),
+          Button("Edit profile").OnClick([] {}),
+        }.With(Spacing(14.0F), CrossAlign(CrossAxisAlignment::Center)),
+        Divider(),
+        OverviewSettingRow(
+            theme, "Push notifications", "Mentions and direct messages",
+            Switch(push).OnChanged([push](bool checked) { push = checked; })
+        ),
+        OverviewSettingRow(
+            theme, "Weekly digest", "A summary every Monday morning",
+            Switch(digest).OnChanged([digest](bool checked) { digest = checked; })
+        ),
+        OverviewSettingRow(
+            theme, "Sync over cellular", "May use mobile data",
+            Switch(cellular).OnChanged([cellular](bool checked) { cellular = checked; })
+        ),
+      }.With(
+          Padding(EdgeInsets::All(22.0F)),
+          Spacing(18.0F),
+          CrossAlign(CrossAxisAlignment::Stretch)
+      )
+  );
+}
+
+[[huxerui::composable]]
+View OverviewSignInCard() {
+  const ThemeSpec& theme = UseTheme();
+  auto email = UseState(TextEditingValue::FromText("ada@huxerui.dev"));
+  auto password = UseState(TextEditingValue::FromText("huxerui"));
+  auto remember = UseState(true);
+  return GallerySurface(
+      Column {
+        Column {
+          Text("Welcome back", TextRole::Title).With(FontSize(21.0F)),
+          Text("Sign in to continue to your workspace.")
+              .With(FontSize(13.5F), Foreground(theme.colors.on_surface_variant)),
+        }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+        TextField(email)
+            .Label("Email")
+            .LeadingIcon(ui_gallery::images::message)
+            .OnChanged([email](const TextEditingValue& value) { email = value; }),
+        TextField(password)
+            .Secure(true)
+            .Label("Password")
+            .LeadingIcon(ui_gallery::images::lock)
+            .OnChanged([password](const TextEditingValue& value) { password = value; }),
+        Row {
+          Checkbox("Remember me", remember).OnChanged([remember](bool checked) { remember = checked; }),
+          Spacer(),
+          Text("Forgot password?").With(FontSize(13.0F), Foreground(theme.colors.primary)),
+        }.With(CrossAlign(CrossAxisAlignment::Center)),
+        Button("Sign in").OnClick([] {}),
+      }.With(
+          Padding(EdgeInsets::All(24.0F)),
+          Spacing(16.0F),
+          CrossAlign(CrossAxisAlignment::Stretch)
+      )
+  );
+}
+
+View OverviewTaskRow(const char* label, State<bool> done, const char* tag, Color tag_color) {
+  return Row {
+    Checkbox(label, done).OnChanged([done](bool checked) { done = checked; }),
     Spacer(),
-    Text(value),
+    Tag(tag, tag_color),
   }.With(CrossAlign(CrossAxisAlignment::Center));
 }
 
 [[huxerui::composable]]
-View GalleryToolsContent(
-    State<std::size_t> selected_page,
-    State<std::size_t> theme_family,
-    State<std::optional<ThemeBrightness>> theme_override
-) {
+View OverviewTasksCard() {
   const ThemeSpec& theme = UseTheme();
+  auto filter = UseState<std::size_t>(0);
+  auto design = UseState(true);
+  auto docs = UseState(true);
+  auto tests = UseState(false);
+  auto release = UseState(false);
+  auto draft = UseState(TextEditingValue::FromText(""));
+  const int completed = (design ? 1 : 0) + (docs ? 1 : 0) + (tests ? 1 : 0) + (release ? 1 : 0);
+  return GallerySurface(
+      Column {
+        Row {
+          Column {
+            Text("Release checklist", TextRole::Title).With(FontSize(15.5F)),
+            Text::Format("v0.8.0 · {} of 4 done", completed)
+                .With(FontSize(13.0F), Foreground(theme.colors.on_surface_variant)),
+          }.With(Spacing(2.0F), Grow()),
+          SegmentedButton({"All", "Open", "Done"}, filter)
+              .OnChanged([filter](std::size_t index) { filter = index; }),
+        }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Center)),
+        OverviewTaskRow("Finalize theme tokens", design, "Design", theme.colors.primary),
+        OverviewTaskRow("Update installation guide", docs, "Docs", Color::Rgb(147, 51, 234)),
+        OverviewTaskRow("Run platform test matrix", tests, "QA", Color::Rgb(217, 119, 6)),
+        OverviewTaskRow("Publish release notes", release, "Ship", Color::Rgb(22, 163, 74)),
+        Row {
+          TextField(draft)
+              .Placeholder("Add a task")
+              .OnChanged([draft](const TextEditingValue& value) { draft = value; })
+              .With(Grow()),
+          Button("Add").OnClick([draft] { draft = TextEditingValue::FromText(""); }),
+        }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center)),
+      }.With(
+          Padding(EdgeInsets::All(22.0F)),
+          Spacing(14.0F),
+          CrossAlign(CrossAxisAlignment::Stretch)
+      )
+  );
+}
+
+[[huxerui::composable]]
+View OverviewDeployCard() {
+  const ThemeSpec& theme = UseTheme();
+  auto tab = UseState<std::size_t>(0);
+  auto progress = UseState(0.64F);
+  return GallerySurface(
+      Column {
+        Row {
+          Column {
+            Text("Deploying to production", TextRole::Title).With(FontSize(15.5F)),
+            Text("huxerui-web · main · a1f3c9e")
+                .With(FontSize(13.0F), Foreground(theme.colors.on_surface_variant)),
+          }.With(Spacing(2.0F), Grow()),
+          Tag("In progress", theme.colors.primary),
+        }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Center)),
+        Tabs(
+            {
+                TabItem("Build"),
+                TabItem("Logs"),
+                TabItem("Settings"),
+            },
+            tab
+        ).OnChanged([tab](std::size_t index) { tab = index; }),
+        Row {
+          Text("Uploading assets"),
+          Spacer(),
+          Text::Format("{}%", static_cast<int>(progress * 100.0F))
+              .With(Foreground(theme.colors.on_surface_variant)),
+        }.With(CrossAlign(CrossAxisAlignment::Center)),
+        ProgressBar(progress),
+        Row {
+          Text("Started 2 minutes ago").With(FontSize(13.0F), Foreground(theme.colors.on_surface_variant)),
+          Spacer(),
+          Button("Advance").OnClick([progress] {
+            progress.Update([](float& value) { value = value >= 0.95F ? 0.2F : value + 0.12F; });
+          }),
+        }.With(CrossAlign(CrossAxisAlignment::Center)),
+      }.With(
+          Padding(EdgeInsets::All(22.0F)),
+          Spacing(16.0F),
+          CrossAlign(CrossAxisAlignment::Stretch)
+      )
+  );
+}
+
+[[huxerui::composable]]
+View OverviewDemo() {
+  return GalleryGrid {
+    GalleryEqualColumns {
+      OverviewStat("Monthly active users", "48.2k", "+12.4%", true, 0.72F),
+      OverviewStat("Median frame time", "6.1 ms", "-0.8 ms", true, 0.38F),
+      OverviewStat("Crash-free sessions", "99.2%", "-0.1%", false, 0.92F),
+    }.LayoutValue<GallerySpan>(true),
+    OverviewAccountCard(),
+    OverviewSignInCard(),
+    OverviewDeployCard(),
+    OverviewTasksCard(),
+  };
+}
+
+[[huxerui::composable]]
+View AppearanceControls(State<std::size_t> theme_family, State<std::optional<ThemeBrightness>> theme_override) {
   auto family_transition = UseSceneTransition();
   auto brightness_transition = UseSceneTransition();
   const std::optional<ThemeBrightness>& selected_brightness = theme_override;
-  return Column {
-    Text("Tools", TextRole::Title),
-    Text("Appearance", TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
-    SegmentedButton({"Material", "Flat"}, theme_family)
+  return Row {
+    SegmentedButton({"Huxer", "Material"}, theme_family)
         .OnChanged([family_transition, theme_family](std::size_t index) {
           family_transition.RunFromCurrentInteraction(
               TransitionSpec{CircularRevealTransition{}, TweenSpec{0.36, Easing::EaseInOut}},
               [theme_family, index] { theme_family = index; }
           );
-        }),
+        })
+        .With(Frame{.width = 180.0F}),
     SegmentedButton(
         {"System", "Light", "Dark"},
         selected_brightness ? (*selected_brightness == ThemeBrightness::Dark ? 2U : 1U) : 0U
@@ -1214,31 +1573,28 @@ View GalleryToolsContent(
                 : std::optional{index == 2 ? ThemeBrightness::Dark : ThemeBrightness::Light};
           }
       );
-    }),
-    Divider(),
-    Text("Context", TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
-    ToolValue("Page", PageName(selected_page)),
-    ToolValue("Viewport", ViewportName(UseViewportClass())),
-  }.With(Spacing(theme.spacing.medium), CrossAlign(CrossAxisAlignment::Stretch));
+    }).With(Frame{.width = 228.0F}),
+  }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center));
 }
 
 [[huxerui::composable]]
-View GalleryNavigation(State<std::size_t> selected_page, State<bool> start_open) {
+View GalleryNavigation(State<std::size_t> selected_page, State<bool> start_open, State<bool> glass, bool huxer) {
   const ThemeSpec& theme = UseTheme();
-  return Column {
-    Column {
-      Text("HuxerUI", TextRole::Title),
-      Text("UI Gallery", TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
+  View nav = Column {
+    Row {
+      HuxerUIBrandMark(),
+      Column {
+        Text("HuxerUI", TextRole::Title).With(FontSize(18.0F)),
+        Text("UI Gallery", TextRole::Label).With(FontSize(12.0F), Foreground(theme.colors.on_surface_variant)),
+      }.With(Spacing(1.0F)),
     }.With(
-        Padding(EdgeInsets::Symmetric(theme.spacing.large, theme.spacing.medium)),
-        Spacing(2.0F)
-    ),
-    Text("COMPONENTS", TextRole::Label).With(
-        Padding(EdgeInsets::Symmetric(theme.spacing.large, theme.spacing.small)),
-        Foreground(theme.colors.on_surface_variant)
+        Padding(EdgeInsets{22.0F, theme.spacing.large, 22.0F, theme.spacing.large}),
+        Spacing(12.0F),
+        CrossAlign(CrossAxisAlignment::Center)
     ),
     NavigationPane(
         {
+            NavigationItem(ui_gallery::images::grid, "Overview"),
             NavigationItem(ui_gallery::images::actions, "Actions")
                 .SelectedIcon(ui_gallery::images::actions_selected),
             NavigationItem(ui_gallery::images::selection, "Selection")
@@ -1264,44 +1620,70 @@ View GalleryNavigation(State<std::size_t> selected_page, State<bool> start_open)
       selected_page = index;
       start_open = false;
     }).With(Grow()),
-    Text("Each destination retains its local state and scroll position.", TextRole::Label)
-        .With(
-            Padding(EdgeInsets::Symmetric(theme.spacing.large, theme.spacing.medium)),
-            Foreground(theme.colors.on_surface_variant)
-        ),
-  }.With(
-      Background(theme.colors.surface_container_low),
-      CrossAlign(CrossAxisAlignment::Stretch)
-  );
+  }.With(CrossAlign(CrossAxisAlignment::Stretch));
+  if (huxer) {
+    return Column {
+      std::move(nav).With(Grow()),
+      Row {
+        Text("Glass", TextRole::Label),
+        Spacer().With(Grow()),
+        Switch(glass).OnChanged([glass](bool enabled) { glass = enabled; }),
+      }.With(Padding(20.0F), CrossAlign(CrossAxisAlignment::Center)),
+    }.With(CrossAlign(CrossAxisAlignment::Stretch));
+  }
+  return std::move(nav).With(Background(theme.colors.surface_container_low));
 }
 
-[[huxerui::composable]]
-View GalleryTools(
-    State<std::size_t> selected_page,
-    State<std::size_t> theme_family,
-    State<std::optional<ThemeBrightness>> theme_override
+View GalleryPage(
+    const char* title,
+    const char* description,
+    View content,
+    View header_trailing,
+    bool wide_header,
+    const ThemeSpec& theme,
+    float top_extra = 0.0F
 ) {
-  const ThemeSpec& theme = UseTheme();
-  return GalleryToolsContent(selected_page, theme_family, theme_override).With(
-      Padding(theme.spacing.large),
-      Background(theme.colors.surface_container_low)
-  );
-}
-
-View GalleryPage(const char* description, View content, float padding) {
+  View title_block = Column {
+    Text(title, TextRole::Title).With(FontSize(30.0F)),
+    Text(description).With(FontSize(14.5F), Foreground(theme.colors.on_surface_variant)),
+  }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
+  View header = wide_header ? View(
+                                  Row {
+                                    std::move(title_block).With(Grow()),
+                                    std::move(header_trailing),
+                                  }.With(Spacing(24.0F), CrossAlign(CrossAxisAlignment::Center))
+                              )
+                            : View(
+                                  Column {
+                                    std::move(title_block),
+                                    std::move(header_trailing),
+                                  }.With(Spacing(16.0F), CrossAlign(CrossAxisAlignment::Start))
+                              );
   return ScrollView {
-    Column {
-      Text(description),
-      std::move(content),
-    }.With(Padding(padding), Spacing(padding), CrossAlign(CrossAxisAlignment::Stretch))
+    GalleryCentered {
+      Column {
+        std::move(header),
+        std::move(content),
+      }.With(
+          Padding(EdgeInsets{36.0F + top_extra, 28.0F, 48.0F, 28.0F}),
+          Spacing(28.0F),
+          CrossAlign(CrossAxisAlignment::Stretch)
+      ),
+    }
   }.With(ScrollBar());
 }
 
 [[huxerui::composable]]
-View FeedbackPage(float padding) {
+View FeedbackPage(View header_trailing, bool wide_header, float top_extra = 0.0F) {
   auto menu = UseMenu();
   return GalleryPage(
-      "Progress and window-level presentation through layers and anchored surfaces.", FeedbackDemo(menu), padding
+      "Feedback",
+      "Progress indicators and window-level presentation.",
+      FeedbackDemo(menu),
+      std::move(header_trailing),
+      wide_header,
+      UseTheme(),
+      top_extra
   ).On<ViewEvents::ContextMenuRequested>([menu](Point position) {
     menu.ShowAt(position, {
         MenuItem("Refresh", [] {}),
@@ -1314,87 +1696,97 @@ View FeedbackPage(float padding) {
 [[huxerui::composable]]
 View GalleryMain(
     State<std::size_t> selected_page,
-    State<bool> start_open,
-    State<bool> end_open
+    State<std::size_t> theme_family,
+    State<std::optional<ThemeBrightness>> theme_override,
+    State<bool> start_open
 ) {
   const ThemeSpec& theme = UseTheme();
   const ViewportClass viewport_class = UseViewportClass();
+  const bool expanded = viewport_class == ViewportClass::Expanded;
+  const TopAppBarStyle& top_bar_style = UseEnvironment<TopAppBarStyle>();
+  const float top_extra =
+      !expanded && top_bar_style.floating ? top_bar_style.height + top_bar_style.outer_margin.top : 0.0F;
+  const auto controls = [theme_family, theme_override] { return AppearanceControls(theme_family, theme_override); };
 
-  std::optional<View> leading;
-  if (viewport_class == ViewportClass::Compact) {
-    leading = IconButton(ui_gallery::images::menu, "Open navigation")
-                  .OnClick([start_open, end_open] {
-                    end_open = false;
-                    start_open = true;
-                  })
-                  .With(Tooltip("Open navigation"));
-  }
-  std::vector<View> actions;
-  if (viewport_class != ViewportClass::Expanded) {
-    actions.push_back(
-        IconButton(ui_gallery::images::tune, "Open tools")
-            .OnClick([start_open, end_open, viewport_class] {
-              if (viewport_class == ViewportClass::Compact) {
-                start_open = false;
-              }
-              end_open = true;
-            })
-            .With(Tooltip("Open tools"))
-    );
-  }
-
-  return Column {
-    TopAppBar(PageName(selected_page), std::move(leading), std::move(actions)),
-    IndexedPages(
-        {
-            GalleryPage(
-                "Buttons, icon actions, chips, indication, disabled state, and contextual help.",
-                ActionsDemo(),
-                theme.spacing.large
-            ),
-            GalleryPage(
-                "Boolean, exclusive, grouped, tabbed, and continuous controlled selection.",
-                SelectionDemo(),
-                theme.spacing.large
-            ),
-            GalleryPage(
-                "Localized date and time selection with shared controlled values, ranges, and minute steps.",
-                PickersDemo(),
-                theme.spacing.large
-            ),
-            GalleryPage(
-                "Single-line, secure, validated, and multiline editing across all field variants.",
-                TextInputDemo(),
-                theme.spacing.large
-            ),
-            FeedbackPage(theme.spacing.large),
-            GalleryPage(
-                "Destination selection, retained history, app bars, and responsive drawers.",
-                NavigationDemo(),
-                theme.spacing.large
-            ),
-            GalleryPage(
-                "Themed text, selection, resources, vector images, and custom canvas drawing.",
-                ContentDemo(),
-                theme.spacing.large
-            ),
-            GalleryPage(
-                "Linear, wrapping, overlay, retained, scrolling, and virtualized layout.",
-                LayoutDemo(),
-                theme.spacing.large
-            ),
-            GalleryPage(
-                "Retained View animation, frame-level scene transitions, and surface effects.",
-                MotionDemo(),
-                theme.spacing.large
-            ),
-        },
-        selected_page
-    ).With(Grow()),
-  }.With(
-      Background(theme.colors.background),
-      CrossAlign(CrossAxisAlignment::Stretch)
+  View pages = IndexedPages(
+      {
+          GalleryPage(
+              "Overview",
+              "Everyday screens composed from HuxerUI components.",
+              OverviewDemo(), controls(), expanded, theme, top_extra
+          ),
+          GalleryPage(
+              "Actions",
+              "Buttons, icon actions, chips, and pointer cursors.",
+              ActionsDemo(), controls(), expanded, theme, top_extra
+          ),
+          GalleryPage(
+              "Selection",
+              "Toggles, grouped choices, continuous values, and steppers.",
+              SelectionDemo(), controls(), expanded, theme, top_extra
+          ),
+          GalleryPage(
+              "Pickers",
+              "Localized date and time selection.",
+              PickersDemo(), controls(), expanded, theme, top_extra
+          ),
+          GalleryPage(
+              "Text input",
+              "Single-line, secure, validated, and multiline editing.",
+              TextInputDemo(), controls(), expanded, theme, top_extra
+          ),
+          FeedbackPage(controls(), expanded, top_extra),
+          GalleryPage(
+              "Navigation",
+              "Breadcrumbs, destination bars, and retained history.",
+              NavigationDemo(), controls(), expanded, theme, top_extra
+          ),
+          GalleryPage(
+              "Content",
+              "Text, images, and custom canvas drawing.",
+              ContentDemo(), controls(), expanded, theme, top_extra
+          ),
+          GalleryPage(
+              "Layout",
+              "Linear, overlay, paging, and virtualized layout.",
+              LayoutDemo(), controls(), expanded, theme, top_extra
+          ),
+          GalleryPage(
+              "Motion",
+              "View animation, scene transitions, and surface effects.",
+              MotionDemo(), controls(), expanded, theme, top_extra
+          ),
+      },
+      selected_page
   );
+
+  View body = std::move(pages);
+  if (!expanded) {
+    std::optional<View> leading;
+    if (viewport_class == ViewportClass::Compact) {
+      leading = IconButton(ui_gallery::images::menu, "Open navigation")
+                    .OnClick([start_open] { start_open = true; })
+                    .With(Tooltip("Open navigation"));
+    }
+    View bar = TopAppBar("HuxerUI", std::move(leading));
+    if (top_bar_style.floating) {
+      body = Stack {
+        std::move(body),
+        Stack {
+          std::move(bar),
+        }.With(
+            Padding(top_bar_style.outer_margin),
+            Align(HorizontalAlignment::Stretch, VerticalAlignment::Start)
+        ),
+      }.With(Align(HorizontalAlignment::Stretch, VerticalAlignment::Stretch));
+    } else {
+      body = Column {
+        std::move(bar),
+        std::move(body).With(Grow()),
+      }.With(CrossAlign(CrossAxisAlignment::Stretch));
+    }
+  }
+  return std::move(body).With(Background(theme.colors.background));
 }
 
 [[huxerui::composable]]
@@ -1403,27 +1795,21 @@ View GalleryShell(
     State<std::size_t> theme_family,
     State<std::optional<ThemeBrightness>> theme_override,
     State<bool> start_open,
-    State<bool> end_open
+    State<bool> glass
 ) {
   const ThemeSpec& theme = UseTheme();
   DrawerStyle drawer_style = UseEnvironment<DrawerStyle>();
-  drawer_style.preferred_width = 272.0F;
-  drawer_style.minimum_width = 240.0F;
+  drawer_style.preferred_width = 264.0F;
+  drawer_style.minimum_width = 232.0F;
   drawer_style.minimum_content_width = 560.0F;
-  return ProvideEnvironment(
-      std::move(drawer_style),
-      DrawerLayout {
-        GalleryMain(selected_page, start_open, end_open).With(Background(theme.colors.background)),
-
-        StartDrawer {
-          GalleryNavigation(selected_page, start_open),
-        }.Open(start_open).OnOpenChanged([start_open](bool open) { start_open = open; }),
-
-        EndDrawer {
-          GalleryTools(selected_page, theme_family, theme_override),
-        }.Open(end_open).OnOpenChanged([end_open](bool open) { end_open = open; }),
-      }
+  View layout = DrawerLayout(
+      GalleryMain(selected_page, theme_family, theme_override, start_open),
+      StartDrawer {
+        GalleryNavigation(selected_page, start_open, glass, theme_family == 0),
+      }.Open(start_open).OnOpenChanged([start_open](bool open) { start_open = open; })
   );
+  layout = std::move(layout).With(Background(theme.colors.background));
+  return ProvideEnvironment(std::move(drawer_style), std::move(layout));
 }
 
 View App() {
@@ -1433,19 +1819,20 @@ View App() {
   const std::optional<ThemeBrightness> selected = theme_override;
   const auto brightness = selected ? *selected : UseSystemThemeBrightness();
   auto start_open = UseState(false);
-  auto end_open = UseState(false);
 
-  if (theme_family == 1) {
-    if (brightness == ThemeBrightness::Dark) {
-      return FlatDarkTheme {GalleryShell(selected_page, theme_family, theme_override, start_open, end_open)};
-    }
-    return FlatTheme {GalleryShell(selected_page, theme_family, theme_override, start_open, end_open)};
+  auto glass = UseState(true);
+  if (theme_family == 0) {
+    auto spec = brightness == ThemeBrightness::Dark ? HuxerDarkThemeSpec() : HuxerLightThemeSpec();
+    return Theme {
+      HuxerThemeDefinition(std::move(spec), {.glass = glass}),
+      GalleryShell(selected_page, theme_family, theme_override, start_open, glass),
+    };
   }
 
   if (brightness == ThemeBrightness::Dark) {
-    return MaterialDarkTheme {GalleryShell(selected_page, theme_family, theme_override, start_open, end_open)};
+    return MaterialDarkTheme {GalleryShell(selected_page, theme_family, theme_override, start_open, glass)};
   }
-  return MaterialTheme {GalleryShell(selected_page, theme_family, theme_override, start_open, end_open)};
+  return MaterialTheme {GalleryShell(selected_page, theme_family, theme_override, start_open, glass)};
 }
 
 const Application application{

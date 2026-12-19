@@ -1838,6 +1838,9 @@ std::function<View()> MakeDatePickerScopeFactory(DatePickerConfiguration configu
             PickerBorder(style.border, style.validation_error, configuration.validation.IsInvalid())) {
       picker = std::move(picker).With(*border);
     }
+    if (style.shadow.has_value()) {
+      picker = std::move(picker).With(*style.shadow);
+    }
     View field = std::move(picker);
     if (!label.empty()) {
       field = Column {
@@ -1892,6 +1895,9 @@ std::function<View()> MakeTimePickerScopeFactory(TimePickerConfiguration configu
     if (const std::optional<Border> border =
             PickerBorder(style.border, style.validation_error, configuration.validation.IsInvalid())) {
       picker = std::move(picker).With(*border);
+    }
+    if (style.shadow.has_value()) {
+      picker = std::move(picker).With(*style.shadow);
     }
     View field = std::move(picker);
     if (!label.empty()) {

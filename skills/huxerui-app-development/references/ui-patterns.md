@@ -2,11 +2,11 @@
 
 Practical rules for building crisp, cohesive, theme-aware, responsive HuxerUI interfaces that look deliberate rather than prototype-grade.
 
-## Choosing between `FlatTheme` and `MaterialTheme`
+## Choosing between `HuxerTheme` and `MaterialTheme`
 
-Pick **one** theme family per app surface and respect its geometry and density—do not mix Material pill shapes/56dp inputs with Flat's dense 36dp chrome:
+Choose one theme family per app surface and respect its geometry and density.
 
-- **`FlatTheme` / `FlatDarkTheme`**: crisp, compact desktop-first density (`TopAppBar` 48dp, `TextField` 36–40dp, tight 4–8dp radii, subtle 1dp borders, no ripple/motion clutter). Best for IDEs, editors, creative tools, dashboards, and high-information-density desktop workbenches.
+- **`HuxerTheme` / `HuxerDarkTheme`** provide compact controls, softly rounded surfaces, subtle shadows, and glass on floating surfaces by default. Prefer `SurfaceStyle` for reusable container appearance.
 - **`MaterialTheme` / `MaterialDarkTheme`**: Material 3 touch-first ergonomics (48dp touch targets, 56dp `TextField`, pill `Button`, 28dp dialogs/sheets, tonal container hierarchy, ripple + built-in overlay motion). Best for mobile apps, consumer apps, settings, and cross-platform forms.
 
 ## Built-in theme metrics reference
@@ -15,41 +15,41 @@ All dimensions below are in logical pixels (dp). There is no built-in `Card` or 
 
 ### Core `ThemeSpec` scales
 
-| Token group | `FlatTheme` / `FlatDarkTheme` | `MaterialTheme` / `MaterialDarkTheme` |
+| Token group | `HuxerTheme` / `HuxerDarkTheme` | `MaterialTheme` / `MaterialDarkTheme` |
 | --- | --- | --- |
-| `typography` | `headline_small` 24, `title_large` **20**, `body_large` 16, `body_medium` 14, `label_large` 14, `body_small` 12 | Same except `title_large` **22** |
-| `spacing` | `extra_small` 4, `small` 8, `medium` 16, `large` 24, `extra_large` 32 | Identical (4 / 8 / 16 / 24 / 32) |
-| `shapes` | `extra_small` 4, `small` 8, `medium` 12, **`large` 14**, `extra_large` 28, `full` 10000 | `extra_small` 4, `small` 8, `medium` 12, **`large` 16**, `extra_large` 28, `full` 10000 |
-| `elevation` | `low` 2, `medium` 8, `high` 20 (direct shadow blur px) | `low` 1, `medium` 3, `high` 6 (rendered at ×4 → 4 / 12 / 24 blur px) |
-| `motion` | `fast` 0.12s, `normal` 0.20s, `slow` 0.32s | `fast` 0.10s, `normal` 0.20s, `slow` 0.35s |
-| `interactions` | `focus_ring` 2dp `primary`, `disabled_opacity` 0.42, subtle fill tint | `focus_ring` 3dp `secondary`, `disabled_opacity` 0.38, `RippleEffect` |
+| `typography` | 24 / 17 / 15 / 13.5 / 13.5 / 12 for headline, title, large body, medium body, label and small body | 24 / 22 / 16 / 14 / 14 / 12 |
+| `spacing` | 4 / 8 / 16 / 24 / 32 | Identical (4 / 8 / 16 / 24 / 32) |
+| `shapes` | 6 / 8 / 10 / 14 / 18 / full | `extra_small` 4, `small` 8, `medium` 12, **`large` 16**, `extra_large` 28, `full` 10000 |
+| `elevation` | 2 / 12 / 24 | `low` 1, `medium` 3, `high` 6 (rendered at ×4 → 4 / 12 / 24 blur px) |
+| `motion` | 0.12s / 0.22s / 0.34s | `fast` 0.10s, `normal` 0.20s, `slow` 0.35s |
+| `interactions` | 2dp primary focus ring, disabled opacity 0.40 | `focus_ring` 3dp `secondary`, `disabled_opacity` 0.38, `RippleEffect` |
 
 ### Default component heights, hit areas, and radii
 
-Never clamp a control below its theme minimum height (for example, placing a Material `TextField` inside `Frame{.height = 40.0F}` clips its text/padding). Either let controls size intrinsically, override the typed `*Style` intentionally, or choose `FlatTheme` for dense toolbars.
+Never clamp a control below its theme minimum height (for example, placing a Material `TextField` inside `Frame{.height = 40.0F}` clips its text/padding). Either let controls size intrinsically, override the typed `*Style` intentionally, or choose `HuxerTheme` for dense toolbars.
 
-| Component | `FlatTheme` defaults | `MaterialTheme` defaults |
+| Component | `HuxerTheme` defaults | `MaterialTheme` defaults |
 | --- | --- | --- |
-| `Button` | `min=0×0`, `pad=16×8`, `r=4`, 14dp Regular | `min=58×40`, `pad=24×8`, `r=20` (pill), 14dp Medium |
-| `IconButton` | `icon=20`, `hit=40`, `state=32`, `r=4` | `icon=24`, `hit=48`, `state=40`, `r=24` |
-| `TextField` | Default `Standard`; `min_h`: Standard `40`, Filled `44`, Outlined `36`; `pad=10×8`, 14dp, `icon=18` | Default `Filled`; **`min_h=56` across all 3 variants**; `pad=16×16`, 16dp, `icon=24` |
-| `Checkbox` / `RadioButton` | `box=20`, `hit=20`, `label_gap=8` | `box=18/20`, **`hit=48`**, `state=40`, `label_gap=8` |
-| `Switch` | `track=40×24`, `hit_h=24`, `r=12` | `track=52×32`, **`hit_h=48`**, `r=16` |
-| `Slider` / `RangeSlider` | `160×32`, `track_h=4`, `thumb=16×16` | `160×48`, `track_h=16`, `thumb=4×44` |
-| `SpinBox` | `Outlined`, `Compact`, `min_h=36`, `btn_w=26` (`Split` 34) | `Filled`, `Compact`, `min_h=44`, `btn_w=28` (`Split` 38) |
-| `Select` / `ComboBox` | `Select min=120×36`, `item_min_h=36`, `popup_max_h=320` | `Select min=120×48`, `item_min_h=40`, `popup_max_h=320` |
-| `Chip` / `SegmentedButton` | `Chip min_h=28, r=14`; `Segmented min_h=32, r=8` | `Chip min_h=32, r=8`; `Segmented min_h=40, r=20` |
-| `Tabs` | `min_h=36`, `expand=false`, `ind_h=2` (`Item`), no divider | `min_h=48`, `expand=true`, `ind_h=3` (`Content`), 1dp divider |
-| `Breadcrumb` | `min_h=28`, `pad=8×4`, `r=4`, `max_item_w=220` | `min_h=32`, `pad=10×6`, `r=8`, `max_item_w=220` |
-| `TopAppBar` | `height=48`, `title=20 Bold` | `height=64`, `title=22 Regular` |
-| `NavigationBar` | `height=64`, `ind=56×32 (r=8)`, `icon=22` | `height=80`, `ind=64×32 (r=full)`, `icon=24` |
-| `NavigationPane` | `compact_w=72`, `expanded>=256`, `item_h=48` | `compact_w=80`, `expanded>=256`, `item_h=56` |
-| `DrawerLayout` | `pref_w=320`, `min_w=240`, `r=14` | `pref_w=360`, `min_w=240`, `r=28` |
-| `ProgressBar` / `ProgressCircle` | `160×4` / `24×24` (`stroke=3`) | `240×4` / `40×40` (`stroke=4`) |
-| `TreeView` / `RefreshBox` | `TreeView item_extent=32, indent=20`; `RefreshBox=36` | Same `TreeView`; `RefreshBox=40` |
-| `DatePicker` / `TimePicker` | `cell=32, r=8` / `dial=208, header_h=52` | `cell=40, r=28` / `dial=256, header_h=80` |
-| `Dialog` / `BottomSheet` | `Dialog max_w=480, pad=24, r=14`; `Sheet r=Top 14`, no handle | `Dialog 280..560, pad=24, r=28`; `Sheet r=Top 28`, `32×4` handle |
-| `Popup` / `Menu` / `Toast` / `SnackBar` | `Menu item_h=36, sep=BetweenItems`; `motion=none` | `Menu item_h=48, sep=None`; built-in `scale+fade` / `slide+fade` |
+| `Button` | min 64×38, padding 20×10, radius 10 | `min=58×40`, `pad=24×8`, `r=20` (pill), 14dp Medium |
+| `IconButton` | icon 20, hit 38, feedback 36 | `icon=24`, `hit=48`, `state=40`, `r=24` |
+| `TextField` | Outlined by default, min 40 plus label above, Standard and Filled min 44 | Default `Filled`; **`min_h=56` across all 3 variants**; `pad=16×16`, 16dp, `icon=24` |
+| `Checkbox` / `RadioButton` | box 20, hit 36, feedback 34 | `box=18/20`, **`hit=48`**, `state=40`, `label_gap=8` |
+| `Switch` | track 44×24, min hit height 36 | `track=52×32`, **`hit_h=48`**, `r=16` |
+| `Slider` / `RangeSlider` | 200×36, track 6, resting thumb 18×18 | `160×48`, `track_h=16`, `thumb=4×44` |
+| `SpinBox` | Outlined, min height 40, button 28, split 36 | `Filled`, `Compact`, `min_h=44`, `btn_w=28` (`Split` 38) |
+| `Select` / `ComboBox` | Select min 140×40, item min height 38, popup max height 320 | `Select min=120×48`, `item_min_h=40`, `popup_max_h=320` |
+| `Chip` / `SegmentedButton` | Chip min height 34, segment min height 31, track padding 3 | `Chip min_h=32, r=8`; `Segmented min_h=40, r=20` |
+| `Tabs` | min height 40, content indicator 3, divider 1 | `min_h=48`, `expand=true`, `ind_h=3` (`Content`), 1dp divider |
+| `Breadcrumb` | min height 32, padding 10×6, radius 8 | `min_h=32`, `pad=10×6`, `r=8`, `max_item_w=220` |
+| `TopAppBar` | height 62, title 22 Bold | `height=64`, `title=22 Regular` |
+| `NavigationBar` | height 62, indicator 56×32, icon 20 | `height=80`, `ind=64×32 (r=full)`, `icon=24` |
+| `NavigationPane` | compact width 72, expanded ≥240, item height 40 | `compact_w=80`, `expanded>=256`, `item_h=56` |
+| `DrawerLayout` | preferred width 276, min 240, radius 20 | `pref_w=360`, `min_w=240`, `r=28` |
+| `ProgressBar` / `ProgressCircle` | 240×6.5 / 32×32, stroke 3.2 | `240×4` / `40×40` (`stroke=4`) |
+| `TreeView` / `RefreshBox` | row 34, indent 20 / refresh container 38 | Same `TreeView`; `RefreshBox=40` |
+| `DatePicker` / `TimePicker` | cell 36 / dial 232, header 68 | `cell=40, r=28` / `dial=256, header_h=80` |
+| `Dialog` / `BottomSheet` | dialog max width 480, padding 26, radius 20 / sheet top radius 22 | `Dialog 280..560, pad=24, r=28`; `Sheet r=Top 28`, `32×4` handle |
+| `Popup` / `Menu` / `Toast` / `SnackBar` | menu item min height 36, animated surfaces | `Menu item_h=48, sep=None`; built-in `scale+fade` / `slide+fade` |
 
 ## Visual hierarchy, spacing, and typography polish
 
@@ -63,7 +63,7 @@ Read `UseTheme()` inside composables to style surfaces, spacing, corners, and te
   - Use `Font::Monospace` for numeric metrics, IDs, code, and timestamps so values align cleanly.
   - Constrain wide-screen reading/form columns (`Frame{.width = 680.0F, .max_width = 680.0F}` under centered alignment) instead of stretching single-column forms across 1920px monitors.
 - **Action hierarchy**: Core `Button` defaults to the filled primary style (there is no `ButtonVariant` enum). Keep at most one prominent primary `Button` per toolbar, `TopAppBar`, dialog, or section; render secondary actions with `IconButton`, `Chip`, or a tonal/outlined `Button` (`.With(Background{theme.colors.secondary_container}, Foreground(theme.colors.on_secondary_container))` or `Background{theme.colors.surface_container_high}` + `Border{.color = theme.colors.outline, .width = 1.0F}`), style destructive actions with `theme.colors.error`, and confirm irreversible operations with `UseDialog()`.
-- **Composed card & badge recipes**: under `FlatTheme`, favor `surface_container` + 1dp `outline` border + `theme.shapes.small`/`medium`; under `MaterialTheme`, favor tonal `surface_container` + `theme.shapes.medium`/`large` (optional subtle `Shadow` or `outline` border).
+- **Composed card & badge recipes**: under `HuxerTheme`, favor `surface_container` + 1dp `outline` border + `theme.shapes.small`/`medium`; under `MaterialTheme`, favor tonal `surface_container` + `theme.shapes.medium`/`large` (optional subtle `Shadow` or `outline` border).
 
 ```cpp
 [[huxerui::composable]]

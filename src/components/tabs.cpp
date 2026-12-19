@@ -16,6 +16,7 @@
 #include <huxerui/theme.h>
 
 #include "internal_access.h"
+#include "graphics/paint_internal.h"
 #include "runtime/mounted_node_internal.h"
 #include "resources/resource_internal.h"
 #include "macros_internal.h"
@@ -58,7 +59,7 @@ void InternalAccess::ValidateIcon(const TabItem& item) {
 
 namespace {
 
-using detail::ResolveStyleOverride;
+using detail::ResolveStyle;
 
 struct ResolvedTabItem {
   std::string label;
@@ -123,6 +124,9 @@ public:
       : View(MakeSpec(item, style, selected, index)) {
     TextStyle text_style = style.label_style;
     text_style.foreground = selected ? style.selected_label : style.label_style.foreground;
+    if (selected && style.indicator_style == TabIndicatorStyle::Pill) {
+      text_style.font = text_style.font.WithWeight(FontWeight::SemiBold);
+    }
     SetTextStyle(std::move(text_style));
   }
 
@@ -145,7 +149,8 @@ private:
         })
     );
     spec->properties.padding = style.item_padding;
-    spec->properties.disabled_foreground = style.disabled_label;
+    spec->properties.disabled_surface =
+        std::make_shared<SurfaceStyle>(SurfaceStyle{.foreground = style.disabled_label});
     spec->properties.disabled_opacity = 1.0F;
     spec->properties.frame.min_width = std::max(0.0F, style.minimum_item_width);
     spec->properties.frame.min_height = std::max(0.0F, style.minimum_height);
@@ -155,7 +160,12 @@ private:
         .vertical_align = TextVerticalAlign::Center,
         .wrap = TextWrap::NoWrap,
     };
-    spec->default_indication = style.indication;
+    if (style.indicator_style == TabIndicatorStyle::Pill) {
+      spec->properties.corner_radii = CornerRadii{std::max(0.0F, style.indicator_corner_radius)};
+    }
+    if (style.indication) {
+      spec->default_indication = std::make_shared<Indication>(*style.indication);
+    }
     spec->component_semantics.role = SemanticRole::Tab;
     spec->component_semantics.label = item.label;
     spec->component_semantics.selected = selected;
@@ -205,7 +215,8 @@ public:
     const MotionAdvanceResult x_result = indicator_x_.Advance(frame);
     const MotionAdvanceResult width_result = indicator_width_.Advance(frame);
     if (indicator_x_.Value() != previous_x || indicator_width_.Value() != previous_width) {
-      InvalidatePaint();
+      InvalidatePaint(style_.indicator_style == TabIndicatorStyle::Pill ? PaintInvalidation::Content
+                                                                        : PaintInvalidation::Foreground);
     }
     if (reveal_offset_.has_value()) {
       HUXERUI_DISCARD(scroll_controller_.ScrollTo(*reveal_offset_));
@@ -241,10 +252,9 @@ public:
       indicator_geometry_initialized_ = true;
       changed = true;
     } else if (indicator_x_.Target() != target_x || indicator_width_.Target() != target_width) {
-      if (animate_geometry_update_ && style_.indicator_animation_duration > 0.0) {
-        const TweenSpec animation{style_.indicator_animation_duration};
-        indicator_x_.AnimateTo(target_x, animation);
-        indicator_width_.AnimateTo(target_width, animation);
+      if (animate_geometry_update_) {
+        indicator_x_.AnimateTo(target_x, style_.indicator_motion);
+        indicator_width_.AnimateTo(target_width, style_.indicator_motion);
       } else {
         indicator_x_.Set(target_x);
         indicator_width_.Set(target_width);
@@ -265,7 +275,9 @@ public:
     }
     geometry_update_pending_ = false;
     animate_geometry_update_ = false;
-    return changed ? PaintInvalidation::Foreground : PaintInvalidation::None;
+    return changed ? (style_.indicator_style == TabIndicatorStyle::Pill ? PaintInvalidation::Content
+                                                                        : PaintInvalidation::Foreground)
+                   : PaintInvalidation::None;
   }
 
   bool OnKey(ViewNode& node, const KeyEvent& event) override {
@@ -289,7 +301,41 @@ public:
     return requested.has_value();
   }
 
+  void PaintBehindContent(const ViewNode& node, PaintContext& context) const override {
+    if (style_.indicator_style != TabIndicatorStyle::Pill || !indicator_geometry_initialized_) {
+      return;
+    }
+    const Rect frame = node.Bounds();
+    const EdgeInsets pad = static_cast<const detail::MountedNode&>(node).resolved_padding;
+    const float width = std::clamp(indicator_width_.Value(), 0.0F, frame.width);
+    const float height = std::max(0.0F, frame.height - pad.Vertical());
+    const Brush& indicator_fill = style_.indicator;
+    if (width <= 0.0F || height <= 0.0F || !detail::BrushIsVisible(indicator_fill)) {
+      return;
+    }
+    const Rect pill{
+        frame.x + indicator_x_.Value(),
+        frame.y + pad.top,
+        width,
+        height,
+    };
+    const CornerRadii radii{std::max(0.0F, style_.indicator_corner_radius)};
+    if (style_.indicator_shadow.has_value() && style_.indicator_shadow->color.alpha > 0.0F) {
+      const Shadow& s = *style_.indicator_shadow;
+      context.DrawShadow(pill, s.color, s.offset, s.blur_radius, s.spread, radii);
+    }
+    context.DrawRect(pill, indicator_fill, radii);
+    if (style_.indicator_border.has_value() && style_.indicator_border->width > 0.0F &&
+        style_.indicator_border->color.alpha > 0.0F) {
+      context.DrawBorder(pill, style_.indicator_border->color, StrokeStyle{.width = style_.indicator_border->width},
+                         radii);
+    }
+  }
+
   void PaintAboveContent(const ViewNode& node, PaintContext& context) const override {
+    if (style_.indicator_style == TabIndicatorStyle::Pill) {
+      return;
+    }
     const Rect frame = node.Bounds();
     const float divider_height = std::clamp(style_.divider_height, 0.0F, frame.height);
     if (divider_height > 0.0F && style_.divider_color.alpha > 0.0F &&
@@ -302,7 +348,9 @@ public:
 
     const float height = std::clamp(style_.indicator_height, 0.0F, frame.height);
     const float width = std::clamp(indicator_width_.Value(), 0.0F, frame.width);
-    if (!indicator_geometry_initialized_ || height <= 0.0F || width <= 0.0F || style_.indicator.alpha <= 0.0F) {
+    const Brush& indicator_fill = style_.indicator;
+    if (!indicator_geometry_initialized_ || height <= 0.0F || width <= 0.0F ||
+        !detail::BrushIsVisible(indicator_fill)) {
       return;
     }
     context.DrawRect(
@@ -312,7 +360,7 @@ public:
             width,
             height,
         },
-        style_.indicator,
+        indicator_fill,
         std::max(0.0F, style_.indicator_corner_radius)
     );
   }
@@ -409,6 +457,15 @@ private:
     spec->component_semantics.collection.emplace();
     spec->component_semantics.collection->item_count = spec->children.size();
     spec->properties.background = style.background;
+    if (style.container_border.has_value()) {
+      spec->properties.border = style.container_border;
+    }
+    if (style.container_corner_radii != CornerRadii{}) {
+      spec->properties.corner_radii = style.container_corner_radii;
+    }
+    if (style.container_padding != EdgeInsets{}) {
+      spec->properties.padding = style.container_padding;
+    }
     spec->layout_values.insert_or_assign(typeid(TabsExpandItems), detail::MakeErasedLayoutValue(style.expand_items));
     spec->modifiers.push_back(
         detail::MakeModifierSpec(
@@ -463,7 +520,7 @@ std::shared_ptr<detail::ViewSpec> MakeTabsSpec(
 
     const std::shared_ptr<const Environment> environment = detail::CurrentEnvironment();
     const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-    TabsStyle style = ResolveStyleOverride<TabsStyle>(environment).value_or(detail::DefaultTabsStyle(theme));
+    TabsStyle style = ResolveStyle(environment, detail::DefaultTabsStyle, theme);
     if (decorate) {
       style.indicator_sizing = TabIndicatorSizing::Item;
     }

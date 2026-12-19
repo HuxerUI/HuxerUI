@@ -28,14 +28,14 @@ int first_dialog_clicks = 0;
 int second_dialog_clicks = 0;
 
 View FocusTestTheme(View content) {
-  ThemeSpec spec = huxerui::FlatLightThemeSpec();
+  ThemeSpec spec = huxerui::HuxerLightThemeSpec();
   spec.motion.reduced_motion = true;
   spec.interactions.focus_ring = FocusRing{Color::Rgb(40, 180, 90), 3.0F, 4.0F};
   spec.interactions.disabled_opacity = 0.3F;
   return Theme {ThemeDefinition{spec}, std::move(content)};
 }
 
-View FlatSliderFocusApp() {
+View HuxerSliderFocusApp() {
   return FocusTestTheme(Slider(0.5F));
 }
 
@@ -96,7 +96,7 @@ View FocusOnlyApp() {
 }
 
 View InvalidFocusRingApp() {
-  ThemeSpec spec = FlatLightThemeSpec();
+  ThemeSpec spec = HuxerLightThemeSpec();
   spec.interactions.focus_ring.width = -1.0F;
   return Theme {ThemeDefinition{spec}, Text("invalid focus ring").With(Focusable{})};
 }
@@ -110,9 +110,9 @@ View FocusDialogApp() {
 
 } // namespace
 
-TEST_CASE("TestFlatSliderRetainsThemeFocusRing") {
+TEST_CASE("TestHuxerSliderRetainsThemeFocusRing") {
   TestPlatform platform;
-  UiWindow runtime{FlatSliderFocusApp, platform};
+  UiWindow runtime{HuxerSliderFocusApp, platform};
   runtime.SetWindowMetrics({.viewport = {200.0F, 64.0F}});
   runtime.BuildFrame();
   runtime.HandleKeyEvent(KeyEvent{.type = KeyEventType::Down, .key = Key::Tab});
@@ -194,7 +194,7 @@ TEST_CASE("TestFocusTraversalKeyboardAndThemeVisuals") {
   });
   REQUIRE(third_keyboard_clicks == 0);
   const FlattenedScene& space_down = runtime.BuildFrame();
-  const ThemeSpec light_theme = huxerui::FlatLightThemeSpec();
+  const ThemeSpec light_theme = huxerui::HuxerLightThemeSpec();
   const Color* keyboard_press = LayerFillColor(light_theme.interactions.indication.press);
   REQUIRE(keyboard_press != nullptr);
   REQUIRE(FindRectWithColor(space_down, *keyboard_press) != nullptr);

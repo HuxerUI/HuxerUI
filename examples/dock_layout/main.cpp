@@ -114,7 +114,7 @@ struct WorkspaceState {
 };
 
 ThemeSpec StudioTheme() {
-  auto theme = FlatDarkThemeSpec();
+  auto theme = HuxerDarkThemeSpec();
   auto& colors = theme.colors;
   colors.primary = Color::Rgb(125, 226, 197);
   colors.on_primary = Color::Rgb(12, 35, 29);
@@ -512,7 +512,7 @@ View EditorPane(State<Documents> documents, State<std::size_t> active, ActivityL
   const auto directory = file.path.substr(0, file.path.size() - name.size());
   const TextStyle status_style{Font::Monospace(10.5F), colors.on_surface_variant};
   auto style = UseEnvironment<TextFieldStyle>();
-  style.show_label = false;
+  style.label_placement = TextFieldLabelPlacement::Hidden;
   style.text_style = {Font::Monospace(13.5F), colors.on_surface};
   style.outlined.background = colors.surface;
   style.outlined.border = Color::Transparent();
@@ -755,11 +755,11 @@ View Toolbar(WorkspaceState workspace, bool compact) {
   const std::size_t index = workspace.active;
   const auto& document = workspace.documents->at(index);
   auto save_style = UseEnvironment<ButtonStyle>();
-  save_style.background = colors.primary;
+  save_style.normal.background = colors.primary;
   save_style.label_style = {Font::System(12.0F).WithWeight(FontWeight::Medium), colors.on_primary};
-  save_style.disabled_background = colors.surface_container_high;
-  save_style.disabled_label = colors.on_surface_variant;
-  save_style.disabled_label.alpha = 0.66F;
+  save_style.disabled.background = colors.surface_container_high;
+  save_style.disabled.foreground = colors.on_surface_variant;
+  save_style.disabled.foreground->alpha = 0.66F;
   return WindowTitleBar {
     StudioBrand(colors, compact),
     Spacer().With(Grow()),
@@ -963,7 +963,7 @@ View FloatingWorkspace(WorkspaceState workspace, std::string layout_id) {
   UseRecoverClosedWindows(workspace.model);
   const auto theme = StudioTheme();
   const auto& colors = theme.colors;
-  return FlatTheme(theme, Column {
+  return HuxerTheme(theme, Column {
     WindowTitleBar {
       StudioBrand(colors, false),
       Spacer().With(Grow()),
@@ -979,7 +979,7 @@ View FloatingWorkspace(WorkspaceState workspace, std::string layout_id) {
 } // namespace
 
 View App() {
-  return FlatTheme(StudioTheme(), Workspace());
+  return HuxerTheme(StudioTheme(), Workspace());
 }
 
 const Application application{

@@ -2,7 +2,7 @@
 
 ## Theme providers
 
-HuxerUI ships Flat and Material light and dark themes. Theme providers are transparent `Environment` boundaries supplying colors, typography, component styles, motion, and presentation policy to their subtree without adding layout geometry:
+HuxerUI uses Huxer Design by default. Huxer Design and Material 3 both provide light and dark themes. Theme providers are transparent `Environment` boundaries supplying colors, typography, component styles, motion, and presentation policy to their subtree without adding layout geometry:
 
 ```cpp
 return MaterialTheme {
@@ -11,10 +11,12 @@ return MaterialTheme {
 ```
 
 ```cpp
-return FlatDarkTheme {
+return HuxerDarkTheme {
   Content(),
 };
 ```
+
+Without an explicit theme, scroll bars and page transitions use the same defaults as `HuxerTheme`. The scroll bar is 3.5 logical pixels wide, and the full-width page slide takes 220 ms in either direction. Explicit scroll bar styles and page transitions take precedence.
 
 Pass a customized `ThemeSpec` to override tokens while keeping the chosen theme system, or set `TypographyScheme::family` to apply a custom font family across theme-derived styles while keeping sizes independent:
 
@@ -36,7 +38,7 @@ This assumes `raw/brand_regular.ttf` and `raw/brand_bold.ttf` in the resource di
 
 ## System light and dark appearance
 
-`UseSystemThemeBrightness()` reads and observes the current window host's `ThemeBrightness` (`Light` or `Dark`, defaulting to `Light` when unavailable and respecting per-window overrides). It allocates no ordered state slot and may be called conditionally, but throws `std::logic_error` outside composition. `UseTheme().brightness` reports the inherited HuxerUI theme independently (setting `brightness` alone does not recolor a palette, and default `Theme`/`FlatTheme`/`MaterialTheme` stay light). Combine an optional user override with the system preference:
+`UseSystemThemeBrightness()` reads and observes the current window host's `ThemeBrightness` (`Light` or `Dark`, defaulting to `Light` when unavailable and respecting per-window overrides). It allocates no ordered state slot and may be called conditionally, but throws `std::logic_error` outside composition. `UseTheme().brightness` reports the inherited HuxerUI theme independently (setting `brightness` alone does not recolor a palette, and default `Theme`/`HuxerTheme`/`MaterialTheme` stay light). Combine an optional user override with the system preference:
 
 ```cpp
 View App() {
@@ -54,26 +56,51 @@ View App() {
 
 When `theme_override` holds a value, the scope unsubscribes from system changes until reset to `std::nullopt`. Host sources are Apple effective appearance/trait collection, Android `uiMode` (with Force Dark disabled on `HuxerUIView`), Windows `UISettings`, Linux desktop portal color-scheme (read asynchronously, starting as `Light`), and Web `prefers-color-scheme`. Native title bars and embedded platform controls stay host-owned. Open presentation layers keep their captured live `Environment` and update themed surfaces on the same frame while preserving layer IDs, content state, focus, timeouts, and in-progress dismissals (retaining the last values if their provider unmounts).
 
+`TextFieldStyle::label_placement` controls the visual label. Huxer Design uses `TextFieldLabelPlacement::Above` with a 40-unit outlined editor. Material uses `Floating`. Choose `Hidden` to keep the accessible name while hiding the visual label. The optional `TextFieldVariantStyle::focused_shadow` is drawn only when the field is enabled, focused, and valid.
+
+`SelectStyle::focused_border` sets the inner outline for visible focus. `SelectStyle::focus_ring` overrides the theme's outer ring. Huxer Design gives the trigger the same outline and subtle halo as an outlined text field. An invalid trigger keeps its error color.
+
+`TabsStyle::indicator`, `SwitchStyle::checked_track`, `SliderStyle::active_track`, and `ProgressBarStyle::indicator` accept solid colors or gradients as a `Brush`. Use `TabsStyle::indicator_motion` and `SwitchStyle::motion` to select a tween, spring, or immediate transition.
+
+## Huxer Design materials
+
+Floating surfaces such as menus, dialogs, drop-down lists, and floating bars use glass by default. Ordinary cards, buttons, and scrolling lists do not need a backdrop filter. To use opaque floating surfaces, pass the material option when building the theme.
+
+```cpp
+return Theme {
+  HuxerThemeDefinition(HuxerLightThemeSpec(), {.glass = false}),
+  AppContent(),
+};
+```
+
+Use `HuxerDarkThemeSpec()` for dark colors. The option affects the generated Huxer Design styles only. An explicit `Backdrop` or custom surface keeps its own filter.
+
 ## Component styles
 
 Built-in components resolve typed styles (geometry, colors, typography, indication, motion) from the closest `Theme`. Surface fills use `VisualFill` (solid color, gradient, image asset, or image resource), rectangular outlines use `Border` (or `std::optional<Border>` when omitted by default), and shapes use `CornerRadii` (including asymmetric forms like `CornerRadii::Top(16.0F)`, applied on Views via the `CornerRadius` modifier):
 
 ```cpp
 ButtonStyle style = ButtonStyle::Default();
-style.background = LinearGradient{
+style.normal.background = LinearGradient{
     .stops = {{0.0F, Color::Rgb(75, 92, 255)}, {1.0F, Color::Rgb(142, 68, 255)}},
 };
-style.corner_radii = CornerRadii{16.0F, 4.0F, 16.0F, 4.0F};
+style.normal.corner_radii = CornerRadii{16.0F, 4.0F, 16.0F, 4.0F};
 
 ThemeDefinition definition;
 definition.Set(style);
 ```
 
-Foregrounds, indicators, dividers, scrims, tracks, and animated opacity colors use `Color`. Flat and Material are independent style systems—for example, Flat `TextFieldStyle` can omit a floating label visually while keeping its semantic label, and Flat vs Material pickers differ in geometry, outlines, and selection surfaces.
+Use `SurfaceStyle` directly in `.With(...)` or as part of a component style. It groups `background`, `foreground`, `border`, `corner_radii`, `shadow`, and `backdrop`. Omitted properties preserve earlier values. Use a zero-width border, transparent shadow, or zero-radius blur to remove the corresponding effect.
+
+Buttons and icon buttons use `normal` and `disabled`. Chips apply `normal`, then `selected` when selected. At the disabled boundary they also apply `disabled`, followed by `disabled_selected` for selected chips. A surface foreground overrides the label color. Container styles such as `DialogStyle` and `MenuStyle` use `surface`. `SelectStyle` and `ComboBoxStyle` use `popup_surface` for their choices.
+
+`ThemeDefinition::Set` replaces the entire typed style. To change just a few fields in a theme, start from the active style inside its subtree.
 
 ## Interaction indication
 
 Interactive controls derive visual feedback (state layer, border, content tint, focus ring, or ripple) from shared interaction state (hovered, focused, pressed, dragged, selected, disabled) without changing layout. Normal appearance belongs in the component style; `Indication` covers only transient feedback and can be customized or disabled per View.
+
+The highest-priority configured state wins in press, hover, visible-focus order. Each `IndicationLayer` has its own fill placement and enter and exit timing. The fill overlays the surface. Border, corners, and shadow can animate. Foreground and backdrop overrides switch immediately. The backdrop always samples behind the entire View, so it is visible through a translucent background. A separate `FocusRing` preserves keyboard feedback.
 
 Use `IndicationLayer::foreground` on a clickable container together with `Foreground(...)` and `InheritForeground{}` on descendant `Text` and vector `Image` Views to recolor multi-part actions together:
 

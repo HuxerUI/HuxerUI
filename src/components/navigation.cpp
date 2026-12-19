@@ -1130,11 +1130,6 @@ const detail::ModifierDescriptor& PageTransition::Descriptor() {
   return detail::ModifierDescriptorFor<PageTransition, detail::PageTransitionRootCheck>();
 }
 
-NavigationStyle NavigationStyle::Default() {
-  const TransitionSpec enter{SlideTransition{}, TweenSpec{0.3}};
-  return {PageTransition{enter, enter.Reversed(TweenSpec{0.25}), enter}};
-}
-
 void NavigationController::Push(std::function<View()> page) const {
   if (auto coordinator = coordinator_.lock()) {
     coordinator->Push(std::move(page));

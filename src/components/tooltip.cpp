@@ -115,8 +115,9 @@ bool IsValidTooltipShadow(const Shadow& shadow) noexcept {
 }
 
 void ValidateTooltipStyle(const TooltipStyle& style) {
-  if (!IsValidTooltipInsets(style.padding) || !IsValidTooltipShadow(style.shadow) ||
-      !IsValidCornerRadii(style.corner_radii) || !IsFiniteNonnegative(style.minimum_height) ||
+  if (!IsValidTooltipInsets(style.padding) || (style.surface.shadow && !IsValidTooltipShadow(*style.surface.shadow)) ||
+      (style.surface.corner_radii && !IsValidCornerRadii(*style.surface.corner_radii)) ||
+      !IsFiniteNonnegative(style.minimum_height) ||
       !std::isfinite(style.maximum_width) || style.maximum_width <= 0.0F || !IsFiniteNonnegative(style.gap) ||
       !IsFiniteNonnegative(style.viewport_margin) || !IsFiniteNonnegative(style.hover_delay) ||
       !IsFiniteNonnegative(style.exit_delay) || !IsFiniteNonnegative(style.long_press_delay) ||
@@ -185,17 +186,16 @@ ViewFactory TooltipContent(std::weak_ptr<TooltipTargetState> target, std::string
     Semantics semantics;
     semantics.descendants = SemanticDescendantPolicy::Exclude;
     semantics.hidden = true;
-    return Text(std::move(message))
-        .Style(style.text_style)
-        .With(
-            Frame{.max_width = style.maximum_width, .min_height = style.minimum_height},
-            Padding{style.padding},
-            Background{style.background},
-            CornerRadius{style.corner_radii},
-            style.shadow,
-            TooltipSurfaceHover{target},
-            std::move(semantics)
-        );
+    View surface = Text(std::move(message))
+                       .Style(style.text_style)
+                       .With(
+                           Frame{.max_width = style.maximum_width, .min_height = style.minimum_height},
+                           Padding{style.padding},
+                           style.surface,
+                           TooltipSurfaceHover{target},
+                           std::move(semantics)
+                       );
+    return surface;
   };
 }
 
