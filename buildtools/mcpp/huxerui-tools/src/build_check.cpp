@@ -108,6 +108,30 @@ void check_core_sources(const std::filesystem::path& root, const toml::table& ma
     if (expand(root, { glob }).empty()) fail("core source glob '" + glob + "' matches no file");
 }
 
+void check_testing_sources(const std::filesystem::path& root, const toml::table& manifest) {
+    const auto* feature = manifest["features"]["testing"].as_table();
+    if (!feature) {
+        fail("mcpp.toml is missing the testing feature");
+        return;
+    }
+
+    const auto cmake = read(root / "cmake/HuxerUITesting.cmake");
+    const auto entries = sources::cmake_list(cmake, "add_library(huxerui_testing STATIC");
+    if (entries.empty()) {
+        fail("cannot find the testing sources in HuxerUITesting.cmake");
+        return;
+    }
+    std::set<std::string> expected{"modules/testing.cppm"};
+    constexpr std::string_view prefix = "${HUXERUI_PROJECT_DIR}/";
+    for (const auto& entry : entries) {
+        expected.insert(entry.starts_with(prefix) ? entry.substr(prefix.size()) : entry);
+    }
+    const auto actual = expand(root, string_array(*feature, "sources"));
+    if (actual != expected) {
+        fail("testing feature sources differ: expected " + join(expected) + ", found " + join(actual));
+    }
+}
+
 void check_platform(const std::filesystem::path& root, const toml::table& manifest,
                     std::string_view cmake_file, std::string_view selector) {
     const std::string text = read(root / "cmake" / "platform" / std::string(cmake_file));
@@ -358,6 +382,7 @@ int main(int argc, char** argv) {
 
     check_standard(root, manifest);
     check_core_sources(root, manifest);
+    check_testing_sources(root, manifest);
     check_platform(root, manifest, "Linux.cmake", "cfg(all(os = \"linux\", not(env = \"android\")))");
     check_platform(root, manifest, "Windows.cmake", "windows");
     check_platform(root, manifest, "MacOS.cmake", "macos");

@@ -64,6 +64,10 @@ huxerui-build-rules       = { path = "buildtools/mcpp/huxerui-build-rules", host
 # `huxerui build --profile` opens it as `<huxerui dependency>/profiling`. Its
 # source leaves the default build.
 [features]
+testing = { sources = [
+    "testing/ui_test.cpp", "testing/testing_platform_adapter.cpp", "testing/ui_snapshot.cpp",
+    "modules/testing.cppm",
+] }
 profiling = { defines = ["HUXERUI_ENABLE_PROFILING=1"], sources = ["src/runtime/profiling.cpp"] }
 
 # What an Android package of an application built on HuxerUI carries from the

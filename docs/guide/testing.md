@@ -2,7 +2,21 @@
 
 `HuxerUI::testing` drives an `Application` on the real shared Runtime using a deterministic windowless adapter. Use it to test composition, state, reconciliation, layout, layers, normalized input, text editing, animation timing, accessibility output, and render intent; keep native integration tests for native renderers, font shaping, OS event translation, permissions, IME, native views, and browser DOM content.
 
-## Link and create a fixture
+## mcpp
+
+In a C++23 application with a source dependency named `huxerui`, run `mcpp test --features huxerui/testing` to enable windowless testing for that invocation. Use `huxerui.huxerui/testing` when the dependency key is `huxerui.huxerui`. A dedicated test package can put `features = ["testing"]` on its dependency to enable it on every build.
+
+In the [counter fixture](../../buildtools/mcpp/testing-consumer/tests/counter.cpp), the test imports the UI and testing APIs without including headers:
+
+```cpp
+import std;
+import huxerui;
+import huxerui.testing;
+```
+
+The default framework build omits the testing implementation and module. Use a source dependency when enabling the feature.
+
+## CMake
 
 Include `<huxerui/testing/ui_test.h>` (not included by `<huxerui/huxerui.h>`). From source, set `HUXERUI_BUILD_TESTING_LIBRARY=ON` and link `HuxerUI::testing`; from an installed SDK containing the testing component:
 

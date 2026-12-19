@@ -1,0 +1,10 @@
+[package]
+name = "huxerui-testing-consumer"
+version = "0.1.0"
+standard = "c++23"
+
+[dependencies]
+huxerui = { path = "../../.." }
+
+[build]
+sources = []
