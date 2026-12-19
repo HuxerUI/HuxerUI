@@ -352,6 +352,16 @@ jobs:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
 
+      # Windows hosts can resolve WiX even when cross-compiling for Android.
+      - name: Restore the WiX SDK for mcpp on Windows
+        if: matrix.integration == 'mcpp' && matrix.row.host == 'windows'
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'wix'
+          cmake "-DHUXERUI_WIX_ROOT=$root" -P .github/workflows/scripts/mcpp_installer_wix.cmake
+          if ($LASTEXITCODE) { throw 'WiX SDK restore failed' }
+          "MCPP_XLINGS_OVERRIDE_XIM_WIX=$root" >> $env:GITHUB_ENV
+
       # The Android package comes from the Gradle shell for every integration; the Android Gradle plugin runs on
       # JDK 17, which not every runner image selects by default.
       - uses: actions/setup-java@v4
