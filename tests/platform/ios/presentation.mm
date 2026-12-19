@@ -486,8 +486,9 @@ public:
   auto transport = huxerui::detail::CreateIosFilePickerTransport(_coordinator);
   auto completed = std::make_shared<bool>(false);
   auto cancel = transport->SaveFile(huxerui::File(source.path.UTF8String), {.suggested_name = "renamed.txt"},
-      [completed](bool success) {
-        XCTAssertFalse(success);
+      [completed](huxerui::SaveFileResult result) {
+        XCTAssertFalse(result.saved);
+        XCTAssertFalse(result.destination.has_value());
         *completed = true;
       });
   [_coordinator close];

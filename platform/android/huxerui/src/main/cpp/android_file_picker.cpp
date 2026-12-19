@@ -1347,8 +1347,10 @@ public:
   )
       : virtual_machine_(virtual_machine), cancel_(cancel), bridge_(std::move(bridge)),
         open_completion_(std::move(completion)) {}
-  AndroidPickerOperationControl(JavaVM* virtual_machine, jmethodID cancel, FilePickerSaveCompletion completion)
-      : virtual_machine_(virtual_machine), cancel_(cancel), save_completion_(std::move(completion)) {}
+  AndroidPickerOperationControl(JavaVM* virtual_machine, jmethodID cancel,
+                                std::shared_ptr<AndroidFileReferenceBridge> bridge, FilePickerSaveCompletion completion)
+      : virtual_machine_(virtual_machine), cancel_(cancel), bridge_(std::move(bridge)),
+        save_completion_(std::move(completion)) {}
   ~AndroidPickerOperationControl() {
     DeleteOperation(TakeOperation());
   }
@@ -1385,14 +1387,6 @@ public:
     if (operation != nullptr) {
       environment->DeleteGlobalRef(operation);
     }
-    if (save_completion) {
-      save_completion(saved);
-      return;
-    }
-    if (!open_completion) {
-      return;
-    }
-
     std::vector<FileReference> references;
     try {
       references = AndroidFileReferenceBridge::DecodeReferences(bridge_, environment, values);
@@ -1400,7 +1394,15 @@ public:
       ClearJavaException(environment);
       references.clear();
     }
-    open_completion(std::move(references));
+    if (open_completion) {
+      open_completion(std::move(references));
+    } else if (save_completion) {
+      SaveFileResult result{.saved = saved};
+      if (saved && references.size() == 1) {
+        result.destination = std::move(references.front());
+      }
+      save_completion(std::move(result));
+    }
   }
 
   void Fail() noexcept {
@@ -1418,7 +1420,7 @@ public:
     if (open_completion) {
       open_completion({});
     } else if (save_completion) {
-      save_completion(false);
+      save_completion({});
     }
   }
 
@@ -1766,10 +1768,11 @@ public:
     JniEnvironment attached(virtual_machine_);
     JNIEnv* environment = attached.Get();
     if (environment == nullptr) {
-      completion(false);
+      completion({});
       return {};
     }
-    auto control = std::make_shared<AndroidPickerOperationControl>(virtual_machine_, cancel_, std::move(completion));
+    auto control =
+        std::make_shared<AndroidPickerOperationControl>(virtual_machine_, cancel_, bridge_, std::move(completion));
     try {
       android::LocalRef<jstring> source_path = android::Utf8ToJavaString(environment, source.Path());
       const std::string suggested_name = options.suggested_name.empty() ? source.Name() : options.suggested_name;

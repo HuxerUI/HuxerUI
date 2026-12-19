@@ -342,7 +342,7 @@ public:
     try {
       StartImpl(std::move(options), owner);
     } catch (...) {
-      Finish(false);
+      Finish({});
     }
   }
 
@@ -358,18 +358,18 @@ public:
       HUXERUI_DISCARD(dialog_->Close(kDialogCanceled));
       return;
     }
-    Finish(false);
+    Finish({});
   }
 
 private:
   void StartImpl(SaveFileOptions options, HWND owner) {
     if (Canceled()) {
-      Finish(false);
+      Finish({});
       return;
     }
     ComPtr<IFileSaveDialog> dialog;
     if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
-      Finish(false);
+      Finish({});
       return;
     }
     const PlatformDialogFilter platform_filter(options.filter);
@@ -381,7 +381,7 @@ private:
     if (!options.suggested_name.empty()) {
       const std::optional<std::wstring> suggested_name = StrictUtf8ToWide(options.suggested_name);
       if (!suggested_name.has_value() || FAILED(dialog->SetFileName(suggested_name->c_str()))) {
-        Finish(false);
+        Finish({});
         return;
       }
     }
@@ -389,19 +389,19 @@ private:
     const HRESULT result = dialog_->Show(owner);
     dialog_.Reset();
     if (Canceled() || result != S_OK) {
-      Finish(false);
+      Finish({});
       return;
     }
 
     ComPtr<IShellItem> item;
     if (FAILED(dialog->GetResult(&item))) {
-      Finish(false);
+      Finish({});
       return;
     }
     const std::optional<std::wstring> path = ShellItemPath(item.Get());
     std::optional<File> destination = path ? FileFromPlatformPath(*path) : std::nullopt;
     if (!destination.has_value()) {
-      Finish(false);
+      Finish({});
       return;
     }
 
@@ -409,16 +409,21 @@ private:
     try {
       // The dialog only chose the export destination. Success waits for the local copy, which is
       // synchronous on this worker and may finish even if its application Task has been canceled.
-      EnqueueFileOperation([self, destination = std::move(*destination)]() mutable {
-        bool succeeded = false;
+      EnqueueFileOperation([self, destination = std::move(*destination)] {
+        SaveFileResult result;
         try {
-          succeeded = self->source_ == destination || self->source_.CopyTo(destination, true);
+          result.saved = self->source_ == destination ? destination.IsFile() : self->source_.CopyTo(destination, true);
+          if (result.saved) {
+            auto type = ContentTypeForExtension(destination.Extension());
+            result.destination = MakeLocalFileReference(destination, true, std::move(type));
+          }
         } catch (...) {
+          // A failed metadata lookup cannot undo a completed copy.
         }
-        self->Finish(succeeded);
+        self->Finish(std::move(result));
       });
     } catch (...) {
-      Finish(false);
+      Finish({});
     }
   }
 
@@ -427,7 +432,7 @@ private:
     return canceled_;
   }
 
-  void Finish(bool succeeded) noexcept {
+  void Finish(SaveFileResult result) noexcept {
     FilePickerSaveCompletion completion;
     {
       std::scoped_lock lock(mutex_);
@@ -438,7 +443,7 @@ private:
       completion = std::move(completion_);
     }
     if (completion) {
-      completion(succeeded);
+      completion(std::move(result));
     }
   }
 

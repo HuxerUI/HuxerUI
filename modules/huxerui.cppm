@@ -400,6 +400,7 @@ export namespace huxerui {
     using huxerui::Runtime;
     using huxerui::SafeAreaPadding;
     using huxerui::SaveFileOptions;
+    using huxerui::SaveFileResult;
     using huxerui::Scale;
     using huxerui::ScaleFadeTransition;
     using huxerui::SceneTransitionHandle;

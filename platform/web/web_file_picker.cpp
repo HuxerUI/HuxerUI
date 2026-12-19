@@ -514,14 +514,13 @@ EM_JS(void, StartWebPickerOperation, (emscripten::EM_VAL operation_handle, std::
   window.showSaveFilePicker(options)
       .then(async (handle) => {
         if (operation.canceled) {
-          return false;
+          return {kind: 2};
         }
         await helper.transfer({path: operation.request.sourcePath}, {handle}, true, operation);
-        return true;
+        // The write is committed. A failed metadata read must not turn it into a failed save.
+        return {kind: 1, destination: await reference(handle, null).catch(() => null)};
       })
-      .then(
-          (saved) => operation.finish({kind: saved ? 1 : 2}),
-          (error) => operation.finish(failure(error)));
+      .then(operation.finish, (error) => operation.finish(failure(error)));
 });
 
 EM_JS(void, CancelWebPickerOperation, (emscripten::EM_VAL operation_handle), {
@@ -1089,33 +1088,36 @@ public:
       if (open_completion) {
         open_completion({});
       } else if (save_completion) {
-        save_completion(false);
+        save_completion({});
       }
       return;
     }
 
+    SaveFileResult save;
+    std::vector<FileReference> references;
     try {
       const int kind = result["kind"].as<int>();
-      if (open_completion) {
-        std::vector<FileReference> references;
-        if (kind == web_picker_result_open) {
-          const val values = result["references"];
-          const std::size_t count = values["length"].as<std::size_t>();
-          references.reserve(count);
-          for (std::size_t index = 0; index < count; ++index) {
-            references.push_back(MakeWebFileReference(values[index]));
-          }
+      if (save_completion && kind == web_picker_result_saved) {
+        save.saved = true;
+        const val destination = result["destination"];
+        if (!destination.isNull() && !destination.isUndefined()) {
+          save.destination = MakeWebFileReference(destination);
         }
-        open_completion(std::move(references));
-      } else if (save_completion) {
-        save_completion(kind == web_picker_result_saved);
+      } else if (open_completion && kind == web_picker_result_open) {
+        const val values = result["references"];
+        const std::size_t count = values["length"].as<std::size_t>();
+        references.reserve(count);
+        for (std::size_t index = 0; index < count; ++index) {
+          references.push_back(MakeWebFileReference(values[index]));
+        }
       }
     } catch (...) {
-      if (open_completion) {
-        open_completion({});
-      } else if (save_completion) {
-        save_completion(false);
-      }
+      references.clear();
+    }
+    if (open_completion) {
+      open_completion(std::move(references));
+    } else if (save_completion) {
+      save_completion(std::move(save));
     }
   }
 
@@ -1175,7 +1177,7 @@ public:
 
   std::function<void()> SaveFile(File source, SaveFileOptions options, FilePickerSaveCompletion completion) override {
     if (!source.IsFile()) {
-      completion(false);
+      completion({});
       return {};
     }
     return WebPickerOperation::Save(std::move(source), std::move(options), std::move(completion));

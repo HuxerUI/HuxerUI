@@ -35,6 +35,8 @@ assert.equal(rejectedDrop.error, true);
 assert.equal(rejectedDrop.files.length, 0);
 
 const helpers = embedded("CreateWebFileHelpers", [])();
+const createPicker = embedded("CreateWebPickerOperation", ["request_handle"]);
+const startPicker = embedded("StartWebPickerOperation", ["operation_handle", "native_handle", "helper_handle"]);
 const create = embedded("CreateWebReferenceOperation", ["source_handle"]);
 const start = embedded("StartWebReferenceOperation", ["operation_handle", "request_handle", "native_handle", "helper_handle"]);
 const cancel = embedded("CancelWebReferenceOperation", ["operation_handle"]);
@@ -227,5 +229,39 @@ async function operation(handle, request, writable = true, canceled = false) {
   result = await operation(root, { kind: "copy", name: "export.bin", input: { path: "/output.bin" }, overwrite: false });
   assert.equal(result.value.bytes, bytes.length);
   assert.deepEqual((await root.getFileHandle("export.bin")).bytes, bytes);
+
+  const saved = new FileHandle("renamed.bin");
+  global.window = { isSecureContext: true, showSaveFilePicker: async () => saved };
+  function save() {
+    return new Promise((resolve) => {
+      Module._huxerui_web_file_picker_complete = (_, result) => resolve(result);
+      startPicker(createPicker({
+        mode: "save", sourcePath: "/output.bin", suggestedName: "report.bin", extensions: [], contentTypes: [],
+      }), 1, helpers);
+    });
+  }
+  result = await save();
+  assert.equal(result.kind, 1);
+  assert.equal(result.destination.name, "renamed.bin");
+  assert.equal(result.destination.size, bytes.length);
+  assert(result.destination.canWrite);
+  assert.equal(result.destination.source.handle, saved);
+  localFiles.set("/output.bin", bytes.slice(0, 3));
+  assert.equal((await operation(result.destination.source.handle, { kind: "replace", path: "/output.bin" })).kind, 1);
+  assert.deepEqual(saved.bytes, bytes.slice(0, 3));
+
+  saved.getFile = async () => { throw new Error("metadata unavailable"); };
+  assert.deepEqual(await save(), { kind: 1, destination: null });
+  saved.failClose = true;
+  const logError = console.error;
+  try {
+    console.error = () => {};
+    assert.deepEqual(await save(), { kind: 3 });
+    assert(saved.aborted);
+  } finally {
+    console.error = logError;
+  }
+  window.showSaveFilePicker = async () => { throw new DOMException("dismissed", "AbortError"); };
+  assert.deepEqual(await save(), { kind: 2 });
   console.log("Web file-reference tests passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

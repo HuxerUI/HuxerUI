@@ -112,8 +112,8 @@ public:
     open_calls.at(index).completion(std::move(references));
   }
 
-  void CompleteSave(std::size_t index, bool succeeded) {
-    save_calls.at(index).completion(succeeded);
+  void CompleteSave(std::size_t index, SaveFileResult result) {
+    save_calls.at(index).completion(std::move(result));
   }
 
   bool can_open_files = true;
@@ -148,7 +148,7 @@ std::vector<FileReference> opened_references;
 std::optional<IoResult<std::string>> reference_text;
 bool imported_reference = false;
 bool replaced_reference = false;
-bool saved_file = false;
+SaveFileResult saved_file;
 bool picker_task_completed = false;
 std::thread::id picker_resume_thread;
 
@@ -166,7 +166,7 @@ void ResetFilePickerState() {
   reference_text.reset();
   imported_reference = false;
   replaced_reference = false;
-  saved_file = false;
+  saved_file = {};
   picker_task_completed = false;
   picker_resume_thread = {};
 }
@@ -349,7 +349,8 @@ TEST_CASE("RuntimeInstallsAnUnsupportedFilePickerService") {
   REQUIRE(picker_task_completed);
   REQUIRE_FALSE(opened_reference.has_value());
   REQUIRE(opened_references.empty());
-  REQUIRE_FALSE(saved_file);
+  REQUIRE_FALSE(saved_file.saved);
+  REQUIRE_FALSE(saved_file.destination);
 }
 
 TEST_CASE("FilePickerValidatesPortableFiltersAndSuggestedNames") {
@@ -434,9 +435,65 @@ TEST_CASE("FilePickerSerializesPlatformPresentationAndResumesOnTheUIThread") {
   REQUIRE(platform.transport->save_calls.front().source == File("/tmp/source.txt"));
   REQUIRE(platform.transport->save_calls.front().options.suggested_name == "export.txt");
 
-  platform.transport->CompleteSave(0, true);
+  platform.transport->CompleteSave(0, {.saved = true});
   platform.RunPlatformModuleTasks();
-  REQUIRE(saved_file);
+  REQUIRE(saved_file.saved);
+  REQUIRE_FALSE(saved_file.destination);
+}
+
+TEST_CASE("SaveFileRetainsTheSelectedDestinationForSubsequentWrites") {
+  ResetFilePickerState();
+  FilePickerTestPlatform platform;
+  UiWindow runtime(FilePickerApp, platform);
+  runtime.BuildFrame();
+  auto backend = std::make_shared<TestFileReferenceBackend>(BytesFromString("saved"));
+  file_picker_tasks.Launch(CaptureSavedFile(file_picker, File("/tmp/source.txt")));
+  platform.RunPlatformModuleTasks();
+  platform.transport->CompleteSave(0, {.saved = true, .destination = MakeReference("renamed.txt", true, backend)});
+  platform.RunPlatformModuleTasks();
+  REQUIRE(saved_file.saved);
+  REQUIRE(saved_file.destination);
+  REQUIRE(saved_file.destination->Name() == "renamed.txt");
+  REQUIRE(saved_file.destination->CanWrite());
+  REQUIRE_FALSE(saved_file.destination->AsFile());
+
+  file_picker_tasks.Launch([file = *saved_file.destination]() -> Task<void> {
+    replaced_reference = co_await file.ReplaceWithAsync(File("/tmp/edited.txt"));
+  });
+  platform.RunPlatformModuleTasks();
+  REQUIRE(replaced_reference);
+  REQUIRE(backend->replaced_with == File("/tmp/edited.txt"));
+  REQUIRE(platform.transport->save_calls.size() == 1);
+}
+
+TEST_CASE("SaveFileOnlyRetainsFileAccessAfterACompletedSave") {
+  ResetFilePickerState();
+  FilePickerTestPlatform platform;
+  UiWindow runtime(FilePickerApp, platform);
+  runtime.BuildFrame();
+  file_picker_tasks.Launch(CaptureSavedFile(file_picker, File("/tmp/source.txt")));
+  platform.RunPlatformModuleTasks();
+  SECTION("A failed write discards the selection") {
+    platform.transport->CompleteSave(0, {.saved = false, .destination = MakeReference()});
+    platform.RunPlatformModuleTasks();
+    REQUIRE_FALSE(saved_file.saved);
+    REQUIRE_FALSE(saved_file.destination);
+  }
+  SECTION("A directory cannot become the saved file") {
+    auto directory = detail::MakeFileReference({.name = "folder", .type = FileType::Directory},
+                                               std::make_shared<TestFileReferenceBackend>(Bytes{}));
+    platform.transport->CompleteSave(0, {.saved = true, .destination = directory});
+    platform.RunPlatformModuleTasks();
+    REQUIRE(saved_file.saved);
+    REQUIRE_FALSE(saved_file.destination);
+  }
+  SECTION("Read-only access stays read-only") {
+    platform.transport->CompleteSave(0, {.saved = true, .destination = MakeReference("copy.txt", false)});
+    platform.RunPlatformModuleTasks();
+    REQUIRE(saved_file.saved);
+    REQUIRE(saved_file.destination);
+    REQUIRE_FALSE(saved_file.destination->CanWrite());
+  }
 }
 
 TEST_CASE("CancelingFilePickerRequestsPreservesPlatformPresentationOrder") {

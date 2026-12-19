@@ -662,7 +662,7 @@ public:
       open_completion({});
     }
     if (save_completion) {
-      save_completion(false);
+      save_completion({});
     }
   }
 
@@ -874,22 +874,28 @@ private:
     // local file URIs and build references or finish exporting on a worker before reporting success.
     if (save_) {
       if (uris.size() != 1) {
-        FinishSave(false);
+        FinishSave({});
         return;
       }
       const File source = *source_;
       const std::shared_ptr<PortalPickerOperation> self = shared_from_this();
       try {
         EnqueueFileOperation([self, source, uri = uris.front()] {
+          SaveFileResult result;
           try {
             const std::optional<File> destination = FileFromPortalUri(uri);
-            self->FinishSave(destination.has_value() && source.CopyTo(*destination, true));
+            if (destination) {
+              result.saved = source == *destination ? destination->IsFile() : source.CopyTo(*destination, true);
+              if (result.saved) {
+                result.destination = MakeLinuxFileReference(*destination);
+              }
+            }
           } catch (...) {
-            self->FinishSave(false);
           }
+          self->FinishSave(std::move(result));
         });
       } catch (...) {
-        FinishSave(false);
+        FinishSave({});
       }
       return;
     }
@@ -925,7 +931,7 @@ private:
 
   void FinishFailure() noexcept {
     if (save_) {
-      FinishSave(false);
+      FinishSave({});
     } else {
       FinishOpen({});
     }
@@ -946,7 +952,7 @@ private:
     }
   }
 
-  void FinishSave(bool succeeded) noexcept {
+  void FinishSave(SaveFileResult result) noexcept {
     FilePickerSaveCompletion completion;
     {
       std::scoped_lock lock(mutex_);
@@ -957,7 +963,7 @@ private:
       completion = std::move(save_completion_);
     }
     if (completion) {
-      completion(succeeded);
+      completion(std::move(result));
     }
   }
 

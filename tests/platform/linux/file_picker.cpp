@@ -931,7 +931,7 @@ TEST_CASE("LinuxFilePickerUsesThePortalForReferencesSavingAndCancellation") {
 
   const File saved = temporary.Child("saved.txt");
   portal.SetScenario({.response = 0, .uris = {FileUri(saved)}, .unexpected_handle = true});
-  REQUIRE(WaitFor<bool>([&](auto completion) {
+  const auto result = WaitFor<SaveFileResult>([&](auto completion) {
     transport->SaveFile(
         first,
         {
@@ -940,12 +940,25 @@ TEST_CASE("LinuxFilePickerUsesThePortalForReferencesSavingAndCancellation") {
         },
         std::move(completion)
     );
-  }));
+  });
+  REQUIRE(result.saved);
+  REQUIRE(result.destination);
+  REQUIRE(result.destination->CanWrite());
+  REQUIRE(result.destination->AsFile() == saved);
   const PortalCall save_call = portal.WaitForCall(2);
   REQUIRE(save_call.method == "SaveFile");
   REQUIRE(save_call.title == "Save File");
   REQUIRE(save_call.current_name == "exported.txt");
   REQUIRE(saved.ReadString().Value() == "replacement");
+  reference_operations_complete = false;
+  reference_tasks.Launch([destination = *result.destination, second]() -> Task<void> {
+    reference_replaced = co_await destination.ReplaceWithAsync(second);
+    reference_operations_complete = true;
+  });
+  WaitForUi(platform, [] { return reference_operations_complete; });
+  REQUIRE(reference_replaced);
+  REQUIRE(saved.ReadString().Value() == "second");
+  REQUIRE(first.ReadString().Value() == "replacement");
 
   portal.SetScenario({.defer_response = true, .unexpected_handle = true});
   std::mutex cancel_mutex;

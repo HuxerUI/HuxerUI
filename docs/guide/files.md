@@ -157,7 +157,24 @@ Task<bool> WriteProjectSettings(FileReference project, std::string json) {
 
 ## FilePicker
 
-Acquire the window picker via `UseService<FilePicker>()`, check `CanOpenFiles()`, `CanOpenDirectories()`, or `CanSaveFiles()`, and call `OpenFileAsync()`, `OpenFilesAsync()`, `OpenDirectoryAsync(writable = false)`, or `SaveFileAsync()` (cancellation or failure yields an empty result or `false`). `FilePickerFilter` combines dotless extensions and exact/wildcard MIME hints (`image/*`) with a display name—still validate file bytes separately. On a writable directory, `CanWrite()` indicates child creation, not guaranteed overwrite of every child. On Web, invoke pickers directly from a user action (directory picking requires `showDirectoryPicker()`, and source/destination require separate gestures); on embedded Android hosts, see [Android Activity results](platforms.md#window-owned-java-modules-and-activity-results).
+Acquire the window picker via `UseService<FilePicker>()`, check `CanOpenFiles()`, `CanOpenDirectories()`, or `CanSaveFiles()`, and call `OpenFileAsync()`, `OpenFilesAsync()`, `OpenDirectoryAsync(writable = false)`, or `SaveFileAsync()`. `FilePickerFilter` combines dotless extensions and exact/wildcard MIME hints (`image/*`) with a display name—still validate file bytes separately. On a writable directory, `CanWrite()` indicates child creation, not guaranteed overwrite of every child. On Web, invoke pickers directly from a user action (directory picking requires `showDirectoryPicker()`, and source/destination require separate gestures); on embedded Android hosts, see [Android Activity results](platforms.md#window-owned-java-modules-and-activity-results).
+
+`SaveFileAsync(source, options)` copies a prepared local file and returns a `SaveFileResult`. Check `saved` for export success. Dismissal or failure leaves it false and `destination` empty. A successful export can still have no retained access, for example when an iOS provider only confirms the copy.
+
+For Save As, replace the document's previous target on success, even when the new target is unavailable. This prevents a later Save from overwriting the original document. Keep the reference alive and check `CanWrite()` before writing back. Use [RememberAsync()](#remembering-access-across-restarts) separately if access should survive a restart.
+
+```cpp
+// current_file is the document's std::optional<FileReference>.
+if (!save_as && current_file && current_file->CanWrite()) {
+  co_return co_await current_file->ReplaceWithAsync(prepared);
+}
+
+auto result = co_await picker->SaveFileAsync(prepared, {.suggested_name = "report.txt"});
+if (result.saved) {
+  current_file = std::move(result.destination);
+}
+co_return result.saved;
+```
 
 ## Receiving dropped files
 

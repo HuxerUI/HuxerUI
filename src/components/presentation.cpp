@@ -1797,15 +1797,16 @@ View DebugProfileControls(const std::shared_ptr<detail::ProfileRecorder>& record
       export_state = DebugTraceExport{.prepared = prepared, .message = "Exporting trace…", .busy = true};
       HUXERUI_DISCARD(tasks.Launch([=]() -> Task<void> {
         constexpr std::string_view filename = "huxerui-trace.json";
-        bool saved = false;
+        SaveFileResult result;
         try {
-          saved = co_await picker->SaveFileAsync(prepared->file, {
+          result = co_await picker->SaveFileAsync(prepared->file, {
             .suggested_name = std::string(filename),
             .filter = {.name = "Chrome Trace JSON", .extensions = {"json"}, .content_types = {"application/json"}},
           });
         } catch (const std::exception&) {
         }
-        export_state = DebugTraceExport{.prepared = prepared, .message = saved ? "Trace exported" : "Trace not saved"};
+        export_state = DebugTraceExport{
+            .prepared = prepared, .message = result.saved ? "Trace exported" : "Trace not saved"};
       }));
     });
   } else if (!recording && has_frames && can_save) {

@@ -178,15 +178,23 @@ final class HuxerUIFilePicker {
                     complete(false, null);
                     return;
                 }
+                int grantFlags = data.getFlags();
                 try {
                     worker = HuxerUIFileReference.submit(() -> {
                         boolean saved = false;
+                        HuxerUIFileReference.Metadata[] selected = null;
                         try {
                             saved = HuxerUIFileReference.copyFileToUri(
                                     resolver, new File(sourcePath), destination, cancellation);
+                            if (saved && (grantFlags & (Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) != 0) {
+                                selected = new HuxerUIFileReference.Metadata[] {
+                                        HuxerUIFileReference.describe(resolver, destination, grantFlags)};
+                            }
                         } catch (Exception ignored) {
+                            // Metadata is optional once the provider has committed the write.
                         }
-                        complete(saved, null);
+                        complete(saved, selected);
                     });
                 } catch (RuntimeException exception) {
                     complete(false, null);

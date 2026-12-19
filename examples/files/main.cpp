@@ -233,19 +233,19 @@ View DirectoryPath(std::string label, const File& directory) {
                 operation = {false, "Export failed", "The local source file could not be prepared."};
                 co_return;
               }
-              const bool saved = co_await picker->SaveFileAsync(
+              const auto result = co_await picker->SaveFileAsync(
                   example_file,
                   {
                       .suggested_name = "example.txt",
                       .filter = text_filter,
                   }
               );
-              operation = {
-                false,
-                saved ? "Export complete" : "Export canceled or failed",
-                saved ? "The editor text was saved to the selected location."
-                      : "The save was canceled or could not be completed."
-              };
+              if (result.saved) {
+                const auto name = result.destination ? result.destination->Name() : std::string{};
+                operation = {false, "Export complete", name.empty() ? "Saved to the selected location." : name};
+              } else {
+                operation = {false, "Export canceled or failed", "The save was canceled or could not be completed."};
+              }
             });
           }),
         }.With(

@@ -44,7 +44,8 @@ Layout: `resources/images/` (`logo.png`, `logo@2x.png`, `mark.svg`), `resources/
 
 Acquire per-window `UseService<FilePicker>()` in a live window context and launch from a user action (Web directory pickers require live transient user activation without prior async suspension):
 
-- `OpenFileAsync` / `OpenFilesAsync` → `FileReference`; `SaveFileAsync(File, SaveFileOptions)` → `bool`. Check `CanOpenFiles`, `CanSaveFiles`, `CanOpenDirectories(writable)`.
+- `OpenFileAsync` / `OpenFilesAsync` return selected references. Check `CanOpenFiles`, `CanSaveFiles`, and `CanOpenDirectories(writable)` before presentation.
+- `SaveFileAsync(File, SaveFileOptions)` → `SaveFileResult`. Check `saved` for export success. On successful Save As, replace the previous target with the optional `destination`. Check `CanWrite()` before `ReplaceWithAsync()`.
 - `OpenDirectoryAsync(writable = false)` selects an existing directory without silently downgrading writable grants (`CanWrite()` reflects child creation).
 - Writable directory ops: `CreateDirectoryAsync(name)`, `CopyFileFromAsync(source, name, overwrite)`, native sync `CreateDirectory(name)` / `ListChildren()` (single path segments only).
 - `CopyDirectoryContentsToAsync(destination, overwrite = false)` → `IoResult<DirectoryCopySummary>`: merges contents into an existing local `File` dir or writable directory reference (no extra root folder, rejects links/cycles/overlaps, no rollback).

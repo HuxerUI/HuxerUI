@@ -594,7 +594,7 @@ public:
     }
     [panel cancel:nil];
     if (completion) {
-      completion(false);
+      completion({});
     }
   }
 
@@ -612,29 +612,33 @@ private:
       panel_ = nil;
     }
     if (destination == nil) {
-      Complete(false);
+      Complete({});
       return;
     }
 
-    // Save is an export, not just a destination selection. Hold access through coordinated copying;
-    // cancellation may retire the request while this worker finishes and balances its own access.
-    const bool accessing = [destination startAccessingSecurityScopedResource];
+    // Keep the same security scope through the coordinated copy and subsequent reference I/O.
+    auto access = std::make_shared<MacFileAccess>(destination);
     std::weak_ptr<MacSavePickerOperation> weak = shared_from_this();
     File source = source_;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
       @autoreleasepool {
-        const bool succeeded = ReplaceFile(destination, source);
-        if (accessing) {
-          [destination stopAccessingSecurityScopedResource];
+        SaveFileResult result;
+        try {
+          result.saved = ReplaceFile(destination, source);
+          if (result.saved) {
+            result.destination = MakeMacReference(destination, true, access);
+          }
+        } catch (...) {
+          // A provider may allow export without granting access to the resulting file.
         }
         if (auto operation = weak.lock()) {
-          operation->Complete(succeeded);
+          operation->Complete(std::move(result));
         }
       }
     });
   }
 
-  void Complete(bool succeeded) noexcept {
+  void Complete(SaveFileResult result) noexcept {
     FilePickerSaveCompletion completion;
     {
       std::scoped_lock lock(mutex_);
@@ -645,7 +649,7 @@ private:
       completion = std::move(completion_);
     }
     if (completion) {
-      completion(succeeded);
+      completion(std::move(result));
     }
   }
 

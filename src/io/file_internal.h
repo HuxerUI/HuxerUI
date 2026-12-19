@@ -190,7 +190,7 @@ OpenRandomAccessDescriptor(int descriptor, FileAccessMode access, FileOpenMode m
 #endif
 
 using FilePickerOpenCompletion = std::function<void(std::vector<FileReference>)>;
-using FilePickerSaveCompletion = std::function<void(bool)>;
+using FilePickerSaveCompletion = std::function<void(SaveFileResult)>;
 
 // Only presents selection/export UI. Returned references own their access separately; subsequent I/O
 // bypasses this transport. Completion also releases the controller's active presentation slot.

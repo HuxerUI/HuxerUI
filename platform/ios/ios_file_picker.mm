@@ -693,7 +693,7 @@ public:
 
   void Start(File source, SaveFileOptions options, HUXPresentationCoordinator* coordinator) {
     if (coordinator == nil) {
-      Complete(false);
+      Complete({});
       return;
     }
     std::weak_ptr<IosSavePickerOperation> weak = shared_from_this();
@@ -712,14 +712,14 @@ public:
   }
 
   void Cancel() noexcept {
-    Complete(false);
+    Complete({});
   }
 
 private:
   void Enqueue(HuxerUIIOSExportPreparation* preparation, HUXPresentationCoordinator* coordinator) {
     if (finished_ || preparation == nil) {
       CleanupExport(preparation);
-      Complete(false);
+      Complete({});
       return;
     }
     preparation_ = preparation;
@@ -730,27 +730,27 @@ private:
       self->Present(presenter);
       if (self->finished_) return nil;
       HuxerUIIOSPickerCancellation* cancellation = [HuxerUIIOSPickerCancellation new];
-      cancellation.action = ^{ self->Complete(false); };
+      cancellation.action = ^{ self->Complete({}); };
       return cancellation;
-    } failure:^(NSError*) { self->Complete(false); }];
+    } failure:^(NSError*) { self->Complete({}); }];
   }
 
   void Present(UIViewController* presenter) {
     UIDocumentPickerViewController* picker = ExportPicker(preparation_.URL);
     if (picker == nil) {
-      Complete(false);
+      Complete({});
       return;
     }
     HuxerUIIOSDocumentPickerDelegate* delegate = [[HuxerUIIOSDocumentPickerDelegate alloc] init];
     std::weak_ptr<IosSavePickerOperation> weak = shared_from_this();
     delegate.selection = ^(NSArray<NSURL*>* urls) {
       if (auto operation = weak.lock()) {
-        operation->Complete(urls.count != 0);
+        operation->Selected(urls.firstObject);
       }
     };
     delegate.cancellation = ^{
       if (auto operation = weak.lock()) {
-        operation->Complete(false);
+        operation->Complete({});
       }
     };
     picker.delegate = delegate;
@@ -760,7 +760,34 @@ private:
     picker.presentationController.delegate = delegate;
   }
 
-  void Complete(bool succeeded) noexcept {
+  void Selected(NSURL* destination) {
+    if (destination == nil) {
+      Complete({});
+      return;
+    }
+    // An export URL can merely confirm the copy. Never return the temporary staging file.
+    if (!destination.isFileURL || [destination isEqual:preparation_.URL]) {
+      Complete({.saved = true});
+      return;
+    }
+    auto self = shared_from_this();
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      @autoreleasepool {
+        SaveFileResult result{.saved = true};
+        try {
+          auto access = std::make_shared<IosFileAccess>(destination);
+          if (access->HasScope() || [NSFileManager.defaultManager isReadableFileAtPath:destination.path]) {
+            result.destination = MakeIosReference(destination, true, std::move(access));
+          }
+        } catch (...) {
+          // The export already succeeded even if the provider denies further access.
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ self->Complete(result); });
+      }
+    });
+  }
+
+  void Complete(SaveFileResult result) noexcept {
     if (finished_) return;
     finished_ = true;
     [presentation_ cancel];
@@ -773,11 +800,12 @@ private:
     picker_ = nil;
     delegate_ = nil;
     preparation_ = nil;
-    DismissIosFilePicker(picker, [completion = std::move(completion_), preparation, succeeded, finished, delegate]() mutable {
+    DismissIosFilePicker(picker, [completion = std::move(completion_), preparation, result = std::move(result),
+                                  finished, delegate]() mutable {
       HUXERUI_UNUSED(delegate);
       if (finished != nil) finished();
       CleanupExport(preparation);
-      if (completion) completion(succeeded);
+      if (completion) completion(std::move(result));
     });
   }
 
