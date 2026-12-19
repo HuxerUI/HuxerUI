@@ -22,6 +22,10 @@ TEST_CASE("HuxerUICliCreatesWindowsPlatformShell") {
                               "ja.properties", "ko.properties", "de.properties", "fr.properties",
                               "es.properties", "pt-BR.properties"}) {
     REQUIRE(std::filesystem::is_regular_file(installer_strings / catalog));
+    const std::string strings = Read(installer_strings / catalog);
+    REQUIRE(strings.find("repair_complete = ") != std::string::npos);
+    REQUIRE(strings.find("repair_complete_message = Sample-App") != std::string::npos);
+    REQUIRE(strings.find("repair_complete_restart_message = Sample-App") != std::string::npos);
   }
   const std::string installer_app = Read(project / "platform/windows/package/src/app.cpp");
   REQUIRE(installer_app.find("status.default_destination") != std::string::npos);
@@ -32,11 +36,19 @@ TEST_CASE("HuxerUICliCreatesWindowsPlatformShell") {
   REQUIRE(installer_app.find("#include <installer_resources.h>") != std::string::npos);
   REQUIRE(installer_app.find("installer_strings::create_desktop_shortcut") != std::string::npos);
   REQUIRE(installer_app.find("installer_strings::application_setup") != std::string::npos);
+  REQUIRE(installer_app.find(".LineLimit(1)") != std::string::npos);
+  REQUIRE(installer_app.find(".Overflow(TextOverflow::Ellipsis)") != std::string::npos);
+  REQUIRE(installer_app.find("installer_strings::repair_complete;") != std::string::npos);
+  REQUIRE(installer_app.find("installer_strings::repair_complete_message") != std::string::npos);
+  REQUIRE(installer_app.find("installer_strings::repair_complete_restart_message") != std::string::npos);
   REQUIRE(installer_app.find("installer_strings::ready_to_install") != std::string::npos);
   REQUIRE(installer_app.find("installer_strings::files_in_use") != std::string::npos);
   REQUIRE(installer_app.find("InstallerPromptChoice::TryAgain") != std::string::npos);
   REQUIRE(installer_app.find("\"Ready to install\"") == std::string::npos);
   REQUIRE(installer_app.find("TextFieldVariant::Outlined") != std::string::npos);
+  REQUIRE(installer_app.find("WindowChromeMode::Custom") != std::string::npos);
+  REQUIRE(installer_app.find("WindowTitleBar") != std::string::npos);
+  REQUIRE(installer_app.find("WindowDragRegion") != std::string::npos);
   const std::string default_installer_strings = Read(installer_strings / "default.properties");
   REQUIRE(default_installer_strings.find("ready_to_install = Ready to install") != std::string::npos);
   REQUIRE(default_installer_strings.find("application_setup = APPLICATION SETUP") != std::string::npos);

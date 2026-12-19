@@ -274,6 +274,8 @@ The CLI stages the installer before each setup build. When invoking mcpp directl
 
 Windows shells include an editable HuxerUI installer under `platform/windows/package/` (`Bundle.wxs.in`, `Package.wxs.in`, `resources/strings/default.properties`, `src/app.cpp`, `src/main.cpp`). Customize `src/app.cpp` and locale `.properties` catalogs with ordinary HuxerUI components (the native folder picker uses Windows localization and Burn owns engine messages), and edit the WiX templates for MSI/bundle metadata while keeping installation, elevation, rollback, repair, and uninstall in Burn. The default UI lets users pick an install path and opt into a desktop shortcut; the Start menu shortcut is always installed, and taskbar pinning belongs in your running app's UI.
 
+The generated HuxerUI installer uses a custom title bar. You can drag the window by the title bar or the branding panel. To customize these areas, edit `WindowTitleBar` and `WindowDragRegion` in `platform/windows/package/src/app.cpp`.
+
 The Windows-only `<huxerui/windows/installer.h>` header exposes one root-owned installer session (use it only in the installer target, never in the main app executable):
 
 ```cpp
