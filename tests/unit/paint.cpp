@@ -77,6 +77,43 @@ TEST_CASE("Bitmap::Render preserves logical coordinates and transparent pixels a
   CHECK(scaled->Pixels()[8 * 4 + 3] == std::byte{0});
 }
 
+TEST_CASE("Outer shadows meet the original silhouette without filling it or adding a light fringe") {
+  const float blur = GENERATE(0.0F, 9.0F);
+  const Rect box{16, 12, 48, 24};
+  const Color shadow = Color::Rgb(0, 0, 0, 0.5F);
+  const Color background = Color::Rgb(64, 64, 64);
+  const auto image = Bitmap::Render({80, 64}, [&](PaintContext& paint, Size) {
+    paint.DrawRect(paint.Bounds(), background);
+    SECTION("Rounded rectangle") {
+      paint.DrawShadow(box, shadow, {0, 6}, blur, 0, CornerRadii{8});
+    }
+    SECTION("Path") {
+      paint.DrawPathShadow(Path::RoundedRect(box, CornerRadii{8}), shadow, {0, 6}, blur);
+    }
+    SECTION("Overlapping contours with nonzero winding") {
+      Path path;
+      path.MoveTo({16, 12}).LineTo({48, 12}).LineTo({48, 36}).LineTo({16, 36}).Close();
+      path.MoveTo({32, 12}).LineTo({64, 12}).LineTo({64, 36}).LineTo({32, 36}).Close();
+      paint.DrawPathShadow(path, shadow, {0, 6}, blur, PathFillRule::NonZero);
+    }
+    SECTION("Asymmetric corners with spread") {
+      paint.DrawShadow(box, shadow, {0, 6}, blur, 3, CornerRadii::Top(8));
+    }
+  });
+  REQUIRE(image.Succeeded());
+  const auto pixels = image->Pixels();
+  const auto red = [&](int x, int y) { return std::to_integer<int>(pixels[(y * 80 + x) * 4]); };
+  CHECK(red(40, 14) == 64);
+  CHECK(red(40, 35) == 64);
+  CHECK(red(40, 36) < 55);
+  CHECK(red(40, 40) < 55);
+  int brightest = 0;
+  for (std::size_t i = 0; i < pixels.size(); i += 4) {
+    brightest = std::max(brightest, std::to_integer<int>(pixels[i]));
+  }
+  CHECK(brightest <= 65);
+}
+
 TEST_CASE("Bitmap::Render reports unsupported live content") {
   const auto image = Bitmap::Render({20, 10}, [](PaintContext& paint, Size) {
     paint.DrawImage(TestExternalTexture(), paint.Bounds());

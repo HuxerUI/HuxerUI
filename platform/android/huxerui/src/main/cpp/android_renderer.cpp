@@ -1461,12 +1461,13 @@ void AndroidRenderer::Initialize(JNIEnv* environment, jclass view_class) {
   draw_line_ = environment->GetMethodID(view_class, "drawLine", "(Landroid/graphics/Canvas;FFFFIFIIF[FF)V");
   draw_arc_ = environment->GetMethodID(view_class, "drawArc", "(Landroid/graphics/Canvas;FFFFFIFIIF[FF)V");
   draw_border_ = environment->GetMethodID(view_class, "drawBorder", "(Landroid/graphics/Canvas;FFFFIFF)V");
-  draw_shadow_ = environment->GetMethodID(view_class, "drawShadow", "(Landroid/graphics/Canvas;FFFFIFF)V");
+  draw_shadow_ = environment->GetMethodID(view_class, "drawShadow", "(Landroid/graphics/Canvas;FFFFIFFFFFF)V");
   fill_brush_path_ =
       environment->GetMethodID(view_class, "fillBrushPath", "(Landroid/graphics/Canvas;[FIII[F[F[I)V");
   stroke_brush_path_ =
       environment->GetMethodID(view_class, "strokeBrushPath", "(Landroid/graphics/Canvas;[FII[F[F[IFIIF[FF)V");
-  draw_path_shadow_ = environment->GetMethodID(view_class, "drawPathShadow", "(Landroid/graphics/Canvas;[FFFFFIFFFI)V");
+  draw_path_shadow_ =
+      environment->GetMethodID(view_class, "drawPathShadow", "(Landroid/graphics/Canvas;[F[FFFFFIFFFI)V");
   push_clip_ = environment->GetMethodID(view_class, "pushClip", "(Landroid/graphics/Canvas;FFFFF)V");
   push_path_clip_ = environment->GetMethodID(view_class, "pushPathClip", "(Landroid/graphics/Canvas;[FI)V");
   pop_clip_ = environment->GetMethodID(view_class, "popClip", "(Landroid/graphics/Canvas;)V");
@@ -1988,64 +1989,6 @@ void AndroidRenderer::RenderCommand(JNIEnv* environment, jobject view, jobject c
   }
 }
 
-void AndroidRenderer::RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const FillPathCommand& command) {
-  android::LocalRef<jfloatArray> path(environment, ToPathArray(environment, command.path));
-  JavaBrush brush = ToJavaBrush(environment, command.brush_bounds, command.brush);
-  if (!path || !brush.IsValid()) {
-    return;
-  }
-  environment->CallVoidMethod(
-      view, fill_brush_path_, canvas, path.Get(), static_cast<jint>(command.fill_rule), brush.kind, brush.color,
-      brush.geometry.Get(), brush.stops.Get(), brush.colors.Get()
-  );
-}
-
-void AndroidRenderer::RenderCommand(
-    JNIEnv* environment, jobject view, jobject canvas, const StrokePathCommand& command
-) {
-  android::LocalRef<jfloatArray> path(environment, ToPathArray(environment, command.path));
-  JavaBrush brush = ToJavaBrush(environment, command.brush_bounds, command.brush);
-  android::LocalRef<jfloatArray> dashes(
-      environment,
-      command.style.dash_pattern.empty() ? nullptr : ToFloatArray(environment, command.style.dash_pattern)
-  );
-  if (!path || !brush.IsValid() || (!command.style.dash_pattern.empty() && !dashes)) {
-    return;
-  }
-  environment->CallVoidMethod(
-      view, stroke_brush_path_, canvas, path.Get(), brush.kind, brush.color, brush.geometry.Get(), brush.stops.Get(),
-      brush.colors.Get(), command.style.width,
-      static_cast<jint>(command.style.cap), static_cast<jint>(command.style.join), command.style.miter_limit,
-      dashes.Get(), command.style.dash_offset
-  );
-}
-
-void AndroidRenderer::RenderCommand(
-    JNIEnv* environment, jobject view, jobject canvas, const DrawPathShadowCommand& command
-) {
-  jfloatArray path = ToPathArray(environment, command.path);
-  if (path == nullptr) {
-    return;
-  }
-  const Rect bounds = command.path.Bounds();
-  environment->CallVoidMethod(
-      view,
-      draw_path_shadow_,
-      canvas,
-      path,
-      bounds.x,
-      bounds.y,
-      bounds.width,
-      bounds.height,
-      PackColor(command.color),
-      command.offset.x,
-      command.offset.y,
-      command.blur_radius,
-      static_cast<jint>(command.fill_rule)
-  );
-  environment->DeleteLocalRef(path);
-}
-
 void AndroidRenderer::RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const DrawArcCommand& command) {
   jfloatArray dashes =
       command.style.dash_pattern.empty() ? nullptr : ToFloatArray(environment, command.style.dash_pattern);
@@ -2110,16 +2053,9 @@ void AndroidRenderer::RenderCommand(
     return;
   }
   environment->CallVoidMethod(
-      view,
-      draw_shadow_,
-      canvas,
-      resolved.caster.x,
-      resolved.caster.y,
-      resolved.caster.width,
-      resolved.caster.height,
-      PackColor(command.color),
-      command.blur_radius,
-      resolved.corner_radius
+      view, draw_shadow_, canvas, resolved.caster.x, resolved.caster.y, resolved.caster.width, resolved.caster.height,
+      PackColor(command.color), command.blur_radius, resolved.corner_radius, command.offset.x, command.offset.y,
+      command.spread, command.corner_radius
   );
 }
 
@@ -2171,6 +2107,59 @@ void AndroidRenderer::RenderBackdrop(JNIEnv* environment, jobject view, jobject 
     range.draw_index = 0;
     ++range.batch_index;
   }
+}
+
+void AndroidRenderer::RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const FillPathCommand& command) {
+  android::LocalRef<jfloatArray> path(environment, ToPathArray(environment, command.path));
+  JavaBrush brush = ToJavaBrush(environment, command.brush_bounds, command.brush);
+  if (!path || !brush.IsValid()) {
+    return;
+  }
+  environment->CallVoidMethod(
+      view, fill_brush_path_, canvas, path.Get(), static_cast<jint>(command.fill_rule), brush.kind, brush.color,
+      brush.geometry.Get(), brush.stops.Get(), brush.colors.Get()
+  );
+}
+
+void AndroidRenderer::RenderCommand(
+    JNIEnv* environment, jobject view, jobject canvas, const StrokePathCommand& command
+) {
+  android::LocalRef<jfloatArray> path(environment, ToPathArray(environment, command.path));
+  JavaBrush brush = ToJavaBrush(environment, command.brush_bounds, command.brush);
+  android::LocalRef<jfloatArray> dashes(
+      environment,
+      command.style.dash_pattern.empty() ? nullptr : ToFloatArray(environment, command.style.dash_pattern)
+  );
+  if (!path || !brush.IsValid() || (!command.style.dash_pattern.empty() && !dashes)) {
+    return;
+  }
+  environment->CallVoidMethod(
+      view, stroke_brush_path_, canvas, path.Get(), brush.kind, brush.color, brush.geometry.Get(), brush.stops.Get(),
+      brush.colors.Get(), command.style.width,
+      static_cast<jint>(command.style.cap), static_cast<jint>(command.style.join), command.style.miter_limit,
+      dashes.Get(), command.style.dash_offset
+  );
+}
+
+void AndroidRenderer::RenderCommand(
+    JNIEnv* environment, jobject view, jobject canvas, const DrawPathShadowCommand& command
+) {
+  android::LocalRef<jfloatArray> path(environment, ToPathArray(environment, command.path));
+  if (!path) {
+    return;
+  }
+  android::LocalRef<jfloatArray> excluded_path(
+      environment, command.excluded_path ? ToPathArray(environment, *command.excluded_path) : nullptr
+  );
+  if (command.excluded_path && !excluded_path) {
+    return;
+  }
+  const Rect bounds = command.path.Bounds();
+  environment->CallVoidMethod(
+      view, draw_path_shadow_, canvas, path.Get(), excluded_path.Get(), bounds.x, bounds.y, bounds.width, bounds.height,
+      PackColor(command.color), command.offset.x, command.offset.y, command.blur_radius,
+      static_cast<jint>(command.fill_rule)
+  );
 }
 
 void AndroidRenderer::RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const PushClipCommand& command) {

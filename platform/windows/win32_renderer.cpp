@@ -1307,8 +1307,9 @@ struct Win32Renderer::Impl {
     Size size;
     float corner_radius = 0.0F;
     float blur_radius = 0.0F;
+    Rect excluded_rect;
+    float excluded_radius = 0.0F;
     ComPtr<ID2D1CommandList> commands;
-    // The exterior clip removes the caster from the blurred mask so offsets never form a solid duplicate shape.
     ComPtr<ID2D1Geometry> exterior_clip;
   };
 
@@ -3535,53 +3536,13 @@ struct Win32Renderer::Impl {
 
   void RenderCommand(const DrawShadowCommand& command) {
     const ResolvedShadow resolved = ResolveShadow(command);
-    if (resolved.IsEmpty() || command.color.alpha <= 0.0F) {
+    if (resolved.IsEmpty() || command.color.alpha <= 0.0F || !EnsureShadowResources()) {
       return;
     }
-    if (command.blur_radius <= 0.0F) {
-      RenderCommand(DrawRectCommand{resolved.caster, command.color, resolved.corner_radius});
-      return;
+    if (const auto* mask = ShadowMaskFor(resolved, command)) {
+      DrawShadowMask(mask->commands.Get(), mask->exterior_clip.Get(), {resolved.caster.x, resolved.caster.y},
+                     command.color, resolved.standard_deviation);
     }
-    if (!EnsureShadowResources()) {
-      return;
-    }
-
-    const ShadowMask* mask = ShadowMaskFor(resolved, command.blur_radius);
-    if (mask == nullptr) {
-      return;
-    }
-    if (FAILED(shadow_effect_->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, resolved.standard_deviation)) ||
-        FAILED(shadow_effect_->SetValue(
-            D2D1_SHADOW_PROP_COLOR,
-            D2D1_VECTOR_4F{command.color.red, command.color.green, command.color.blue, command.color.alpha}
-        )) ||
-        FAILED(shadow_effect_->SetValue(D2D1_SHADOW_PROP_OPTIMIZATION, kShadowOptimizationBalanced))) {
-      return;
-    }
-    shadow_effect_->SetInput(0, mask->commands.Get());
-
-    D2D1_MATRIX_3X2_F previous;
-    device_context_->GetTransform(&previous);
-    device_context_->SetTransform(D2D1::Matrix3x2F::Translation(resolved.caster.x, resolved.caster.y) * previous);
-
-    device_context_->PushLayer(
-        D2D1::LayerParameters1(
-            D2D1::InfiniteRect(),
-            mask->exterior_clip.Get(),
-            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-            D2D1::Matrix3x2F::Identity(),
-            1.0F,
-            nullptr,
-            D2D1_LAYER_OPTIONS1_NONE
-        ),
-        shadow_clip_layer_.Get()
-    );
-    device_context_->DrawImage(shadow_effect_.Get());
-    device_context_->PopLayer();
-    device_context_->SetTransform(previous);
-#if !defined(HUXERUI_WINDOWS_7_COMPAT)
-    shadow_effect_->SetInput(0, nullptr);
-#endif
   }
 
   void RenderCommand(const DrawBackdropCommand& command) {
@@ -3658,16 +3619,6 @@ struct Win32Renderer::Impl {
       return;
     }
 
-    D2D1_MATRIX_3X2_F previous;
-    device_context_->GetTransform(&previous);
-    const D2D1_MATRIX_3X2_F translation = D2D1::Matrix3x2F::Translation(command.offset.x, command.offset.y);
-    if (command.blur_radius <= 0.0F) {
-      device_context_->SetTransform(translation * previous);
-      SetBrushColor(command.color);
-      device_context_->FillGeometry(geometry.Get(), brush_.Get());
-      device_context_->SetTransform(previous);
-      return;
-    }
     if (!EnsureShadowResources()) {
       return;
     }
@@ -3686,47 +3637,55 @@ struct Win32Renderer::Impl {
       return;
     }
 
-    const Rect bounds = command.path.Bounds();
-    ComPtr<ID2D1RectangleGeometry> outer;
-    ComPtr<ID2D1PathGeometry> exterior;
-    ComPtr<ID2D1GeometrySink> exterior_sink;
-    if (FAILED(d2d_factory_->CreateRectangleGeometry(
-            D2D1::RectF(
-                bounds.x - command.blur_radius,
-                bounds.y - command.blur_radius,
-                bounds.x + bounds.width + command.blur_radius,
-                bounds.y + bounds.height + command.blur_radius
-            ),
-            outer.GetAddressOf()
-        )) ||
-        FAILED(d2d_factory_->CreatePathGeometry(exterior.GetAddressOf())) ||
-        FAILED(exterior->Open(exterior_sink.GetAddressOf())) ||
-        FAILED(outer->CombineWithGeometry(
-            geometry.Get(),
-            D2D1_COMBINE_MODE_EXCLUDE,
-            nullptr,
-            D2D1_DEFAULT_FLATTENING_TOLERANCE,
-            exterior_sink.Get()
-        )) ||
-        FAILED(exterior_sink->Close())) {
+    const auto excluded_path =
+        command.excluded_path ? PathGeometryFor(*command.excluded_path, command.fill_rule) : geometry;
+    if (!excluded_path) {
       return;
     }
+    const float blur = command.blur_radius;
+    const Rect bounds = command.path.Bounds();
+    const Rect outer{bounds.x - blur, bounds.y - blur, bounds.width + 2.0F * blur, bounds.height + 2.0F * blur};
+    const auto shift = D2D1::Matrix3x2F::Translation(-command.offset.x, -command.offset.y);
+    if (auto exterior = ShadowExterior(outer, excluded_path.Get(), &shift)) {
+      DrawShadowMask(commands.Get(), exterior.Get(), command.offset, command.color, blur / 3.0F);
+    }
+  }
 
-    if (FAILED(shadow_effect_->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, command.blur_radius / 3.0F)) ||
+  ComPtr<ID2D1Geometry> ShadowExterior(Rect bounds, ID2D1Geometry* excluded, const D2D1_MATRIX_3X2_F* shift = nullptr) {
+    ComPtr<ID2D1RectangleGeometry> outer;
+    ComPtr<ID2D1PathGeometry> exterior;
+    ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(d2d_factory_->CreateRectangleGeometry(ToD2DRect(bounds), outer.GetAddressOf())) ||
+        FAILED(d2d_factory_->CreatePathGeometry(exterior.GetAddressOf())) ||
+        FAILED(exterior->Open(sink.GetAddressOf())) ||
+        FAILED(outer->CombineWithGeometry(
+            excluded, D2D1_COMBINE_MODE_EXCLUDE, shift, D2D1_DEFAULT_FLATTENING_TOLERANCE, sink.Get()
+        )) ||
+        FAILED(sink->Close())) {
+      return nullptr;
+    }
+    return exterior;
+  }
+
+  void DrawShadowMask(ID2D1CommandList* commands, ID2D1Geometry* exterior, Point offset, Color color, float sigma) {
+    if (FAILED(shadow_effect_->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, sigma)) ||
         FAILED(shadow_effect_->SetValue(
             D2D1_SHADOW_PROP_COLOR,
-            D2D1_VECTOR_4F{command.color.red, command.color.green, command.color.blue, command.color.alpha}
+            D2D1_VECTOR_4F{color.red, color.green, color.blue, color.alpha}
         )) ||
         FAILED(shadow_effect_->SetValue(D2D1_SHADOW_PROP_OPTIMIZATION, kShadowOptimizationBalanced))) {
       return;
     }
-    shadow_effect_->SetInput(0, commands.Get());
+    shadow_effect_->SetInput(0, commands);
 
-    device_context_->SetTransform(translation * previous);
+    D2D1_MATRIX_3X2_F previous;
+    device_context_->GetTransform(&previous);
+    device_context_->SetTransform(D2D1::Matrix3x2F::Translation(offset.x, offset.y) * previous);
+
     device_context_->PushLayer(
         D2D1::LayerParameters1(
             D2D1::InfiniteRect(),
-            exterior.Get(),
+            exterior,
             D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
             D2D1::Matrix3x2F::Identity(),
             1.0F,
@@ -3743,10 +3702,15 @@ struct Win32Renderer::Impl {
 #endif
   }
 
-  ShadowMask* ShadowMaskFor(const ResolvedShadow& shadow, float blur_radius) {
+  ShadowMask* ShadowMaskFor(const ResolvedShadow& shadow, const DrawShadowCommand& command) {
     const Size size{shadow.caster.width, shadow.caster.height};
+    const float blur = command.blur_radius;
+    // The mask is translated as a unit. Keep the original outline stationary in window coordinates.
+    const Rect excluded_rect{command.spread - command.offset.x, command.spread - command.offset.y,
+                             command.rect.width, command.rect.height};
     const auto existing = std::find_if(shadow_masks_.begin(), shadow_masks_.end(), [&](const ShadowMask& mask) {
-      return mask.size == size && mask.corner_radius == shadow.corner_radius && mask.blur_radius == blur_radius;
+      return mask.size == size && mask.corner_radius == shadow.corner_radius && mask.blur_radius == blur &&
+             mask.excluded_rect == excluded_rect && mask.excluded_radius == command.corner_radius;
     });
     if (existing != shadow_masks_.end()) {
       return &*existing;
@@ -3777,54 +3741,16 @@ struct Win32Renderer::Impl {
       return nullptr;
     }
 
-    ComPtr<ID2D1RectangleGeometry> outer;
-    ComPtr<ID2D1PathGeometry> outside_path;
-    ComPtr<ID2D1GeometrySink> outside_sink;
-    const D2D1_RECT_F outer_rect =
-        D2D1::RectF(-blur_radius, -blur_radius, size.width + blur_radius, size.height + blur_radius);
-    if (FAILED(d2d_factory_->CreateRectangleGeometry(outer_rect, outer.GetAddressOf())) ||
-        FAILED(d2d_factory_->CreatePathGeometry(outside_path.GetAddressOf())) ||
-        FAILED(outside_path->Open(outside_sink.GetAddressOf()))) {
+    ComPtr<ID2D1RoundedRectangleGeometry> outline;
+    if (FAILED(d2d_factory_->CreateRoundedRectangleGeometry(
+            D2D1::RoundedRect(ToD2DRect(excluded_rect), command.corner_radius, command.corner_radius),
+            outline.GetAddressOf()
+        ))) {
       return nullptr;
     }
-
-    HRESULT combine_result = E_FAIL;
-    if (shadow.corner_radius > 0.0F) {
-      ComPtr<ID2D1RoundedRectangleGeometry> caster;
-      if (FAILED(d2d_factory_->CreateRoundedRectangleGeometry(
-              D2D1::RoundedRect(
-                  D2D1::RectF(0.0F, 0.0F, size.width, size.height),
-                  shadow.corner_radius,
-                  shadow.corner_radius
-              ),
-              caster.GetAddressOf()
-          ))) {
-        return nullptr;
-      }
-      combine_result = outer->CombineWithGeometry(
-          caster.Get(),
-          D2D1_COMBINE_MODE_EXCLUDE,
-          nullptr,
-          D2D1_DEFAULT_FLATTENING_TOLERANCE,
-          outside_sink.Get()
-      );
-    } else {
-      ComPtr<ID2D1RectangleGeometry> caster;
-      if (FAILED(d2d_factory_->CreateRectangleGeometry(
-              D2D1::RectF(0.0F, 0.0F, size.width, size.height),
-              caster.GetAddressOf()
-          ))) {
-        return nullptr;
-      }
-      combine_result = outer->CombineWithGeometry(
-          caster.Get(),
-          D2D1_COMBINE_MODE_EXCLUDE,
-          nullptr,
-          D2D1_DEFAULT_FLATTENING_TOLERANCE,
-          outside_sink.Get()
-      );
-    }
-    if (FAILED(combine_result) || FAILED(outside_sink->Close())) {
+    const Rect bounds{-blur, -blur, size.width + 2.0F * blur, size.height + 2.0F * blur};
+    auto exterior = ShadowExterior(bounds, outline.Get());
+    if (!exterior) {
       return nullptr;
     }
 
@@ -3832,7 +3758,8 @@ struct Win32Renderer::Impl {
     if (shadow_masks_.size() >= maximum_shadow_masks) {
       shadow_masks_.erase(shadow_masks_.begin());
     }
-    shadow_masks_.push_back({size, shadow.corner_radius, blur_radius, commands, outside_path});
+    shadow_masks_.push_back(
+        {size, shadow.corner_radius, blur, excluded_rect, command.corner_radius, commands, exterior});
     return &shadow_masks_.back();
   }
 

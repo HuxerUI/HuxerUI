@@ -120,6 +120,7 @@ private:
 
   emscripten::val canvas_;
   emscripten::val context_;
+  emscripten::val shadow_canvas_ = emscripten::val::undefined();
   // Resolve on the first backdrop draw. Null records that WebGL could not be initialized.
   emscripten::val backdrop_ = emscripten::val::undefined();
   std::vector<std::shared_ptr<WebTextLayout>> measured_paragraphs_;

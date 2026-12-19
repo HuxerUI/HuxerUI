@@ -275,7 +275,7 @@ TEST_CASE("LinuxRendererBlurredRectShadowExcludesTheCasterInterior") {
   renderer.Discard();
 }
 
-TEST_CASE("LinuxRendererBlurredPathShadowExcludesTheShiftedCasterInterior") {
+TEST_CASE("LinuxRendererBlurredPathShadowExcludesTheOriginalPath") {
   detail::LinuxRenderer renderer;
   renderer.Initialize();
 
@@ -296,7 +296,8 @@ TEST_CASE("LinuxRendererBlurredPathShadowExcludesTheShiftedCasterInterior") {
   RenderSnapshot(renderer, frame, surface);
 
   const auto* pixels = reinterpret_cast<const std::uint32_t*>(cairo_image_surface_get_data(surface));
-  REQUIRE((pixels[20 * 48 + 14] >> 24U) > 0U);
+  REQUIRE(pixels[20 * 48 + 14] == 0U);
+  REQUIRE((pixels[20 * 48 + 30] >> 24U) > 0U);
   REQUIRE(pixels[20 * 48 + 20] == 0U);
   REQUIRE(pixels[0] == 0U);
   cairo_surface_destroy(surface);

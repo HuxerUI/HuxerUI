@@ -749,6 +749,49 @@ void ClipCurrentPath(CGContextRef context, PathFillRule fill_rule) {
   }
 }
 
+void DrawOuterShadow(CGContextRef context, CGPathRef caster, CGPathRef excluded_path, PathFillRule rule, Point offset,
+                     Rect bounds, Color color, CGFloat sigma) {
+  const CGRect area = CGRectMake(bounds.x, bounds.y, bounds.width, bounds.height);
+  if (!CGRectIntersectsRect(CGContextGetClipBoundingBox(context), area)) {
+    return;
+  }
+  CGContextSaveGState(context);
+  CGContextClipToRect(context, area);
+  if (rule == PathFillRule::EvenOdd) {
+    CGContextAddRect(context, area);
+    CGContextAddPath(context, excluded_path);
+    CGContextEOClip(context);
+  } else {
+    // Clearing in an isolated layer preserves the winding rule of overlapping path contours.
+    CGContextBeginTransparencyLayer(context, nullptr);
+  }
+
+  CGContextSaveGState(context);
+  CGContextTranslateCTM(context, offset.x, offset.y);
+  if (sigma > 0.0) {
+    // Quartz offsets shadows in base space. Keep the opaque source entirely outside the clipped output.
+    const CGFloat shift = std::ceil(CGContextConvertRectToDeviceSpace(context, area).size.width) + 2.0;
+    const CGSize delta = CGContextConvertSizeToUserSpace(context, CGSizeMake(shift, 0.0));
+    CGContextTranslateCTM(context, delta.width, delta.height);
+    const CFRef<CGColorRef> tint(CGColorCreateSRGB(color.red, color.green, color.blue, color.alpha));
+    CGContextSetShadowWithColor(context, CGSizeMake(-shift, 0.0), sigma, tint.Get());
+    CGContextSetRGBFillColor(context, 0.0, 0.0, 0.0, 1.0);
+  } else {
+    SetFillColor(context, color);
+  }
+  CGContextAddPath(context, caster);
+  FillCurrentPath(context, rule);
+  CGContextRestoreGState(context);
+
+  if (rule != PathFillRule::EvenOdd) {
+    CGContextSetBlendMode(context, kCGBlendModeClear);
+    CGContextAddPath(context, excluded_path);
+    FillCurrentPath(context, rule);
+    CGContextEndTransparencyLayer(context);
+  }
+  CGContextRestoreGState(context);
+}
+
 inline CGColorSpaceRef SharedSRGBColorSpace() {
   static const CGColorSpaceRef color_space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
   return color_space;
@@ -2450,37 +2493,16 @@ void AppKitRenderer::RenderCommand(CGContextRef context, const DrawShadowCommand
   if (resolved.IsEmpty() || command.color.alpha <= 0.0F) {
     return;
   }
-  if (command.blur_radius <= 0.0F) {
-    RenderCommand(context, DrawRectCommand{resolved.caster, command.color, resolved.corner_radius});
-    return;
-  }
-
-  const CGRect caster = CGRectMake(resolved.caster.x, resolved.caster.y, resolved.caster.width, resolved.caster.height);
-  const CGFloat blur_extent = std::ceil(static_cast<CGFloat>(command.blur_radius) * 1.5 + 4.0);
-  const CGRect shadow_clip =
-      CGRectIntersection(CGContextGetClipBoundingBox(context), CGRectInset(caster, -blur_extent, -blur_extent));
-  if (CGRectIsEmpty(shadow_clip) || CGRectIsNull(shadow_clip)) {
-    return;
-  }
-  CGPathRef caster_path = CGPathCreateWithRoundedRect(caster, resolved.corner_radius, resolved.corner_radius, nullptr);
-  CGMutablePathRef outer_clip = CGPathCreateMutable();
-  CGPathAddRect(outer_clip, nullptr, shadow_clip);
-  CGPathAddPath(outer_clip, nullptr, caster_path);
-  CGColorRef shadow_color =
-      CGColorCreateSRGB(command.color.red, command.color.green, command.color.blue, command.color.alpha);
-
-  CGContextSaveGState(context);
-  CGContextAddPath(context, outer_clip);
-  CGContextEOClip(context);
-  CGContextSetShadowWithColor(context, CGSizeZero, static_cast<CGFloat>(resolved.standard_deviation), shadow_color);
-  CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
-  CGContextAddPath(context, caster_path);
-  CGContextFillPath(context);
-  CGContextRestoreGState(context);
-
-  CGColorRelease(shadow_color);
-  CGPathRelease(outer_clip);
-  CGPathRelease(caster_path);
+  const Rect& rect = command.rect;
+  const CGRect original = CGRectMake(rect.x, rect.y, rect.width, rect.height);
+  const Rect& box = resolved.caster;
+  const CGRect shifted = CGRectMake(box.x, box.y, box.width, box.height);
+  const CFRef<CGPathRef> excluded_path(
+      CGPathCreateWithRoundedRect(original, command.corner_radius, command.corner_radius, nullptr));
+  const CFRef<CGPathRef> caster(
+      CGPathCreateWithRoundedRect(shifted, resolved.corner_radius, resolved.corner_radius, nullptr));
+  DrawOuterShadow(context, caster.Get(), excluded_path.Get(), PathFillRule::EvenOdd, {}, resolved.bounds, command.color,
+                  resolved.standard_deviation);
 }
 
 void AppKitRenderer::RenderBackdrop(CGContextRef context, const DrawBackdropCommand& command, CommandRange& range) {
@@ -2563,47 +2585,10 @@ void AppKitRenderer::RenderCommand(CGContextRef context, const DrawPathShadowCom
   if (command.path.IsEmpty() || command.color.alpha <= 0.0F) {
     return;
   }
-  CGPathRef path = CreatePath(command.path);
-  const CGAffineTransform translation = CGAffineTransformMakeTranslation(command.offset.x, command.offset.y);
-  CGPathRef caster_path = CGPathCreateCopyByTransformingPath(path, &translation);
-  CGPathRelease(path);
-
-  CGContextSaveGState(context);
-  if (command.blur_radius <= 0.0F) {
-    SetFillColor(context, command.color);
-    CGContextAddPath(context, caster_path);
-    FillCurrentPath(context, command.fill_rule);
-    CGContextRestoreGState(context);
-    CGPathRelease(caster_path);
-    return;
-  }
-
-  const CGFloat blur_extent = std::ceil(static_cast<CGFloat>(command.blur_radius) * 1.5 + 4.0);
-  const CGRect shadow_clip = CGRectIntersection(
-      CGContextGetClipBoundingBox(context),
-      CGRectInset(CGPathGetPathBoundingBox(caster_path), -blur_extent, -blur_extent));
-  if (CGRectIsEmpty(shadow_clip) || CGRectIsNull(shadow_clip)) {
-    CGContextRestoreGState(context);
-    CGPathRelease(caster_path);
-    return;
-  }
-  CGContextClipToRect(context, shadow_clip);
-  CGColorRef shadow_color =
-      CGColorCreateSRGB(command.color.red, command.color.green, command.color.blue, command.color.alpha);
-  CGContextBeginTransparencyLayer(context, nullptr);
-  CGContextSetShadowWithColor(context, CGSizeZero, static_cast<CGFloat>(command.blur_radius / 3.0F), shadow_color);
-  CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
-  CGContextAddPath(context, caster_path);
-  FillCurrentPath(context, command.fill_rule);
-  CGContextSetShadowWithColor(context, CGSizeZero, 0.0, nullptr);
-  CGContextSetBlendMode(context, kCGBlendModeClear);
-  CGContextAddPath(context, caster_path);
-  FillCurrentPath(context, command.fill_rule);
-  CGContextEndTransparencyLayer(context);
-  CGContextRestoreGState(context);
-
-  CGColorRelease(shadow_color);
-  CGPathRelease(caster_path);
+  const CFRef<CGPathRef> path(CreatePath(command.path));
+  const CFRef<CGPathRef> excluded_path(command.excluded_path ? CreatePath(*command.excluded_path) : nullptr);
+  DrawOuterShadow(context, path.Get(), excluded_path.Get() ? excluded_path.Get() : path.Get(), command.fill_rule,
+                  command.offset, ShadowBounds(command), command.color, command.blur_radius / 3.0F);
 }
 
 void AppKitRenderer::RenderCommand(CGContextRef context, const PushClipCommand& command) {

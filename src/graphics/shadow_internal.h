@@ -43,4 +43,14 @@ inline ResolvedShadow ResolveShadow(const DrawShadowCommand& command) noexcept {
   };
 }
 
+inline Rect ShadowBounds(const DrawPathShadowCommand& command) noexcept {
+  const Rect bounds = command.path.Bounds();
+  return {
+      bounds.x + command.offset.x - command.blur_radius,
+      bounds.y + command.offset.y - command.blur_radius,
+      bounds.width + command.blur_radius * 2.0F,
+      bounds.height + command.blur_radius * 2.0F,
+  };
+}
+
 } // namespace huxerui::detail

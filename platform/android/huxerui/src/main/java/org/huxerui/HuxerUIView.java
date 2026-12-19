@@ -2076,11 +2076,12 @@ public final class HuxerUIView extends ViewGroup {
     }
 
     private void drawShadow(Canvas canvas, float x, float y, float width, float height, int color, float blurRadius,
-            float cornerRadius) {
+            float cornerRadius, float offsetX, float offsetY, float spread, float originalRadius) {
         if (shadowRenderer == null) {
             shadowRenderer = new HuxerUIShadowRenderer(density);
         }
-        shadowRenderer.draw(canvas, x, y, width, height, color, blurRadius, cornerRadius);
+        shadowRenderer.draw(canvas, x, y, width, height, color, blurRadius, cornerRadius,
+                offsetX, offsetY, spread, originalRadius);
     }
 
     private void fillBrushPath(Canvas canvas, float[] elements, int fillRule, int brushKind, int color,
@@ -2171,14 +2172,15 @@ public final class HuxerUIView extends ViewGroup {
         }
     }
 
-    private void drawPathShadow(Canvas canvas, float[] elements, float x, float y, float width, float height, int color,
-            float offsetX, float offsetY, float blurRadius, int fillRule) {
+    private void drawPathShadow(Canvas canvas, float[] elements, float[] excludedPath, float x, float y, float width,
+            float height, int color, float offsetX, float offsetY, float blurRadius, int fillRule) {
         Path drawPath = preparePath(elements, fillRule);
+        Path outline = excludedPath == null ? drawPath : preparePath(excludedPath, fillRule);
         if (shadowRenderer == null) {
             shadowRenderer = new HuxerUIShadowRenderer(density);
         }
         rect.set(x, y, x + width, y + height);
-        shadowRenderer.drawPath(canvas, drawPath, rect, color, offsetX, offsetY, blurRadius);
+        shadowRenderer.drawPath(canvas, drawPath, outline, rect, color, offsetX, offsetY, blurRadius);
     }
 
     private void pushClip(Canvas canvas, float x, float y, float width, float height, float cornerRadius) {

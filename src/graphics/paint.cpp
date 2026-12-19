@@ -824,7 +824,9 @@ void PaintContext::DrawShadow(
     throw std::invalid_argument("HuxerUI paint shadow spread must be finite");
   }
   RequireCornerRadii(corner_radii);
+  corner_radii = detail::NormalizeCornerRadii(rect, corner_radii);
   if (!corner_radii.IsUniform()) {
+    const CornerRadii original = corner_radii;
     const Rect shadow_rect{
         rect.x - spread,
         rect.y - spread,
@@ -835,7 +837,11 @@ void PaintContext::DrawShadow(
     corner_radii.top_right = std::max(0.0F, corner_radii.top_right + spread);
     corner_radii.bottom_right = std::max(0.0F, corner_radii.bottom_right + spread);
     corner_radii.bottom_left = std::max(0.0F, corner_radii.bottom_left + spread);
-    DrawPathShadow(Path::RoundedRect(shadow_rect, corner_radii), color, offset, blur_radius);
+    DrawPathShadowCommand command{Path::RoundedRect(shadow_rect, corner_radii), color, offset, blur_radius};
+    if (spread != 0.0F) {
+      command.excluded_path = Path::RoundedRect(rect, original);
+    }
+    RecordPathShadow(std::move(command));
     return;
   }
   const DrawShadowCommand command{rect, color, offset, blur_radius, spread, corner_radii.top_left};
@@ -904,26 +910,14 @@ void PaintContext::DrawPathShadow(Path path, Color color, Point offset, float bl
     throw std::invalid_argument("HuxerUI path shadow offset must be finite");
   }
   RequireNonNegative(blur_radius, "HuxerUI path shadow blur radius must be finite and non-negative");
-  drawing_.commands_.emplace_back(
-      DrawPathShadowCommand{
-          std::move(path),
-          color,
-          offset,
-          blur_radius,
-          fill_rule,
-      }
-  );
-  const auto& command = std::get<DrawPathShadowCommand>(drawing_.commands_.back());
-  if (command.path.IsEmpty()) {
-    return;
+  RecordPathShadow({std::move(path), color, offset, blur_radius, fill_rule});
+}
+
+void PaintContext::RecordPathShadow(DrawPathShadowCommand command) {
+  if (!command.path.IsEmpty()) {
+    Include(detail::ShadowBounds(command));
   }
-  const Rect bounds = command.path.Bounds();
-  Include({
-      bounds.x + offset.x - blur_radius,
-      bounds.y + offset.y - blur_radius,
-      bounds.width + blur_radius * 2.0F,
-      bounds.height + blur_radius * 2.0F,
-  });
+  drawing_.commands_.emplace_back(std::move(command));
 }
 
 void PaintContext::PushClip(Rect rect, CornerRadii corner_radii) {

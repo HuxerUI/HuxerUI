@@ -1587,6 +1587,8 @@ struct LinuxRenderer::Impl {
 
   struct PathShadowMaskKey {
     Path path;
+    std::optional<Path> excluded_path;
+    Point offset;
     PathFillRule fill_rule = PathFillRule::NonZero;
     float blur_radius = 0.0F;
     float scale = 1.0F;
@@ -2230,36 +2232,70 @@ private:
     if (resolved.IsEmpty() || command.color.alpha <= 0.0F) {
       return;
     }
-    if (command.blur_radius <= 0.0F) {
-      DrawCommand(DrawRectCommand{resolved.caster, command.color, resolved.corner_radius});
-      return;
-    }
-    const int mask_width = MaskDimension(resolved.bounds.width);
-    const int mask_height = MaskDimension(resolved.bounds.height);
-    if (mask_width == 0 || mask_height == 0) {
-      return;
-    }
-    cairo_surface_t* blurred = BlurredRectMaskFor(resolved, command.blur_radius, mask_width, mask_height);
-    if (blurred == nullptr) {
-      return;
-    }
 
-    SetSourceColor(context_, command.color);
+    const int width = MaskDimension(resolved.bounds.width);
+    const int height = MaskDimension(resolved.bounds.height);
+    if (width == 0 || height == 0) {
+      return;
+    }
     cairo_save(context_);
     cairo_new_path(context_);
-    cairo_rectangle(
-        context_, resolved.bounds.x, resolved.bounds.y, mask_width / device_scale_, mask_height / device_scale_
-    );
-    AddRoundedRect(context_, resolved.caster, resolved.corner_radius);
+    cairo_rectangle(context_, resolved.bounds.x, resolved.bounds.y, width / device_scale_, height / device_scale_);
+    AddRoundedRect(context_, command.rect, command.corner_radius);
     cairo_set_fill_rule(context_, CAIRO_FILL_RULE_EVEN_ODD);
     cairo_clip(context_);
-    cairo_translate(context_, resolved.bounds.x, resolved.bounds.y);
-    cairo_scale(context_, 1.0 / device_scale_, 1.0 / device_scale_);
-    cairo_pattern_t* pattern = cairo_pattern_create_for_surface(blurred);
-    cairo_pattern_set_extend(pattern, CAIRO_EXTEND_NONE);
-    cairo_mask(context_, pattern);
-    cairo_pattern_destroy(pattern);
+    if (command.blur_radius <= 0.0F) {
+      DrawCommand(DrawRectCommand{resolved.caster, command.color, resolved.corner_radius});
+    } else if (auto* mask = BlurredRectMaskFor(resolved, command.blur_radius, width, height)) {
+      DrawShadowMask(mask, resolved.bounds, command.color);
+    }
     cairo_restore(context_);
+  }
+
+  void DrawCommand(const FillPathCommand& command) {
+    if (command.path.IsEmpty()) {
+      return;
+    }
+    ApplyBrush(command.brush_bounds, command.brush);
+    AppendPath(context_, command.path);
+    cairo_set_fill_rule(
+        context_, command.fill_rule == PathFillRule::EvenOdd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING
+    );
+    cairo_fill(context_);
+  }
+
+  void DrawCommand(const StrokePathCommand& command) {
+    if (command.path.IsEmpty() || command.style.width <= 0.0F) {
+      return;
+    }
+    ApplyBrush(command.brush_bounds, command.brush);
+    AppendPath(context_, command.path);
+    ApplyStrokeStyle(context_, command.style);
+    cairo_stroke(context_);
+  }
+
+  void DrawCommand(const DrawPathShadowCommand& command) {
+    if (command.path.IsEmpty() || command.color.alpha <= 0.0F) {
+      return;
+    }
+    const Rect bounds = ShadowBounds(command);
+    const int width = MaskDimension(bounds.width);
+    const int height = MaskDimension(bounds.height);
+    if (width == 0 || height == 0) {
+      return;
+    }
+    if (auto* mask = PathShadowMaskFor(command, bounds, width, height)) {
+      cairo_save(context_);
+      DrawShadowMask(mask, bounds, command.color);
+      cairo_restore(context_);
+    }
+  }
+
+  void DrawShadowMask(cairo_surface_t* mask, Rect bounds, Color color) {
+    SetSourceColor(context_, color);
+    cairo_translate(context_, bounds.x, bounds.y);
+    cairo_scale(context_, 1.0 / device_scale_, 1.0 / device_scale_);
+    cairo_mask_surface(context_, mask, 0.0, 0.0);
   }
 
   cairo_surface_t*
@@ -2312,6 +2348,71 @@ private:
     return blurred;
   }
 
+  cairo_surface_t* PathShadowMaskFor(const DrawPathShadowCommand& command, Rect bounds, int width, int height) {
+    const LinuxRenderer::Impl::PathShadowMaskKey key{
+        command.path,
+        command.excluded_path,
+        command.offset,
+        command.fill_rule,
+        command.blur_radius,
+        device_scale_,
+    };
+    const auto cached = std::find_if(
+        impl_.path_shadow_masks.begin(),
+        impl_.path_shadow_masks.end(),
+        [&key](const LinuxRenderer::Impl::PathShadowMaskEntry& entry) { return entry.key == key; }
+    );
+    if (cached != impl_.path_shadow_masks.end()) {
+      std::rotate(cached, cached + 1, impl_.path_shadow_masks.end());
+      return impl_.path_shadow_masks.back().surface;
+    }
+
+    CairoSurfaceHandle mask{cairo_image_surface_create(CAIRO_FORMAT_A8, width, height)};
+    if (cairo_surface_status(mask.surface) != CAIRO_STATUS_SUCCESS) {
+      return nullptr;
+    }
+    cairo_t* mask_context = cairo_create(mask.surface);
+    cairo_scale(mask_context, device_scale_, device_scale_);
+    cairo_translate(mask_context, command.offset.x - bounds.x, command.offset.y - bounds.y);
+    cairo_set_source_rgb(mask_context, 1.0, 1.0, 1.0);
+    AppendPath(mask_context, command.path);
+    cairo_set_fill_rule(
+        mask_context,
+        command.fill_rule == PathFillRule::EvenOdd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING
+    );
+    cairo_fill(mask_context);
+    cairo_destroy(mask_context);
+
+    const int radius = static_cast<int>(std::ceil(command.blur_radius * device_scale_ * 0.57735F));
+    cairo_surface_t* blurred = radius > 0 ? BoxBlurMask(mask.surface, radius) : cairo_surface_reference(mask.surface);
+    if (blurred == nullptr) {
+      return nullptr;
+    }
+    // Clear the original silhouette in the cached mask. An even-odd inverse clip would change winding fills.
+    cairo_t* clear_context = cairo_create(blurred);
+    cairo_scale(clear_context, device_scale_, device_scale_);
+    cairo_translate(clear_context, -bounds.x, -bounds.y);
+    cairo_set_operator(clear_context, CAIRO_OPERATOR_CLEAR);
+    AppendPath(clear_context, command.excluded_path ? *command.excluded_path : command.path);
+    cairo_set_fill_rule(
+        clear_context, command.fill_rule == PathFillRule::EvenOdd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING
+    );
+    cairo_fill(clear_context);
+    cairo_destroy(clear_context);
+    const std::uint64_t bytes =
+        static_cast<std::uint64_t>(cairo_image_surface_get_stride(blurred)) * static_cast<std::uint64_t>(height);
+    while (!impl_.path_shadow_masks.empty() &&
+           (impl_.path_shadow_masks.size() >= LinuxRenderer::Impl::kMaxPathShadowMasks ||
+            impl_.path_shadow_mask_bytes + bytes > LinuxRenderer::Impl::kPathShadowMaskBudget)) {
+      impl_.path_shadow_mask_bytes -= impl_.path_shadow_masks.front().bytes;
+      cairo_surface_destroy(impl_.path_shadow_masks.front().surface);
+      impl_.path_shadow_masks.erase(impl_.path_shadow_masks.begin());
+    }
+    impl_.path_shadow_masks.push_back({key, blurred, bytes});
+    impl_.path_shadow_mask_bytes += bytes;
+    return blurred;
+  }
+
   cairo_surface_t* BoxBlurMask(cairo_surface_t* mask, int radius) {
     cairo_surface_flush(mask);
     const int width = cairo_image_surface_get_width(mask);
@@ -2351,138 +2452,6 @@ private:
     }
     cairo_surface_mark_dirty(result);
     return result;
-  }
-
-  void DrawCommand(const FillPathCommand& command) {
-    if (command.path.IsEmpty()) {
-      return;
-    }
-    ApplyBrush(command.brush_bounds, command.brush);
-    AppendPath(context_, command.path);
-    cairo_set_fill_rule(
-        context_, command.fill_rule == PathFillRule::EvenOdd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING
-    );
-    cairo_fill(context_);
-  }
-
-  void DrawCommand(const StrokePathCommand& command) {
-    if (command.path.IsEmpty() || command.style.width <= 0.0F) {
-      return;
-    }
-    ApplyBrush(command.brush_bounds, command.brush);
-    AppendPath(context_, command.path);
-    ApplyStrokeStyle(context_, command.style);
-    cairo_stroke(context_);
-  }
-
-  void DrawCommand(const DrawPathShadowCommand& command) {
-    if (command.path.IsEmpty() || command.color.alpha <= 0.0F) {
-      return;
-    }
-    if (command.blur_radius <= 0.0F) {
-      SetSourceColor(context_, command.color);
-      cairo_save(context_);
-      cairo_translate(context_, command.offset.x, command.offset.y);
-      AppendPath(context_, command.path);
-      cairo_set_fill_rule(
-          context_, command.fill_rule == PathFillRule::EvenOdd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING
-      );
-      cairo_fill(context_);
-      cairo_restore(context_);
-      return;
-    }
-
-    const Rect bounds = command.path.Bounds();
-    const Rect shadow_bounds{
-        bounds.x + command.offset.x - command.blur_radius,
-        bounds.y + command.offset.y - command.blur_radius,
-        bounds.width + command.blur_radius * 2.0F,
-        bounds.height + command.blur_radius * 2.0F,
-    };
-    const int mask_width = MaskDimension(shadow_bounds.width);
-    const int mask_height = MaskDimension(shadow_bounds.height);
-    if (mask_width == 0 || mask_height == 0) {
-      return;
-    }
-    cairo_surface_t* blurred = BlurredPathMaskFor(command, bounds, mask_width, mask_height);
-    if (blurred == nullptr) {
-      return;
-    }
-
-    SetSourceColor(context_, command.color);
-    cairo_save(context_);
-    cairo_new_path(context_);
-    cairo_rectangle(
-        context_, shadow_bounds.x, shadow_bounds.y, mask_width / device_scale_, mask_height / device_scale_
-    );
-    cairo_matrix_t previous{};
-    cairo_get_matrix(context_, &previous);
-    cairo_translate(context_, command.offset.x, command.offset.y);
-    AppendPathContour(context_, command.path);
-    cairo_set_matrix(context_, &previous);
-    cairo_set_fill_rule(context_, CAIRO_FILL_RULE_EVEN_ODD);
-    cairo_clip(context_);
-    cairo_translate(context_, shadow_bounds.x, shadow_bounds.y);
-    cairo_scale(context_, 1.0 / device_scale_, 1.0 / device_scale_);
-    cairo_pattern_t* pattern = cairo_pattern_create_for_surface(blurred);
-    cairo_pattern_set_extend(pattern, CAIRO_EXTEND_NONE);
-    cairo_mask(context_, pattern);
-    cairo_pattern_destroy(pattern);
-    cairo_restore(context_);
-  }
-
-  cairo_surface_t*
-  BlurredPathMaskFor(const DrawPathShadowCommand& command, const Rect& bounds, int width, int height) {
-    const LinuxRenderer::Impl::PathShadowMaskKey key{
-        command.path,
-        command.fill_rule,
-        command.blur_radius,
-        device_scale_,
-    };
-    const auto cached = std::find_if(
-        impl_.path_shadow_masks.begin(),
-        impl_.path_shadow_masks.end(),
-        [&key](const LinuxRenderer::Impl::PathShadowMaskEntry& entry) { return entry.key == key; }
-    );
-    if (cached != impl_.path_shadow_masks.end()) {
-      std::rotate(cached, cached + 1, impl_.path_shadow_masks.end());
-      return impl_.path_shadow_masks.back().surface;
-    }
-
-    CairoSurfaceHandle mask{cairo_image_surface_create(CAIRO_FORMAT_A8, width, height)};
-    if (cairo_surface_status(mask.surface) != CAIRO_STATUS_SUCCESS) {
-      return nullptr;
-    }
-    cairo_t* mask_context = cairo_create(mask.surface);
-    cairo_scale(mask_context, device_scale_, device_scale_);
-    cairo_translate(mask_context, command.blur_radius - bounds.x, command.blur_radius - bounds.y);
-    cairo_set_source_rgb(mask_context, 1.0, 1.0, 1.0);
-    AppendPath(mask_context, command.path);
-    cairo_set_fill_rule(
-        mask_context,
-        command.fill_rule == PathFillRule::EvenOdd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING
-    );
-    cairo_fill(mask_context);
-    cairo_destroy(mask_context);
-
-    const int radius =
-        std::max(1, static_cast<int>(std::ceil(command.blur_radius * device_scale_ * 0.57735F)));
-    cairo_surface_t* blurred = BoxBlurMask(mask.surface, radius);
-    if (blurred == nullptr) {
-      return nullptr;
-    }
-    const std::uint64_t bytes =
-        static_cast<std::uint64_t>(cairo_image_surface_get_stride(blurred)) * static_cast<std::uint64_t>(height);
-    while (!impl_.path_shadow_masks.empty() &&
-           (impl_.path_shadow_masks.size() >= LinuxRenderer::Impl::kMaxPathShadowMasks ||
-            impl_.path_shadow_mask_bytes + bytes > LinuxRenderer::Impl::kPathShadowMaskBudget)) {
-      impl_.path_shadow_mask_bytes -= impl_.path_shadow_masks.front().bytes;
-      cairo_surface_destroy(impl_.path_shadow_masks.front().surface);
-      impl_.path_shadow_masks.erase(impl_.path_shadow_masks.begin());
-    }
-    impl_.path_shadow_masks.push_back({key, blurred, bytes});
-    impl_.path_shadow_mask_bytes += bytes;
-    return blurred;
   }
 
   LinuxRenderer::Impl& impl_;
@@ -2566,13 +2535,7 @@ template <CairoPaintCommand Command> Rect CairoCommandBounds(const Command& comm
     return ExpandRect(command.path.Bounds(), command.style.width * std::max(1.0F, command.style.miter_limit));
   } else {
     static_assert(std::same_as<Command, DrawPathShadowCommand>);
-    const Rect bounds = command.path.Bounds();
-    return {
-        bounds.x + command.offset.x - command.blur_radius,
-        bounds.y + command.offset.y - command.blur_radius,
-        bounds.width + command.blur_radius * 2.0F,
-        bounds.height + command.blur_radius * 2.0F,
-    };
+    return ShadowBounds(command);
   }
 }
 
