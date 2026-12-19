@@ -7,6 +7,9 @@ import android.os.Build;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.text.Layout;
 import android.text.TextPaint;
@@ -38,6 +41,7 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
         try {
             verifyHostFocusHighlight();
             verifyGradientBrushes();
+            verifyOuterShadows();
             verifyGeometry();
             int notificationAssertions = HuxerUILocalNotificationTest.verify(getTargetContext());
             int systemTaskAssertions = HuxerUISystemTasksTest.verify(this);
@@ -120,6 +124,77 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
         });
         if (failure[0] != null) {
             throw new AssertionError("Android gradient brush checks failed", failure[0]);
+        }
+    }
+
+    private static void verifyOuterShadows() {
+        Bitmap target = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888);
+        class ShadowCanvas extends Canvas {
+            Bitmap mask;
+
+            ShadowCanvas() {
+                super(target);
+            }
+
+            @Override
+            public void drawBitmap(Bitmap bitmap, Rect source, RectF destination, Paint paint) {
+                mask = bitmap;
+                super.drawBitmap(bitmap, source, destination, paint);
+            }
+        }
+        ShadowCanvas canvas = new ShadowCanvas();
+        HuxerUIShadowRenderer shadows = new HuxerUIShadowRenderer(1.0F);
+        try {
+            shadows.draw(canvas, 14, 10, 28, 24, 0xffff0000, 6, 5, 4, 0, 2, 3);
+            Bitmap rounded = canvas.mask;
+            check(rounded != null && rounded.getPixel(27, 18) == 0, "The cached mask excludes the original rectangle");
+            check(target.getPixel(35, 22) == 0 && target.getPixel(37, 22) != 0, "Spread preserves the inner edge");
+            canvas.mask = null;
+            target.eraseColor(0);
+            shadows.draw(canvas, 22, 10, 28, 24, 0xff0000ff, 6, 5, 4, 0, 2, 3);
+            check(canvas.mask == rounded && (target.getPixel(45, 22) & 255) == 255, "Moving and tinting reuse masks");
+            target.eraseColor(0);
+            shadows.draw(canvas, 14, 10, 28, 24, 0xffff0000, 6, 5, -4, 0, 2, 3);
+            check(target.getPixel(37, 22) == 0, "Changing the offset moves the excluded rectangle");
+
+            canvas.mask = null;
+            target.eraseColor(0);
+            shadows.draw(canvas, 12, 12, 4096, 4096, 0xff000000, 6, 0, -4, 0, 0, 0);
+            check(canvas.mask == null && target.getPixel(13, 22) != 0, "Oversized shadows draw outside the cache");
+
+            Path path = new Path();
+            RectF bounds = new RectF(12, 12, 36, 32);
+            path.addRoundRect(bounds, 3, 3, Path.Direction.CW);
+            target.eraseColor(0);
+            shadows.drawPath(canvas, path, path, bounds, 0xff000000, 4, 0, 6);
+            Bitmap mask = canvas.mask;
+            check(mask != null && mask.getPixel(25, 16) == 0, "The path exclusion is baked into the mask");
+            check(target.getPixel(35, 22) == 0 && target.getPixel(37, 22) != 0, "Offset path shadows stay outside");
+            canvas.mask = null;
+            canvas.translate(6, 0);
+            shadows.drawPath(canvas, path, path, bounds, 0xff000000, 4, 0, 6);
+            check(canvas.mask == mask, "Translating a path reuses its shadow");
+            Path outline = new Path();
+            outline.addRect(12, 12, 39, 32, Path.Direction.CW);
+            target.eraseColor(0);
+            shadows.drawPath(canvas, path, outline, bounds, 0xff000000, 4, 0, 6);
+            check(target.getPixel(43, 22) == 0, "Changing only the excluded path invalidates the mask");
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                // Each mask fits on its own, but three together exceed even the largest cache.
+                shadows.endFrame();
+                shadows.draw(canvas, 12, 12, 1800, 1800, 0xff000000, 6, 0, -4, 0, 0, 0);
+                Bitmap panel = canvas.mask;
+                shadows.draw(canvas, 12, 12, 1800, 1800, 0xff000000, 6, 0, -5, 0, 0, 0);
+                canvas.mask = null;
+                shadows.draw(canvas, 12, 12, 1800, 1800, 0xff000000, 6, 0, -6, 0, 0, 0);
+                check(canvas.mask == null, "Cache pressure falls back without evicting this frame's masks");
+                shadows.endFrame();
+                shadows.draw(canvas, 12, 12, 1800, 1800, 0xff000000, 6, 0, -4, 0, 0, 0);
+                check(panel != null && canvas.mask == panel, "A busy frame keeps the first shadow for the next frame");
+            }
+        } finally {
+            target.recycle();
         }
     }
 

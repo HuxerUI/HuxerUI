@@ -804,6 +804,9 @@ public final class HuxerUIView extends ViewGroup {
                 }
             }
         } finally {
+            if (shadowRenderer != null) {
+                shadowRenderer.endFrame();
+            }
             if (nativeDrawing && nativeHandle != 0L) {
                 nativeDrawing = false;
                 nativeEndDraw(nativeHandle);

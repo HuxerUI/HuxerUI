@@ -5,45 +5,62 @@ import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.RectF;
 import android.graphics.Region;
 import android.os.Build;
+import android.util.ArraySet;
 import android.util.LruCache;
 
 final class HuxerUIShadowRenderer {
-    private static final int MINIMUM_CACHE_BYTES = 2 * 1024 * 1024;
+    private static final int MINIMUM_CACHE_BYTES = 4 * 1024 * 1024;
     private static final int MAXIMUM_CACHE_BYTES = 8 * 1024 * 1024;
 
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint erasePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Path outline = new Path();
-    private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF destination = new RectF();
     private final RectF caster = new RectF();
-    private final RectF bitmapCaster = new RectF();
     private final float density;
-    private final int cacheBytes;
-    private final LruCache<Object, Bitmap> cache;
+    private final LruCache<ShadowKey, Bitmap> cache;
+    private final ArraySet<Bitmap> frameMasks = new ArraySet<>();
+    private int frameBytes;
 
     HuxerUIShadowRenderer(float density) {
         this.density = density;
-        // The software fallback is per host view, so keep its lazily populated bitmap cache proportional to the app heap.
+        erasePaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
+        // A full-height panel at high density can need more than 3 MiB for its alpha mask.
         long adaptiveBytes = Runtime.getRuntime().maxMemory() / 64L;
-        cacheBytes = (int) Math.max(MINIMUM_CACHE_BYTES, Math.min(MAXIMUM_CACHE_BYTES, adaptiveBytes));
-        cache = new LruCache<Object, Bitmap>(cacheBytes) {
+        int cacheBytes = (int) Math.max(MINIMUM_CACHE_BYTES, Math.min(MAXIMUM_CACHE_BYTES, adaptiveBytes));
+        cache = new LruCache<ShadowKey, Bitmap>(cacheBytes) {
             @Override
-            protected int sizeOf(Object key, Bitmap bitmap) {
+            protected int sizeOf(ShadowKey key, Bitmap bitmap) {
                 return bitmap.getAllocationByteCount();
             }
         };
     }
 
     void clear() {
+        endFrame();
         cache.evictAll();
+    }
+
+    void endFrame() {
+        frameMasks.clear();
+        frameBytes = 0;
     }
 
     void draw(Canvas canvas, float x, float y, float width, float height, int color, float blurRadius,
             float cornerRadius, float offsetX, float offsetY, float spread, float originalRadius) {
         if (width <= 0.0F || height <= 0.0F || (color >>> 24) == 0) {
+            return;
+        }
+        // HWUI handles uniform round rects directly. Leave room for masks of arbitrary paths.
+        boolean direct = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && canvas.isHardwareAccelerated();
+        if (!direct && blurRadius > 0.0F && drawCachedShadow(canvas, x, y, color, new ShadowKey(null, null,
+                width, height, blurRadius, offsetX, offsetY, cornerRadius, spread, originalRadius))) {
             return;
         }
         outline.rewind();
@@ -53,13 +70,9 @@ final class HuxerUIShadowRenderer {
         caster.set(x, y, x + width, y + height);
         int saveCount = canvas.save();
         excludeOutline(canvas, outline);
-        if (blurRadius > 0.0F && Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            drawCachedShadow(canvas, x, y, width, height, color, blurRadius, cornerRadius);
-        } else {
-            prepareShadow(canvas, caster, color, blurRadius);
-            canvas.drawRoundRect(caster, cornerRadius, cornerRadius, shadowPaint);
-            shadowPaint.clearShadowLayer();
-        }
+        prepareShadow(canvas, caster, color, blurRadius);
+        canvas.drawRoundRect(caster, cornerRadius, cornerRadius, shadowPaint);
+        shadowPaint.clearShadowLayer();
         canvas.restoreToCount(saveCount);
     }
 
@@ -68,17 +81,73 @@ final class HuxerUIShadowRenderer {
         if (bounds.isEmpty() || (color >>> 24) == 0) {
             return;
         }
+        if (blurRadius > 0.0F && drawCachedShadow(canvas, bounds.left + offsetX, bounds.top + offsetY, color,
+                new ShadowKey(path, excludedPath, bounds.width(), bounds.height(), blurRadius, offsetX, offsetY,
+                        0.0F, 0.0F, 0.0F))) {
+            return;
+        }
         int saveCount = canvas.save();
         excludeOutline(canvas, excludedPath);
-        if (blurRadius > 0.0F && Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            drawSoftwarePathShadow(canvas, path, bounds, color, offsetX, offsetY, blurRadius);
-        } else {
-            canvas.translate(offsetX, offsetY);
-            prepareShadow(canvas, bounds, color, blurRadius);
-            canvas.drawPath(path, shadowPaint);
-            shadowPaint.clearShadowLayer();
-        }
+        canvas.translate(offsetX, offsetY);
+        prepareShadow(canvas, bounds, color, blurRadius);
+        canvas.drawPath(path, shadowPaint);
+        shadowPaint.clearShadowLayer();
         canvas.restoreToCount(saveCount);
+    }
+
+    private boolean drawCachedShadow(Canvas canvas, float x, float y, int color, ShadowKey key) {
+        int width = (int) Math.ceil((key.width + key.blurRadius * 2) * density);
+        int height = (int) Math.ceil((key.height + key.blurRadius * 2) * density);
+        long bytes = ((width + 3L) & ~3L) * height;
+        if (width <= 0 || height <= 0 || bytes > cache.maxSize()
+                || width > canvas.getMaximumBitmapWidth() || height > canvas.getMaximumBitmapHeight()) {
+            return false;
+        }
+        Bitmap bitmap = cache.get(key);
+        if (bitmap == null) {
+            // Evicting masks used earlier in this frame forces the same sequence of misses on every replay.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && frameBytes + bytes > cache.maxSize()) {
+                return false;
+            }
+            try {
+                bitmap = createShadowBitmap(key, x, y, width, height);
+            } catch (OutOfMemoryError ignored) {
+                return false;
+            }
+            cache.put(key, bitmap);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && frameMasks.add(bitmap)) {
+            frameBytes += bitmap.getAllocationByteCount();
+        }
+        float left = x - key.blurRadius;
+        float top = y - key.blurRadius;
+        destination.set(left, top, left + bitmap.getWidth() / density, top + bitmap.getHeight() / density);
+        bitmapPaint.setColor(color);
+        canvas.drawBitmap(bitmap, null, destination, bitmapPaint);
+        return true;
+    }
+
+    private Bitmap createShadowBitmap(ShadowKey key, float x, float y, int width, int height) {
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8);
+        Canvas canvas = new Canvas(bitmap);
+        canvas.scale(density, density);
+        canvas.translate(key.blurRadius, key.blurRadius);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setMaskFilter(new BlurMaskFilter(key.blurRadius / 3.0F, BlurMaskFilter.Blur.NORMAL));
+
+        // Exclude the unshifted outline once. Applying clipOutPath on every frame can upload a screen-sized mask.
+        if (key.path != null) {
+            canvas.translate(key.offsetX - x, key.offsetY - y);
+            canvas.drawPath(key.path, paint);
+            canvas.translate(-key.offsetX, -key.offsetY);
+            canvas.drawPath(key.excludedPath, erasePaint);
+        } else {
+            canvas.drawRoundRect(0, 0, key.width, key.height, key.cornerRadius, key.cornerRadius, paint);
+            canvas.translate(-key.offsetX, -key.offsetY);
+            canvas.drawRoundRect(key.spread, key.spread, key.width - key.spread, key.height - key.spread,
+                    key.originalRadius, key.originalRadius, erasePaint);
+        }
+        return bitmap;
     }
 
     @SuppressWarnings("deprecation")
@@ -104,106 +173,31 @@ final class HuxerUIShadowRenderer {
         shadowPaint.setShadowLayer(blurRadius / 3.0F, -shift, 0.0F, color);
     }
 
-    private void drawCachedShadow(Canvas canvas, float x, float y, float width, float height, int color,
-            float blurRadius, float cornerRadius) {
-        int blurExtent = Math.max(1, (int) Math.ceil(blurRadius * density));
-        int casterWidth = Math.max(1, (int) Math.ceil(width * density));
-        int casterHeight = Math.max(1, (int) Math.ceil(height * density));
-        int bitmapWidth = casterWidth + blurExtent * 2;
-        int bitmapHeight = casterHeight + blurExtent * 2;
-        long pixelCount = (long) bitmapWidth * bitmapHeight;
-        if (pixelCount > cacheBytes) {
-            return;
-        }
-
-        int cornerRadiusPixels = Math.max(0, Math.round(cornerRadius * density));
-        int standardDeviation = Math.max(1, Math.round(blurRadius * density / 3.0F));
-        ShadowKey key = new ShadowKey(casterWidth, casterHeight, cornerRadiusPixels, blurExtent, standardDeviation);
-        Bitmap bitmap = cache.get(key);
-        if (bitmap == null) {
-            try {
-                bitmap = createShadowBitmap(key);
-            } catch (OutOfMemoryError ignored) {
-                return;
-            }
-            cache.put(key, bitmap);
-        }
-
-        destination.set(x - blurRadius, y - blurRadius, x + width + blurRadius, y + height + blurRadius);
-        bitmapPaint.setColor(color);
-        canvas.drawBitmap(bitmap, null, destination, bitmapPaint);
-    }
-
-    private void drawSoftwarePathShadow(
-            Canvas canvas, Path path, RectF bounds, int color, float offsetX, float offsetY, float blurRadius) {
-        int blurExtent = Math.max(1, (int) Math.ceil(blurRadius * density));
-        long bitmapWidth = Math.max(1, (int) Math.ceil(bounds.width() * density)) + (long) blurExtent * 2L;
-        long bitmapHeight = Math.max(1, (int) Math.ceil(bounds.height() * density)) + (long) blurExtent * 2L;
-        if (bitmapWidth > Integer.MAX_VALUE || bitmapHeight > Integer.MAX_VALUE
-                || bitmapWidth * bitmapHeight > cacheBytes) {
-            return;
-        }
-
-        PathShadowKey key = new PathShadowKey(
-                path, (int) bitmapWidth, (int) bitmapHeight, blurExtent, Float.floatToIntBits(blurRadius));
-        Bitmap bitmap = cache.get(key);
-        if (bitmap == null) {
-            try {
-                bitmap = createPathShadowBitmap(path, bounds, key);
-            } catch (OutOfMemoryError ignored) {
-                return;
-            }
-            cache.put(key, bitmap);
-        }
-
-        destination.set(bounds.left + offsetX - blurRadius, bounds.top + offsetY - blurRadius,
-                bounds.right + offsetX + blurRadius, bounds.bottom + offsetY + blurRadius);
-        bitmapPaint.setColor(color);
-        canvas.drawBitmap(bitmap, null, destination, bitmapPaint);
-    }
-
-    private Bitmap createShadowBitmap(ShadowKey key) {
-        int bitmapWidth = key.casterWidth + key.blurExtent * 2;
-        int bitmapHeight = key.casterHeight + key.blurExtent * 2;
-        Bitmap bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ALPHA_8);
-        Canvas canvas = new Canvas(bitmap);
-        bitmapCaster.set(
-                key.blurExtent, key.blurExtent, key.blurExtent + key.casterWidth, key.blurExtent + key.casterHeight);
-
-        shadowPaint.setColor(0xFF000000);
-        shadowPaint.setMaskFilter(new BlurMaskFilter(key.standardDeviation, BlurMaskFilter.Blur.NORMAL));
-        canvas.drawRoundRect(bitmapCaster, key.cornerRadius, key.cornerRadius, shadowPaint);
-        shadowPaint.setMaskFilter(null);
-        return bitmap;
-    }
-
-    private Bitmap createPathShadowBitmap(Path path, RectF bounds, PathShadowKey key) {
-        float blurRadius = Float.intBitsToFloat(key.blurRadiusBits);
-        Bitmap bitmap = Bitmap.createBitmap(key.bitmapWidth, key.bitmapHeight, Bitmap.Config.ALPHA_8);
-        Canvas canvas = new Canvas(bitmap);
-        canvas.scale(density, density);
-        canvas.translate(-bounds.left + blurRadius, -bounds.top + blurRadius);
-
-        shadowPaint.setColor(0xFF000000);
-        shadowPaint.setMaskFilter(new BlurMaskFilter(blurRadius / 3.0F, BlurMaskFilter.Blur.NORMAL));
-        canvas.drawPath(path, shadowPaint);
-        shadowPaint.setMaskFilter(null);
-        return bitmap;
-    }
-
+    // HuxerUIView interns immutable paths. Tint and canvas translation do not change the mask.
     private static final class ShadowKey {
-        final int casterWidth;
-        final int casterHeight;
-        final int cornerRadius;
-        final int blurExtent;
-        final int standardDeviation;
+        final Path path;
+        final Path excludedPath;
+        final float width;
+        final float height;
+        final float blurRadius;
+        final float offsetX;
+        final float offsetY;
+        final float cornerRadius;
+        final float spread;
+        final float originalRadius;
 
-        ShadowKey(int casterWidth, int casterHeight, int cornerRadius, int blurExtent, int standardDeviation) {
-            this.casterWidth = casterWidth;
-            this.casterHeight = casterHeight;
+        ShadowKey(Path path, Path excludedPath, float width, float height, float blurRadius,
+                float offsetX, float offsetY, float cornerRadius, float spread, float originalRadius) {
+            this.path = path;
+            this.excludedPath = excludedPath;
+            this.width = width;
+            this.height = height;
+            this.blurRadius = blurRadius;
+            this.offsetX = offsetX;
+            this.offsetY = offsetY;
             this.cornerRadius = cornerRadius;
-            this.blurExtent = blurExtent;
-            this.standardDeviation = standardDeviation;
+            this.spread = spread;
+            this.originalRadius = originalRadius;
         }
 
         @Override
@@ -215,56 +209,25 @@ final class HuxerUIShadowRenderer {
                 return false;
             }
             ShadowKey key = (ShadowKey) other;
-            return casterWidth == key.casterWidth && casterHeight == key.casterHeight
-                    && cornerRadius == key.cornerRadius && blurExtent == key.blurExtent
-                    && standardDeviation == key.standardDeviation;
-        }
-
-        @Override
-        public int hashCode() {
-            int result = casterWidth;
-            result = 31 * result + casterHeight;
-            result = 31 * result + cornerRadius;
-            result = 31 * result + blurExtent;
-            return 31 * result + standardDeviation;
-        }
-    }
-
-    private static final class PathShadowKey {
-        final Path path;
-        final int bitmapWidth;
-        final int bitmapHeight;
-        final int blurExtent;
-        final int blurRadiusBits;
-
-        PathShadowKey(Path path, int bitmapWidth, int bitmapHeight, int blurExtent, int blurRadiusBits) {
-            this.path = path;
-            this.bitmapWidth = bitmapWidth;
-            this.bitmapHeight = bitmapHeight;
-            this.blurExtent = blurExtent;
-            this.blurRadiusBits = blurRadiusBits;
-        }
-
-        @Override
-        public boolean equals(Object other) {
-            if (this == other) {
-                return true;
-            }
-            if (!(other instanceof PathShadowKey)) {
-                return false;
-            }
-            PathShadowKey key = (PathShadowKey) other;
-            return path == key.path && bitmapWidth == key.bitmapWidth && bitmapHeight == key.bitmapHeight
-                    && blurExtent == key.blurExtent && blurRadiusBits == key.blurRadiusBits;
+            return path == key.path && excludedPath == key.excludedPath
+                    && Float.compare(width, key.width) == 0 && Float.compare(height, key.height) == 0
+                    && Float.compare(blurRadius, key.blurRadius) == 0 && Float.compare(offsetX, key.offsetX) == 0
+                    && Float.compare(offsetY, key.offsetY) == 0 && Float.compare(cornerRadius, key.cornerRadius) == 0
+                    && Float.compare(spread, key.spread) == 0 && Float.compare(originalRadius, key.originalRadius) == 0;
         }
 
         @Override
         public int hashCode() {
             int result = System.identityHashCode(path);
-            result = 31 * result + bitmapWidth;
-            result = 31 * result + bitmapHeight;
-            result = 31 * result + blurExtent;
-            return 31 * result + blurRadiusBits;
+            result = 31 * result + System.identityHashCode(excludedPath);
+            result = 31 * result + Float.floatToIntBits(width);
+            result = 31 * result + Float.floatToIntBits(height);
+            result = 31 * result + Float.floatToIntBits(blurRadius);
+            result = 31 * result + Float.floatToIntBits(offsetX);
+            result = 31 * result + Float.floatToIntBits(offsetY);
+            result = 31 * result + Float.floatToIntBits(cornerRadius);
+            result = 31 * result + Float.floatToIntBits(spread);
+            return 31 * result + Float.floatToIntBits(originalRadius);
         }
     }
 }
