@@ -453,7 +453,31 @@ void macros_are_found_apart_from_the_include_guard() {
     check(macros.size() == 2 && macros[1].name == "ACME_CALL", "a function-like macro is found");
 }
 
+void test_installer_definitions() {
+    using huxerui::rules::sources::bind_windows_installer;
+    std::string msi = R"wix(<Icon SourceFile="!(bindpath.Project)\app.ico" />
+<Files Include="!(bindpath.Application)\**" />
+<Shortcut Target="[INSTALLFOLDER]demo.exe" />
+<ComponentGroupRef Id="ApplicationFiles" />)wix";
+    std::string bundle = R"wix(<Bundle IconSourceFile="!(bindpath.Project)\app.ico">
+<BootstrapperApplication SourceFile="!(bindpath.Installer)\demo-Installer.exe">
+<PayloadGroupRef Id="HuxerUIInstallerPayloads" />
+</BootstrapperApplication>
+<Chain><MsiPackage SourceFile="!(bindpath.Package)\demo.msi" /></Chain></Bundle>)wix";
+    std::string error;
+    check(bind_windows_installer(msi, bundle, "app.ico", "installer.exe", "<Payload />", "Demo-App", error),
+          "the Windows shell accepts the mcpp package inputs");
+    check(msi.contains("$(Executable)") && msi.contains("StagedFiles") && msi.contains("[INSTALLFOLDER]Demo-App.exe"),
+          "the MSI installs the program and its staged files under the actual target name");
+    check(bundle.contains("$(Msi)") && bundle.contains("installer.exe") && bundle.contains("<Payload />"),
+          "Burn carries the installer and chains the MSI");
+    check(!msi.contains("!(bindpath.") && !bundle.contains("!(bindpath."), "no CMake bind paths remain");
+    check(!bind_windows_installer(msi, bundle, "", "", "", "Demo-App", error) && !error.empty(),
+          "a shell missing the required markers is rejected");
+}
+
 int main() {
+    test_installer_definitions();
     header_scan_reads_a_library_namespace();
     library_module_exports_the_scanned_names();
     macros_are_found_apart_from_the_include_guard();

@@ -122,6 +122,13 @@ TEST_CASE("HuxerUICliKeepsOnlySelectedPlatformEntries") {
               .result == 0);
   const std::filesystem::path project = temporary.Path() / "Solo";
   REQUIRE(std::filesystem::is_regular_file(project / "platform/windows/main.cpp"));
+  const auto package = project / "platform/windows/package";
+  REQUIRE_FALSE(std::filesystem::exists(package / "mcpp.toml"));
+  const auto installer = Read(package / "mcpp.toml.example");
+  REQUIRE(installer.find("features = [\"windows-installer\"]") != std::string::npos);
+  REQUIRE(installer.find("windows_entry = \"wWinMain\"") != std::string::npos);
+  REQUIRE(installer.find("@INSTALLER_DEPENDENCY@") == std::string::npos);
+  REQUIRE(Read(package / "build.mcpp").find("installer") != std::string::npos);
   REQUIRE_FALSE(std::filesystem::exists(project / "platform/linux"));
   REQUIRE_FALSE(std::filesystem::exists(project / "platform/macos"));
   REQUIRE_FALSE(std::filesystem::exists(project / "platform/ios"));

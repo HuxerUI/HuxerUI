@@ -1092,6 +1092,65 @@ inline std::vector<mcpp::dist::apk::library> android_library_contributions(const
     return out;
 }
 
+// The application and its bootstrapper have independent resource trees. Only the latter
+// belongs to Burn's UX container. dist-wix already stages the application for the MSI.
+inline bool plan_windows_installer(mcpp::dist::wix::options& opt, const std::string& id) {
+    namespace wix = mcpp::dist::wix;
+    namespace fs = std::filesystem;
+    const fs::path shell = fs::path(mcpp::manifest_dir()) / "platform/windows";
+    const fs::path package = shell / "package";
+    const fs::path stage = package / "target/dist/installer-stage";
+    const fs::path exe = stage / "installer.exe";
+    const fs::path icon = shell / "app.ico";
+    const auto version = wix::msi_version_from(mcpp::package_version());
+    if (id.empty() || !version.ok || std::string_view(mcpp::target_arch()) != "x86_64") {
+        std::cerr << "HuxerUI custom setup requires Windows x64, an application id and a numeric version\n";
+        return false;
+    }
+    for (const auto& file : {exe, stage / "mbanative.dll", stage / "installer.resources/huxerui/resources.bin", icon}) {
+        if (!fs::is_regular_file(file)) {
+            std::cerr << "HuxerUI custom setup is missing " << file.string()
+                      << ". Run huxerui package windows --build-system mcpp to stage the installer.\n";
+            return false;
+        }
+    }
+
+    std::string payloads;
+    opt.bundle_inputs = {exe.string(), icon.string()};
+    for (auto [source, name] : wix::staged_files_for(stage.string(), "installer")) {
+        if (name == "mcpp-package.json") continue;
+        std::ranges::replace(name, '/', '\\');
+        payloads += "<Payload SourceFile=\"" + wix::xml_escape(source) + "\" Name=\"" + wix::xml_escape(name) + "\" />\n";
+        opt.bundle_inputs.push_back(source);
+    }
+    mcpp::rerun_if_changed_glob("platform/windows/package/target/dist/installer-stage/**");
+    const auto msi_template = package / "Package.wxs.in";
+    const auto bundle_template = package / "Bundle.wxs.in";
+    for (const auto& file : {msi_template, bundle_template}) mcpp::rerun_if_changed(file.string().c_str());
+    const std::vector<std::pair<std::string, std::string>> tokens{
+        {"HUXERUI_WINDOWS_PROJECT_VERSION", version.text},
+        {"HUXERUI_WINDOWS_MSI_UPGRADE_CODE", opt.upgrade_code},
+        {"HUXERUI_WINDOWS_BUNDLE_UPGRADE_CODE", sources::name_uuid(detail::uuid_namespace, id + ".bundle")},
+    };
+    std::string error;
+    auto msi = sources::render_at_tokens(detail::read_text(msi_template), tokens, error);
+    auto bundle = sources::render_at_tokens(detail::read_text(bundle_template), tokens, error);
+    if (!error.empty() || !sources::bind_windows_installer(msi, bundle, wix::xml_escape(icon.string()),
+                                                          wix::xml_escape(exe.string()), payloads, opt.target, error)) {
+        std::cerr << "HuxerUI custom setup: " << error << "\n";
+        return false;
+    }
+    opt.inputs = {icon.string(), msi_template.string()};
+    opt.bundle_inputs.push_back(bundle_template.string());
+    opt.wxs = (fs::path(opt.out_dir) / "Package.wxs").string();
+    opt.bundle_wxs = (fs::path(opt.out_dir) / "Bundle.wxs").string();
+    if (!wix::write_if_different(opt.wxs, msi) || !wix::write_if_different(opt.bundle_wxs, bundle)) {
+        std::cerr << "HuxerUI cannot write the Windows installer definitions\n";
+        return false;
+    }
+    return true;
+}
+
 inline bool plan_packages(const options& opt, const std::string& program, const project_graph& graph) {
     const std::string_view os = mcpp::target_os();
     const bool android = std::string_view(mcpp::target_env()) == "android";
@@ -1135,6 +1194,11 @@ inline bool plan_packages(const options& opt, const std::string& program, const 
         installer.product_name = app.name;
         installer.manufacturer = maker;
         installer.upgrade_code = upgrade_code;
+        if (std::string_view(mcpp::pack_format()) == "setup") {
+            mcpp::rerun_if_changed_glob("platform/windows/package/mcpp.toml");
+            if (!detail::shell_file("windows", "package/mcpp.toml").empty() &&
+                !plan_windows_installer(installer, app.id)) return false;
+        }
         ok = mcpp::dist::wix::generate(installer) && ok;
     } else if (os == "macos" || os == "ios") {
         mcpp::dist::apple::options bundle;

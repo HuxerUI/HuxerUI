@@ -1286,6 +1286,16 @@ void CreateProject(const std::filesystem::path& destination, const ProjectTempla
       WriteFiles(temporary / "examples/preview/platform" / platform->Id(), platform->CreateShell(preview));
     }
   }
+  const auto installer = temporary / "platform/windows/package";
+  if (library == nullptr && selection.Has(BuildSystem::Mcpp) && std::filesystem::is_directory(installer)) {
+    const std::string dependency =
+        (IsMcppSourcePackage(huxerui_home)
+             ? "huxerui = { path = \"" + huxerui_home.lexically_normal().generic_string()
+             : "huxerui.huxerui = { version = \"" + std::string(McppPackageVersion())) +
+        "\", features = [\"windows-installer\"] }";
+    const std::array replacements{TemplateReplacement{"@INSTALLER_DEPENDENCY@", dependency}};
+    WriteFiles(installer, RenderTemplateTree("project/mcpp_installer", context, replacements));
+  }
   CopyApplicationDevelopmentSkill(temporary, skill_source, agent_skill_directories);
 
   std::filesystem::rename(temporary, destination);

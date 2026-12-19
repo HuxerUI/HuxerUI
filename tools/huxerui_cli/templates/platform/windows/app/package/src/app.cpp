@@ -57,7 +57,10 @@ View BrandPanel(const ThemeSpec& theme) {
       Text(installer_strings::application_setup)
           .Style(TextStyle{Font::System(12.0F).WithWeight(FontWeight::SemiBold), secondary_text}),
       Text("@PROJECT_NAME@")
-          .Style(TextStyle{Font::System(28.0F).WithWeight(FontWeight::SemiBold), theme.colors.on_primary}),
+          .Style(TextStyle{Font::System(theme.typography.headline_small).WithWeight(FontWeight::SemiBold),
+                           theme.colors.on_primary})
+          .LineLimit(1)
+          .Overflow(TextOverflow::Ellipsis),
       Text(installer_strings::guided_setup)
           .Style(TextStyle{Font::System(theme.typography.body_medium), secondary_text}),
     }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Start)),
@@ -73,7 +76,8 @@ View BrandPanel(const ThemeSpec& theme) {
           .end = {1.0F, 1.0F},
           .stops = {{0.0F, theme.colors.primary}, {1.0F, deep_primary}},
       }),
-      CrossAlign(CrossAxisAlignment::Start)
+      CrossAlign(CrossAxisAlignment::Start),
+      WindowDragRegion{}
   );
 }
 
@@ -329,17 +333,21 @@ View InstallerContent() {
     );
   } else if (status.phase == InstallerPhase::Completed) {
     eyebrow = installer_strings::complete;
-    heading = status.action == InstallerAction::Uninstall ? installer_strings::application_removed
-                                                          : installer_strings::installation_complete;
     panel_alignment = MainAxisAlignment::Center;
+    const bool restart_required = status.restart == InstallerRestart::Required;
     StringVariant message;
     if (status.action == InstallerAction::Uninstall) {
-      message = status.restart == InstallerRestart::Required ? installer_strings::application_removed_restart_message
-                                                              : installer_strings::application_removed_message;
+      heading = installer_strings::application_removed;
+      message = restart_required ? installer_strings::application_removed_restart_message
+                                 : installer_strings::application_removed_message;
+    } else if (status.action == InstallerAction::Repair) {
+      heading = installer_strings::repair_complete;
+      message = restart_required ? installer_strings::repair_complete_restart_message
+                                 : installer_strings::repair_complete_message;
     } else {
-      message = status.restart == InstallerRestart::Required
-                    ? installer_strings::installation_complete_restart_message
-                    : installer_strings::installation_complete_message;
+      heading = installer_strings::installation_complete;
+      message = restart_required ? installer_strings::installation_complete_restart_message
+                                 : installer_strings::installation_complete_message;
     }
     details.push_back(Row {CompletionMark(theme)}.With(MainAlign(MainAxisAlignment::Center)));
     details.push_back(Text(std::move(message)).With(Foreground(theme.colors.on_surface_variant)));
@@ -401,12 +409,15 @@ View InstallerContent() {
 
   return Row {
     BrandPanel(theme),
-    Column(std::move(content)).With(
-        Padding(EdgeInsets::Symmetric(36.0F, 32.0F)),
-        Spacing(24.0F),
-        CrossAlign(CrossAxisAlignment::Stretch),
-        Grow()
-    ),
+    Column {
+      WindowTitleBar{}.With(Background(theme.colors.surface)),
+      Column(std::move(content)).With(
+          Padding(EdgeInsets{.top = 8.0F, .right = 36.0F, .bottom = 32.0F, .left = 36.0F}),
+          Spacing(24.0F),
+          CrossAlign(CrossAxisAlignment::Stretch),
+          Grow()
+      ),
+    }.With(CrossAlign(CrossAxisAlignment::Stretch), Grow()),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface), Grow(), std::move(restart_dialog));
 }
 
@@ -421,6 +432,8 @@ const Application application{
             .title = "@PROJECT_NAME@",
             .initial_size = {780.0F, 500.0F},
             .minimum_size = Size{720.0F, 460.0F},
+            .chrome_mode = WindowChromeMode::Custom,
+            .title_bar_height = 40.0F,
         },
         .show_debug_overlay = false,
         .window_hooks = {InstallInstallerSession},

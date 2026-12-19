@@ -42,7 +42,7 @@ name = "My App"
 id   = "com.example.myapp"
 ```
 
-Compared to CMake packages, mcpp packages use WiX's standard bootstrapper UI on Windows, install DEB/RPM payloads under `/opt/<name>` with xlings-resolved GTK libraries by default, and build Android APKs/AABs without a Gradle project by generating the Application and Activity classes directly.
+Compared to CMake packages, mcpp packages use WiX's standard bootstrapper UI on Windows by default, install DEB/RPM payloads under `/opt/<name>` with xlings-resolved GTK libraries by default, and build Android APKs/AABs without a Gradle project by generating the Application and Activity classes directly.
 
 ### Linux system packages with mcpp
 
@@ -261,7 +261,20 @@ Test the same AppImage on a second distribution with only the required desktop r
 
 ## Custom Windows installer interface
 
+For a Windows x64 application created with `huxerui create app MyApp --build-system mcpp --platform windows`, enable the editable installer from the application root in PowerShell:
+
+```powershell
+Rename-Item platform/windows/package/mcpp.toml.example mcpp.toml
+huxerui package windows --build-system mcpp
+```
+
+Only the installer package enables the framework's `windows-installer` feature. Keep its HuxerUI source dependency aligned with the application. Use an x64 Windows toolchain with the MSVC ABI and a numeric application version. The installer entry can use `import std;` and `import huxerui.windows.installer;`. Rename the manifest back to select the standard WiX interface. A plain `mcpp pack --pkg-format msi` always packages just the application.
+
+The CLI stages the installer before each setup build. When invoking mcpp directly, run `mcpp pack --pkg-format dir --output installer-stage` inside `platform/windows/package` after editing the UI or its resources, then run `mcpp pack --pkg-format setup` at the application root. Preserve the bind paths, application file group, and installer payload reference in the generated WiX templates.
+
 Windows shells include an editable HuxerUI installer under `platform/windows/package/` (`Bundle.wxs.in`, `Package.wxs.in`, `resources/strings/default.properties`, `src/app.cpp`, `src/main.cpp`). Customize `src/app.cpp` and locale `.properties` catalogs with ordinary HuxerUI components (the native folder picker uses Windows localization and Burn owns engine messages), and edit the WiX templates for MSI/bundle metadata while keeping installation, elevation, rollback, repair, and uninstall in Burn. The default UI lets users pick an install path and opt into a desktop shortcut; the Start menu shortcut is always installed, and taskbar pinning belongs in your running app's UI.
+
+The generated HuxerUI installer uses a custom title bar. You can drag the window by the title bar or the branding panel. To customize these areas, edit `WindowTitleBar` and `WindowDragRegion` in `platform/windows/package/src/app.cpp`.
 
 The Windows-only `<huxerui/windows/installer.h>` header exposes one root-owned installer session (use it only in the installer target, never in the main app executable):
 

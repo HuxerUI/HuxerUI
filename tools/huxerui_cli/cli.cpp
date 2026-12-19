@@ -2656,6 +2656,15 @@ int RunMcppPackage(const Project& project, BuildOptions& options, const std::fil
     }
     const std::string format = mcpp::PackageFormat(platform->Id(), options.package_format.value_or(""));
     mcpp_options.platform = platform->Id();
+    const auto installer = project.root / "platform/windows/package";
+    if (format == "setup" && std::filesystem::is_regular_file(installer / "mcpp.toml")) {
+      console.Step(output, "Packaging the HuxerUI Windows installer");
+      // The UI has its own entry point, dependency features and resources. Application profiles and
+      // features belong to the outer package only.
+      ProcessCommand stage = mcpp::PackCommand({installer, "windows", options.profile}, "dir");
+      stage.arguments.insert(stage.arguments.end(), {"--output", "installer-stage"});
+      ExecuteCommands(std::span(&stage, 1), output, {});
+    }
     const ProcessCommand command = mcpp::PackCommand(mcpp_options, format);
     console.Step(output, "Packaging " + std::string(platform->Id()) + " (" + options.profile + ", " + format +
                              ") with mcpp");

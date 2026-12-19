@@ -82,6 +82,8 @@ Linux CMake packaging checks that desktop libraries and their dependencies come 
 
 The Windows installer uses WiX Burn and MSI for installation transactions and restarts, paired with an out-of-process HuxerUI bootstrapper UI (`platform/windows/package`, linked to `HuxerUI::huxerui_static` and staged separately with `mbanative.dll`). One root-owned session backs `InstallerHandle`: detection compares `WixBundleVersion` (`NewerVersion` blocks downgrades even when absent), Burn supplies `InstallFolder` and `CreateDesktopShortcut` (modeled as a separate MSI Feature to persist across major upgrades), commands enter Burn on the UI thread while callbacks marshal through the Windows UI dispatcher (hidden top-level HWND for quiet/embedded runs), stale synchronous prompts are ignored, and closing during apply requests cancellation and lets rollback finish.
 
+The installer template owns the title bar and branding panel. It uses `WindowChromeMode::Custom`, `WindowTitleBar`, and `WindowDragRegion` through the same Win32 window implementation as an ordinary application. The installer session supplies the completed action and restart requirement so the template can select the matching localized message.
+
 ## Libraries and platform integration
 
 A library is a compile-time target that may bundle common resources and platform packages, scaffolded with an ordinary example app at `examples/preview` and supporting zero, one, or multiple example apps under `examples/*`.

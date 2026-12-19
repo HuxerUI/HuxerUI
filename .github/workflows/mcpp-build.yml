@@ -25,6 +25,9 @@ on:
       - 'tools/huxerui_cli/**'
       - 'tests/unit/**'
       - '.github/workflows/mcpp-build.yml'
+      - '.github/workflows/scripts/*mcpp_installer*'
+      - 'include/huxerui/windows/installer.h'
+      - 'platform/windows/windows_installer.cpp'
       # Last, because the later pattern wins.
       - '!**.[mM][dD]'
   workflow_dispatch:
@@ -486,9 +489,21 @@ jobs:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
 
+      - name: Restore the WiX SDK used for both installer interfaces
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'wix'
+          cmake "-DHUXERUI_WIX_ROOT=$root" -P .github/workflows/scripts/mcpp_installer_wix.cmake
+          if ($LASTEXITCODE) { throw 'WiX SDK restore failed' }
+          "MCPP_XLINGS_OVERRIDE_XIM_WIX=$root" >> $env:GITHUB_ENV
+
       - name: Build the framework
         shell: pwsh
         run: mcpp build
+
+      - name: Inspect the HuxerUI bootstrapper and its application MSI
+        shell: pwsh
+        run: ./.github/workflows/scripts/check_mcpp_installer.ps1
 
       # All three, as the other jobs do. This job had built only 02 because its
       # step is written in pwsh and the loop that replaced the others did not
@@ -515,8 +530,6 @@ jobs:
           Write-Host "FileVersion=$($info.FileVersion) ProductName=$($info.ProductName)"
           if (-not $info.FileVersion) { throw 'the executable carries no version resource' }
 
-      # The installer, written by mcpp-plugins' dist-wix through `mcpp pack`, which
-      # huxerui.rules configures; xim:wix is installed only when the pack asks for it.
       - name: Assert the MSI is packed
         if: runner.os == 'Windows'
         shell: pwsh
