@@ -4,6 +4,7 @@
 #include <limits>
 #include <type_traits>
 
+#include "graphics/paint_internal.h"
 #include "image_test_support.h"
 
 namespace huxerui::test {
@@ -1763,6 +1764,38 @@ TEST_CASE("TestNestedLayerFocusRestoresAcrossRemovedLowerLayer") {
 
   runtime.HandleKeyEvent({KeyEventType::Down, Key::Enter});
   REQUIRE(layer_background_clicks == 1);
+}
+
+TEST_CASE("Exiting dialogs keep the declared appearance during the fade", "[layers]") {
+  const bool enabled = GENERATE(true, false);
+  TestPlatform platform;
+  UiWindow runtime{LayerApp, platform};
+  runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
+  runtime.BuildFrame();
+
+  const LayerId dialog = layer_dialogs->Show([enabled] {
+    return Text("Dialog surface").With(
+        Enabled{enabled},
+        SurfaceStyle{.backdrop = BackdropFilter::GaussianBlur(4.0F)}
+    );
+  });
+  runtime.BuildFrame();
+  SettlePresentation(platform, runtime);
+  REQUIRE(layer_dialogs->Dismiss(dialog));
+  runtime.BuildFrame();
+  platform.AdvanceTime(0.04);
+
+  const auto& frame = runtime.BuildRenderFrame();
+  const auto batches = detail::PlanBackdropBatches(*frame.scene.root, 0, std::numeric_limits<std::size_t>::max(), 1.0F);
+  REQUIRE(batches.size() == 1);
+  REQUIRE(batches.front().size() == 1);
+  const auto& draw = batches.front().front();
+  REQUIRE(draw.opacity_groups.size() == (enabled ? 1 : 2));
+  const float fade = draw.opacity_groups.back()->opacity;
+  CHECK(fade > 0.0F);
+  CHECK(fade < 1.0F);
+  CHECK(draw.opacity == Catch::Approx(fade * (enabled ? 1.0F : ThemeSpec::Default().interactions.disabled_opacity)));
+  if (enabled) CHECK_FALSE(draw.complex_clip_or_isolated);
 }
 
 TEST_CASE("TestExitingLayerCancelsInputUntilRemoval") {
