@@ -28,6 +28,8 @@ Include `import std;` in module units that call `UseState()`, `View`, or `Layout
 
 CMake does not compile `huxerui.cppm`; it is the mcpp build's module interface (see [`docs/design/mcpp-build-system.md`](../docs/design/mcpp-build-system.md)).
 
+The [Windows installer package](../docs/guide/packaging.md#custom-windows-installer-interface) enables `windows-installer` for its bootstrapper. The generated `windows_installer.cppm` exposes `import huxerui.windows.installer;` and re-exports `huxerui`. Regenerate it alongside the core interface with the command below.
+
 ## Macros
 
 Preprocessor macros such as `HUXERUI_SCOPE` do not cross module boundaries:

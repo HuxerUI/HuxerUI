@@ -1,0 +1,18 @@
+# Rename to mcpp.toml to use the editable HuxerUI UI for Windows setup bundles.
+[package]
+name = "installer"
+version = "0.1.0"
+standard = "c++23"
+
+[dependencies]
+@INSTALLER_DEPENDENCY@
+
+[targets.installer]
+kind = "bin"
+main = "src/main.cpp"
+windows_subsystem = "windows"
+windows_entry = "wWinMain"
+
+[build]
+sources = []
+defines = ["HUXERUI_INSTALLER_MODULE=1", "UNICODE", "_UNICODE", "NOMINMAX", "WIN32_LEAN_AND_MEAN"]

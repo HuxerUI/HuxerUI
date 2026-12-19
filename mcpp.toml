@@ -147,9 +147,15 @@ sources = ["platform/linux/*.cpp"]
 "xim:zlib" = { version = "1.3.1", provision = "on-request" }
 
 # -------------------------------------------------------------- Windows ----
+# Only the separate bootstrapper package enables this interface and native SDK.
+[features.windows-installer]
+sources = ["modules/windows_installer.cppm"]
+
+[target.windows.feature-xlings.windows-installer]
+"xim:wix" = "5.0.2-1"
+
 [target.windows.build]
-# windows_installer.cpp is the WiX custom-action DLL, a separate SDK artifact
-# (cmake/HuxerUISdk.cmake), not part of libhuxerui.
+# build.mcpp adds the Burn session implementation only for the installer.
 sources  = ["platform/windows/*.cpp", "!platform/windows/windows_installer.cpp"]
 defines  = ["UNICODE", "_UNICODE", "NOMINMAX", "WIN32_LEAN_AND_MEAN",
             "WINVER=0x0A00", "_WIN32_WINNT=0x0A00"]
