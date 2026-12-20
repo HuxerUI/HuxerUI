@@ -1205,7 +1205,7 @@ TEST_CASE("TestIndicationReplacesResolvedBorderAndCornerRadii") {
   const DrawBorderCommand* border = FindBorderWithColor(pressed, pressed_border);
   REQUIRE(border != nullptr);
   REQUIRE(border->style.width == 4.0F);
-  REQUIRE(border->corner_radius == 20.0F);
+  REQUIRE(border->corner_radii == 20.0F);
   REQUIRE(FindBorderWithColor(pressed, normal_border) == nullptr);
 }
 
@@ -1274,7 +1274,7 @@ TEST_CASE("Selected chip surfaces follow the disabled boundary") {
     const auto& scene = runtime.BuildFrame();
     const auto* surface = FindRectWithColor(scene, fill);
     REQUIRE(surface != nullptr);
-    CHECK(surface->corner_radius == radius);
+    CHECK(surface->corner_radii == radius);
     const auto* label = FindText(scene, "Filter");
     REQUIRE(label != nullptr);
     CHECK(label->style.foreground == foreground);

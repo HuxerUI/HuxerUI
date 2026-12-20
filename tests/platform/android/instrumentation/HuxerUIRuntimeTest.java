@@ -92,13 +92,16 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
                 HuxerUIView host = new HuxerUIView(getTargetContext());
                 Method draw = HuxerUIView.class.getDeclaredMethod("drawBrushRect", Canvas.class, float.class,
                         float.class, float.class, float.class, int.class, int.class, float[].class, float[].class,
-                        int[].class, float.class);
+                        int[].class, float.class, float.class, float.class, float.class);
                 draw.setAccessible(true);
                 Canvas canvas = new Canvas(target);
                 float[] geometry = {0.0F, 0.0F, 1.0F, 0.0F, 8.0F, 0.0F, 0.0F, 8.0F, 0.0F, 0.0F};
                 float[] stops = {0.0F, 1.0F};
                 draw.invoke(host, canvas, 0.0F, 0.0F, 8.0F, 8.0F, 2, 0, geometry, stops,
-                        new int[] {0xFFFF0000, 0xFF0000FF}, 0.0F);
+                        new int[] {0xFFFF0000, 0xFF0000FF}, 0.0F, 4.0F, 0.0F, 4.0F);
+                check(target.getPixel(0, 0) != 0 && target.getPixel(7, 0) == 0
+                                && target.getPixel(7, 7) != 0 && target.getPixel(0, 7) == 0,
+                        "Gradient preserves each corner in clockwise order");
                 check((target.getPixel(4, 4) >>> 24) == 255, "Gradient alpha comes from its stops");
                 check(((target.getPixel(0, 4) >>> 16) & 255) > (target.getPixel(0, 4) & 255),
                         "Linear gradient retains its starting color");
@@ -110,7 +113,7 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
                 geometry[2] = 0.5F;
                 geometry[3] = 0.5F;
                 draw.invoke(host, canvas, 0.0F, 0.0F, 8.0F, 8.0F, 3, 0, geometry, stops,
-                        new int[] {0x40FF0000, 0x400000FF}, 0.0F);
+                        new int[] {0x40FF0000, 0x400000FF}, 0.0F, 0.0F, 0.0F, 0.0F);
                 check((target.getPixel(4, 4) >>> 24) == 64, "Radial gradient preserves translucent stop alpha");
             } catch (Throwable error) {
                 failure[0] = error;

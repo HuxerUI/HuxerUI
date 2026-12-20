@@ -307,11 +307,7 @@ std::vector<RenderClip> ResolveChildClips(const MountedNode& node) {
   }
   if (node.properties.clip_children) {
     const CornerRadii corner_radii = NormalizeCornerRadii(node.bounds, node.resolved_surface.corner_radii);
-    if (corner_radii.IsUniform()) {
-      clips.emplace_back(PushClipCommand{node.bounds, corner_radii.top_left});
-    } else {
-      clips.emplace_back(PushPathClipCommand{Path::RoundedRect(node.bounds, corner_radii)});
-    }
+    clips.emplace_back(PushClipCommand{node.bounds, corner_radii});
   }
   if (IsScrollContainer(node)) {
     const Rect bounds = node.ContentBounds();
@@ -1115,7 +1111,7 @@ std::vector<BackdropBatch> PlanBackdropBatches(
     }
 
     static bool IsRectangular(const PushClipCommand& clip, Transform2D transform) {
-      return clip.corner_radius == 0.0F && IsAxisAligned(transform);
+      return clip.corner_radii == CornerRadii{} && IsAxisAligned(transform);
     }
 
     static bool IsRectangular(const PushPathClipCommand&, Transform2D) {
@@ -1123,8 +1119,8 @@ std::vector<BackdropBatch> PlanBackdropBatches(
     }
 
     bool TryAddRoundedClip(const PushClipCommand& clip, Transform2D transform, RoundedClipStack& rounded_clips) const {
-      if (clip.corner_radius <= 0.0F || !IsUniformPositiveAxisAligned(transform) ||
-          rounded_clips.count >= rounded_clips.items.size()) {
+      if (!clip.corner_radii.IsUniform() || clip.corner_radii.top_left <= 0.0F ||
+          !IsUniformPositiveAxisAligned(transform) || rounded_clips.count >= rounded_clips.items.size()) {
         return false;
       }
       const Rect world = TransformBounds(transform, clip.rect);
@@ -1133,7 +1129,8 @@ std::vector<BackdropBatch> PlanBackdropBatches(
         return true;
       }
       if (replay != nullptr) {
-        rounded_clips.items[rounded_clips.count] = {world, std::min(clip.corner_radius * transform.m11, max_radius)};
+        const float radius = std::min(clip.corner_radii.top_left * transform.m11, max_radius);
+        rounded_clips.items[rounded_clips.count] = {world, radius};
       }
       ++rounded_clips.count;
       return true;
@@ -1292,8 +1289,8 @@ std::vector<BackdropBatch> PlanBackdropBatches(
                 if constexpr (std::same_as<Command, DrawRectCommand>) {
                   const auto* color = std::get_if<Color>(&value.brush.Get());
                   leading = leading && replay->leading_fills.size() < 4 && !in_opacity_group && !complex_clip &&
-                            rounded_clips.count == 0 && value.corner_radius == 0.0F && IsAxisAligned(transform) &&
-                            color && color->alpha == 1.0F;
+                            rounded_clips.count == 0 && value.corner_radii == CornerRadii{} &&
+                            IsAxisAligned(transform) && color && color->alpha == 1.0F;
                   if (leading) {
                     replay->leading_fills.push_back({index, replay->ordinary[slot].bounds, *color});
                   }

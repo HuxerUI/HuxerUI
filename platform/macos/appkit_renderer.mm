@@ -2326,15 +2326,20 @@ void AppKitRenderer::RenderCommand(CGContextRef context, const DrawRectCommand& 
   if (command.rect.IsEmpty()) {
     return;
   }
+  if (!command.corner_radii.IsUniform()) {
+    RenderCommand(context, FillPathCommand{
+        Path::RoundedRect(command.rect, command.corner_radii), command.brush, command.rect});
+    return;
+  }
+  const float radius = command.corner_radii.top_left;
   std::visit(
       [&](const auto& value) {
         using Value = std::decay_t<decltype(value)>;
         if constexpr (std::same_as<Value, Color>) {
           SetFillColor(context, value);
           const CGRect rect = CGRectMake(command.rect.x, command.rect.y, command.rect.width, command.rect.height);
-          if (command.corner_radius > 0.0F) {
-            const CFRef<CGPathRef> path(
-                CGPathCreateWithRoundedRect(rect, command.corner_radius, command.corner_radius, nullptr));
+          if (radius > 0.0F) {
+            const CFRef<CGPathRef> path(CGPathCreateWithRoundedRect(rect, radius, radius, nullptr));
             CGContextAddPath(context, path.Get());
             CGContextFillPath(context);
           } else {
@@ -2342,7 +2347,7 @@ void AppKitRenderer::RenderCommand(CGContextRef context, const DrawRectCommand& 
           }
         } else {
           CGContextSaveGState(context);
-          ClipGradientRect(context, command.rect, command.corner_radius);
+          ClipGradientRect(context, command.rect, radius);
           DrawGradient(context, command.rect, value);
           CGContextRestoreGState(context);
         }
@@ -2494,11 +2499,11 @@ void AppKitRenderer::RenderCommand(CGContextRef context, const DrawBorderCommand
   if (command.style.width <= 0.0F || command.color.alpha <= 0.0F) {
     return;
   }
-  if (!command.style.dash_pattern.empty() || command.style.join != StrokeJoin::Miter ||
-      command.style.miter_limit != 4.0F) {
+  if (!command.corner_radii.IsUniform() || !command.style.dash_pattern.empty() ||
+      command.style.join != StrokeJoin::Miter || command.style.miter_limit != 4.0F) {
     RenderCommand(context,
                   StrokePathCommand{
-                      CreateBorderStrokePath(command.rect, CornerRadii{command.corner_radius}, command.style.width),
+                      CreateBorderStrokePath(command.rect, command.corner_radii, command.style.width),
                       command.color,
                       command.rect,
                       command.style,
@@ -2512,7 +2517,7 @@ void AppKitRenderer::RenderCommand(CGContextRef context, const DrawBorderCommand
       std::max(0.0F, command.rect.width - command.style.width),
       std::max(0.0F, command.rect.height - command.style.width)
   );
-  const float radius = std::max(0.0F, command.corner_radius - inset);
+  const float radius = std::max(0.0F, command.corner_radii.top_left - inset);
   CGPathRef path = CGPathCreateWithRoundedRect(rect, radius, radius, nullptr);
   CGContextSaveGState(context);
   SetStrokeColor(context, command.color);
@@ -2528,14 +2533,18 @@ void AppKitRenderer::RenderCommand(CGContextRef context, const DrawShadowCommand
   if (resolved.IsEmpty() || command.color.alpha <= 0.0F) {
     return;
   }
+  if (!command.corner_radii.IsUniform()) {
+    RenderCommand(context, CreatePathShadow(command, resolved));
+    return;
+  }
   const Rect& rect = command.rect;
   const CGRect original = CGRectMake(rect.x, rect.y, rect.width, rect.height);
   const Rect& box = resolved.caster;
   const CGRect shifted = CGRectMake(box.x, box.y, box.width, box.height);
   const CFRef<CGPathRef> excluded_path(
-      CGPathCreateWithRoundedRect(original, command.corner_radius, command.corner_radius, nullptr));
+      CGPathCreateWithRoundedRect(original, command.corner_radii.top_left, command.corner_radii.top_left, nullptr));
   const CFRef<CGPathRef> caster(
-      CGPathCreateWithRoundedRect(shifted, resolved.corner_radius, resolved.corner_radius, nullptr));
+      CGPathCreateWithRoundedRect(shifted, resolved.corner_radii.top_left, resolved.corner_radii.top_left, nullptr));
   DrawOuterShadow(context, caster.Get(), excluded_path.Get(), PathFillRule::EvenOdd, {}, resolved.bounds, command.color,
                   resolved.standard_deviation);
 }
@@ -2627,13 +2636,17 @@ void AppKitRenderer::RenderCommand(CGContextRef context, const DrawPathShadowCom
 }
 
 void AppKitRenderer::RenderCommand(CGContextRef context, const PushClipCommand& command) {
+  if (!command.corner_radii.IsUniform()) {
+    RenderCommand(context, PushPathClipCommand{Path::RoundedRect(command.rect, command.corner_radii)});
+    return;
+  }
   CGContextSaveGState(context);
   const CGRect rect = CGRectMake(command.rect.x, command.rect.y, command.rect.width, command.rect.height);
-  if (command.corner_radius <= 0.0F) {
+  if (command.corner_radii.top_left <= 0.0F) {
     CGContextClipToRect(context, rect);
     return;
   }
-  const float radius = std::min(command.corner_radius, std::min(command.rect.width, command.rect.height) * 0.5F);
+  const float radius = command.corner_radii.top_left;
   CGPathRef path = CGPathCreateWithRoundedRect(rect, radius, radius, nullptr);
   CGContextAddPath(context, path);
   CGContextClip(context);

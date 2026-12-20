@@ -2861,9 +2861,14 @@ struct Win32Renderer::Impl {
     if (command.rect.IsEmpty()) {
       return;
     }
+    if (!command.corner_radii.IsUniform()) {
+      RenderCommand(FillPathCommand{
+          Path::RoundedRect(command.rect, command.corner_radii), command.brush, command.rect});
+      return;
+    }
     const ComPtr<ID2D1Brush> brush = CreateBrush(command.rect, command.brush);
     if (brush) {
-      FillBrushRect(command.rect, command.corner_radius, brush.Get());
+      FillBrushRect(command.rect, command.corner_radii.top_left, brush.Get());
     }
   }
 
@@ -3577,10 +3582,10 @@ struct Win32Renderer::Impl {
         command.rect.height <= 0.0F) {
       return;
     }
-    if (!command.style.dash_pattern.empty() || command.style.join != StrokeJoin::Miter ||
-        command.style.miter_limit != 4.0F) {
+    if (!command.corner_radii.IsUniform() || !command.style.dash_pattern.empty() ||
+        command.style.join != StrokeJoin::Miter || command.style.miter_limit != 4.0F) {
       RenderCommand(StrokePathCommand{
-          CreateBorderStrokePath(command.rect, CornerRadii{command.corner_radius}, command.style.width),
+          CreateBorderStrokePath(command.rect, command.corner_radii, command.style.width),
           command.color,
           command.rect,
           command.style,
@@ -3594,7 +3599,7 @@ struct Win32Renderer::Impl {
         std::max(0.0F, command.rect.width - command.style.width),
         std::max(0.0F, command.rect.height - command.style.width),
     };
-    const float radius = std::max(0.0F, command.corner_radius - inset);
+    const float radius = std::max(0.0F, command.corner_radii.top_left - inset);
     SetBrushColor(command.color);
     device_context_
         ->DrawRoundedRectangle(D2D1::RoundedRect(ToD2DRect(rect), radius, radius), brush_.Get(), command.style.width);
@@ -3603,6 +3608,10 @@ struct Win32Renderer::Impl {
   void RenderCommand(const DrawShadowCommand& command) {
     const ResolvedShadow resolved = ResolveShadow(command);
     if (resolved.IsEmpty() || command.color.alpha <= 0.0F || !EnsureShadowResources()) {
+      return;
+    }
+    if (!command.corner_radii.IsUniform()) {
+      RenderCommand(CreatePathShadow(command, resolved));
       return;
     }
     if (const auto* mask = ShadowMaskFor(resolved, command)) {
@@ -3780,8 +3789,8 @@ struct Win32Renderer::Impl {
     const Rect excluded_rect{command.spread - command.offset.x, command.spread - command.offset.y,
                              command.rect.width, command.rect.height};
     const auto existing = std::find_if(shadow_masks_.begin(), shadow_masks_.end(), [&](const ShadowMask& mask) {
-      return mask.size == size && mask.corner_radius == shadow.corner_radius && mask.blur_radius == blur &&
-             mask.excluded_rect == excluded_rect && mask.excluded_radius == command.corner_radius;
+      return mask.size == size && mask.corner_radius == shadow.corner_radii.top_left && mask.blur_radius == blur &&
+             mask.excluded_rect == excluded_rect && mask.excluded_radius == command.corner_radii.top_left;
     });
     if (existing != shadow_masks_.end()) {
       return &*existing;
@@ -3794,12 +3803,12 @@ struct Win32Renderer::Impl {
     shadow_context_->SetTarget(commands.Get());
     shadow_context_->BeginDraw();
     shadow_context_->SetTransform(D2D1::Matrix3x2F::Identity());
-    if (shadow.corner_radius > 0.0F) {
+    if (shadow.corner_radii.top_left > 0.0F) {
       shadow_context_->FillRoundedRectangle(
           D2D1::RoundedRect(
               D2D1::RectF(0.0F, 0.0F, size.width, size.height),
-              shadow.corner_radius,
-              shadow.corner_radius
+              shadow.corner_radii.top_left,
+              shadow.corner_radii.top_left
           ),
           shadow_brush_.Get()
       );
@@ -3814,7 +3823,7 @@ struct Win32Renderer::Impl {
 
     ComPtr<ID2D1RoundedRectangleGeometry> outline;
     if (FAILED(d2d_factory_->CreateRoundedRectangleGeometry(
-            D2D1::RoundedRect(ToD2DRect(excluded_rect), command.corner_radius, command.corner_radius),
+            D2D1::RoundedRect(ToD2DRect(excluded_rect), command.corner_radii.top_left, command.corner_radii.top_left),
             outline.GetAddressOf()
         ))) {
       return nullptr;
@@ -3830,7 +3839,7 @@ struct Win32Renderer::Impl {
       shadow_masks_.erase(shadow_masks_.begin());
     }
     shadow_masks_.push_back(
-        {size, shadow.corner_radius, blur, excluded_rect, command.corner_radius, commands, exterior});
+        {size, shadow.corner_radii.top_left, blur, excluded_rect, command.corner_radii.top_left, commands, exterior});
     return &shadow_masks_.back();
   }
 
@@ -3902,11 +3911,14 @@ struct Win32Renderer::Impl {
   }
 
   void RenderCommand(const PushClipCommand& command) {
+    if (!command.corner_radii.IsUniform()) {
+      RenderCommand(PushPathClipCommand{Path::RoundedRect(command.rect, command.corner_radii)});
+      return;
+    }
     const auto rect = ToD2DRect(command.rect);
     ComPtr<ID2D1RoundedRectangleGeometry> geometry;
-    if (command.corner_radius > 0.0F) {
-      const float radius =
-          std::max(0.0F, std::min(command.corner_radius, std::min(command.rect.width, command.rect.height) * 0.5F));
+    if (command.corner_radii.top_left > 0.0F) {
+      const float radius = command.corner_radii.top_left;
       if (FAILED(d2d_factory_->CreateRoundedRectangleGeometry(D2D1::RoundedRect(rect, radius, radius),
                                                              geometry.GetAddressOf()))) {
         geometry.Reset();

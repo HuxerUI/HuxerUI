@@ -477,7 +477,7 @@ TEST_CASE("ClipChildrenPublishesARoundedClipAndRestrictsDescendantHitTesting") {
   const auto* child_clip = std::get_if<PushClipCommand>(&render_node->child_clips.front());
   REQUIRE(child_clip != nullptr);
   REQUIRE(child_clip->rect == mounted->bounds);
-  REQUIRE(child_clip->corner_radius == 20.0F);
+  REQUIRE(child_clip->corner_radii == 20.0F);
 
   ClickAt(runtime, {1.0F, 1.0F}, 1);
   REQUIRE(clipped_child_clicks == 0);
@@ -493,7 +493,7 @@ TEST_CASE("ClipChildrenPublishesARoundedClipAndRestrictsDescendantHitTesting") {
   REQUIRE(clipped_child_clicks == 2);
 }
 
-TEST_CASE("ClipChildrenPublishesAPathClipForAsymmetricCornerRadii") {
+TEST_CASE("ClipChildrenPreservesAsymmetricCornerRadii") {
   TestPlatform platform;
   UiWindow runtime{AsymmetricClipChildrenApp, platform};
   runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
@@ -505,9 +505,10 @@ TEST_CASE("ClipChildrenPublishesAPathClipForAsymmetricCornerRadii") {
   const RenderNode* render_node = FindRenderNode(*frame.scene.root, mounted->identity);
   REQUIRE(render_node != nullptr);
   REQUIRE(render_node->child_clips.size() == 1);
-  const auto* child_clip = std::get_if<PushPathClipCommand>(&render_node->child_clips.front());
+  const auto* child_clip = std::get_if<PushClipCommand>(&render_node->child_clips.front());
   REQUIRE(child_clip != nullptr);
-  REQUIRE(child_clip->path.Bounds() == mounted->bounds);
+  REQUIRE(child_clip->rect == mounted->bounds);
+  REQUIRE(child_clip->corner_radii == CornerRadii::Top(20.0F));
 }
 
 TEST_CASE("FullCornerRadiusProducesMatchingCapsulePaintAndChildClip") {
@@ -524,11 +525,11 @@ TEST_CASE("FullCornerRadiusProducesMatchingCapsulePaintAndChildClip") {
   REQUIRE(render_node->content.Commands().size() == 1);
   const auto* background = std::get_if<DrawRectCommand>(&render_node->content.Commands().front());
   REQUIRE(background != nullptr);
-  REQUIRE(background->corner_radius == 20.0F);
+  REQUIRE(background->corner_radii == 20.0F);
   REQUIRE(render_node->child_clips.size() == 1);
   const auto* child_clip = std::get_if<PushClipCommand>(&render_node->child_clips.front());
   REQUIRE(child_clip != nullptr);
-  REQUIRE(child_clip->corner_radius == 20.0F);
+  REQUIRE(child_clip->corner_radii == 20.0F);
 }
 
 TEST_CASE("CornerRadiusConstructorsPreserveCornerGeometry") {
@@ -554,7 +555,7 @@ TEST_CASE("ClipChildrenUsesTheResolvedIndicationCornerRadii") {
   REQUIRE(render_node->child_clips.size() == 1);
   const auto* child_clip = std::get_if<PushClipCommand>(&render_node->child_clips.front());
   REQUIRE(child_clip != nullptr);
-  REQUIRE(child_clip->corner_radius == 20.0F);
+  REQUIRE(child_clip->corner_radii == 20.0F);
 }
 
 TEST_CASE("OverflowingChildrenRemainInteractiveUntilClipChildrenIsApplied") {
@@ -588,7 +589,7 @@ TEST_CASE("ScrollViewRetainsContainerAndContentClips") {
   const RenderNode* render_node = FindRenderNode(*frame.scene.root, scroll_view->identity);
   REQUIRE(render_node != nullptr);
   REQUIRE(render_node->child_clips.size() == 2);
-  REQUIRE(std::holds_alternative<PushPathClipCommand>(render_node->child_clips[0]));
+  REQUIRE(std::get<PushClipCommand>(render_node->child_clips[0]).corner_radii == CornerRadii::Top(16.0F));
   const auto* content_clip = std::get_if<PushClipCommand>(&render_node->child_clips[1]);
   REQUIRE(content_clip != nullptr);
   REQUIRE(content_clip->rect == Rect{10.0F, 10.0F, 60.0F, 60.0F});
@@ -1065,7 +1066,7 @@ TEST_CASE("ShadowsPaintBehindContentAndInvalidateTheirOverflow") {
   REQUIRE(render_node->content.Commands().size() == 2);
   const auto* shadow = std::get_if<DrawShadowCommand>(&render_node->content.Commands()[0]);
   REQUIRE(shadow != nullptr);
-  REQUIRE(shadow->corner_radius == 6.0F);
+  REQUIRE(shadow->corner_radii == 6.0F);
   REQUIRE(std::holds_alternative<DrawRectCommand>(render_node->content.Commands()[1]));
   REQUIRE(render_node->content.Bounds() == Rect{-4.0F, -3.0F, 176.0F, 36.0F});
 

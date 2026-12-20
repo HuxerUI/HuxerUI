@@ -270,14 +270,14 @@ private:
   friend struct detail::BackdropAccess;
 };
 
-/// Fills one rectangle with a Brush and uniform corner radius.
+/// Fills a rounded rectangle with a Brush.
 struct DrawRectCommand {
   /// Destination rectangle in the active logical coordinate space.
   Rect rect;
   /// Source paint evaluated relative to rect.
   Brush brush;
-  /// Uniform outer corner radius normalized to fit rect.
-  float corner_radius = 0.0F;
+  /// Outer corner radii normalized to fit rect.
+  CornerRadii corner_radii{};
 
   bool operator==(const DrawRectCommand&) const = default;
 };
@@ -406,8 +406,8 @@ struct DrawBorderCommand {
   Color color;
   /// Normalized stroke configuration.
   StrokeStyle style;
-  /// Uniform outer corner radius normalized to fit rect.
-  float corner_radius = 0.0F;
+  /// Outer corner radii normalized to fit rect.
+  CornerRadii corner_radii{};
 
   bool operator==(const DrawBorderCommand&) const = default;
 };
@@ -424,8 +424,8 @@ struct DrawShadowCommand {
   float blur_radius = 0.0F;
   /// Signed expansion applied to the caster before blurring.
   float spread = 0.0F;
-  /// Uniform caster corner radius.
-  float corner_radius = 0.0F;
+  /// Corner radii of the original rectangle before spread is applied.
+  CornerRadii corner_radii{};
 
   bool operator==(const DrawShadowCommand&) const = default;
 };
@@ -488,19 +488,14 @@ struct DrawPathShadowCommand {
   bool operator==(const DrawPathShadowCommand&) const = default;
 };
 
-/// Begins a rectangular clip with a uniform corner radius.
+/// Begins a rounded rectangle clip.
 struct PushClipCommand {
   /// Clip rectangle in the active logical coordinate space.
   Rect rect;
-  /// Uniform outer corner radius normalized to fit rect.
-  float corner_radius = 0.0F;
+  /// Outer corner radii normalized to fit rect.
+  CornerRadii corner_radii{};
 
   bool operator==(const PushClipCommand&) const = default;
-};
-
-/// Ends the most recently pushed clip.
-struct PopClipCommand {
-  bool operator==(const PopClipCommand&) const = default;
 };
 
 /// Begins a clip using the filled region of one path.
@@ -511,6 +506,11 @@ struct PushPathClipCommand {
   PathFillRule fill_rule = PathFillRule::NonZero;
 
   bool operator==(const PushPathClipCommand&) const = default;
+};
+
+/// Ends the most recently pushed clip.
+struct PopClipCommand {
+  bool operator==(const PopClipCommand&) const = default;
 };
 
 /// Concatenates a transform for subsequent commands.
@@ -834,8 +834,6 @@ private:
 
   void DrawRasterImage(decltype(DrawImageCommand::image) image, Rect source, Rect destination,
                        ImageSampling sampling, float opacity);
-
-  void RecordPathShadow(DrawPathShadowCommand command);
 
   void Include(Rect rect) noexcept;
 

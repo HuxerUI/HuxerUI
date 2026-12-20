@@ -1,15 +1,15 @@
 #pragma once
 
-#include <algorithm>
-
 #include <huxerui/paint.h>
+
+#include "geometry_internal.h"
 
 namespace huxerui::detail {
 
 struct ResolvedShadow {
   Rect caster;
   Rect bounds;
-  float corner_radius = 0.0F;
+  CornerRadii corner_radii{};
   float standard_deviation = 0.0F;
 
   bool IsEmpty() const noexcept {
@@ -28,8 +28,11 @@ inline ResolvedShadow ResolveShadow(const DrawShadowCommand& command) noexcept {
     return {};
   }
 
-  const float corner_radius =
-      std::clamp(command.corner_radius + command.spread, 0.0F, std::min(caster.width, caster.height) * 0.5F);
+  const auto& radii = command.corner_radii;
+  const CornerRadii expanded{
+      radii.top_left + command.spread, radii.top_right + command.spread,
+      radii.bottom_right + command.spread, radii.bottom_left + command.spread,
+  };
   return {
       caster,
       {
@@ -38,9 +41,21 @@ inline ResolvedShadow ResolveShadow(const DrawShadowCommand& command) noexcept {
           caster.width + command.blur_radius * 2.0F,
           caster.height + command.blur_radius * 2.0F,
       },
-      corner_radius,
+      NormalizeCornerRadii(caster, expanded),
       command.blur_radius / 3.0F,
   };
+}
+
+// Backends with only a uniform rounded rectangle primitive can reuse their path shadow renderer.
+inline DrawPathShadowCommand CreatePathShadow(const DrawShadowCommand& command, const ResolvedShadow& shadow) {
+  const Rect caster{command.rect.x - command.spread, command.rect.y - command.spread,
+                    shadow.caster.width, shadow.caster.height};
+  DrawPathShadowCommand result{Path::RoundedRect(caster, shadow.corner_radii), command.color, command.offset,
+                               command.blur_radius};
+  if (command.spread != 0.0F) {
+    result.excluded_path = Path::RoundedRect(command.rect, command.corner_radii);
+  }
+  return result;
 }
 
 inline Rect ShadowBounds(const DrawPathShadowCommand& command) noexcept {

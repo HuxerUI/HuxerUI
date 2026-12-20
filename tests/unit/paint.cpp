@@ -400,6 +400,8 @@ TEST_CASE("BackdropReplayRetainsRectangularClipsAndMarksIsolation") {
       PushClipCommand{clip, 5.0F},
   };
   CHECK(detail::PlanBackdropBatches(root, 0, 2, 1.0F)[0][0].complex_clip_or_isolated);
+  root.child_clips = {PushClipCommand{clip, {0.0F, 6.0F, 2.0F, 0.0F}}};
+  CHECK(detail::PlanBackdropBatches(root, 0, 2, 1.0F)[0][0].complex_clip_or_isolated);
   root.child_clips = {PushPathClipCommand{Path::RoundedRect(clip, {2.0F, 6.0F, 2.0F, 6.0F})}};
   CHECK(detail::PlanBackdropBatches(root, 0, 2, 1.0F)[0][0].complex_clip_or_isolated);
 
@@ -602,13 +604,37 @@ TEST_CASE("PaintContextNormalizesRoundedGeometryAgainstConcreteBounds") {
   context.Finish();
 
   REQUIRE(drawing.Commands().size() == 7);
-  REQUIRE(std::get<DrawRectCommand>(drawing.Commands()[0]).corner_radius == 10.0F);
-  REQUIRE(std::get<DrawRectCommand>(drawing.Commands()[1]).corner_radius == 10.0F);
-  REQUIRE(std::get<DrawRectCommand>(drawing.Commands()[2]).corner_radius == 10.0F);
-  REQUIRE(std::get<DrawBorderCommand>(drawing.Commands()[3]).corner_radius == 10.0F);
-  REQUIRE(detail::ResolveShadow(std::get<DrawShadowCommand>(drawing.Commands()[4])).corner_radius == 12.0F);
-  REQUIRE(std::get<PushClipCommand>(drawing.Commands()[5]).corner_radius == 10.0F);
+  REQUIRE(std::get<DrawRectCommand>(drawing.Commands()[0]).corner_radii == 10.0F);
+  REQUIRE(std::get<DrawRectCommand>(drawing.Commands()[1]).corner_radii == 10.0F);
+  REQUIRE(std::get<DrawRectCommand>(drawing.Commands()[2]).corner_radii == 10.0F);
+  REQUIRE(std::get<DrawBorderCommand>(drawing.Commands()[3]).corner_radii == 10.0F);
+  REQUIRE(detail::ResolveShadow(std::get<DrawShadowCommand>(drawing.Commands()[4])).corner_radii == 12.0F);
+  REQUIRE(std::get<PushClipCommand>(drawing.Commands()[5]).corner_radii == 10.0F);
   REQUIRE(std::holds_alternative<PopClipCommand>(drawing.Commands()[6]));
+}
+
+TEST_CASE("PaintContextPreservesAsymmetricCornersInRectangleCommands") {
+  Drawing drawing;
+  PaintContext context{drawing, Rect{0.0F, 0.0F, 100.0F, 80.0F}};
+  const Rect rect{10.0F, 10.0F, 60.0F, 40.0F};
+  const CornerRadii corners{0.0F, 16.0F, 10.0F, 2.0F};
+  context.DrawShadow(rect, Color::Black(), {0.0F, 6.0F}, 4.0F, -4.0F, corners);
+  context.DrawRect(rect, Color::White(), corners);
+  context.DrawBorder(rect, Color::Black(), StrokeStyle{.width = 1.0F}, corners);
+  context.PushClip(rect, corners);
+  context.PopClip();
+  context.Finish();
+
+  REQUIRE(drawing.Commands().size() == 5);
+  const auto& shadow = std::get<DrawShadowCommand>(drawing.Commands()[0]);
+  REQUIRE(shadow.corner_radii == corners);
+  const auto resolved = detail::ResolveShadow(shadow);
+  CHECK(resolved.caster == Rect{14.0F, 20.0F, 52.0F, 32.0F});
+  CHECK(resolved.corner_radii == CornerRadii{0.0F, 12.0F, 6.0F, 0.0F});
+  REQUIRE(std::get<DrawRectCommand>(drawing.Commands()[1]).corner_radii == corners);
+  REQUIRE(std::get<DrawBorderCommand>(drawing.Commands()[2]).corner_radii == corners);
+  REQUIRE(std::get<PushClipCommand>(drawing.Commands()[3]).corner_radii == corners);
+  REQUIRE(std::holds_alternative<PopClipCommand>(drawing.Commands()[4]));
 }
 
 TEST_CASE("PaintContextRecordsPlatformNeutralBrushes") {
@@ -634,13 +660,13 @@ TEST_CASE("PaintContextRecordsPlatformNeutralBrushes") {
   const auto& linear_command = std::get<DrawRectCommand>(drawing.Commands()[0]);
   const auto& radial_command = std::get<DrawRectCommand>(drawing.Commands()[1]);
   REQUIRE(std::get<LinearGradient>(linear_command.brush.Get()) == linear);
-  REQUIRE(linear_command.corner_radius == 6.0F);
+  REQUIRE(linear_command.corner_radii == 6.0F);
   REQUIRE(std::get<RadialGradient>(radial_command.brush.Get()) == radial);
-  REQUIRE(radial_command.corner_radius == 8.0F);
+  REQUIRE(radial_command.corner_radii == 8.0F);
   REQUIRE(drawing.Bounds() == Rect{10.0F, 12.0F, 60.0F, 48.0F});
 }
 
-TEST_CASE("PaintContextLowersAsymmetricBrushCornersToOnePathFill") {
+TEST_CASE("PaintContextPreservesAsymmetricGradientRectangle") {
   Drawing drawing;
   PaintContext context{drawing, Rect{0.0F, 0.0F, 100.0F, 80.0F}};
   context.DrawRect(
@@ -651,8 +677,9 @@ TEST_CASE("PaintContextLowersAsymmetricBrushCornersToOnePathFill") {
   context.Finish();
 
   REQUIRE(drawing.Commands().size() == 1);
-  const auto& command = std::get<FillPathCommand>(drawing.Commands()[0]);
-  REQUIRE(command.brush_bounds == Rect{10.0F, 12.0F, 40.0F, 20.0F});
+  const auto& command = std::get<DrawRectCommand>(drawing.Commands()[0]);
+  REQUIRE(command.corner_radii == CornerRadii{8.0F, 4.0F, 2.0F, 0.0F});
+  REQUIRE(command.rect == Rect{10.0F, 12.0F, 40.0F, 20.0F});
   REQUIRE(std::holds_alternative<LinearGradient>(command.brush.Get()));
 }
 
@@ -917,11 +944,11 @@ TEST_CASE("ShadowResolutionClampsCornerRadiusAndRejectsCollapsedCasters") {
           .color = Color::Black(),
           .blur_radius = 6.0F,
           .spread = 3.0F,
-          .corner_radius = 4.0F,
+          .corner_radii = 4.0F,
       }
   );
   REQUIRE(expanded.caster == Rect{7.0F, 17.0F, 26.0F, 16.0F});
-  REQUIRE(expanded.corner_radius == 7.0F);
+  REQUIRE(expanded.corner_radii == 7.0F);
   REQUIRE(expanded.standard_deviation == 2.0F);
 
   const detail::ResolvedShadow collapsed = detail::ResolveShadow(
@@ -929,7 +956,7 @@ TEST_CASE("ShadowResolutionClampsCornerRadiusAndRejectsCollapsedCasters") {
           .rect = {0.0F, 0.0F, 10.0F, 10.0F},
           .color = Color::Black(),
           .spread = -5.0F,
-          .corner_radius = 8.0F,
+          .corner_radii = 8.0F,
       }
   );
   REQUIRE(collapsed.IsEmpty());
@@ -1097,27 +1124,6 @@ TEST_CASE("PaintContextValidatesGradientPathStrokesBeforeRecording") {
 
   REQUIRE(drawing.Commands().empty());
   REQUIRE(drawing.Bounds().IsEmpty());
-}
-
-TEST_CASE("PaintContextUsesPathCommandsForAsymmetricCornerRadii") {
-  Drawing drawing;
-  PaintContext context{drawing, Rect{0.0F, 0.0F, 100.0F, 80.0F}};
-  const CornerRadii corners = CornerRadii::Top(16.0F);
-  context.DrawShadow({10.0F, 10.0F, 60.0F, 40.0F}, Color::Black(), {}, 4.0F, 0.0F, corners);
-  context.DrawRect({10.0F, 10.0F, 60.0F, 40.0F}, Color::White(), corners);
-  context.DrawBorder({10.0F, 10.0F, 60.0F, 40.0F}, Color::Black(), StrokeStyle{.width = 1.0F}, corners);
-  context.PushClip({10.0F, 10.0F, 60.0F, 40.0F}, corners);
-  context.PopClip();
-  context.Finish();
-
-  REQUIRE(std::holds_alternative<DrawPathShadowCommand>(drawing.Commands()[0]));
-  REQUIRE(std::holds_alternative<FillPathCommand>(drawing.Commands()[1]));
-  REQUIRE(std::holds_alternative<StrokePathCommand>(drawing.Commands()[2]));
-  const auto* border = std::get_if<StrokePathCommand>(&drawing.Commands()[2]);
-  REQUIRE(border != nullptr);
-  REQUIRE(border->path.Bounds() == Rect{10.5F, 10.5F, 59.0F, 39.0F});
-  REQUIRE(std::holds_alternative<PushPathClipCommand>(drawing.Commands()[3]));
-  REQUIRE(std::holds_alternative<PopClipCommand>(drawing.Commands()[4]));
 }
 
 TEST_CASE("PaintContextNormalizesStrokeStylesAcrossCommands") {

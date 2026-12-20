@@ -1010,7 +1010,7 @@ TEST_CASE("TestMenuUsesNaturalOrExplicitSurfaceWidthAndOptionalImages") {
 
   const auto menu_clip = std::ranges::find_if(natural.Commands(), [](const PaintCommand& command) {
     const auto* clip = std::get_if<PushClipCommand>(&command);
-    return clip && clip->corner_radius == MenuStyle::Default().surface.corner_radii->top_left;
+    return clip && clip->corner_radii == *MenuStyle::Default().surface.corner_radii;
   });
   REQUIRE(menu_clip != natural.Commands().end());
 

@@ -820,7 +820,7 @@ TEST_CASE("TimePickerPaintsIndependentFieldsAndOnePeriodGroup") {
     REQUIRE(inactive != nullptr);
     REQUIRE(selected->rect == hour->rect);
     REQUIRE(inactive->rect == minute->rect);
-    REQUIRE(selected->corner_radius == style.field_corner_radii.top_left);
+    REQUIRE(selected->corner_radii == style.field_corner_radii);
     REQUIRE(hour->style.foreground == style.selected_field_foreground);
     REQUIRE(minute->style.foreground == style.header_style.foreground);
     REQUIRE(FindText(scene, "PM")->style.foreground == style.selected_period_foreground);

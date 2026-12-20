@@ -145,7 +145,7 @@ TEST_CASE("TestThemeProviderUpdatesNestedContent") {
   REQUIRE(nested_button->style.decoration == TextDecoration::Underline);
   const DrawRectCommand* nested_button_background = FindRect(initial, nested_button->rect);
   REQUIRE(nested_button_background != nullptr);
-  REQUIRE(nested_button_background->corner_radius == 13.0F);
+  REQUIRE(nested_button_background->corner_radii == 13.0F);
 
   const DrawTextCommand* explicit_text = FindText(initial, "explicit text");
   REQUIRE(explicit_text != nullptr);
@@ -507,7 +507,7 @@ TEST_CASE("TestMaterialThemeDefinitionsAndIndication") {
   REQUIRE(background != nullptr);
   REQUIRE(SolidBrushColor(background->brush) != nullptr);
   REQUIRE(SolidBrushColor(background->brush)->red == light.colors.primary.red);
-  REQUIRE(background->corner_radius == 20.0F);
+  REQUIRE(background->corner_radii == 20.0F);
 
   const Point pointer{
       button->rect.x + button->rect.width * 0.5F,
@@ -536,7 +536,7 @@ TEST_CASE("TestMaterialThemeDefinitionsAndIndication") {
   const huxerui::DrawCircleCommand* ripple = nullptr;
   const PushClipCommand* ripple_clip = nullptr;
   for (const auto& command : pressed.Commands()) {
-    if (const auto* clip = std::get_if<PushClipCommand>(&command); clip && clip->corner_radius > 0.0F) {
+    if (const auto* clip = std::get_if<PushClipCommand>(&command); clip && clip->corner_radii != CornerRadii{}) {
       ripple_clip = clip;
     }
     const auto* circle = std::get_if<huxerui::DrawCircleCommand>(&command);
@@ -547,7 +547,7 @@ TEST_CASE("TestMaterialThemeDefinitionsAndIndication") {
   }
   REQUIRE(ripple != nullptr);
   REQUIRE(ripple_clip != nullptr);
-  REQUIRE(ripple_clip->corner_radius == 20.0F);
+  REQUIRE(ripple_clip->corner_radii == 20.0F);
   REQUIRE(ripple->radius > 0.0F);
   REQUIRE(ripple->color == button_ripple.color);
 

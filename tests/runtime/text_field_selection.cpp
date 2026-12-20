@@ -183,7 +183,7 @@ TEST_CASE("TestTextFieldSelectionOverlayUsesThemeAndLocalizedLabels") {
     const auto* shadow = std::get_if<DrawShadowCommand>(&command);
     return shadow != nullptr && shadow->color == menu_style.surface.shadow->color &&
            shadow->blur_radius == menu_style.surface.shadow->blur_radius &&
-           shadow->corner_radius == menu_style.surface.corner_radii->top_left;
+           shadow->corner_radii == *menu_style.surface.corner_radii;
   }));
   const std::size_t themed_handles = std::ranges::count_if(overlay.Commands(), [](const PaintCommand& command) {
     const auto* circle = std::get_if<huxerui::DrawCircleCommand>(&command);

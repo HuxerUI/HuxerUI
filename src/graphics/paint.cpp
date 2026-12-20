@@ -12,7 +12,6 @@
 
 #include "geometry_internal.h"
 #include "paint_internal.h"
-#include "path_internal.h"
 #include "shadow_internal.h"
 #include "internal_access.h"
 #include "text/text_internal.h"
@@ -424,12 +423,8 @@ void PaintContext::DrawRect(Rect rect, Brush brush, CornerRadii corner_radii) {
   RequireRect(rect);
   RequireCornerRadii(corner_radii);
   corner_radii = detail::NormalizeCornerRadii(rect, corner_radii);
-  if (!corner_radii.IsUniform()) {
-    FillPath(Path::RoundedRect(rect, corner_radii), std::move(brush), rect);
-    return;
-  }
   detail::ValidateBrush(brush);
-  drawing_.commands_.emplace_back(DrawRectCommand{rect, std::move(brush), corner_radii.top_left});
+  drawing_.commands_.emplace_back(DrawRectCommand{rect, std::move(brush), corner_radii});
   Include(rect);
 }
 
@@ -792,12 +787,8 @@ void PaintContext::DrawBorder(Rect rect, Color color, StrokeStyle style, CornerR
   style = NormalizeStrokeStyle(std::move(style));
   RequireCornerRadii(corner_radii);
   corner_radii = detail::NormalizeCornerRadii(rect, corner_radii);
-  if (!corner_radii.IsUniform()) {
-    StrokePath(detail::CreateBorderStrokePath(rect, corner_radii, style.width), color, std::move(style));
-    return;
-  }
   const float width = style.width;
-  drawing_.commands_.emplace_back(DrawBorderCommand{rect, color, std::move(style), corner_radii.top_left});
+  drawing_.commands_.emplace_back(DrawBorderCommand{rect, color, std::move(style), corner_radii});
   if (width <= 0.0F || rect.IsEmpty()) {
     return;
   }
@@ -825,26 +816,7 @@ void PaintContext::DrawShadow(
   }
   RequireCornerRadii(corner_radii);
   corner_radii = detail::NormalizeCornerRadii(rect, corner_radii);
-  if (!corner_radii.IsUniform()) {
-    const CornerRadii original = corner_radii;
-    const Rect shadow_rect{
-        rect.x - spread,
-        rect.y - spread,
-        std::max(0.0F, rect.width + spread * 2.0F),
-        std::max(0.0F, rect.height + spread * 2.0F),
-    };
-    corner_radii.top_left = std::max(0.0F, corner_radii.top_left + spread);
-    corner_radii.top_right = std::max(0.0F, corner_radii.top_right + spread);
-    corner_radii.bottom_right = std::max(0.0F, corner_radii.bottom_right + spread);
-    corner_radii.bottom_left = std::max(0.0F, corner_radii.bottom_left + spread);
-    DrawPathShadowCommand command{Path::RoundedRect(shadow_rect, corner_radii), color, offset, blur_radius};
-    if (spread != 0.0F) {
-      command.excluded_path = Path::RoundedRect(rect, original);
-    }
-    RecordPathShadow(std::move(command));
-    return;
-  }
-  const DrawShadowCommand command{rect, color, offset, blur_radius, spread, corner_radii.top_left};
+  const DrawShadowCommand command{rect, color, offset, blur_radius, spread, corner_radii};
   drawing_.commands_.emplace_back(command);
   const detail::ResolvedShadow resolved = detail::ResolveShadow(command);
   if (!resolved.IsEmpty()) {
@@ -910,10 +882,7 @@ void PaintContext::DrawPathShadow(Path path, Color color, Point offset, float bl
     throw std::invalid_argument("HuxerUI path shadow offset must be finite");
   }
   RequireNonNegative(blur_radius, "HuxerUI path shadow blur radius must be finite and non-negative");
-  RecordPathShadow({std::move(path), color, offset, blur_radius, fill_rule});
-}
-
-void PaintContext::RecordPathShadow(DrawPathShadowCommand command) {
+  DrawPathShadowCommand command{std::move(path), color, offset, blur_radius, fill_rule};
   if (!command.path.IsEmpty()) {
     Include(detail::ShadowBounds(command));
   }
@@ -925,11 +894,7 @@ void PaintContext::PushClip(Rect rect, CornerRadii corner_radii) {
   RequireRect(rect);
   RequireCornerRadii(corner_radii);
   corner_radii = detail::NormalizeCornerRadii(rect, corner_radii);
-  if (!corner_radii.IsUniform()) {
-    PushPathClip(Path::RoundedRect(rect, corner_radii));
-    return;
-  }
-  drawing_.commands_.emplace_back(PushClipCommand{rect, corner_radii.top_left});
+  drawing_.commands_.emplace_back(PushClipCommand{rect, corner_radii});
   clip_stack_.push_back(clip_);
   command_stack_.push_back(StackEntry::Clip);
   const Rect transformed = detail::TransformBounds(transform_, rect);
