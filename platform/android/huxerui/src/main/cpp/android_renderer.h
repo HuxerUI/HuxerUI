@@ -112,8 +112,19 @@ private:
 
   void RenderCommand(JNIEnv* environment, jobject view, jobject canvas, const PlacePlatformViewCommand& command);
 
+  bool DrawHardwareBackdrop(JNIEnv* environment, jobject view, jobject canvas, const RenderNode& root,
+                            const CommandRange& range, const BackdropReplayBounds& replay, bool background);
+
   bool CaptureGpuBackdrop(JNIEnv* environment, jobject view, jobject canvas, const RenderFrame& frame,
                           const CommandRange& range, const BackdropReplayBounds& replay);
+
+  jmethodID begin_hardware_backdrop_ = nullptr;
+  jmethodID begin_backdrop_part_ = nullptr;
+  jmethodID prepare_backdrop_blur_ = nullptr;
+  jmethodID draw_backdrop_blur_ = nullptr;
+  jmethodID push_backdrop_group_ = nullptr;
+  jmethodID pop_backdrop_group_ = nullptr;
+  jmethodID finish_hardware_backdrop_ = nullptr;
 
   // Bitmap-backed Canvas capture, pixel access, and replacement.
   jmethodID begin_backdrop_ = nullptr;
@@ -125,7 +136,7 @@ private:
   // The bitmap fallback owns its EGL context independently of the TextureView.
   std::unique_ptr<BackdropRenderer> backdrop_;
 
-  // Both capture paths use the View's size and density to compute device-pixel bounds.
+  // All paths use the View's size and density to compute device-pixel bounds.
   jmethodID get_width_ = nullptr;
   jmethodID get_height_ = nullptr;
   jmethodID backdrop_density_ = nullptr;

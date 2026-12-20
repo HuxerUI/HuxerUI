@@ -193,6 +193,7 @@ public final class HuxerUIView extends ViewGroup {
 
     // Keep a complete base slice visible until the TextureView consumes this activation's first output buffer.
     private HuxerUIBackdropLayer backdropLayer;
+    private HuxerUIBackdropRenderer backdropRenderer;
     private HuxerUIBackdropFallback backdropFallback;
     private boolean backdropActive;
     private boolean captureBackdropBootstrap;
@@ -627,6 +628,7 @@ public final class HuxerUIView extends ViewGroup {
     @Override
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
+        backdropRenderer = null;
         if (backdropLayer != null) backdropLayer.deactivate();
         backdropBootstrap = null;
         resizeRuntime(width, height);
@@ -639,6 +641,7 @@ public final class HuxerUIView extends ViewGroup {
         if (nativeHandle != 0L) {
             float displayScale = resourceScale();
             if (density != displayScale) {
+                backdropRenderer = null;
                 if (backdropLayer != null) backdropLayer.deactivate();
                 backdropBootstrap = null;
                 density = displayScale;
@@ -808,6 +811,7 @@ public final class HuxerUIView extends ViewGroup {
             }
         } finally {
             translationIndex = 0;
+            if (backdropRenderer != null) backdropRenderer.endDraw();
             if (backdropFallback != null) backdropFallback.endDraw();
             if (nativeDrawing && nativeHandle != 0L) {
                 nativeDrawing = false;
@@ -2231,6 +2235,37 @@ public final class HuxerUIView extends ViewGroup {
         canvas.restore();
     }
 
+    private boolean beginHardwareBackdrop(Canvas canvas, boolean background) {
+        if (Build.VERSION.SDK_INT < 31 || !canvas.isHardwareAccelerated()) return false;
+        if (backdropRenderer == null) backdropRenderer = new HuxerUIBackdropRenderer(density);
+        backdropRenderer.beginSlice(background);
+        return true;
+    }
+
+    private Canvas beginBackdropPart(long key, int x, int y, int width, int height) {
+        return backdropRenderer.beginPart(key, x, y, width, height);
+    }
+
+    private void prepareBackdropBlur(int x, int y, int width, int height, float sigma) {
+        backdropRenderer.prepareBlur(x, y, width, height, sigma);
+    }
+
+    private void drawBackdropBlur(Canvas canvas) {
+        backdropRenderer.drawBlur(canvas);
+    }
+
+    private void pushBackdropGroup(int x, int y, int width, int height, float opacity) {
+        backdropRenderer.pushGroup(x, y, width, height, opacity);
+    }
+
+    private void popBackdropGroup() {
+        backdropRenderer.popGroup();
+    }
+
+    private void finishHardwareBackdrop(Canvas canvas) {
+        backdropRenderer.finishSlice(canvas);
+    }
+
     private boolean canDrawGpuBackdrop(Canvas canvas) {
         return canvas.isHardwareAccelerated() && platformComposition.length == 0 && textureLayers.size() == 0 &&
                 getWidth() > 0 && getHeight() > 0;
@@ -2781,6 +2816,7 @@ public final class HuxerUIView extends ViewGroup {
     void releaseWindow() {
         if (backdropLayer != null) backdropLayer.deactivate();
         backdropBootstrap = null;
+        backdropRenderer = null;
         backdropFallback = null;
         filePicker.cancelActive();
         activityResults.close();

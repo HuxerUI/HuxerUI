@@ -6,11 +6,17 @@ import android.os.Bundle;
 import android.os.Build;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.HardwareRenderer;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.RenderNode;
 import android.graphics.Typeface;
+import android.hardware.HardwareBuffer;
+import android.media.Image;
+import android.media.ImageReader;
 import android.text.Layout;
 import android.text.TextPaint;
 
@@ -43,6 +49,7 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
             verifyGradientBrushes();
             verifyShadowAlignment();
             verifyBackdropSlices();
+            verifyHardwareBackdrop();
             verifyGeometry();
             int notificationAssertions = HuxerUILocalNotificationTest.verify(getTargetContext());
             int systemTaskAssertions = HuxerUISystemTasksTest.verify(this);
@@ -205,6 +212,98 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
         node.endRecording();
         fallback.endDraw();
         check(next == slices[0] && next.getPixel(0, 0) == 0, "The next draw must reuse and clear the first slice");
+    }
+
+    private static void recordOpaqueBackdrop(HuxerUIBackdropRenderer backdrop, Canvas output) {
+        backdrop.beginSlice(true);
+        Canvas content = backdrop.beginPart(1, 0, 32, 60, 32);
+        Paint paint = new Paint();
+        paint.setColor(Color.BLACK);
+        content.drawRect(0, 32, 60, 64, paint);
+        paint.setColor(Color.WHITE);
+        content.drawRect(20, 32, 40, 64, paint);
+
+        // Both clips read the same batch. The right edge also samples the window background.
+        backdrop.prepareBlur(0, 32, 80, 32, 4.0F);
+        for (int x : new int[] {20, 60}) {
+            Canvas effect = backdrop.beginPart(0, x - 8, 32, 16, 32);
+            effect.clipRect(x - 8, 32, x + 8, 64);
+            backdrop.drawBlur(effect);
+        }
+        backdrop.finishSlice(output);
+    }
+
+    private static void verifyHardwareBackdrop() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        HuxerUIBackdropRenderer backdrop = new HuxerUIBackdropRenderer(1.0F);
+        RenderNode root = new RenderNode("Backdrop output");
+        root.setPosition(0, 0, 80, 64);
+        Canvas output = root.beginRecording(80, 64);
+        recordOpaqueBackdrop(backdrop, output);
+        backdrop.beginSlice(false);
+        Canvas content = backdrop.beginPart(2, 0, 0, 64, 32);
+        Paint paint = new Paint();
+        paint.setColor(0x80FF0000);
+        content.drawRect(0, 0, 32, 32, paint);
+        paint.setColor(0x800000FF);
+        content.drawRect(32, 0, 64, 32, paint);
+
+        backdrop.pushGroup(0, 0, 64, 32, 0.5F);
+        backdrop.pushGroup(0, 0, 64, 32, 0.5F);
+        backdrop.prepareBlur(0, 0, 64, 32, 4.0F);
+        Canvas effect = backdrop.beginPart(0, 16, 0, 32, 32);
+        effect.clipRect(16, 0, 48, 32);
+        backdrop.drawBlur(effect);
+        backdrop.popGroup();
+        backdrop.popGroup();
+        backdrop.finishSlice(output);
+        backdrop.beginSlice(false);
+        backdrop.beginPart(3, 64, 0, 16, 32).drawColor(0xFF00FF00);
+        backdrop.finishSlice(output);
+        root.endRecording();
+        backdrop.endDraw();
+
+        // Read the combined result only after HWUI has recorded every slice.
+        long usage = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE | HardwareBuffer.USAGE_GPU_COLOR_OUTPUT;
+        try (ImageReader reader = ImageReader.newInstance(80, 64, PixelFormat.RGBA_8888, 2, usage)) {
+            HardwareRenderer renderer = new HardwareRenderer();
+            try {
+                renderer.setOpaque(false);
+                renderer.setSurface(reader.getSurface());
+                renderer.setContentRoot(root);
+                renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw();
+                try (Image image = reader.acquireNextImage()) {
+                    check(image != null, "Missing hardware backdrop output");
+                    try (HardwareBuffer buffer = image.getHardwareBuffer()) {
+                        Bitmap hardware = Bitmap.wrapHardwareBuffer(buffer, null);
+                        Bitmap pixels = hardware.copy(Bitmap.Config.ARGB_8888, false);
+                        hardware.recycle();
+                        for (int x : new int[] {20, 60}) {
+                            int color = pixels.getPixel(x - 1, 48);
+                            check(Color.alpha(color) == 255 && Color.red(color) > 70 && Color.red(color) < 180,
+                                    "Incorrect opaque batch blur at " + x + ": " + Integer.toHexString(color));
+                        }
+                        check(pixels.getPixel(39, 48) == Color.WHITE && pixels.getPixel(40, 48) == Color.BLACK,
+                                "A shared blur changed the gap between clips");
+                        int edge = pixels.getPixel(31, 16);
+                        int blue = Color.blue(edge);
+                        check(blue > 8 && blue < 50, "Incorrect blur at quarter opacity " + Integer.toHexString(edge));
+                        check(Math.abs(Color.alpha(edge) - 128) <= 2, "Inherited alpha was counted twice");
+                        check(pixels.getPixel(0, 16) == 0x80FF0000, "Filtering changed pixels outside the clip");
+                        check(pixels.getPixel(72, 16) == 0xFF00FF00, "A second hardware slice lost its content");
+                    }
+                }
+
+                backdrop.beginSlice(true);
+                check(backdrop.beginPart(1, 0, 32, 60, 32) == null, "Stable content should reuse its display list");
+                backdrop.endDraw();
+                backdrop.beginSlice(true);
+                check(backdrop.beginPart(1, 1, 32, 60, 32) != null, "Moving the bounds requires a new display list");
+                backdrop.endDraw();
+            } finally {
+                renderer.destroy();
+            }
+        }
     }
 
     private static HuxerUITextLayout layout(String text, float width, Layout.Alignment alignment, boolean wrap,
