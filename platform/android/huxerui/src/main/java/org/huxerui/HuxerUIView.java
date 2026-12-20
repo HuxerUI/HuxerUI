@@ -808,6 +808,7 @@ public final class HuxerUIView extends ViewGroup {
             }
         } finally {
             translationIndex = 0;
+            if (backdropFallback != null) backdropFallback.endDraw();
             if (nativeDrawing && nativeHandle != 0L) {
                 nativeDrawing = false;
                 nativeEndDraw(nativeHandle);
@@ -2780,6 +2781,7 @@ public final class HuxerUIView extends ViewGroup {
     void releaseWindow() {
         if (backdropLayer != null) backdropLayer.deactivate();
         backdropBootstrap = null;
+        backdropFallback = null;
         filePicker.cancelActive();
         activityResults.close();
         removeCallbacks(frameCallback);
