@@ -7,6 +7,8 @@ import android.os.Build;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.text.Layout;
 import android.text.TextPaint;
@@ -38,6 +40,7 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
         try {
             verifyHostFocusHighlight();
             verifyGradientBrushes();
+            verifyShadowAlignment();
             verifyGeometry();
             int notificationAssertions = HuxerUILocalNotificationTest.verify(getTargetContext());
             int systemTaskAssertions = HuxerUISystemTasksTest.verify(this);
@@ -124,6 +127,55 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
         if (failure[0] != null) {
             throw new AssertionError("Android gradient brush checks failed", failure[0]);
         }
+    }
+
+    private static void verifyShadowAlignment() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return;
+        HuxerUIShadowRenderer renderer = new HuxerUIShadowRenderer(2.0F);
+        RectF bounds = new RectF(0, 0, 80, 120);
+        Path path = new Path();
+        path.addRect(bounds, Path.Direction.CW);
+        class ShadowCanvas extends Canvas {
+            boolean hardware = true;
+            boolean excluded;
+            float dx;
+            float dy;
+
+            @Override
+            public boolean isHardwareAccelerated() {
+                return hardware;
+            }
+
+            @Override
+            public boolean clipOutPath(Path outline) {
+                excluded = outline == path;
+                return true;
+            }
+
+            @Override
+            public void translate(float x, float y) {
+                // Only the first translation after exclusion positions the shadow mask.
+                if (excluded) {
+                    dx = x;
+                    dy = y;
+                    excluded = false;
+                }
+            }
+
+            void verify(float blur, float origin, float x, float y) {
+                dx = dy = Float.NaN;
+                renderer.drawPath(this, path, path, bounds, 0x80000000, 1.125F, -0.5F, blur, origin, origin - 0.5F);
+                check(dx == x && dy == y, "Only broad hardware shadow masks may align to half pixels");
+                check(getSaveCount() == 1, "Shadow translation must not affect subsequent drawing");
+            }
+        }
+        ShadowCanvas canvas = new ShadowCanvas();
+        canvas.verify(16.0F, 0.125F, 1.1875F, -0.5625F);
+        canvas.verify(15.0F, 0.125F, 1.125F, -0.5F);
+        canvas.verify(0.0F, 0.125F, 1.125F, -0.5F);
+        canvas.verify(16.0F, Float.NaN, 1.125F, -0.5F);
+        canvas.hardware = false;
+        canvas.verify(16.0F, 0.125F, 1.125F, -0.5F);
     }
 
     private static HuxerUITextLayout layout(String text, float width, Layout.Alignment alignment, boolean wrap,

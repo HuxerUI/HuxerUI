@@ -13,6 +13,7 @@ import android.util.LruCache;
 final class HuxerUIShadowRenderer {
     private static final int MINIMUM_CACHE_BYTES = 2 * 1024 * 1024;
     private static final int MAXIMUM_CACHE_BYTES = 8 * 1024 * 1024;
+    private static final float MIN_ALIGNED_BLUR_PX = 32.0F;
 
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path outline = new Path();
@@ -64,7 +65,7 @@ final class HuxerUIShadowRenderer {
     }
 
     void drawPath(Canvas canvas, Path path, Path excludedPath, RectF bounds, int color, float offsetX, float offsetY,
-            float blurRadius) {
+            float blurRadius, float pixelX, float pixelY) {
         if (bounds.isEmpty() || (color >>> 24) == 0) {
             return;
         }
@@ -73,12 +74,24 @@ final class HuxerUIShadowRenderer {
         if (blurRadius > 0.0F && Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             drawSoftwarePathShadow(canvas, path, bounds, color, offsetX, offsetY, blurRadius);
         } else {
+            // HWUI can retain a separate blur mask for each fractional translation. Limit broad shadows to
+            // two phases per axis after clipping the original outline, leaving sharp edges at full precision.
+            if (blurRadius * density >= MIN_ALIGNED_BLUR_PX && canvas.isHardwareAccelerated()) {
+                offsetX = alignedOffset(pixelX, offsetX);
+                offsetY = alignedOffset(pixelY, offsetY);
+            }
             canvas.translate(offsetX, offsetY);
             prepareShadow(canvas, bounds, color, blurRadius);
             canvas.drawPath(path, shadowPaint);
             shadowPaint.clearShadowLayer();
         }
         canvas.restoreToCount(saveCount);
+    }
+
+    private float alignedOffset(float origin, float offset) {
+        float position = origin + offset * density;
+        if (!Float.isFinite(position)) return offset;
+        return offset + ((float) Math.rint(position * 2.0) * 0.5F - position) / density;
     }
 
     @SuppressWarnings("deprecation")
