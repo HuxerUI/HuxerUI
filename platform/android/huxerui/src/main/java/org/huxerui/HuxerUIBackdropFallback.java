@@ -8,6 +8,7 @@ import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.Region;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 
 final class HuxerUIBackdropFallback {
     private static final class BackdropCanvas extends Canvas {
@@ -25,7 +26,8 @@ final class HuxerUIBackdropFallback {
         }
     }
 
-    private BackdropCanvas rootCanvas;
+    private final ArrayList<BackdropCanvas> slices = new ArrayList<>();
+    private int recordedSlices;
     private Bitmap cropBitmap;
     private ByteBuffer buffer;
     private final Canvas cropCanvas = new Canvas();
@@ -60,11 +62,8 @@ final class HuxerUIBackdropFallback {
             capture.clipRect(parent.getClipBounds());
             return capture;
         }
-        if (!bootstrap && (rootCanvas == null || rootCanvas.bitmap.getWidth() != width ||
-                rootCanvas.bitmap.getHeight() != height)) {
-            rootCanvas = new BackdropCanvas(width, height);
-        }
-        final BackdropCanvas capture = bootstrap ? new BackdropCanvas(width, height) : rootCanvas;
+        final BackdropCanvas capture = bootstrap ? new BackdropCanvas(width, height)
+                                                : acquireSlice(parent, width, height);
         resetCanvas(capture);
         capture.bitmap.eraseColor(layer == 1 ? 0xFFF7F8FA : 0);
         capture.scale(density, density);
@@ -92,6 +91,11 @@ final class HuxerUIBackdropFallback {
         parent.drawBitmap(result, 0.0f, 0.0f, opacityPaint);
         parent.restoreToCount(saved);
         return result;
+    }
+
+    void endDraw() {
+        while (slices.size() > Math.max(1, recordedSlices)) slices.remove(slices.size() - 1);
+        recordedSlices = 0;
     }
 
     ByteBuffer cropPixels(Canvas canvas, int left, int top, int width, int height) {
@@ -124,6 +128,18 @@ final class HuxerUIBackdropFallback {
         canvas.setMatrix(null);
         canvas.drawBitmap(bitmap, left, top, replacePaint);
         canvas.restoreToCount(saved);
+    }
+
+    private BackdropCanvas acquireSlice(Canvas parent, int width, int height) {
+        // Hardware Canvas records bitmap references across the entire draw. Software Canvas consumes them immediately.
+        final int index = parent.isHardwareAccelerated() ? recordedSlices++ : 0;
+        if (index == slices.size()) slices.add(new BackdropCanvas(width, height));
+        BackdropCanvas slice = slices.get(index);
+        if (slice.getWidth() != width || slice.getHeight() != height) {
+            slice = new BackdropCanvas(width, height);
+            slices.set(index, slice);
+        }
+        return slice;
     }
 
     private void ensureCropBitmap(int width, int height) {

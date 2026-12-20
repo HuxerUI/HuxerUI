@@ -9,6 +9,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.RenderNode;
 import android.graphics.Typeface;
 import android.text.Layout;
 import android.text.TextPaint;
@@ -41,6 +42,7 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
             verifyHostFocusHighlight();
             verifyGradientBrushes();
             verifyShadowAlignment();
+            verifyBackdropSlices();
             verifyGeometry();
             int notificationAssertions = HuxerUILocalNotificationTest.verify(getTargetContext());
             int systemTaskAssertions = HuxerUISystemTasksTest.verify(this);
@@ -176,6 +178,33 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
         canvas.verify(16.0F, Float.NaN, 1.125F, -0.5F);
         canvas.hardware = false;
         canvas.verify(16.0F, 0.125F, 1.125F, -0.5F);
+    }
+
+    private static void verifyBackdropSlices() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        HuxerUIBackdropFallback fallback = new HuxerUIBackdropFallback();
+        int[] colors = {0xFFFF0000, 0xFF00FF00, 0xFF0000FF};
+        Bitmap[] slices = new Bitmap[colors.length];
+        RenderNode node = new RenderNode("Backdrop slices");
+        Canvas parent = node.beginRecording(3, 1);
+        for (int i = 0; i < colors.length; ++i) {
+            Canvas slice = fallback.beginCanvas(parent, 3, 1, 1.0F, i == 0 ? 1 : 2, false, 0, 0, 0, 0);
+            slice.drawColor(colors[i]);
+            slices[i] = fallback.finishCanvas(parent, slice, 1.0F, 1.0F);
+        }
+        node.endRecording();
+        fallback.endDraw();
+
+        // Hardware playback reads these pixels only after all slices have been recorded.
+        for (int i = 0; i < colors.length; ++i) {
+            check(slices[i].getPixel(0, 0) == colors[i], "A later backdrop slice overwrote an earlier slice");
+        }
+        parent = node.beginRecording(3, 1);
+        Canvas overlay = fallback.beginCanvas(parent, 3, 1, 1.0F, 2, false, 0, 0, 0, 0);
+        Bitmap next = fallback.finishCanvas(parent, overlay, 1.0F, 1.0F);
+        node.endRecording();
+        fallback.endDraw();
+        check(next == slices[0] && next.getPixel(0, 0) == 0, "The next draw must reuse and clear the first slice");
     }
 
     private static HuxerUITextLayout layout(String text, float width, Layout.Alignment alignment, boolean wrap,
