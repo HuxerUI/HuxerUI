@@ -182,6 +182,8 @@ public final class HuxerUIView extends ViewGroup {
     };
     private final Matrix transform = new Matrix();
     private final float[] transformValues = new float[9];
+    private float[] pixelTranslations = new float[32];
+    private int translationIndex;
     private final int[] screenLocation = new int[2];
     private final HuxerUIAccessibilityProvider accessibilityProvider;
     private HuxerUIFilePicker filePicker;
@@ -805,6 +807,7 @@ public final class HuxerUIView extends ViewGroup {
                 }
             }
         } finally {
+            translationIndex = 0;
             if (nativeDrawing && nativeHandle != 0L) {
                 nativeDrawing = false;
                 nativeEndDraw(nativeHandle);
@@ -2099,7 +2102,8 @@ public final class HuxerUIView extends ViewGroup {
             outline = roundedRectPath(rect, originalTopLeft, originalTopRight, originalBottomRight, originalBottomLeft);
             rect.inset(-spread, -spread);
         }
-        shadowRenderer.drawPath(canvas, caster, outline, rect, color, offsetX, offsetY, blurRadius);
+        shadowRenderer.drawPath(canvas, caster, outline, rect, color, offsetX, offsetY, blurRadius,
+                pixelTranslations[translationIndex], pixelTranslations[translationIndex + 1]);
     }
 
     private void fillBrushPath(Canvas canvas, float[] elements, int fillRule, int brushKind, int color,
@@ -2198,7 +2202,8 @@ public final class HuxerUIView extends ViewGroup {
             shadowRenderer = new HuxerUIShadowRenderer(density);
         }
         rect.set(x, y, x + width, y + height);
-        shadowRenderer.drawPath(canvas, drawPath, outline, rect, color, offsetX, offsetY, blurRadius);
+        shadowRenderer.drawPath(canvas, drawPath, outline, rect, color, offsetX, offsetY, blurRadius,
+                pixelTranslations[translationIndex], pixelTranslations[translationIndex + 1]);
     }
 
     private void pushClip(Canvas canvas, float x, float y, float width, float height, float topLeft,
@@ -2330,9 +2335,21 @@ public final class HuxerUIView extends ViewGroup {
         canvas.restore();
     }
 
+    // Track host-local translations in pixels. Backdrop tiles only add integer pixel offsets.
+    private void pushPixelTranslation(float x, float y) {
+        int next = translationIndex + 2;
+        if (next == pixelTranslations.length) {
+            pixelTranslations = Arrays.copyOf(pixelTranslations, next * 2);
+        }
+        pixelTranslations[next] = pixelTranslations[translationIndex] + x;
+        pixelTranslations[next + 1] = pixelTranslations[translationIndex + 1] + y;
+        translationIndex = next;
+    }
+
     private void pushTranslate(Canvas canvas, float translateX, float translateY) {
         canvas.save();
         canvas.translate(translateX, translateY);
+        pushPixelTranslation(translateX * density, translateY * density);
     }
 
     private void pushTransform(
@@ -2349,10 +2366,13 @@ public final class HuxerUIView extends ViewGroup {
         transformValues[Matrix.MPERSP_2] = 1.0F;
         transform.setValues(transformValues);
         canvas.concat(transform);
+        // A non-translation invalidates the pixel grid for this subtree, including nested translations.
+        pushPixelTranslation(Float.NaN, Float.NaN);
     }
 
     private void popTransform(Canvas canvas) {
         canvas.restore();
+        translationIndex -= 2;
     }
 
     private void preparePaint(int color, Paint.Style style, float strokeWidth) {
