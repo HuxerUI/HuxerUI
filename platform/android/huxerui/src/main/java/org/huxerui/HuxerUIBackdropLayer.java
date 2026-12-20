@@ -210,7 +210,9 @@ final class HuxerUIBackdropLayer extends TextureView implements TextureView.Surf
     private void initialize(SurfaceTexture texture) {
         if (EGL14.eglGetCurrentContext() != EGL14.EGL_NO_CONTEXT) return;
         display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
-        if (!EGL14.eglInitialize(display, null, 0, null, 0)) {
+        // Older Android EGL bindings require both version outputs even when the caller ignores them.
+        final int[] version = new int[2];
+        if (!EGL14.eglInitialize(display, version, 0, version, 1)) {
             display = EGL14.EGL_NO_DISPLAY;
             return;
         }
