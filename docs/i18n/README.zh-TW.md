@@ -119,18 +119,22 @@ Visual Studio Code、CLion 與 Android Studio 的官方外掛維護於 [IDE-Plug
 | 函式庫 | 用途 |
 |---|---|
 | [Lib-Charts](https://github.com/HuxerUI/Lib-Charts) | 顯示互動式圖表，支援工具提示、選取與資料動畫更新 |
-| [Lib-CodeEditor](https://github.com/HuxerUI/Lib-CodeEditor) | 提供支援語法高亮、自動補全與搜尋的程式碼編輯器 |
+| [Lib-CodeEditor](https://github.com/HuxerUI/Lib-CodeEditor) | 提供程式碼編輯器，支援語法高亮、差異比對與選用的 LSP 整合 |
 | [Lib-ColorPicker](https://github.com/HuxerUI/Lib-ColorPicker) | 提供色彩空間轉換、WCAG 對比度工具與受控色彩選擇器及調色盤元件 |
-| [Lib-CSS](https://github.com/HuxerUI/Lib-CSS) | 透過 `.With(Css("..."))` 為 HuxerUI 檢視套用 CSS 宣告 |
+| [Lib-CSS](https://github.com/HuxerUI/Lib-CSS) | 支援透過 CSS 樣式表、類別名稱與行內宣告設定檢視樣式 |
 | [Lib-DataTable](https://github.com/HuxerUI/Lib-DataTable) | 提供虛擬化資料表格，支援欄寬調整與受控排序、選取及編輯 |
+| [Lib-Diagram](https://github.com/HuxerUI/Lib-Diagram) | 原生算繪 Mermaid 與 PlantUML 圖表，支援匯出為 SVG、PNG 或 JPEG |
 | [Lib-Formula](https://github.com/HuxerUI/Lib-Formula) | 解析 TeX/LaTeX 數學運算式並以 OpenType MATH 度量進行原生向量公式排版與算繪 |
 | [Lib-Icons](https://github.com/HuxerUI/Lib-Icons) | 開箱即用的 Lucide 向量圖示庫，支援連結期死碼移除與佈景主題整合 |
 | [Lib-Markdown](https://github.com/HuxerUI/Lib-Markdown) | 解析 CommonMark 與 GFM 擴充語法並算繪主題化 Markdown 檢視 |
+| [Lib-MVC](https://github.com/HuxerUI/Lib-MVC) | 提供物件導向的命令式檢視、檢視控制器與導覽，支援與宣告式 UI 雙向互通 |
 | [Lib-NodeEditor](https://github.com/HuxerUI/Lib-NodeEditor) | 提供無限畫布受控節點圖編輯器，支援連線路由、連接埠錨點、框選與小地圖 |
-| [Lib-Office](https://github.com/HuxerUI/Lib-Office) | 支援 OOXML 文件（DOCX、XLSX、PPTX）解析、串流讀取、匯出與互動式檢視 |
+| [Lib-Office](https://github.com/HuxerUI/Lib-Office) | 支援 DOCX、XLSX 與 PPTX 文件的讀取、編輯、算繪與匯出 |
 | [Lib-PDF](https://github.com/HuxerUI/Lib-PDF) | 顯示 PDF 頁面，支援非同步算繪、文字擷取與搜尋 |
 | [Lib-RichEditor](https://github.com/HuxerUI/Lib-RichEditor) | 編輯結構化富文字文件，支援 Markdown 與 JSON 匯入匯出 |
+| [Lib-Skeleton](https://github.com/HuxerUI/Lib-Skeleton) | 提供骨架畫面、同步掃光動畫與內容載入轉場 |
 | [Lib-Terminal](https://github.com/HuxerUI/Lib-Terminal) | 內嵌跨平台終端機，支援桌面 Shell 工作階段、自訂指令與自訂 I/O 傳輸 |
+| [Lib-Tour](https://github.com/HuxerUI/Lib-Tour) | 提供互動式逐步導覽、區域醒目提示與新功能介紹 |
 | [Lib-WebView](https://github.com/HuxerUI/Lib-WebView) | 內嵌原生 WebView，支援頁面導覽、JavaScript 執行與雙向訊息傳遞 |
 
 ### 圖形、媒體與擷取
@@ -140,14 +144,14 @@ Visual Studio Code、CLion 與 Android Studio 的官方外掛維護於 [IDE-Plug
 | [Lib-AMap](https://github.com/HuxerUI/Lib-AMap) | 在 Android 與 iOS 上整合高德地圖 |
 | [Lib-AudioCapture](https://github.com/HuxerUI/Lib-AudioCapture) | 擷取附時間戳記的麥克風 PCM 音訊並匯出錄音檔 |
 | [Lib-BaiduMap](https://github.com/HuxerUI/Lib-BaiduMap) | 在 Android 與 iOS 上整合百度地圖 |
-| [Lib-Camera](https://github.com/HuxerUI/Lib-Camera) | 提供原生相機預覽、拍照與靜音錄影功能 |
+| [Lib-Camera](https://github.com/HuxerUI/Lib-Camera) | 支援相機預覽、拍照、影格處理與錄影，可在錄影時同步收錄麥克風音訊 |
 | [Lib-GoogleMap](https://github.com/HuxerUI/Lib-GoogleMap) | 在 Android 與 iOS 上整合 Google Maps |
 | [Lib-LiquidGlass](https://github.com/HuxerUI/Lib-LiquidGlass) | 算繪具折射與模糊效果的即時液態玻璃背景 |
 | [Lib-Live2D](https://github.com/HuxerUI/Lib-Live2D) | 顯示互動式 Live2D Cubism 角色，支援動作與表情控制 |
 | [Lib-Lottie](https://github.com/HuxerUI/Lib-Lottie) | 播放 Lottie 動畫並提供播放與進度跳轉控制 |
 | [Lib-Media](https://github.com/HuxerUI/Lib-Media) | 提供影音播放、編解碼與容器讀寫能力 |
 | [Lib-QRCode](https://github.com/HuxerUI/Lib-QRCode) | 產生與解碼 QR Code 與條碼，提供宣告式檢視與 SVG 匯出 |
-| [Lib-ScreenCapture](https://github.com/HuxerUI/Lib-ScreenCapture) | 擷取螢幕與視窗畫面，支援截圖與螢幕錄影 |
+| [Lib-ScreenCapture](https://github.com/HuxerUI/Lib-ScreenCapture) | 支援桌面裝置的螢幕與視窗擷取，以及桌面和行動裝置的螢幕錄影 |
 | [Lib-Speech](https://github.com/HuxerUI/Lib-Speech) | 提供跨平台原生語音辨識（STT）與文字轉語音（TTS）能力 |
 | [Lib-VideoFeed](https://github.com/HuxerUI/Lib-VideoFeed) | 播放直向滑動短影音串流，支援播放器池複用、預載、無縫切換與自訂浮層 |
 
@@ -155,7 +159,7 @@ Visual Studio Code、CLion 與 Android Studio 的官方外掛維護於 [IDE-Plug
 
 | 函式庫 | 用途 |
 |---|---|
-| [Lib-A2UI](https://github.com/HuxerUI/Lib-A2UI) | 將 A2UI 1.0 Agent 產生的介面描述算繪為互動式檢視，支援增量更新、資料繫結與雙向 RPC |
+| [Lib-A2UI](https://github.com/HuxerUI/Lib-A2UI) | 算繪 A2UI 1.0 介面，支援增量更新、資料繫結、表單驗證與雙向函式呼叫 |
 | [Lib-AgentKit](https://github.com/HuxerUI/Lib-AgentKit) | 建置 AI Agent 應用程式，支援串流對話、互動式元件、多代理協作、自訂工具、MCP 與 Agent Skills |
 | [Lib-PluginKit](https://github.com/HuxerUI/Lib-PluginKit) | 提供 C++20 外掛工具組，支援強型別介面、套件管理、隔離執行與遠端擴充檢視 |
 | [Lib-RemoteRender](https://github.com/HuxerUI/Lib-RemoteRender) | 跨程序與跨裝置串流互動式遠端 UI 畫面，並轉發指標、鍵盤與 IME 輸入 |
@@ -165,7 +169,7 @@ Visual Studio Code、CLion 與 Android Studio 的官方外掛維護於 [IDE-Plug
 | 函式庫 | 用途 |
 |---|---|
 | [Lib-Archive](https://github.com/HuxerUI/Lib-Archive) | 讀寫 ZIP、TAR、tar.gz 與 tar.zst 壓縮檔，並支援串流 gzip 與 Zstandard 壓縮 |
-| [Lib-Git](https://github.com/HuxerUI/Lib-Git) | 為 HuxerUI 應用程式提供協程友善的 Git 函式庫 |
+| [Lib-Git](https://github.com/HuxerUI/Lib-Git) | 提供非同步 Git 操作，支援查詢歷史紀錄、檢視差異、暫存變更與遠端同步 |
 | [Lib-InAppPurchase](https://github.com/HuxerUI/Lib-InAppPurchase) | 管理應用程式內購買與訂閱並支援可插拔商店提供者（更多 Android 商店配接器見 [Lib-InAppPurchase-Providers](https://github.com/HuxerUI/Lib-InAppPurchase-Providers)） |
 | [Lib-Print](https://github.com/HuxerUI/Lib-Print) | 跨平台列印 PDF、圖片與應用程式產生的文件 |
 | [Lib-SecureStorage](https://github.com/HuxerUI/Lib-SecureStorage) | 透過平台鑰匙圈與生物辨識驗證安全儲存憑證 |
@@ -183,9 +187,9 @@ Visual Studio Code、CLion 與 Android Studio 的官方外掛維護於 [IDE-Plug
 | [Lib-LiveActivities](https://github.com/HuxerUI/Lib-LiveActivities) | 透過 iOS Live Activities 與 Android Live Updates 顯示進行中的任務進度 |
 | [Lib-LocalNetwork](https://github.com/HuxerUI/Lib-LocalNetwork) | 提供區域網路雙向串流、服務探索、Wi-Fi 熱點存取與安全裝置配對 |
 | [Lib-Location](https://github.com/HuxerUI/Lib-Location) | 提供跨平台定位服務，支援能力查詢、單次定位與生命週期感知的持續定位 |
-| [Lib-NFC](https://github.com/HuxerUI/Lib-NFC) | 為 HuxerUI 應用程式提供跨平台 NFC 能力 |
+| [Lib-NFC](https://github.com/HuxerUI/Lib-NFC) | 支援 NFC 標籤讀寫、APDU 通訊與主機卡模擬 |
 | [Lib-Push](https://github.com/HuxerUI/Lib-Push) | 管理跨平台遠端推播權杖註冊、訊息傳遞與通知點擊路由 |
-| [Lib-Sensors](https://github.com/HuxerUI/Lib-Sensors) | 公開跨平台加速度計與陀螺儀感測器資料 |
+| [Lib-Sensors](https://github.com/HuxerUI/Lib-Sensors) | 提供運動、方向、環境、裝置狀態與活動感測器資料 |
 | [Lib-SystemCalendar](https://github.com/HuxerUI/Lib-SystemCalendar) | 透過 Apple EventKit 與 Android CalendarContract 存取系統行事曆 |
 | [Lib-SystemContacts](https://github.com/HuxerUI/Lib-SystemContacts) | 存取作業系統聯絡人並提供兼顧隱私的聯絡人選擇器 |
 | [Lib-SystemShare](https://github.com/HuxerUI/Lib-SystemShare) | 呼叫各平台原生的系統分享面板 |

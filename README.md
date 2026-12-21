@@ -119,18 +119,22 @@ Official plugins for Visual Studio Code, CLion, and Android Studio live in [IDE-
 | Library | Purpose |
 |---|---|
 | [Lib-Charts](https://github.com/HuxerUI/Lib-Charts) | Displays interactive charts with tooltips, selection, and animated data updates. |
-| [Lib-CodeEditor](https://github.com/HuxerUI/Lib-CodeEditor) | Provides a code editor with syntax highlighting, completion, and search. |
+| [Lib-CodeEditor](https://github.com/HuxerUI/Lib-CodeEditor) | Provides a code editor with syntax highlighting, diff views, and optional LSP integration. |
 | [Lib-ColorPicker](https://github.com/HuxerUI/Lib-ColorPicker) | Provides color-space conversions, WCAG contrast utilities, and controlled color picker and palette components. |
-| [Lib-CSS](https://github.com/HuxerUI/Lib-CSS) | Applies CSS declarations to HuxerUI views with `.With(Css("..."))`. |
+| [Lib-CSS](https://github.com/HuxerUI/Lib-CSS) | Styles HuxerUI views with CSS stylesheets, class names, and inline declarations. |
 | [Lib-DataTable](https://github.com/HuxerUI/Lib-DataTable) | Displays virtualized tables with resizable columns and application-controlled sorting, selection, and editing. |
+| [Lib-Diagram](https://github.com/HuxerUI/Lib-Diagram) | Renders Mermaid and PlantUML diagrams natively and exports them as SVG, PNG, or JPEG. |
 | [Lib-Formula](https://github.com/HuxerUI/Lib-Formula) | Parses TeX/LaTeX mathematical expressions and renders native vector formulas with OpenType MATH metrics. |
 | [Lib-Icons](https://github.com/HuxerUI/Lib-Icons) | Provides out-of-the-box Lucide vector icons with link-time dead-stripping and theme integration. |
 | [Lib-Markdown](https://github.com/HuxerUI/Lib-Markdown) | Parses CommonMark with GFM extensions and renders themed Markdown views. |
+| [Lib-MVC](https://github.com/HuxerUI/Lib-MVC) | Offers an imperative, object-oriented UI model with view controllers, navigation, and two-way integration with declarative UI. |
 | [Lib-NodeEditor](https://github.com/HuxerUI/Lib-NodeEditor) | Provides an infinite-canvas controlled node graph editor with routed edges, ports, selection, and minimap. |
-| [Lib-Office](https://github.com/HuxerUI/Lib-Office) | Parses, streams, exports, and displays OOXML documents (DOCX, XLSX, PPTX) with interactive views. |
+| [Lib-Office](https://github.com/HuxerUI/Lib-Office) | Reads, edits, renders, and exports DOCX, XLSX, and PPTX documents. |
 | [Lib-PDF](https://github.com/HuxerUI/Lib-PDF) | Displays PDF pages and supports asynchronous rendering, text extraction, and search. |
 | [Lib-RichEditor](https://github.com/HuxerUI/Lib-RichEditor) | Edits structured rich-text documents with Markdown and JSON import and export. |
+| [Lib-Skeleton](https://github.com/HuxerUI/Lib-Skeleton) | Displays skeleton placeholders with synchronized shimmer and fades in content as it loads. |
 | [Lib-Terminal](https://github.com/HuxerUI/Lib-Terminal) | Embeds a cross-platform terminal with desktop shell sessions, app-defined commands, and custom I/O transports. |
+| [Lib-Tour](https://github.com/HuxerUI/Lib-Tour) | Provides interactive tours that highlight specific areas and introduce new features. |
 | [Lib-WebView](https://github.com/HuxerUI/Lib-WebView) | Embeds web content with navigation, JavaScript evaluation, and messaging between pages and the app. |
 
 ### Graphics, Media, and Capture
@@ -138,14 +142,14 @@ Official plugins for Visual Studio Code, CLion, and Android Studio live in [IDE-
 | Library | Purpose |
 |---|---|
 | [Lib-AudioCapture](https://github.com/HuxerUI/Lib-AudioCapture) | Captures timestamped microphone audio as PCM and exports recordings. |
-| [Lib-Camera](https://github.com/HuxerUI/Lib-Camera) | Provides camera previews, photo capture, and silent video recording. |
+| [Lib-Camera](https://github.com/HuxerUI/Lib-Camera) | Provides camera previews, photo capture, frame processing, and video recording with optional microphone audio. |
 | [Lib-GoogleMap](https://github.com/HuxerUI/Lib-GoogleMap) | Embeds Google Maps on Android and iOS. |
 | [Lib-LiquidGlass](https://github.com/HuxerUI/Lib-LiquidGlass) | Renders real-time liquid glass backdrop effects with refraction and blur. |
 | [Lib-Live2D](https://github.com/HuxerUI/Lib-Live2D) | Displays interactive Live2D Cubism characters with motion and expression controls. |
 | [Lib-Lottie](https://github.com/HuxerUI/Lib-Lottie) | Plays Lottie animations with playback and seeking controls. |
 | [Lib-Media](https://github.com/HuxerUI/Lib-Media) | Plays audio and video and provides encoding, decoding, and container I/O. |
 | [Lib-QRCode](https://github.com/HuxerUI/Lib-QRCode) | Generates and decodes QR codes and barcodes with declarative views and SVG export. |
-| [Lib-ScreenCapture](https://github.com/HuxerUI/Lib-ScreenCapture) | Captures screens and windows for screenshots and screen recording. |
+| [Lib-ScreenCapture](https://github.com/HuxerUI/Lib-ScreenCapture) | Captures screens and windows on desktop and records the screen on desktop and mobile devices. |
 | [Lib-Speech](https://github.com/HuxerUI/Lib-Speech) | Provides native speech recognition (STT) and text-to-speech (TTS) across platforms. |
 | [Lib-VideoFeed](https://github.com/HuxerUI/Lib-VideoFeed) | Plays vertical swipe video feeds with player pooling, preloading, seamless transitions, and customizable overlays. |
 
@@ -153,7 +157,7 @@ Official plugins for Visual Studio Code, CLion, and Android Studio live in [IDE-
 
 | Library | Purpose |
 |---|---|
-| [Lib-A2UI](https://github.com/HuxerUI/Lib-A2UI) | Renders A2UI 1.0 agent-generated UI descriptions into interactive views with incremental updates, data bindings, and two-way RPC. |
+| [Lib-A2UI](https://github.com/HuxerUI/Lib-A2UI) | Renders A2UI 1.0 interfaces with incremental updates, data binding, form validation, and two-way function calls. |
 | [Lib-AgentKit](https://github.com/HuxerUI/Lib-AgentKit) | Builds AI agent apps with streaming chat, interactive UI components, multi-agent orchestration, custom tools, MCP, and Agent Skills. |
 | [Lib-PluginKit](https://github.com/HuxerUI/Lib-PluginKit) | Provides a C++20 plugin toolkit with typed interfaces, package management, isolated execution, and remote extension views. |
 | [Lib-RemoteRender](https://github.com/HuxerUI/Lib-RemoteRender) | Streams interactive remote UI frames across processes and devices with pointer, keyboard, and IME input forwarding. |
@@ -163,7 +167,7 @@ Official plugins for Visual Studio Code, CLion, and Android Studio live in [IDE-
 | Library | Purpose |
 |---|---|
 | [Lib-Archive](https://github.com/HuxerUI/Lib-Archive) | Reads and writes ZIP, TAR, tar.gz, and tar.zst archives with streaming gzip and Zstandard compression. |
-| [Lib-Git](https://github.com/HuxerUI/Lib-Git) | Provides a coroutine-friendly Git library for HuxerUI applications. |
+| [Lib-Git](https://github.com/HuxerUI/Lib-Git) | Supports asynchronous Git operations for browsing history, viewing diffs, staging changes, and syncing with remotes. |
 | [Lib-InAppPurchase](https://github.com/HuxerUI/Lib-InAppPurchase) | Manages store in-app purchases and subscriptions with pluggable store providers (see [Lib-InAppPurchase-Providers](https://github.com/HuxerUI/Lib-InAppPurchase-Providers) for additional Android stores). |
 | [Lib-Print](https://github.com/HuxerUI/Lib-Print) | Prints PDFs, images, and application-generated documents across platforms. |
 | [Lib-SecureStorage](https://github.com/HuxerUI/Lib-SecureStorage) | Stores credentials securely with platform keychains and biometric authentication. |
@@ -181,9 +185,9 @@ Official plugins for Visual Studio Code, CLion, and Android Studio live in [IDE-
 | [Lib-LiveActivities](https://github.com/HuxerUI/Lib-LiveActivities) | Displays ongoing task progress with iOS Live Activities and Android Live Updates. |
 | [Lib-LocalNetwork](https://github.com/HuxerUI/Lib-LocalNetwork) | Provides LAN connectivity with bidirectional streams, service discovery, Wi-Fi hotspot access, and secure device pairing. |
 | [Lib-Location](https://github.com/HuxerUI/Lib-Location) | Provides location services with capability queries, one-shot fixes, and lifecycle-aware continuous updates. |
-| [Lib-NFC](https://github.com/HuxerUI/Lib-NFC) | Provides cross-platform NFC capabilities for HuxerUI applications. |
+| [Lib-NFC](https://github.com/HuxerUI/Lib-NFC) | Reads and writes NFC tags and supports APDU exchange and host card emulation. |
 | [Lib-Push](https://github.com/HuxerUI/Lib-Push) | Manages remote push notification registration, message delivery, and notification tap routing across platforms. |
-| [Lib-Sensors](https://github.com/HuxerUI/Lib-Sensors) | Exposes cross-platform accelerometer and gyroscope sensor data. |
+| [Lib-Sensors](https://github.com/HuxerUI/Lib-Sensors) | Provides sensor data for motion, orientation, environmental conditions, device state, and activity. |
 | [Lib-SystemCalendar](https://github.com/HuxerUI/Lib-SystemCalendar) | Accesses native system calendars through Apple EventKit and Android CalendarContract. |
 | [Lib-SystemContacts](https://github.com/HuxerUI/Lib-SystemContacts) | Accesses native OS contacts and provides a privacy-friendly contact picker. |
 | [Lib-SystemShare](https://github.com/HuxerUI/Lib-SystemShare) | Presents native system share sheets across platforms. |

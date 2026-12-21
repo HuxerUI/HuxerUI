@@ -119,18 +119,22 @@ Visual Studio Code、CLion、Android Studio 向けの公式プラグインは [I
 | ライブラリ | 用途 |
 |---|---|
 | [Lib-Charts](https://github.com/HuxerUI/Lib-Charts) | ツールチップ、選択、アニメーション付きデータ更新を備えたインタラクティブなチャートを表示します |
-| [Lib-CodeEditor](https://github.com/HuxerUI/Lib-CodeEditor) | シンタックスハイライト、補完、検索を備えたコードエディターを提供します |
+| [Lib-CodeEditor](https://github.com/HuxerUI/Lib-CodeEditor) | シンタックスハイライトと差分表示を備え、必要に応じて LSP と連携できるコードエディターを提供します |
 | [Lib-ColorPicker](https://github.com/HuxerUI/Lib-ColorPicker) | 色空間変換、WCAG コントラスト計算、制御型カラーピッカーおよびパレットコンポーネントを提供します |
-| [Lib-CSS](https://github.com/HuxerUI/Lib-CSS) | `.With(Css("..."))` で HuxerUI ビューに CSS 宣言を適用します |
+| [Lib-CSS](https://github.com/HuxerUI/Lib-CSS) | CSS スタイルシート、クラス名、インライン宣言でビューのスタイルを設定できます |
 | [Lib-DataTable](https://github.com/HuxerUI/Lib-DataTable) | 列幅調整やアプリケーション制御のソート・選択・編集を備えた仮想化テーブルを表示します |
+| [Lib-Diagram](https://github.com/HuxerUI/Lib-Diagram) | Mermaid と PlantUML の図をネイティブに描画し、SVG、PNG、JPEG 形式で書き出せます |
 | [Lib-Formula](https://github.com/HuxerUI/Lib-Formula) | TeX/LaTeX 数式を解析し、OpenType MATH メトリクスを用いてネイティブベクター数式を描画します |
 | [Lib-Icons](https://github.com/HuxerUI/Lib-Icons) | リンク時デッドストリッピングとテーマ統合を備えた Lucide ベクターアイコン集を提供します |
 | [Lib-Markdown](https://github.com/HuxerUI/Lib-Markdown) | GFM 拡張を含む CommonMark を解析し、テーマ対応の Markdown ビューを描画します |
+| [Lib-MVC](https://github.com/HuxerUI/Lib-MVC) | オブジェクト指向の命令型ビュー、ビューコントローラー、ナビゲーションを提供し、宣言型 UI と双方向に連携できます |
 | [Lib-NodeEditor](https://github.com/HuxerUI/Lib-NodeEditor) | ルーティングエッジ、ポート、範囲選択、ミニマップを備えた無限キャンバス型ノードグラフエディターを提供します |
-| [Lib-Office](https://github.com/HuxerUI/Lib-Office) | OOXML ドキュメント（DOCX、XLSX、PPTX）の解析、ストリーミング、構造化出力、対話的表示を行います |
+| [Lib-Office](https://github.com/HuxerUI/Lib-Office) | DOCX、XLSX、PPTX 文書の読み込み、編集、描画、書き出しに対応します |
 | [Lib-PDF](https://github.com/HuxerUI/Lib-PDF) | PDF ページ表示に加え、非同期レンダリング、テキスト抽出、検索をサポートします |
 | [Lib-RichEditor](https://github.com/HuxerUI/Lib-RichEditor) | Markdown / JSON のインポート・エクスポートに対応した構造化リッチテキストエディターです |
+| [Lib-Skeleton](https://github.com/HuxerUI/Lib-Skeleton) | スケルトン表示に同期したシマーアニメーションを付け、読み込み後にコンテンツをフェードインします |
 | [Lib-Terminal](https://github.com/HuxerUI/Lib-Terminal) | デスクトップシェル、アプリ定義コマンド、カスタム I/O に対応した組み込み端末を提供します |
+| [Lib-Tour](https://github.com/HuxerUI/Lib-Tour) | 対話型のステップガイド、特定領域の強調表示、新機能の案内を提供します |
 | [Lib-WebView](https://github.com/HuxerUI/Lib-WebView) | ナビゲーション、JavaScript 評価、アプリとの双方向メッセージングを備えた WebView を組み込みます |
 
 ### グラフィックス・メディア・キャプチャ
@@ -138,14 +142,14 @@ Visual Studio Code、CLion、Android Studio 向けの公式プラグインは [I
 | ライブラリ | 用途 |
 |---|---|
 | [Lib-AudioCapture](https://github.com/HuxerUI/Lib-AudioCapture) | タイムスタンプ付きマイク音声を PCM としてキャプチャし、録音を書き出します |
-| [Lib-Camera](https://github.com/HuxerUI/Lib-Camera) | カメラプレビュー、写真撮影、無音動画録画を提供します |
+| [Lib-Camera](https://github.com/HuxerUI/Lib-Camera) | カメラプレビュー、写真撮影、フレーム処理、動画撮影に対応し、動画にはマイク音声も収録できます |
 | [Lib-GoogleMap](https://github.com/HuxerUI/Lib-GoogleMap) | Android と iOS で Google マップを組み込みます |
 | [Lib-LiquidGlass](https://github.com/HuxerUI/Lib-LiquidGlass) | 屈折とブラーを伴うリアルタイムのリキッドグラス背景効果を描画します |
 | [Lib-Live2D](https://github.com/HuxerUI/Lib-Live2D) | モーション・表情制御を備えたインタラクティブな Live2D Cubism キャラクターを表示します |
 | [Lib-Lottie](https://github.com/HuxerUI/Lib-Lottie) | 再生・シーク制御を備えた Lottie アニメーションを再生します |
 | [Lib-Media](https://github.com/HuxerUI/Lib-Media) | 音声・動画の再生に加え、エンコード、デコード、コンテナ I/O を提供します |
 | [Lib-QRCode](https://github.com/HuxerUI/Lib-QRCode) | 宣言的ビューと SVG 出力を備えた QR コード・バーコードの生成およびデコードを行います |
-| [Lib-ScreenCapture](https://github.com/HuxerUI/Lib-ScreenCapture) | スクリーンショットや画面録画のために画面・ウィンドウをキャプチャします |
+| [Lib-ScreenCapture](https://github.com/HuxerUI/Lib-ScreenCapture) | デスクトップでの画面・ウィンドウのキャプチャと、デスクトップおよびモバイルでの画面録画に対応します |
 | [Lib-Speech](https://github.com/HuxerUI/Lib-Speech) | クロスプラットフォームのネイティブ音声認識（STT）および音声合成（TTS）を提供します |
 | [Lib-VideoFeed](https://github.com/HuxerUI/Lib-VideoFeed) | プレイヤープール、先読み、シームレス遷移、カスタムオーバーレイを備えた縦スワイプ動画フィードを再生します |
 
@@ -153,7 +157,7 @@ Visual Studio Code、CLion、Android Studio 向けの公式プラグインは [I
 
 | ライブラリ | 用途 |
 |---|---|
-| [Lib-A2UI](https://github.com/HuxerUI/Lib-A2UI) | A2UI 1.0 エージェント生成 UI 記述を差分更新・データバインディング・双方向 RPC 付きで描画します |
+| [Lib-A2UI](https://github.com/HuxerUI/Lib-A2UI) | A2UI 1.0 の画面を描画し、差分更新、データバインディング、フォーム検証、双方向の関数呼び出しに対応します |
 | [Lib-AgentKit](https://github.com/HuxerUI/Lib-AgentKit) | ストリーミングチャット、対話 UI、マルチエージェント、カスタムツール、MCP、Agent Skills で AI アプリを構築します |
 | [Lib-PluginKit](https://github.com/HuxerUI/Lib-PluginKit) | 型付きインターフェース、パッケージ管理、分離実行、リモート拡張ビューを備えた C++20 プラグイン基盤です |
 | [Lib-RemoteRender](https://github.com/HuxerUI/Lib-RemoteRender) | プロセス・デバイス間で UI フレームをストリーミングし、ポインター・キーボード・IME 入力を転送します |
@@ -163,7 +167,7 @@ Visual Studio Code、CLion、Android Studio 向けの公式プラグインは [I
 | ライブラリ | 用途 |
 |---|---|
 | [Lib-Archive](https://github.com/HuxerUI/Lib-Archive) | ZIP、TAR、tar.gz、tar.zst の読み書きと、ストリーミング gzip / Zstandard 圧縮を行います |
-| [Lib-Git](https://github.com/HuxerUI/Lib-Git) | HuxerUI アプリケーション向けのコルーチン対応 Git ライブラリを提供します |
+| [Lib-Git](https://github.com/HuxerUI/Lib-Git) | 履歴の参照、差分表示、変更のステージング、リモートとの同期を非同期で行えます |
 | [Lib-InAppPurchase](https://github.com/HuxerUI/Lib-InAppPurchase) | アプリ内課金とサブスクリプションを拡張可能なストアプロバイダーで管理します（追加 Android ストア向けは [Lib-InAppPurchase-Providers](https://github.com/HuxerUI/Lib-InAppPurchase-Providers)） |
 | [Lib-Print](https://github.com/HuxerUI/Lib-Print) | PDF、画像、アプリ生成ドキュメントのクロスプラットフォーム印刷を行います |
 | [Lib-SecureStorage](https://github.com/HuxerUI/Lib-SecureStorage) | プラットフォームのキーチェーンと生体認証を用いて認証情報を安全に保存します |
@@ -181,9 +185,9 @@ Visual Studio Code、CLion、Android Studio 向けの公式プラグインは [I
 | [Lib-LiveActivities](https://github.com/HuxerUI/Lib-LiveActivities) | iOS Live Activities と Android Live Updates で進行中のタスク状態を表示します |
 | [Lib-LocalNetwork](https://github.com/HuxerUI/Lib-LocalNetwork) | 双方向ストリーム、サービス探索、Wi-Fi ホットスポット、安全なペアリングを備えた LAN 接続を提供します |
 | [Lib-Location](https://github.com/HuxerUI/Lib-Location) | 機能照会、単発測位、ライフサイクル連動の継続測位を備えた位置情報サービスを提供します |
-| [Lib-NFC](https://github.com/HuxerUI/Lib-NFC) | HuxerUI アプリケーション向けのクロスプラットフォーム NFC 機能を提供します |
+| [Lib-NFC](https://github.com/HuxerUI/Lib-NFC) | NFC タグの読み書き、APDU 通信、ホストカードエミュレーションに対応します |
 | [Lib-Push](https://github.com/HuxerUI/Lib-Push) | クロスプラットフォームのリモートプッシュ通知登録、メッセージ受信、通知タップルーティングを管理します |
-| [Lib-Sensors](https://github.com/HuxerUI/Lib-Sensors) | クロスプラットフォームの加速度センサーおよびジャイロセンサーデータを提供します |
+| [Lib-Sensors](https://github.com/HuxerUI/Lib-Sensors) | 動き、向き、周囲の環境、デバイスの状態、ユーザーの活動に関するセンサーデータを提供します |
 | [Lib-SystemCalendar](https://github.com/HuxerUI/Lib-SystemCalendar) | Apple EventKit および Android CalendarContract を通じてシステムカレンダーにアクセスします |
 | [Lib-SystemContacts](https://github.com/HuxerUI/Lib-SystemContacts) | OS の連絡先アクセスとプライバシーに配慮した連絡先ピッカーを提供します |
 | [Lib-SystemShare](https://github.com/HuxerUI/Lib-SystemShare) | 各プラットフォームのネイティブ共有シートを表示します |
