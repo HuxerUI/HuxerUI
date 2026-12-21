@@ -125,7 +125,6 @@ Visual Studio Code, CLion, Android Studio용 공식 플러그인은 [IDE-Plugins
 | [Lib-DataTable](https://github.com/HuxerUI/Lib-DataTable) | 열 크기 조절과 애플리케이션 제어 정렬·선택·편집을 지원하는 가상화 테이블을 표시합니다 |
 | [Lib-Formula](https://github.com/HuxerUI/Lib-Formula) | TeX/LaTeX 수식을 파싱하고 OpenType MATH 메트릭으로 네이티브 벡터 수식을 렌더링합니다 |
 | [Lib-Icons](https://github.com/HuxerUI/Lib-Icons) | 링크 타임 데드 스트리핑과 테마 통합을 지원하는 Lucide 벡터 아이콘 라이브러리를 제공합니다 |
-| [Lib-Interaction](https://github.com/HuxerUI/Lib-Interaction) | 프레스 효과, 호버 리프트, 펄스, 리플 등 인터랙티브 애니메이션 위젯을 제공합니다 |
 | [Lib-Markdown](https://github.com/HuxerUI/Lib-Markdown) | GFM 확장을 포함한 CommonMark를 파싱하고 테마가 적용된 Markdown 뷰를 렌더링합니다 |
 | [Lib-NodeEditor](https://github.com/HuxerUI/Lib-NodeEditor) | 라우팅 에지, 포트, 영역 선택, 미니맵을 지원하는 무한 캔버스 제어형 노드 그래프 에디터를 제공합니다 |
 | [Lib-Office](https://github.com/HuxerUI/Lib-Office) | OOXML 문서(DOCX, XLSX, PPTX)의 파싱, 스트리밍, 구조화 내보내기 및 대화형 뷰를 제공합니다 |
@@ -140,10 +139,10 @@ Visual Studio Code, CLion, Android Studio용 공식 플러그인은 [IDE-Plugins
 |---|---|
 | [Lib-AudioCapture](https://github.com/HuxerUI/Lib-AudioCapture) | 타임스탬프가 포함된 마이크 오디오를 PCM으로 캡처하고 녹음 파일로 내보냅니다 |
 | [Lib-Camera](https://github.com/HuxerUI/Lib-Camera) | 네이티브 카메라 미리보기, 사진 촬영 및 무음 동영상 녹화를 제공합니다 |
+| [Lib-GoogleMap](https://github.com/HuxerUI/Lib-GoogleMap) | Android와 iOS에서 Google 지도를 삽입합니다 |
 | [Lib-LiquidGlass](https://github.com/HuxerUI/Lib-LiquidGlass) | 굴절과 블러 효과가 적용된 실시간 리퀴드 글래스 배경을 렌더링합니다 |
 | [Lib-Live2D](https://github.com/HuxerUI/Lib-Live2D) | 모션 및 표정 제어가 가능한 대화형 Live2D Cubism 캐릭터를 표시합니다 |
 | [Lib-Lottie](https://github.com/HuxerUI/Lib-Lottie) | 재생 및 탐색 제어를 갖춘 Lottie 애니메이션을 재생합니다 |
-| [Lib-Map](https://github.com/HuxerUI/Lib-Map) | Android와 iOS에서 AMap 및 Baidu Map 뷰를 임베드합니다 |
 | [Lib-Media](https://github.com/HuxerUI/Lib-Media) | 오디오/비디오 재생과 인코딩, 디코딩, 컨테이너 I/O 기능을 제공합니다 |
 | [Lib-QRCode](https://github.com/HuxerUI/Lib-QRCode) | 선언형 뷰와 SVG 내보내기를 지원하는 QR 코드 및 바코드 생성·디코딩 라이브러리입니다 |
 | [Lib-ScreenCapture](https://github.com/HuxerUI/Lib-ScreenCapture) | 스크린샷과 화면 녹화를 위해 화면 및 창을 캡처합니다 |
@@ -156,7 +155,6 @@ Visual Studio Code, CLion, Android Studio용 공식 플러그인은 [IDE-Plugins
 |---|---|
 | [Lib-A2UI](https://github.com/HuxerUI/Lib-A2UI) | A2UI 1.0 에이전트 생성 UI 명세를 증분 업데이트, 데이터 바인딩, 양방향 RPC와 함께 대화형 뷰로 렌더링합니다 |
 | [Lib-AgentKit](https://github.com/HuxerUI/Lib-AgentKit) | 스트리밍 채팅, 대화형 UI, 멀티 에이전트 오케스트레이션, 사용자 도구, MCP, Agent Skills로 AI 에이전트 앱을 구축합니다 |
-| [Lib-JSRuntime](https://github.com/HuxerUI/Lib-JSRuntime) | 내장 QuickJS와 고정된 esbuild 바이너리로 크로스 플랫폼 TSX/JSX UI를 실행합니다 |
 | [Lib-PluginKit](https://github.com/HuxerUI/Lib-PluginKit) | 타입 안전 인터페이스, 패키지 관리, 격리 실행, 원격 확장 뷰를 갖춘 C++20 플러그인 툴킷입니다 |
 | [Lib-RemoteRender](https://github.com/HuxerUI/Lib-RemoteRender) | 프로세스 및 기기 간에 대화형 원격 UI 프레임을 스트리밍하고 포인터·키보드·IME 입력을 전달합니다 |
 

@@ -125,7 +125,6 @@ Visual Studio Code、CLion、Android Studio 向けの公式プラグインは [I
 | [Lib-DataTable](https://github.com/HuxerUI/Lib-DataTable) | 列幅調整やアプリケーション制御のソート・選択・編集を備えた仮想化テーブルを表示します |
 | [Lib-Formula](https://github.com/HuxerUI/Lib-Formula) | TeX/LaTeX 数式を解析し、OpenType MATH メトリクスを用いてネイティブベクター数式を描画します |
 | [Lib-Icons](https://github.com/HuxerUI/Lib-Icons) | リンク時デッドストリッピングとテーマ統合を備えた Lucide ベクターアイコン集を提供します |
-| [Lib-Interaction](https://github.com/HuxerUI/Lib-Interaction) | 押下エフェクト、ホバーリフト、パルス、リップルなどのインタラクションウィジェットを提供します |
 | [Lib-Markdown](https://github.com/HuxerUI/Lib-Markdown) | GFM 拡張を含む CommonMark を解析し、テーマ対応の Markdown ビューを描画します |
 | [Lib-NodeEditor](https://github.com/HuxerUI/Lib-NodeEditor) | ルーティングエッジ、ポート、範囲選択、ミニマップを備えた無限キャンバス型ノードグラフエディターを提供します |
 | [Lib-Office](https://github.com/HuxerUI/Lib-Office) | OOXML ドキュメント（DOCX、XLSX、PPTX）の解析、ストリーミング、構造化出力、対話的表示を行います |
@@ -140,10 +139,10 @@ Visual Studio Code、CLion、Android Studio 向けの公式プラグインは [I
 |---|---|
 | [Lib-AudioCapture](https://github.com/HuxerUI/Lib-AudioCapture) | タイムスタンプ付きマイク音声を PCM としてキャプチャし、録音を書き出します |
 | [Lib-Camera](https://github.com/HuxerUI/Lib-Camera) | カメラプレビュー、写真撮影、無音動画録画を提供します |
+| [Lib-GoogleMap](https://github.com/HuxerUI/Lib-GoogleMap) | Android と iOS で Google マップを組み込みます |
 | [Lib-LiquidGlass](https://github.com/HuxerUI/Lib-LiquidGlass) | 屈折とブラーを伴うリアルタイムのリキッドグラス背景効果を描画します |
 | [Lib-Live2D](https://github.com/HuxerUI/Lib-Live2D) | モーション・表情制御を備えたインタラクティブな Live2D Cubism キャラクターを表示します |
 | [Lib-Lottie](https://github.com/HuxerUI/Lib-Lottie) | 再生・シーク制御を備えた Lottie アニメーションを再生します |
-| [Lib-Map](https://github.com/HuxerUI/Lib-Map) | Android および iOS で AMap と Baidu Map ビューを組み込みます |
 | [Lib-Media](https://github.com/HuxerUI/Lib-Media) | 音声・動画の再生に加え、エンコード、デコード、コンテナ I/O を提供します |
 | [Lib-QRCode](https://github.com/HuxerUI/Lib-QRCode) | 宣言的ビューと SVG 出力を備えた QR コード・バーコードの生成およびデコードを行います |
 | [Lib-ScreenCapture](https://github.com/HuxerUI/Lib-ScreenCapture) | スクリーンショットや画面録画のために画面・ウィンドウをキャプチャします |
@@ -156,7 +155,6 @@ Visual Studio Code、CLion、Android Studio 向けの公式プラグインは [I
 |---|---|
 | [Lib-A2UI](https://github.com/HuxerUI/Lib-A2UI) | A2UI 1.0 エージェント生成 UI 記述を差分更新・データバインディング・双方向 RPC 付きで描画します |
 | [Lib-AgentKit](https://github.com/HuxerUI/Lib-AgentKit) | ストリーミングチャット、対話 UI、マルチエージェント、カスタムツール、MCP、Agent Skills で AI アプリを構築します |
-| [Lib-JSRuntime](https://github.com/HuxerUI/Lib-JSRuntime) | 組み込み QuickJS と固定版 esbuild によりクロスプラットフォーム TSX/JSX UI を実行します |
 | [Lib-PluginKit](https://github.com/HuxerUI/Lib-PluginKit) | 型付きインターフェース、パッケージ管理、分離実行、リモート拡張ビューを備えた C++20 プラグイン基盤です |
 | [Lib-RemoteRender](https://github.com/HuxerUI/Lib-RemoteRender) | プロセス・デバイス間で UI フレームをストリーミングし、ポインター・キーボード・IME 入力を転送します |
 

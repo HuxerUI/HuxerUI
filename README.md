@@ -125,7 +125,6 @@ Official plugins for Visual Studio Code, CLion, and Android Studio live in [IDE-
 | [Lib-DataTable](https://github.com/HuxerUI/Lib-DataTable) | Displays virtualized tables with resizable columns and application-controlled sorting, selection, and editing. |
 | [Lib-Formula](https://github.com/HuxerUI/Lib-Formula) | Parses TeX/LaTeX mathematical expressions and renders native vector formulas with OpenType MATH metrics. |
 | [Lib-Icons](https://github.com/HuxerUI/Lib-Icons) | Provides out-of-the-box Lucide vector icons with link-time dead-stripping and theme integration. |
-| [Lib-Interaction](https://github.com/HuxerUI/Lib-Interaction) | Provides interactive animation widgets including pressables, hover lifts, pulses, and press ripples. |
 | [Lib-Markdown](https://github.com/HuxerUI/Lib-Markdown) | Parses CommonMark with GFM extensions and renders themed Markdown views. |
 | [Lib-NodeEditor](https://github.com/HuxerUI/Lib-NodeEditor) | Provides an infinite-canvas controlled node graph editor with routed edges, ports, selection, and minimap. |
 | [Lib-Office](https://github.com/HuxerUI/Lib-Office) | Parses, streams, exports, and displays OOXML documents (DOCX, XLSX, PPTX) with interactive views. |
@@ -140,10 +139,10 @@ Official plugins for Visual Studio Code, CLion, and Android Studio live in [IDE-
 |---|---|
 | [Lib-AudioCapture](https://github.com/HuxerUI/Lib-AudioCapture) | Captures timestamped microphone audio as PCM and exports recordings. |
 | [Lib-Camera](https://github.com/HuxerUI/Lib-Camera) | Provides camera previews, photo capture, and silent video recording. |
+| [Lib-GoogleMap](https://github.com/HuxerUI/Lib-GoogleMap) | Embeds Google Maps on Android and iOS. |
 | [Lib-LiquidGlass](https://github.com/HuxerUI/Lib-LiquidGlass) | Renders real-time liquid glass backdrop effects with refraction and blur. |
 | [Lib-Live2D](https://github.com/HuxerUI/Lib-Live2D) | Displays interactive Live2D Cubism characters with motion and expression controls. |
 | [Lib-Lottie](https://github.com/HuxerUI/Lib-Lottie) | Plays Lottie animations with playback and seeking controls. |
-| [Lib-Map](https://github.com/HuxerUI/Lib-Map) | Embeds AMap and Baidu Map views on Android and iOS. |
 | [Lib-Media](https://github.com/HuxerUI/Lib-Media) | Plays audio and video and provides encoding, decoding, and container I/O. |
 | [Lib-QRCode](https://github.com/HuxerUI/Lib-QRCode) | Generates and decodes QR codes and barcodes with declarative views and SVG export. |
 | [Lib-ScreenCapture](https://github.com/HuxerUI/Lib-ScreenCapture) | Captures screens and windows for screenshots and screen recording. |
@@ -156,7 +155,6 @@ Official plugins for Visual Studio Code, CLion, and Android Studio live in [IDE-
 |---|---|
 | [Lib-A2UI](https://github.com/HuxerUI/Lib-A2UI) | Renders A2UI 1.0 agent-generated UI descriptions into interactive views with incremental updates, data bindings, and two-way RPC. |
 | [Lib-AgentKit](https://github.com/HuxerUI/Lib-AgentKit) | Builds AI agent apps with streaming chat, interactive UI components, multi-agent orchestration, custom tools, MCP, and Agent Skills. |
-| [Lib-JSRuntime](https://github.com/HuxerUI/Lib-JSRuntime) | Runs cross-platform TSX/JSX UIs with embedded QuickJS and pinned esbuild binaries. |
 | [Lib-PluginKit](https://github.com/HuxerUI/Lib-PluginKit) | Provides a C++20 plugin toolkit with typed interfaces, package management, isolated execution, and remote extension views. |
 | [Lib-RemoteRender](https://github.com/HuxerUI/Lib-RemoteRender) | Streams interactive remote UI frames across processes and devices with pointer, keyboard, and IME input forwarding. |
 

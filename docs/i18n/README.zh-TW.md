@@ -125,7 +125,6 @@ Visual Studio Code、CLion 與 Android Studio 的官方外掛維護於 [IDE-Plug
 | [Lib-DataTable](https://github.com/HuxerUI/Lib-DataTable) | 提供虛擬化資料表格，支援欄寬調整與受控排序、選取及編輯 |
 | [Lib-Formula](https://github.com/HuxerUI/Lib-Formula) | 解析 TeX/LaTeX 數學運算式並以 OpenType MATH 度量進行原生向量公式排版與算繪 |
 | [Lib-Icons](https://github.com/HuxerUI/Lib-Icons) | 開箱即用的 Lucide 向量圖示庫，支援連結期死碼移除與佈景主題整合 |
-| [Lib-Interaction](https://github.com/HuxerUI/Lib-Interaction) | 提供按壓回饋、懸停抬升、脈衝與波紋等互動動效元件 |
 | [Lib-Markdown](https://github.com/HuxerUI/Lib-Markdown) | 解析 CommonMark 與 GFM 擴充語法並算繪主題化 Markdown 檢視 |
 | [Lib-NodeEditor](https://github.com/HuxerUI/Lib-NodeEditor) | 提供無限畫布受控節點圖編輯器，支援連線路由、連接埠錨點、框選與小地圖 |
 | [Lib-Office](https://github.com/HuxerUI/Lib-Office) | 支援 OOXML 文件（DOCX、XLSX、PPTX）解析、串流讀取、匯出與互動式檢視 |
@@ -138,12 +137,14 @@ Visual Studio Code、CLion 與 Android Studio 的官方外掛維護於 [IDE-Plug
 
 | 函式庫 | 用途 |
 |---|---|
+| [Lib-AMap](https://github.com/HuxerUI/Lib-AMap) | 在 Android 與 iOS 上整合高德地圖 |
 | [Lib-AudioCapture](https://github.com/HuxerUI/Lib-AudioCapture) | 擷取附時間戳記的麥克風 PCM 音訊並匯出錄音檔 |
+| [Lib-BaiduMap](https://github.com/HuxerUI/Lib-BaiduMap) | 在 Android 與 iOS 上整合百度地圖 |
 | [Lib-Camera](https://github.com/HuxerUI/Lib-Camera) | 提供原生相機預覽、拍照與靜音錄影功能 |
+| [Lib-GoogleMap](https://github.com/HuxerUI/Lib-GoogleMap) | 在 Android 與 iOS 上整合 Google Maps |
 | [Lib-LiquidGlass](https://github.com/HuxerUI/Lib-LiquidGlass) | 算繪具折射與模糊效果的即時液態玻璃背景 |
 | [Lib-Live2D](https://github.com/HuxerUI/Lib-Live2D) | 顯示互動式 Live2D Cubism 角色，支援動作與表情控制 |
 | [Lib-Lottie](https://github.com/HuxerUI/Lib-Lottie) | 播放 Lottie 動畫並提供播放與進度跳轉控制 |
-| [Lib-Map](https://github.com/HuxerUI/Lib-Map) | 在 Android 與 iOS 內嵌高德地圖與百度地圖檢視 |
 | [Lib-Media](https://github.com/HuxerUI/Lib-Media) | 提供影音播放、編解碼與容器讀寫能力 |
 | [Lib-QRCode](https://github.com/HuxerUI/Lib-QRCode) | 產生與解碼 QR Code 與條碼，提供宣告式檢視與 SVG 匯出 |
 | [Lib-ScreenCapture](https://github.com/HuxerUI/Lib-ScreenCapture) | 擷取螢幕與視窗畫面，支援截圖與螢幕錄影 |
@@ -156,7 +157,6 @@ Visual Studio Code、CLion 與 Android Studio 的官方外掛維護於 [IDE-Plug
 |---|---|
 | [Lib-A2UI](https://github.com/HuxerUI/Lib-A2UI) | 將 A2UI 1.0 Agent 產生的介面描述算繪為互動式檢視，支援增量更新、資料繫結與雙向 RPC |
 | [Lib-AgentKit](https://github.com/HuxerUI/Lib-AgentKit) | 建置 AI Agent 應用程式，支援串流對話、互動式元件、多代理協作、自訂工具、MCP 與 Agent Skills |
-| [Lib-JSRuntime](https://github.com/HuxerUI/Lib-JSRuntime) | 透過內建 QuickJS 與固定版本 esbuild 執行跨平台 TSX/JSX 介面 |
 | [Lib-PluginKit](https://github.com/HuxerUI/Lib-PluginKit) | 提供 C++20 外掛工具組，支援強型別介面、套件管理、隔離執行與遠端擴充檢視 |
 | [Lib-RemoteRender](https://github.com/HuxerUI/Lib-RemoteRender) | 跨程序與跨裝置串流互動式遠端 UI 畫面，並轉發指標、鍵盤與 IME 輸入 |
 
