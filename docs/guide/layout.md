@@ -68,6 +68,17 @@ return SplitLayout {
 
 Give `SplitLayout` a bounded main axis to enable dragging, keyboard, and accessibility resizing. Apply every `SplitChange`'s `frame` and `grow` together since resizing can switch a pane's sizing mode. See [examples/split_layout/main.cpp](../../examples/split_layout/main.cpp) and [Shared sizing and resize proposals](../design/layout.md#shared-sizing-and-resize-proposals).
 
+`SplitLayout` and `DockLayout` use the same `DividerStyle` as `Divider`. Both built-in themes use one-DIP lines. Override the color and thickness locally with a theme.
+
+```cpp
+return Theme {
+  ThemeDefinition{}.Set(DividerStyle{.color = Color::Rgb(60, 64, 72), .thickness = 2.0F}),
+  DockLayout(items, tree).OnChanged([tree](DockTree next) { tree = std::move(next); }),
+};
+```
+
+Use `.ShowSeparators(false)` to remove the lines and their layout space regardless of the theme. On a `DockLayout`, this applies to every split in its tree. Changing or hiding the lines leaves the resize hit area, keyboard adjustment, and accessibility actions available.
+
 ## Docking workspaces
 
 Declare each panel once as a `DockItem(id, title, view)` and store workspace structure in a controlled `DockTree` sized with the same `Frame` and `Grow` rules:

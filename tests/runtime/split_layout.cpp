@@ -27,6 +27,7 @@ struct SplitFixture {
   std::vector<std::vector<SplitChange>> proposals;
   Axis axis = Axis::Horizontal;
   bool accept = true;
+  bool show_separators = true;
   bool enabled = true;
   bool visible = true;
   bool unbounded = false;
@@ -44,15 +45,18 @@ struct SplitFixture {
       children.push_back(std::move(pane).With(frames[index], grows[index]).Key(index));
       children.push_back({});
     }
-    View split = SplitLayout(std::move(children)).Orientation(axis).OnChanged([this](std::vector<SplitChange> changes) {
-      proposals.push_back(changes);
-      if (accept) {
-        for (const auto& change : changes) {
-          frames[order[change.index]] = change.frame;
-          grows[order[change.index]] = change.grow;
-        }
-      }
-    }).With(Enabled(enabled), Scale(scale), Offset(offset));
+    View split = SplitLayout(std::move(children))
+        .ShowSeparators(show_separators)
+        .Orientation(axis)
+        .OnChanged([this](std::vector<SplitChange> changes) {
+          proposals.push_back(changes);
+          if (accept) {
+            for (const auto& change : changes) {
+              frames[order[change.index]] = change.frame;
+              grows[order[change.index]] = change.grow;
+            }
+          }
+        }).With(Enabled(enabled), Scale(scale), Offset(offset));
     return unbounded ? View(ScrollView(std::move(split)).ScrollAxis(axis)) : split;
   }
 };
@@ -193,7 +197,7 @@ TEST_CASE("SplitLayout allocates preferred and bounded weighted panes", "[split]
   window.SetWindowMetrics({.viewport = {600.0F, 200.0F}});
   window.BuildFrame();
   REQUIRE(Width(window, 0) == Catch::Approx(120.0F));
-  REQUIRE(Width(window, 1) == Catch::Approx(414.0F));
+  REQUIRE(Width(window, 1) == Catch::Approx(428.0F));
   REQUIRE(Width(window, 2) == Catch::Approx(50.0F));
   REQUIRE(Separators(window).size() == 2);
   REQUIRE(fixture.proposals.empty());
@@ -201,7 +205,7 @@ TEST_CASE("SplitLayout allocates preferred and bounded weighted panes", "[split]
   fixture.frames = {{.min_width = 300.0F}, {.min_width = 300.0F}, {.min_width = 300.0F}};
   Rebuild(window);
   for (std::size_t index = 0; index < 3; ++index) {
-    REQUIRE(Width(window, index) == Catch::Approx(584.0F / 3.0F));
+    REQUIRE(Width(window, index) == Catch::Approx(598.0F / 3.0F));
   }
   REQUIRE(fixture.proposals.empty());
 }
@@ -223,7 +227,7 @@ TEST_CASE("SplitLayout handles empty single vertical and unbounded content", "[s
   fixture.frames[0] = {.height = 100.0F};
   Rebuild(window);
   REQUIRE(PaneNode(window, 0).bounds.height == Catch::Approx(100.0F));
-  REQUIRE(PaneNode(window, 1).bounds.height == Catch::Approx(192.0F));
+  REQUIRE(PaneNode(window, 1).bounds.height == Catch::Approx(199.0F));
   fixture.unbounded = true;
   fixture.frames[1] = {.height = 70.0F};
   Rebuild(window);
@@ -231,6 +235,144 @@ TEST_CASE("SplitLayout handles empty single vertical and unbounded content", "[s
   const auto separator = Separators(window).front();
   REQUIRE((separator.actions & SemanticActionMask(SemanticActionKind::Increment)) == 0);
   REQUIRE(fixture.proposals.empty());
+}
+
+TEST_CASE("SplitLayout toggles only the line and its layout space", "[split]") {
+  SplitFixture fixture;
+  TestPlatform platform;
+  UiWindow window{SplitApp, platform};
+  window.SetWindowMetrics({.viewport = {320.0F, 160.0F}});
+  const Color color = DividerStyle::Default().color;
+  const Rect line{120.0F, 0.0F, 1.0F, 160.0F};
+  REQUIRE(FindPresentedRectWithColor(window.BuildFrame(), color) == line);
+  const auto handle = Separators(window).front();
+  const auto pane = PaneNode(window, 1).identity;
+  for (bool show : {false, true}) {
+    fixture.show_separators = show;
+    window.InvalidateRoot();
+    const auto painted = FindPresentedRectWithColor(window.BuildFrame(), color);
+    REQUIRE(painted == (show ? std::optional{line} : std::nullopt));
+    REQUIRE(PaneNode(window, 1).identity == pane);
+    REQUIRE(PaneNode(window, 1).PresentationBounds().x == (show ? 121.0F : 120.0F));
+    REQUIRE(Width(window, 1) == (show ? 199.0F : 200.0F));
+    const auto current = Separators(window).front();
+    REQUIRE(current.id == handle.id);
+    REQUIRE(current.bounds.width == 8.0F);
+  }
+  REQUIRE(fixture.proposals.empty());
+}
+
+TEST_CASE("SplitLayout applies live DividerStyle changes without replacing the handle", "[split]") {
+  SplitFixture fixture;
+  static DividerStyle style;
+  style = {Color::Rgb(14, 32, 89), 3.0F};
+  TestPlatform platform;
+  UiWindow window{[]() -> View {
+    return Theme {ThemeDefinition{}.Set(style), SplitApp()};
+  }, platform};
+  window.SetWindowMetrics({.viewport = {320.0F, 160.0F}});
+  const Rect line{120.0F, 0.0F, 3.0F, 160.0F};
+  REQUIRE(FindPresentedRectWithColor(window.BuildFrame(), style.color) == line);
+  const auto id = Separators(window).front().id;
+  style.color = Color::Rgb(187, 39, 42);
+  window.InvalidateRoot();
+  REQUIRE(FindPresentedRectWithColor(window.BuildFrame(), style.color) == line);
+
+  for (float thickness : {0.5F, 12.0F, 0.0F, -1.0F}) {
+    style.thickness = thickness;
+    window.InvalidateRoot();
+    const auto painted = FindPresentedRectWithColor(window.BuildFrame(), style.color);
+    if (thickness > 0.0F) {
+      REQUIRE(painted == Rect{120.0F, 0.0F, thickness, 160.0F});
+    } else {
+      REQUIRE_FALSE(painted);
+    }
+    const float gap = std::max(thickness, 0.0F);
+    REQUIRE(PaneNode(window, 1).PresentationBounds().x == 120.0F + gap);
+    const auto handle = Separators(window).front();
+    REQUIRE(handle.id == id);
+    REQUIRE(handle.bounds == Rect{116.0F + gap * 0.5F, 0.0F, 8.0F, 160.0F});
+  }
+  REQUIRE(fixture.proposals.empty());
+}
+
+TEST_CASE("SplitLayout resizes from both edges of the handle in either orientation", "[split]") {
+  SplitFixture fixture;
+  fixture.axis = GENERATE(Axis::Horizontal, Axis::Vertical);
+  fixture.show_separators = GENERATE(true, false);
+  fixture.frames[0] = {.width = 120.0F, .height = 120.0F};
+  const float side = GENERATE(-3.75F, 3.75F);
+  const bool horizontal = fixture.axis == Axis::Horizontal;
+  const auto at = [horizontal](float main) { return horizontal ? Point{main, 64.0F} : Point{64.0F, main}; };
+  TestPlatform platform;
+  UiWindow window{[]() -> View {
+    return Theme {ThemeDefinition{}.Set(DividerStyle{.thickness = 12.0F}), SplitApp()};
+  }, platform};
+  window.SetWindowMetrics({.viewport = {320.0F, 320.0F}});
+  window.BuildFrame();
+  const float center = fixture.show_separators ? 126.0F : 120.0F;
+  const Point start = at(center + side);
+  window.HandlePointerEvent({PointerEventType::Move, 1, start, PointerDeviceKind::Mouse});
+  REQUIRE_FALSE(platform.pointer_cursors.empty());
+  REQUIRE(platform.pointer_cursors.back() ==
+          (horizontal ? PointerCursorKind::ResizeHorizontal : PointerCursorKind::ResizeVertical));
+  window.HandlePointerEvent({PointerEventType::Move, 1, at(center + 5.0F), PointerDeviceKind::Mouse});
+  REQUIRE(platform.pointer_cursors.back() == PointerCursorKind::Default);
+  window.HandlePointerEvent({PointerEventType::Down, 1, start});
+  window.HandlePointerEvent({PointerEventType::Up, 1, start + (horizontal ? Point{14, 0} : Point{0, 14})});
+  Rebuild(window);
+  const Rect first = PaneNode(window, 0).PresentationBounds();
+  REQUIRE((horizontal ? first.width : first.height) == 134.0F);
+}
+
+TEST_CASE("SplitLayout leaves fixed pane edges and points outside the handle clickable", "[split]") {
+  static bool fixed;
+  static int clicks;
+  fixed = GENERATE(false, true);
+  clicks = 0;
+  TestPlatform platform;
+  UiWindow window{[]() -> View {
+    Frame frame{.width = 120.0F};
+    if (fixed) {
+      frame.min_width = frame.max_width = 120.0F;
+    }
+    return SplitLayout {
+      Button("Left").OnClick([] { ++clicks; }).With(frame),
+      Button("Right").OnClick([] { ++clicks; }).With(Grow()),
+    }.ShowSeparators(false);
+  }, platform};
+  window.SetWindowMetrics({.viewport = {320.0F, 100.0F}});
+  window.BuildFrame();
+  const float distance = fixed ? 1.0F : 4.5F;
+  ClickAt(window, {120.0F - distance, 50.0F});
+  ClickAt(window, {120.0F + distance, 50.0F});
+  REQUIRE(clicks == 2);
+  if (fixed) {
+    ClickAt(window, {120.0F, 50.0F});
+    REQUIRE(clicks == 3);
+  }
+}
+
+TEST_CASE("SplitLayout keeps both hidden handles reachable across a narrow pane", "[split]") {
+  SplitFixture fixture;
+  fixture.show_separators = false;
+  fixture.order = {0, 1, 2};
+  fixture.frames = {{.width = 100.0F}, {.width = 3.0F}, {}};
+  fixture.grows = {Grow(0.0F), Grow(0.0F), Grow()};
+  TestPlatform platform;
+  UiWindow window{SplitApp, platform};
+  window.SetWindowMetrics({.viewport = {320.0F, 100.0F}});
+  window.BuildFrame();
+  const auto handles = Separators(window);
+  REQUIRE(handles.size() == 2);
+  REQUIRE_FALSE(handles[0].bounds.Intersects(handles[1].bounds));
+  const bool first = GENERATE(true, false);
+  const Point start{first ? 100.5F : 102.5F, 50.0F};
+  window.HandlePointerEvent({PointerEventType::Down, 1, start});
+  window.HandlePointerEvent({PointerEventType::Up, 1, start + Point{1.0F, 0.0F}});
+  Rebuild(window);
+  REQUIRE(Width(window, 0) == (first ? 101.0F : 100.0F));
+  REQUIRE(Width(window, 1) == (first ? 2.0F : 4.0F));
 }
 
 TEST_CASE("SplitLayout drag uses a stable origin across accepted writeback", "[split]") {
@@ -245,7 +387,7 @@ TEST_CASE("SplitLayout drag uses a stable origin across accepted writeback", "[s
     window.HandlePointerEvent({PointerEventType::Move, 71, {start.x + delta, start.y}});
     Rebuild(window);
     REQUIRE(Width(window, 0) == Catch::Approx(120.0F + delta));
-    REQUIRE(Width(window, 1) == Catch::Approx(372.0F - delta));
+    REQUIRE(Width(window, 1) == Catch::Approx(379.0F - delta));
   }
   window.HandlePointerEvent({PointerEventType::Up, 71, {start.x + 60.0F, start.y}});
   REQUIRE(fixture.proposals.size() == 3);
@@ -291,6 +433,10 @@ TEST_CASE("SplitLayout rejection cancellation and incompatible updates do not mu
     fixture.axis = Axis::Vertical;
     Rebuild(window);
   }
+  SECTION("Separator visibility") {
+    fixture.show_separators = false;
+    Rebuild(window);
+  }
   SECTION("Programmatic sizing") {
     fixture.frames[0].width = 150.0F;
     Rebuild(window);
@@ -318,6 +464,7 @@ TEST_CASE("SplitLayout rejection cancellation and incompatible updates do not mu
 
 TEST_CASE("SplitLayout keyboard and semantic resizing share controlled proposals", "[split]") {
   SplitFixture fixture;
+  fixture.show_separators = GENERATE(true, false);
   fixture.frames[0] = {.width = 120.0F, .height = 25.0F, .min_width = 100.0F, .max_width = 180.0F};
   TestPlatform platform;
   UiWindow window{SplitApp, platform};
@@ -434,11 +581,11 @@ TEST_CASE("SplitLayout preserves finite geometry for extreme valid weights and t
   fixture.grows = {Grow(std::numeric_limits<float>::max()), Grow(std::numeric_limits<float>::denorm_min())};
   TestPlatform platform;
   UiWindow window{SplitApp, platform};
-  window.SetWindowMetrics({.viewport = {408.0F, 200.0F}});
+  window.SetWindowMetrics({.viewport = {401.0F, 200.0F}});
   window.BuildFrame();
   REQUIRE(Width(window, 0) == Catch::Approx(100.0F));
   REQUIRE(Width(window, 1) == Catch::Approx(300.0F));
-  window.SetWindowMetrics({.viewport = {4.0F, 200.0F}});
+  window.SetWindowMetrics({.viewport = {0.5F, 200.0F}});
   window.BuildFrame();
   REQUIRE(Width(window, 0) == 0.0F);
   REQUIRE(Width(window, 1) == 0.0F);
@@ -492,7 +639,7 @@ TEST_CASE("SplitLayout nested declarations copy normally and State writeback rec
   const auto separators = Separators(window);
   REQUIRE(separators.size() == 2);
   const auto outer = std::ranges::find_if(separators, [](const SemanticNode& node) {
-    return node.bounds.x == 100.0F;
+    return node.bounds.x + node.bounds.width * 0.5F == 100.5F;
   });
   REQUIRE(outer != separators.end());
   REQUIRE(window.CoreRuntime().PerformSemanticAction(outer->id, {SemanticActionKind::SetValue, 150.0}));
@@ -503,11 +650,12 @@ TEST_CASE("SplitLayout nested declarations copy normally and State writeback rec
 
 TEST_CASE("SplitLayout can collapse a growing pane and continue the same drag", "[split]") {
   SplitFixture fixture;
+  fixture.show_separators = GENERATE(true, false);
   fixture.frames = {{}, {}};
   fixture.grows = {Grow(1.0F), Grow(1.0F)};
   TestPlatform platform;
   UiWindow window{SplitApp, platform};
-  window.SetWindowMetrics({.viewport = {408.0F, 100.0F}});
+  window.SetWindowMetrics({.viewport = {fixture.show_separators ? 401.0F : 400.0F, 100.0F}});
   window.BuildFrame();
   const Point start = SeparatorPoint(window);
   window.HandlePointerEvent({PointerEventType::Down, 71, start});
@@ -543,7 +691,7 @@ TEST_CASE("SplitLayout measures unbounded cross size after main allocation and p
   SECTION("Preferred panes") { fixed_wrapping_panes = true; }
   TestPlatform platform;
   UiWindow window{WrappingSplitApp, platform};
-  window.SetWindowMetrics({.viewport = {400.0F, 600.0F}});
+  window.SetWindowMetrics({.viewport = {393.0F, 600.0F}});
   window.BuildFrame();
   const auto* column = window.RootNode()->children.front().get();
   REQUIRE(column->children.size() == 2);
@@ -570,7 +718,7 @@ TEST_CASE("SplitLayout vertical allocation resolves intrinsic widths from alloca
   vertical_split_scale = 1.0F;
   TestPlatform platform;
   UiWindow window{VerticalIntrinsicSplitApp, platform};
-  window.SetWindowMetrics({.viewport = {500.0F, 400.0F}});
+  window.SetWindowMetrics({.viewport = {500.0F, 393.0F}});
   window.BuildFrame();
   const auto* split = window.RootNode()->children.front()->children.front().get();
   REQUIRE(split->bounds.width == Catch::Approx(392.0F));
@@ -584,7 +732,7 @@ TEST_CASE("SplitLayout accepts transformed cross-size changes during horizontal 
   wrapping_split_scale = 1.5F;
   TestPlatform platform;
   UiWindow window{WrappingSplitApp, platform};
-  window.SetWindowMetrics({.viewport = {400.0F, 600.0F}});
+  window.SetWindowMetrics({.viewport = {393.0F, 600.0F}});
   window.BuildFrame();
   const auto* split = window.RootNode()->children.front()->children.front()->children.front().get();
   const Point start = SeparatorPoint(window);
@@ -600,7 +748,7 @@ TEST_CASE("SplitLayout accepts transformed cross-size changes during vertical dr
   vertical_split_scale = 1.5F;
   TestPlatform platform;
   UiWindow window{VerticalIntrinsicSplitApp, platform};
-  window.SetWindowMetrics({.viewport = {600.0F, 400.0F}});
+  window.SetWindowMetrics({.viewport = {600.0F, 393.0F}});
   window.BuildFrame();
   const auto* split = window.RootNode()->children.front()->children.front().get();
   const Point start = SeparatorPoint(window);

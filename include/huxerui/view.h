@@ -1861,6 +1861,9 @@ public:
   /// Selects the pane arrangement and resize axis. Defaults to Horizontal.
   SplitLayout Orientation(Axis axis) &&;
 
+  /// Shows lines between panes using DividerStyle by default. Hiding them removes the gaps and preserves resizing.
+  SplitLayout ShowSeparators(bool show) &&;
+
   /// Handles one resize proposal. Apply entries together; indices belong to this callback's child order.
   /// Write back both Frame and Grow: a proposal may coordinate other panes or convert growth to fixed sizing.
   /// Programmatic sizing and window resizing do not emit this event; ignored proposals leave sizes unchanged.
@@ -1869,7 +1872,11 @@ public:
   }
 
 private:
+  void UpdateConfiguration();
+
   std::vector<View> children_;
+  Axis axis_ = Axis::Horizontal;
+  bool show_separators_ = true;
 };
 
 /// Tab placements insert within the target's group. Edge placements put the panel in a new pane beside that group.
@@ -2082,6 +2089,9 @@ public:
   /// Custom bars own selection, closing, and keyboard and accessibility behavior. Only their explicitly bound
   /// drop targets accept docking within the bar. An empty factory restores the built-in tabs for every group.
   DockLayout TabBar(std::function<View(const DockTabBarContext&)> factory) &&;
+
+  /// Shows lines at all splits using DividerStyle by default. Hiding them removes the gaps and preserves resizing.
+  DockLayout ShowSeparators(bool show) &&;
 
   /// Allows panel transfers between layouts that share a workspace ID in the same application.
   /// Use a stable, distinct layout ID for each participating DockLayout. A receiving layout must handle

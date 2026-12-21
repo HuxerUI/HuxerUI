@@ -44,11 +44,13 @@ The snapshot retains row declarations, resolved labels, controlled values, paren
 
 ## Split and docking layouts
 
-`SplitLayout` resizes ordinary panes by flattening child groups, skipping empty views, inserting themed separators (up to 8 DIPs, axis resize cursor, `SemanticRole::Separator` with range/adjustment actions), and clipping pane contents. `DockLayout` arranges declared `DockItem` panels under a controlled immutable `DockTree` value built on [Navigation](navigation.md) and [Drag and drop](drag-and-drop.md).
+`SplitLayout` resizes ordinary panes by flattening child groups, skipping empty views, inserting themed separators, and clipping pane contents. `DockLayout` arranges declared `DockItem` panels under a controlled immutable `DockTree` value built on [Navigation](navigation.md) and [Drag and drop](drag-and-drop.md).
 
 A `DockTree` tab group requires nonempty unique panel IDs and a member selection; a split requires at least two nonempty regions. Panel IDs are unique across the tree and must have matching `DockItem` declarations, though declared panels may be absent from the tree and an empty workspace is valid. `DockTree::With()` applies only `Frame` (merging populated fields) and `Grow` (last wins) left to right using View validation rules. Tree edits return new values, and application code may remove any panel regardless of whether its declaration shows a close affordance.
 
 ### Shared sizing and resize proposals
+
+Both layouts resolve `DividerStyle` from the nearest theme. Only its thickness consumes layout space, clamped to the available main-axis budget and set to zero for hidden lines. The resize handle stays centered on the boundary and spans up to 8 DIPs independently of the line thickness. A thin line lets the handle overlap both pane edges. A thick line can paint outside the handle. Handles follow both panes in paint order so they receive pointer input first, stay inside their split, and share narrow interior panes at the midpoint. Hiding the line preserves the adjustable handle, axis resize cursor, keyboard focus, and `SemanticRole::Separator` with its range and adjustment actions.
 
 | Configuration | Owner and extent |
 | --- | --- |

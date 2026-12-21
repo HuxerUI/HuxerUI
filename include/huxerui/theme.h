@@ -187,10 +187,15 @@ struct ChipStyle {
   bool operator==(const ChipStyle&) const = default;
 };
 
+/// Shared line appearance for Divider and the pane separators in SplitLayout and DockLayout.
 struct DividerStyle {
+  /// Color of the line.
   Color color = Color::Rgb(31, 35, 40, 0.12F);
+
+  /// Line thickness in logical pixels. This does not set the resize handle's hit area.
   float thickness = 1.0F;
 
+  /// Returns the default Huxer Design divider style.
   static DividerStyle Default();
 
   bool operator==(const DividerStyle&) const = default;

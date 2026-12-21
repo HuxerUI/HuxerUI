@@ -23,6 +23,7 @@ struct DockFixture {
   State<int> edits;
   std::vector<DockTree> changes;
   std::function<View(const DockTabBarContext&)> tab_bar;
+  bool show_separators = true;
   bool accept = true;
   bool declare_editor = true;
 };
@@ -47,6 +48,7 @@ View DockApp() {
     items.emplace_back("editor", "Editor", Scope(EditorBody));
   }
   return DockLayout(std::move(items), tree)
+      .ShowSeparators(fixture->show_separators)
       .OnChanged([tree](DockTree next) {
         fixture->changes.push_back(next);
         if (fixture->accept) {
@@ -205,19 +207,58 @@ TEST_CASE("DockLayout retains panel state until the item declaration is removed"
   REQUIRE(reopened->id != editor->id);
 }
 
-TEST_CASE("DockLayout resizes the current nested branch without replacing other edits", "[dock]") {
+TEST_CASE("DockLayout joins panels without losing the resize handle over interactive content", "[dock]") {
   DockFixture state;
-  state.initial = state.initial.Dock("console", "editor", DockPlacement::Bottom);
+  state.show_separators = GENERATE(true, false);
+  state.tab_bar = [](const DockTabBarContext&) { return View{}; };
   TestPlatform platform;
   UiWindow window{DockApp, platform};
   window.SetWindowMetrics({.viewport = {680.0F, 420.0F}});
   window.BuildFrame();
+  const float edge = state.show_separators ? 241.0F : 240.0F;
+  const auto editor = Bounds(window, SemanticRole::Button, "Edits: 0");
+  REQUIRE(editor.x == edge);
+  REQUIRE(editor.width == 680.0F - edge);
+  const auto handle = Bounds(window, SemanticRole::Separator, "");
+  REQUIRE(handle.width == 8.0F);
+  const Point start{edge + 3.0F, Center(editor).y};
+  window.HandlePointerEvent({PointerEventType::Down, 41, start});
+  window.HandlePointerEvent({PointerEventType::Up, 41, start + Point{20.0F, 0.0F}});
+  window.BuildFrame();
+  REQUIRE(state.changes.size() == 1);
+  REQUIRE(state.tree->Children()[0].GetFrame().width == 260.0F);
+  REQUIRE(Bounds(window, SemanticRole::Button, "Edits: 0").x == edge + 20.0F);
+  ClickAt(window, {edge + 25.0F, start.y});
+  window.BuildFrame();
+  REQUIRE(FindSemantic(window, SemanticRole::Button, "Edits: 1").has_value());
+}
+
+TEST_CASE("DockLayout resizes the current nested branch without replacing other edits", "[dock]") {
+  DockFixture state;
+  state.show_separators = GENERATE(true, false);
+  state.initial = state.initial.Dock("console", "editor", DockPlacement::Bottom);
+  static constexpr DividerStyle divider{Color::Rgb(23, 141, 85), 4.0F};
+  TestPlatform platform;
+  UiWindow window{[]() -> View {
+    return Theme {ThemeDefinition{}.Set(divider), DockApp()};
+  }, platform};
+  window.SetWindowMetrics({.viewport = {680.0F, 420.0F}});
+  const auto& scene = window.BuildFrame();
   const auto nested = std::ranges::find_if(window.LastCommit().semantic_frame->nodes, [](const SemanticNode& node) {
     return node.role == SemanticRole::Separator && node.bounds.width > node.bounds.height;
   });
   REQUIRE(nested != window.LastCommit().semantic_frame->nodes.end());
   const auto initial = *nested;
-  const Point start = Center(initial.bounds);
+  REQUIRE(initial.bounds.x == (state.show_separators ? 244.0F : 240.0F));
+  REQUIRE(initial.bounds.height == 8.0F);
+  if (state.show_separators) {
+    REQUIRE(FindPresentedRectWithColor(scene, divider.color, Size{4, 420}) == Rect{240, 0, 4, 420});
+    REQUIRE(FindPresentedRectWithColor(scene, divider.color, Size{436, 4}) ==
+            Rect{244, initial.bounds.y + 2.0F, 436, 4});
+  } else {
+    REQUIRE_FALSE(FindPresentedRectWithColor(scene, divider.color));
+  }
+  const Point start = Center(initial.bounds) + Point{0.0F, 3.0F};
   REQUIRE(initial.range.has_value());
   window.HandlePointerEvent({PointerEventType::Down, 30, start});
   state.tree = state.tree->Select("search");

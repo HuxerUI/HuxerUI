@@ -225,6 +225,7 @@ namespace {
 struct DockRegion {
   std::size_t first_view = 0;
   bool has_bar = false;
+  float separator_thickness = 0.0F;
   std::shared_ptr<detail::SplitSession> split;
   std::vector<DockRegion> children;
 };
@@ -351,7 +352,7 @@ private:
         panes.push_back({child.GetFrame(), child.GetGrow()});
       }
       auto geometry = detail::MeasureSplit(
-          *axis, constraints, std::move(panes), [&](std::size_t index, Constraints limits) {
+          *axis, constraints, region.separator_thickness, std::move(panes), [&](std::size_t index, Constraints limits) {
             const DockTree& child = children[index];
             return MeasureRegion(context, node, child, region.children[index],
                                  detail::ResolveFrameConstraints(child.GetFrame(), limits), {}, nullptr, splits);
@@ -369,11 +370,7 @@ private:
           );
           offset += extent;
           if (index + 1 < children.size()) {
-            const Rect bounds = geometry.Region(offset, geometry.separator);
-            // Each separator immediately precedes the next region in flat child order.
-            auto& separator = node.ChildAt(region.children[index + 1].first_view - 1);
-            context.Measure(separator, {bounds.width, bounds.width, bounds.height, bounds.height});
-            result->Place(separator, origin + Point{bounds.x, bounds.y});
+            geometry.PlaceSeparator(context, *result, node.ChildAt(region.first_view + index), index, offset, origin);
             offset += geometry.separator;
           }
         }
@@ -711,6 +708,7 @@ struct detail::DockConfiguration {
   std::shared_ptr<const std::vector<DockItem>> items;
   std::shared_ptr<const DockTree> tree;
   std::function<View(const DockTabBarContext&)> tab_bar{};
+  bool show_separators = true;
   std::optional<DockWorkspaceAssignment> workspace{};
 
   static const ModifierDescriptor& Descriptor();
@@ -805,6 +803,7 @@ View detail::DockConfiguration::Compose(bool accepts_transfers, bool can_detach)
   const std::shared_ptr<DockSession> session = UseState(std::make_shared<DockSession>());
   const MenuHandle menu = UseMenu();
   const auto& theme = UseTheme();
+  const auto divider = ResolveStyle(CurrentEnvironment(), DefaultDividerStyle, theme);
   auto plan = std::make_shared<DockPlan>();
   const auto previous = session->committed;
   const bool compatible = previous && previous->workspace == workspace && SameTopology(*previous->tree, *tree);
@@ -825,7 +824,6 @@ View detail::DockConfiguration::Compose(bool accepts_transfers, bool can_detach)
   std::vector<std::size_t> path;
   const auto append = [&](auto&& self, const DockTree& region, const DockRegion* previous_region) -> DockRegion {
     DockRegion binding;
-    binding.first_view = views.size();
     if (const auto axis = region.SplitAxis()) {
       binding.split = previous_region ? previous_region->split : std::make_shared<SplitSession>();
       if (!previous_region) {
@@ -851,17 +849,21 @@ View detail::DockConfiguration::Compose(bool accepts_transfers, bool can_detach)
         };
       }
       for (std::size_t index = 0; index < region.Children().size(); ++index) {
-        if (index > 0) {
-          views.push_back(MakeSplitSeparator(binding.split, index - 1, *axis, theme.colors.outline));
-        }
         path.push_back(index);
         binding.children.push_back(self(self, region.Children()[index],
                                        previous_region ? &previous_region->children[index] : nullptr));
         path.pop_back();
       }
+      // Hit testing visits later siblings first. Each handle must win over both adjacent pane edges.
+      binding.first_view = views.size();
+      binding.separator_thickness = show_separators ? divider.thickness : 0.0F;
+      for (std::size_t index = 0; index + 1 < binding.children.size(); ++index) {
+        views.push_back(MakeSplitSeparator(binding.split, index, *axis, divider.color));
+      }
       return binding;
     }
 
+    binding.first_view = views.size();
     const auto panels = region.Panels();
     DockTabBarBinding bar_binding{session, plan, panels, region.Selected(), menu, theme.colors};
     if (tab_bar) {
@@ -951,6 +953,13 @@ DockLayout::DockLayout(std::vector<DockItem> items, DockTree tree)
 DockLayout DockLayout::TabBar(std::function<View(const DockTabBarContext&)> factory) && {
   auto configuration = std::make_shared<detail::DockConfiguration>(*configuration_);
   configuration->tab_bar = std::move(factory);
+  SetConfiguration(std::move(configuration));
+  return std::move(*this);
+}
+
+DockLayout DockLayout::ShowSeparators(bool show) && {
+  auto configuration = std::make_shared<detail::DockConfiguration>(*configuration_);
+  configuration->show_separators = show;
   SetConfiguration(std::move(configuration));
   return std::move(*this);
 }

@@ -26,7 +26,7 @@ using Pane = detail::SplitPaneMetrics;
 using detail::SplitGeometry;
 using detail::SplitSession;
 
-constexpr float separator_extent = 8.0F;
+constexpr float resize_handle_extent = 8.0F;
 constexpr float adjustment_step = 10.0F;
 constexpr float geometry_tolerance = 0.001F;
 
@@ -162,7 +162,7 @@ bool SameConfiguration(const std::vector<Pane>& left, const std::vector<Pane>& r
 }
 
 std::pair<float, float> ResizeRange(const SplitGeometry& geometry, std::size_t index) {
-  if (!geometry.bounded || !geometry.enabled || index + 1 >= geometry.panes.size()) {
+  if (!geometry.bounded || index + 1 >= geometry.panes.size()) {
     return {};
   }
   const Pane& left = geometry.panes[index];
@@ -268,6 +268,7 @@ struct SplitBinding {
   struct Value {
     std::size_t count;
     Axis axis;
+    float separator_thickness;
     bool operator==(const Value&) const = default;
   };
 };
@@ -301,20 +302,20 @@ public:
       const auto& content = static_cast<const detail::MountedNode&>(node.ChildAt(index).ChildAt(0));
       panes.push_back({content.properties.frame, Grow(content.GrowFactor()), content.identity});
     }
-    auto geometry = detail::MeasureSplit(binding.axis, constraints, std::move(panes),
+    auto geometry = detail::MeasureSplit(binding.axis, constraints, binding.separator_thickness, std::move(panes),
         [&](std::size_t index, Constraints limits) { return context.Measure(node.ChildAt(index), limits); });
     LayoutResult result;
     float offset = 0.0F;
-    const auto place = [&](ViewNode& child, float extent) {
+    for (std::size_t index = 0; index < binding.count; ++index) {
+      auto& child = node.ChildAt(index);
+      const float extent = geometry.panes[index].extent;
       const Rect bounds = geometry.Region(offset, extent);
       context.Measure(child, {bounds.width, bounds.width, bounds.height, bounds.height});
       result.Place(child, {bounds.x, bounds.y});
       offset += extent;
-    };
-    for (std::size_t index = 0; index < binding.count; ++index) {
-      place(node.ChildAt(index), geometry.panes[index].extent);
       if (index + 1 < binding.count) {
-        place(node.ChildAt(binding.count + index), geometry.separator);
+        geometry.PlaceSeparator(context, result, node.ChildAt(binding.count + index), index, offset);
+        offset += geometry.separator;
       }
     }
     result.SetSize(geometry.size);
@@ -375,7 +376,7 @@ public:
     InvalidatePaint();
   }
 
-  PaintInvalidation PrepareGeometry(ViewNode&, TextMeasurer&) override {
+  PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
     ValidateDrag();
     const auto range = ResizeRange(Geometry(), behavior_.index);
     const float value = behavior_.index < Geometry().panes.size() ? Geometry().panes[behavior_.index].extent : 0.0F;
@@ -385,6 +386,12 @@ public:
     if (range_ != next) {
       range_ = next;
       InvalidateSemantics();
+    }
+    // Visibility can change while the handle keeps exactly the same size.
+    const Rect line = node.Cache<Rect>();
+    if (line_ != line) {
+      line_ = line;
+      return PaintInvalidation::Foreground;
     }
     return PaintInvalidation::None;
   }
@@ -496,16 +503,10 @@ public:
     return true;
   }
 
-  void PaintAboveContent(const ViewNode& node, PaintContext& context) const override {
-    Rect line = node.Bounds();
-    if (Geometry().axis == Axis::Horizontal) {
-      line.x += (line.width - std::min(1.0F, line.width)) * 0.5F;
-      line.width = std::min(1.0F, line.width);
-    } else {
-      line.y += (line.height - std::min(1.0F, line.height)) * 0.5F;
-      line.height = std::min(1.0F, line.height);
+  void PaintAboveContent(const ViewNode&, PaintContext& context) const override {
+    if (!line_.IsEmpty()) {
+      context.DrawRect(line_, behavior_.color);
     }
-    context.DrawRect(line, behavior_.color);
   }
 
 private:
@@ -523,7 +524,7 @@ private:
 
   bool Adjustable() const {
     const auto range = ResizeRange(Geometry(), behavior_.index);
-    return range.second > range.first;
+    return Geometry().enabled && range.second > range.first;
   }
 
   void ValidateDrag() {
@@ -583,6 +584,7 @@ private:
     }
   }
   SeparatorBehavior behavior_;
+  Rect line_{};
   SemanticRange range_{};
   std::optional<Drag> drag_;
 };
@@ -605,6 +607,7 @@ struct SplitConfiguration {
   static const detail::ModifierDescriptor& Descriptor();
   std::vector<View> children;
   Axis axis;
+  bool show_separators;
 };
 
 View ComposeSplit(const SplitConfiguration& configuration) {
@@ -612,7 +615,7 @@ View ComposeSplit(const SplitConfiguration& configuration) {
   session->propose = [events = UseEvents()](std::vector<SplitChange> changes) {
     events.Emit<SplitEvents::Changed>(std::move(changes));
   };
-  const auto& theme = detail::ResolveThemeSpec(detail::CurrentEnvironment());
+  const auto divider = detail::ResolveStyle(detail::CurrentEnvironment(), detail::DefaultDividerStyle, UseTheme());
   std::vector<View> children;
   for (View child : configuration.children) {
     if (child) {
@@ -628,10 +631,10 @@ View ComposeSplit(const SplitConfiguration& configuration) {
   const std::size_t count = children.size();
   for (std::size_t index = 0; index + 1 < count; ++index) {
     // Unkeyed private layout nodes cannot collide with application pane keys or pane layout types.
-    children.push_back(detail::MakeSplitSeparator(session, index, configuration.axis, theme.colors.outline));
+    children.push_back(detail::MakeSplitSeparator(session, index, configuration.axis, divider.color));
   }
   return SplitArrangement(std::move(children))
-      .LayoutValue<SplitBinding>({count, configuration.axis})
+      .LayoutValue<SplitBinding>({count, configuration.axis, configuration.show_separators ? divider.thickness : 0.0F})
       .With(SplitOwner{session}, ClipChildren{});
 }
 
@@ -652,7 +655,26 @@ Rect detail::SplitGeometry::Region(float offset, float extent) const {
   return axis == Axis::Horizontal ? Rect{offset, 0.0F, extent, size.height} : Rect{0.0F, offset, size.width, extent};
 }
 
-SplitGeometry detail::MeasureSplit(Axis axis, Constraints constraints, std::vector<SplitPaneMetrics> panes,
+void detail::SplitGeometry::PlaceSeparator(LayoutContext& context, LayoutResult& result, ViewNode& handle,
+                                           std::size_t index, float offset, Point origin) const {
+  const auto [minimum, maximum] = ResizeRange(*this, index);
+  // A negative reach centers the handle inside a thicker line. Paint may extend beyond the handle.
+  const float reach = maximum > minimum ? (resize_handle_extent - separator) * 0.5F : 0.0F;
+  // Adjacent handles share a narrow pane without covering each other or crossing the split's outer edges.
+  const float before = std::min(reach, panes[index].extent * (index == 0 ? 1.0F : 0.5F));
+  const float after = std::min(reach, panes[index + 1].extent * (index + 2 == panes.size() ? 1.0F : 0.5F));
+  const Rect bounds = Region(offset - before, before + separator + after);
+  // A zero-width focusable handle would still intercept clicks exactly on the shared edge.
+  if (bounds.IsEmpty()) {
+    return;
+  }
+  context.Measure(handle, {bounds.width, bounds.width, bounds.height, bounds.height});
+  handle.Cache<Rect>() = Region(before, separator);
+  result.Place(handle, origin + Point{bounds.x, bounds.y});
+}
+
+SplitGeometry detail::MeasureSplit(Axis axis, Constraints constraints, float separator_thickness,
+                                   std::vector<SplitPaneMetrics> panes,
                                    const std::function<Size(std::size_t, Constraints)>& measure_pane) {
   SplitGeometry geometry;
   geometry.axis = axis;
@@ -662,8 +684,9 @@ SplitGeometry detail::MeasureSplit(Axis axis, Constraints constraints, std::vect
   geometry.bounded = std::isfinite(main_limit);
   const auto count = geometry.panes.size();
   const float gaps = count > 1 ? static_cast<float>(count - 1) : 0.0F;
-  geometry.separator =
-      geometry.bounded && gaps > 0.0F ? std::min(separator_extent, main_limit / gaps) : separator_extent;
+  if (gaps > 0.0F && std::isfinite(separator_thickness) && separator_thickness > 0.0F) {
+    geometry.separator = std::min(separator_thickness, main_limit / gaps);
+  }
   geometry.available = geometry.bounded ? std::max(0.0F, main_limit - geometry.separator * gaps) : 0.0F;
   Constraints natural = constraints.Loose();
   if (axis == Axis::Horizontal) {
@@ -743,15 +766,26 @@ View detail::MakeSplitSeparator(std::shared_ptr<SplitSession> session, std::size
 SplitLayout::SplitLayout(std::vector<View> children)
     : detail::TypedView<SplitLayout>(std::make_shared<detail::ViewSpec>(detail::NodeKind::Scope)),
       children_(std::move(children)) {
-  SetModifier(detail::MakeModifierSpec(SplitConfiguration{children_, Axis::Horizontal}));
+  UpdateConfiguration();
 }
 
 SplitLayout SplitLayout::Orientation(Axis axis) && {
   if (axis != Axis::Horizontal && axis != Axis::Vertical) {
     throw std::invalid_argument("HuxerUI SplitLayout orientation is invalid");
   }
-  SetModifier(detail::MakeModifierSpec(SplitConfiguration{children_, axis}));
+  axis_ = axis;
+  UpdateConfiguration();
   return std::move(*this);
+}
+
+SplitLayout SplitLayout::ShowSeparators(bool show) && {
+  show_separators_ = show;
+  UpdateConfiguration();
+  return std::move(*this);
+}
+
+void SplitLayout::UpdateConfiguration() {
+  SetModifier(detail::MakeModifierSpec(SplitConfiguration{children_, axis_, show_separators_}));
 }
 
 } // namespace huxerui
