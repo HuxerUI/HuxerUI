@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -178,10 +179,18 @@ struct Film {
 };
 
 struct FormArt {
+  struct Thumbnail {
+    huxerui::Size size{};
+    huxerui::Bitmap image;
+  };
+
   std::size_t index;
   std::size_t palette;
   huxerui::Bitmap lighting;
+  std::shared_ptr<Thumbnail> thumbnail = std::make_shared<Thumbnail>();
 };
+
+using FormCache = std::array<std::optional<FormArt>, 3>;
 
 // Keep durable edits above the page switch. Gestures, dialogs and playback belong to the visible page.
 struct Gallery {
@@ -196,6 +205,7 @@ struct Gallery {
   huxerui::State<Album> album;
   huxerui::State<std::size_t> project;
   std::array<huxerui::State<Film>, 2> films;
+  std::shared_ptr<FormCache> forms;
   float width;
   float height;
 

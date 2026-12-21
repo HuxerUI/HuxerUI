@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -474,7 +475,8 @@ View App() {
   Gallery gallery{
       page, sample, reveal, UseState<std::size_t>(0), UseState<std::size_t>(0), UseState(true),
       UseState(Visit{}), UseState(Trip{}), UseState(Album{}), UseState<std::size_t>(0),
-      {UseState(NewFilm(false)), UseState(NewFilm(true))}, size.width, size.height,
+      {UseState(NewFilm(false)), UseState(NewFilm(true))}, UseState(std::make_shared<FormCache>()),
+      size.width, size.height,
   };
   Lifecycle([page, sample, reveal] {
     if (sample->has_value() && examples[static_cast<std::size_t>(sample->value())].page != page) {

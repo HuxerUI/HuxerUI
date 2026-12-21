@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <memory>
 #include <numbers>
 #include <utility>
 
@@ -229,12 +228,6 @@ View Form(const FormArt& art, const std::string& title, float progress) {
 
 [[huxerui::composable]]
 View FormThumbnail(const FormArt& art) {
-  struct Thumbnail {
-    Size size;
-    std::size_t palette;
-    Bitmap image;
-  };
-  const std::shared_ptr<Thumbnail> thumbnail = UseState(std::make_shared<Thumbnail>());
   const float density = UseService<Resources>()->Configuration().display_scale;
   return Canvas([=](PaintContext& paint, Size size) {
     if (size.width <= 0 || size.height <= 0) return;
@@ -243,15 +236,16 @@ View FormThumbnail(const FormArt& art) {
       PaintForm(target, art, 0.35F);
       target.PopTransform();
     };
-    if (thumbnail->size != size || thumbnail->palette != art.palette || thumbnail->image.Scale() != density) {
+    auto& thumbnail = *art.thumbnail;
+    if (thumbnail.size != size || thumbnail.image.Scale() != density) {
       auto image = Bitmap::Render(size, density, draw);
       if (!image.Succeeded()) {
         draw(paint, size);
         return;
       }
-      *thumbnail = {size, art.palette, std::move(image).Value()};
+      thumbnail = {size, std::move(image).Value()};
     }
-    paint.DrawImage(thumbnail->image, {0, 0, size.width, size.height});
+    paint.DrawImage(thumbnail.image, {0, 0, size.width, size.height});
   });
 }
 

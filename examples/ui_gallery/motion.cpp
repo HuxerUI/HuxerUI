@@ -50,11 +50,9 @@ struct Change {
 
 enum class Playback { Paused, Entrance, Sequence };
 
-using Forms = std::array<std::optional<FormArt>, 3>;
-
 struct Player {
   State<Film> film;
-  std::shared_ptr<Forms> forms;
+  std::shared_ptr<FormCache> forms;
   float width;
   State<float> clock;
   State<std::size_t> selected;
@@ -63,7 +61,7 @@ struct Player {
   State<std::vector<Change>> undo;
   State<std::vector<Change>> redo;
 
-  // Keep each scene's lighting across navigation replacements, but only for its current palette.
+  // A palette change replaces both the lighting and the thumbnail for this scene.
   const FormArt& Art(std::size_t index) const {
     auto& art = (*forms)[index];
     const auto palette = film->clips[index].palette;
@@ -369,9 +367,8 @@ View Timeline(Gallery gallery, Player player) {
 View Studio(Gallery gallery, State<Film> film, bool forms) {
   const std::size_t selected = Index(film->time);
   const bool replay = film->time == selected * clip_length;
-  const std::shared_ptr<Forms> artwork = UseState(forms ? std::make_shared<Forms>() : nullptr);
   const Player player{
-      film, artwork, PreviewWidth(gallery), UseState(film->time), UseState(selected),
+      film, forms ? gallery.forms : nullptr, PreviewWidth(gallery), UseState(film->time), UseState(selected),
       UseState(replay ? Playback::Entrance : Playback::Paused), UseState(0),
       UseState(std::vector<Change>{}), UseState(std::vector<Change>{}),
   };
