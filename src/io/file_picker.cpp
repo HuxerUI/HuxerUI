@@ -932,6 +932,10 @@ IoResult<RandomAccessStream> FileReferenceBackend::OpenRandomAccessSync(FileAcce
   return IoResult<RandomAccessStream>(ReferenceError(IoErrorCode::Unsupported, "synchronous random-access file open"));
 }
 
+IoResult<BufferReference> FileReferenceBackend::MapReadOnlySync() {
+  return IoResult<BufferReference>(ReferenceError(IoErrorCode::Unsupported, "read-only file mapping"));
+}
+
 IoResult<Bytes> FileReferenceBackend::ReadBytesSync() {
   return IoResult<Bytes>(ReferenceError(IoErrorCode::Unsupported, "synchronous file read"));
 }
@@ -1068,6 +1072,11 @@ IoResult<RandomAccessStream> FileReference::OpenRandomAccess(FileAccessMode acce
   return detail::RunReferenceSync(
       backend_, detail::ReferenceFileError(type_, access == FileAccessMode::ReadOnly || can_write_),
       [access, mode](detail::FileReferenceBackend& backend) { return backend.OpenRandomAccessSync(access, mode); });
+}
+
+IoResult<BufferReference> FileReference::MapReadOnly() const {
+  return detail::RunReferenceSync(
+      backend_, detail::ReferenceFileError(type_), &detail::FileReferenceBackend::MapReadOnlySync);
 }
 
 IoResult<Bytes> FileReference::ReadBytes() const {

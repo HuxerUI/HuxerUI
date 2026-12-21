@@ -45,6 +45,6 @@ Create libraries with `--build-system cmake,mcpp` (the library default) so consu
 - Navigation, windows, custom chrome, menu bar, multi-window, activation, tray, global shortcuts: [navigation-and-window.md](references/navigation-and-window.md)
 - Resources, locale/shaping, clipboard, `Bytes`/`Uri`/`File`/streams, `FilePicker`, `HttpClient`: [resources-files-network.md](references/resources-files-network.md)
 - Local OS notifications and native templates: [local-notifications.md](references/local-notifications.md)
-- Non-visual native services (`PlatformModule`), embedded native controls (`PlatformView`), and platform utilities (`android/jni.h` `OpenSeekableFileDescriptor`, `GetPlatformWindow`, `BufferReference`, `windows/installer.h`): [platform-modules.md](references/platform-modules.md), [platform-views.md](references/platform-views.md), [platform-interop.md](references/platform-interop.md)
+- Non-visual native services (`PlatformModule`), embedded native controls (`PlatformView`), and platform utilities (`android/jni.h` `OpenFileDescriptor`, `GetPlatformWindow`, `BufferReference`, `windows/installer.h`): [platform-modules.md](references/platform-modules.md), [platform-views.md](references/platform-views.md), [platform-interop.md](references/platform-interop.md)
 - Official ecosystem libraries (when to reuse `HuxerUI/Lib-*` instead of building from scratch): [official-libraries.md](references/official-libraries.md)
 - Header and symbol lookup: [api-index.md](references/api-index.md)

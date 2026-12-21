@@ -115,6 +115,7 @@ TEST_CASE("MacFileReferenceReadsImportsAndReplacesCoordinatedFiles") {
     REQUIRE(reference.Size() == 7);
     REQUIRE(reference.ContentType() == "text/plain");
     REQUIRE(reference.CanWrite());
+    REQUIRE(reference.MapReadOnly().Error().code == IoErrorCode::Unsupported);
 
     TestPlatform platform(DispatchToMainQueue);
     UiWindow runtime(MacFileReferenceApp, platform);

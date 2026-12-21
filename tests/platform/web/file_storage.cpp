@@ -36,6 +36,10 @@ std::string CheckRandomAccess(const std::string& persistent_path, const std::str
   if (!stream.WriteAt(0, bytes).Succeeded() || !stream.Close().Succeeded()) {
     return "MEMFS random-access write or close failed";
   }
+  const auto mapped = memory.MapReadOnly();
+  if (mapped.Succeeded() || mapped.Error().code != IoErrorCode::Unsupported) {
+    return "MEMFS must reject file mappings";
+  }
   const auto result = memory.ReadString();
   return result.Succeeded() && result.Value() == contents ? "" : "MEMFS random-access write changed the bytes";
 }

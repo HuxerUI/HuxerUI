@@ -4,6 +4,7 @@
 
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <optional>
@@ -33,12 +34,14 @@ void VerifySynchronousReference(const huxerui::FileReference& reference, bool re
   using namespace huxerui;
   auto input = reference.OpenRead();
   auto random = reference.OpenRandomAccess();
-  auto descriptor = android::OpenSeekableFileDescriptor(reference);
+  auto mapped = reference.MapReadOnly();
+  auto descriptor = android::OpenFileDescriptor(reference);
   if (revoked) {
     auto content = reference.ReadString();
     Require(!input.Succeeded() && input.Error().code == IoErrorCode::PermissionDenied &&
                 !content.Succeeded() && content.Error().code == IoErrorCode::PermissionDenied &&
                 !random.Succeeded() && random.Error().code == IoErrorCode::PermissionDenied &&
+                !mapped.Succeeded() && mapped.Error().code == IoErrorCode::PermissionDenied &&
                 !descriptor.Succeeded() && descriptor.Error().code == IoErrorCode::PermissionDenied,
             "Synchronous operations must observe revoked provider access");
     return;
@@ -60,16 +63,20 @@ void VerifySynchronousReference(const huxerui::FileReference& reference, bool re
   if (sequential) {
     Require(!random.Succeeded() && random.Error().code == IoErrorCode::Unsupported,
             "Synchronous random access must reject a sequential document");
+    Require(!mapped.Succeeded() && mapped.Error().code == IoErrorCode::Unsupported,
+            "Mapping must reject sequential and reliable documents");
     Require(!descriptor.Succeeded() && descriptor.Error().code == IoErrorCode::Unsupported,
             "The descriptor bridge must reject a sequential or reliable document");
   } else {
     const Bytes tail{std::byte{'e'}, std::byte{'n'}, std::byte{'t'}};
+    Require(mapped.Succeeded() && std::ranges::equal(mapped->AsBytes(), expected),
+            "Mapping must use the opened document length even without provider size metadata");
     buffer.resize(3);
     Require(random.Succeeded() && random.Value().Size().Value() == 7 &&
                 random.Value().ReadAt(4, buffer).Value() == 3 &&
                 buffer == tail && random.Value().Close().Succeeded(),
             "Synchronous random access must read at the requested offset and close a seekable document");
-    auto write = android::OpenSeekableFileDescriptor(reference, FileAccessMode::ReadWrite);
+    auto write = android::OpenFileDescriptor(reference, FileAccessMode::ReadWrite);
     Require(!write.Succeeded() && write.Error().code == IoErrorCode::PermissionDenied,
             "The descriptor bridge must respect a read-only capability");
     buffer.assign(3, std::byte{});
@@ -169,11 +176,11 @@ extern "C" JNIEXPORT jstring JNICALL Java_org_huxerui_HuxerUIFileReferenceTest_v
     auto reference = detail::CreateAndroidFileReference(
         vm, environment, context, {.name = "access-check.txt", .can_write = true},
         android::JavaStringToUtf8(environment, uri));
-    auto read = android::OpenSeekableFileDescriptor(reference);
+    auto read = android::OpenFileDescriptor(reference);
     Require(!read.Succeeded() && read.Error().code == IoErrorCode::Unsupported,
             "A read-only descriptor must not expose write access");
     for (const auto mode : {FileOpenMode::OpenExisting, FileOpenMode::TruncateExisting}) {
-      auto write = android::OpenSeekableFileDescriptor(reference, FileAccessMode::ReadWrite, mode);
+      auto write = android::OpenFileDescriptor(reference, FileAccessMode::ReadWrite, mode);
       Require(!write.Succeeded() && write.Error().code == IoErrorCode::Unsupported,
               "A read-write descriptor must support reading and writing");
     }

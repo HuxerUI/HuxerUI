@@ -32,7 +32,7 @@ Include `<huxerui/android/jni.h>` for Android C++/JNI bridges and direct native 
   - `android::JavaPlatformPayloadToCpp(JNIEnv*, jobject)` → `PlatformPayload`
 - **Window view**: `android::GetWindowView(window)` returns a local JNI ref to the hosting `HuxerUIView` on the Android main thread (use and destroy within the current JNI local frame).
 - **Seekable native file descriptors for `content://` `FileReference`s**:
-  - `android::OpenSeekableFileDescriptor(const FileReference& ref, FileAccessMode access = FileAccessMode::ReadOnly, FileOpenMode mode = FileOpenMode::OpenExisting)` → `IoResult<android::FileDescriptor>`.
+  - `android::OpenFileDescriptor(const FileReference& ref, FileAccessMode access = FileAccessMode::ReadOnly, FileOpenMode mode = FileOpenMode::OpenExisting)` → `IoResult<android::FileDescriptor>`.
   - Use when a native C/C++ library (FFmpeg, SQLite, PDFium, archive reader, mmap/pread parser) requires a seekable POSIX `int` fd behind an Android SAF document URI without copying the whole file to cache first.
   - `FileDescriptor` is move-only and retains the provider grant for its lifetime. Call `Get()` for the borrowed fd (`-1` after close/move—never pass to an API that closes the fd itself) and call `Close()` to flush/check provider close errors. Serialize all use, move, and close calls.
   - Supports `FileAccessMode::ReadOnly` and `ReadWrite` (`WriteOnly` returns `Unsupported`; `TruncateExisting` requires `ReadWrite`; `CreateNew` throws `std::invalid_argument`). Non-seekable providers or providers requiring Java close signaling return `Unsupported` (fall back to `FileReference::OpenRead()` / `OpenRandomAccess()` / `ImportToAsync()`). Run on a worker (`RunWorker()` / `WorkerSequence`) when provider open/read may block.
@@ -43,7 +43,7 @@ Include `<huxerui/android/jni.h>` for Android C++/JNI bridges and direct native 
 
 Task<IoResult<Bytes>> ReadHeaderFromDocument(FileReference reference) {
   co_return co_await RunWorker([reference = std::move(reference)]() -> IoResult<Bytes> {
-    auto opened = android::OpenSeekableFileDescriptor(reference, FileAccessMode::ReadOnly);
+    auto opened = android::OpenFileDescriptor(reference, FileAccessMode::ReadOnly);
     if (!opened.Succeeded()) {
       return IoResult<Bytes>::Failure(opened.Error());
     }

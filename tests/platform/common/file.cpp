@@ -2,6 +2,7 @@
 
 #include <huxerui/file.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <concepts>
@@ -227,6 +228,33 @@ TEST_CASE("Random-access file I/O remains bound to the opened file after its pat
   REQUIRE(file.ReadBytes().Value() == Bytes{std::byte{3}});
 }
 
+#if !defined(__EMSCRIPTEN__)
+TEST_CASE("Read-only file mappings preserve bytes and retain slices across path replacement") {
+  TemporaryDirectory temporary;
+  const File root(temporary.Path());
+  const File file = root.Child("映射.bin");
+  REQUIRE(root.MapReadOnly().Error().code == IoErrorCode::IsDirectory);
+  REQUIRE(file.MapReadOnly().Error().code == IoErrorCode::NotFound);
+  REQUIRE(file.WriteBytes({}));
+  REQUIRE(file.MapReadOnly()->AsBytes().empty());
+
+  const Bytes bytes{std::byte{0xEF}, std::byte{0xBB}, std::byte{0xBF}, std::byte{0}, std::byte{0xFF}};
+  REQUIRE(file.WriteBytes(bytes));
+  BufferReference tail;
+  {
+    const auto mapped = file.MapReadOnly();
+    REQUIRE(mapped.Succeeded());
+    REQUIRE(std::ranges::equal(mapped->AsBytes(), bytes));
+    tail = mapped->Slice(3, 2);
+    REQUIRE(tail.AsBytes().data() == mapped->AsBytes().data() + 3);
+  }
+  REQUIRE(file.MoveTo(root.Child("original.bin")));
+  REQUIRE(file.WriteString("replacement"));
+  REQUIRE(tail.AsBytes().front() == std::byte{0});
+  REQUIRE(tail.AsBytes().back() == std::byte{0xFF});
+}
+#endif
+
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 TEST_CASE("Random-access file offsets and lengths exceed 32 bits without a whole-file allocation") {
   TemporaryDirectory temporary;
@@ -240,6 +268,15 @@ TEST_CASE("Random-access file offsets and lengths exceed 32 bits without a whole
   REQUIRE(opened.Value().ReadAt(offset - 1, buffer).Value() == 2);
   REQUIRE(buffer == Bytes{std::byte{0}, std::byte{5}});
   REQUIRE(opened.Value().Close().Succeeded());
+
+  const auto mapped = file.MapReadOnly();
+  if (offset > std::numeric_limits<std::ptrdiff_t>::max()) {
+    REQUIRE(mapped.Error().code == IoErrorCode::TooLarge);
+  } else {
+    REQUIRE(mapped.Succeeded());
+    REQUIRE(mapped->AsBytes().size() == offset + 1);
+    REQUIRE(mapped->AsBytes().back() == std::byte{5});
+  }
 }
 #endif
 

@@ -319,7 +319,7 @@ void CleanupExport(HuxerUIIOSExportPreparation* preparation) {
   });
 }
 
-// Shared local-reference coordination retains this owner beyond the picker and parent reference.
+// The local file backend retains this owner beyond the picker and parent reference.
 // Normal references balance security-scoped access; copied activation files instead own a temporary
 // directory whose cleanup waits until the last reference or pending operation releases it.
 class IosFileAccess final {
@@ -895,7 +895,9 @@ FileReference MakeCopiedIosFileReference(NSURL* url, NSError** error) {
       throw std::runtime_error("HuxerUI could not copy the iOS file reference");
     }
 
-    auto reference = MakeIosReference(copied_url, false, std::make_shared<IosFileAccess>(copied_url, directory));
+    // Only the source needs coordination. The private copy can be mapped until its last reader lets go.
+    auto reference = MakeLocalFileReference(File(MakeString(copied_url.path)), false, {}, {}, {},
+                                            std::make_shared<IosFileAccess>(copied_url, directory));
     return MakeFileReference(
         {.name = MakeString(name), .size = reference.Size(), .content_type = content_type},
         FileReferenceBackend::Of(reference));

@@ -101,7 +101,27 @@ bool CopyFileContents(const File& source, const File& destination) {
 
 `File::OpenRandomAccess()` and `FileReference::OpenRandomAccess()` open a move-only synchronous `RandomAccessStream` on the calling thread (wrap blocking opens and I/O in `RunWorker()` on native platforms). Both default to `FileAccessMode::ReadOnly` and `FileOpenMode::OpenExisting`; `WriteOnly`/`ReadWrite` enable writes, while `CreateNew` and `TruncateExisting` require write access (`FileReference` supports only existing-file modes).
 
-`ReadAt(offset, buffer)` reads into a non-empty span (0 means EOF), `WriteAt(offset, data)` writes the full span (zero-extending past EOF), and `Size()` queries current length (`std::nullopt` if unknown, distinct from cached `FileReference::Size()`). Offsets are 64-bit (`TooLarge` if beyond backend limits). Keep operations on one stream serial, call `Close()` after writes (a backend write error invalidates the stream), and note that opened streams retain any underlying reference grant. Android requires seekable descriptors with compatible close semantics; browser selections and persistent Web paths reject writable random access (`Unsupported`). Android C++ code needing a native fd can include `<huxerui/android/jni.h>` and call `android::OpenSeekableFileDescriptor(reference, access, mode)` (`ReadOnly`/`ReadWrite` for whole-file content URIs), borrowing `Get()` and calling `Close()` when done.
+`ReadAt(offset, buffer)` reads into a non-empty span (0 means EOF), `WriteAt(offset, data)` writes the full span (zero-extending past EOF), and `Size()` queries current length (`std::nullopt` if unknown, distinct from cached `FileReference::Size()`). Offsets are 64-bit (`TooLarge` if beyond backend limits). Keep operations on one stream serial, call `Close()` after writes (a backend write error invalidates the stream), and note that opened streams retain any underlying reference grant. Android requires seekable descriptors with compatible close semantics; browser selections and persistent Web paths reject writable random access (`Unsupported`). Android C++ code needing a native fd can include `<huxerui/android/jni.h>` and call `android::OpenFileDescriptor(reference, access, mode)` (`ReadOnly`/`ReadWrite` for whole-file content URIs), borrowing `Get()` and calling `Close()` when done.
+
+## Read-only file mappings
+
+Use `File::MapReadOnly()` or `FileReference::MapReadOnly()` for direct access to a stable file without copying all its bytes into a heap buffer. Both calls are synchronous. Open large documents and build indexes on a worker since accessing a page for the first time can block.
+
+```cpp
+IoResult<BufferReference> ReadHeader(const FileReference& source) {
+  auto mapped = source.MapReadOnly();
+  if (!mapped.Succeeded()) {
+    return mapped;
+  }
+  return IoResult<BufferReference>(mapped->Slice(0, std::min<std::size_t>(64, mapped->AsBytes().size())));
+}
+```
+
+An empty file yields an empty buffer. Copies and slices retain the entire mapping and any required grant. Keep a `BufferReference` alive while using the span returned by `AsBytes()`.
+
+Keep the backing file unchanged while any view survives, including views held by undo history or background tasks. Truncating the file or losing access to its storage can fault during a later memory read. For editable sources that may change in place, import a private copy before mapping.
+
+Web, coordinated Apple documents, and Android providers that cannot supply a directly mappable file return `Unsupported`. The SDK never substitutes a whole-file read. Use a stream for incremental access or `ImportToAsync()` to stage a local file on a native platform.
 
 ## External files and directories
 
@@ -139,7 +159,7 @@ See [PlatformPayload and HUXP binary envelope](../design/platform-content.md#pla
 
 On Android, `HuxerUIFileReference.fromUri(context, uri)` creates a read-only reference for a readable `content://` file (not a directory; run off the UI thread when blocking; throws `IllegalArgumentException`, `SecurityException`, or `IOException`; never takes or revokes persistent grants) for return via `PlatformPayload.fileReference(reference)`.
 
-On iOS, `+[HUXFileReference copyFromFileURL:error:]` (Swift: `try FileReference.copy(from: url)`) synchronously copies a readable ordinary file into SDK temporary storage with bounded memory before a provider's temporary URL expires, returning a read-only capability whose copy stays alive until the last `FileReference` or stream drops (retaining `fileURL` or `AsFile()` alone does not keep the copy alive).
+On iOS, `+[HUXFileReference copyFromFileURL:error:]` (Swift: `try FileReference.copy(from: url)`) synchronously copies a readable ordinary file into SDK temporary storage with bounded memory before a provider's temporary URL expires. The read-only copy stays alive while a `FileReference`, stream, or mapping retains it. Retaining `fileURL` or `AsFile()` alone does not keep the copy alive.
 
 ### Direct local-path access
 

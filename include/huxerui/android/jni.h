@@ -132,7 +132,7 @@ private:
   explicit FileDescriptor(std::unique_ptr<Impl> impl) noexcept;
   std::unique_ptr<Impl> impl_;
 
-  friend IoResult<FileDescriptor> OpenSeekableFileDescriptor(const FileReference&, FileAccessMode, FileOpenMode);
+  friend IoResult<FileDescriptor> OpenFileDescriptor(const FileReference&, FileAccessMode, FileOpenMode);
 };
 
 /// Opens the whole file behind an existing Android content URI on the calling thread.
@@ -143,7 +143,7 @@ private:
 /// nonseekable descriptors report Unsupported. Use a worker when the provider may block.
 /// @throws std::invalid_argument For invalid or incompatible modes, including CreateNew.
 /// @throws std::logic_error If the file reference was moved from.
-IoResult<FileDescriptor> OpenSeekableFileDescriptor(const FileReference& reference,
+IoResult<FileDescriptor> OpenFileDescriptor(const FileReference& reference,
     FileAccessMode access = FileAccessMode::ReadOnly, FileOpenMode mode = FileOpenMode::OpenExisting);
 
 } // namespace android

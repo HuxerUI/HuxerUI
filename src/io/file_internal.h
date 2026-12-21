@@ -73,6 +73,8 @@ public:
 
   virtual IoResult<RandomAccessStream> OpenRandomAccessSync(FileAccessMode access, FileOpenMode mode);
 
+  virtual IoResult<BufferReference> MapReadOnlySync();
+
   virtual IoResult<Bytes> ReadBytesSync();
 
   virtual IoResult<std::vector<FileReference>> ListChildrenSync();
@@ -174,6 +176,9 @@ void PrepareRandomAccessDescriptor(int descriptor, FileAccessMode access, FileOp
 
 std::uint64_t DescriptorSize(int descriptor);
 
+// Borrows the descriptor for setup. The returned view retains the grant until after unmapping.
+BufferReference MapReadOnlyDescriptor(int descriptor, std::shared_ptr<const void> owner = {});
+
 using ReferenceStreamCoordination = std::function<void(const std::function<void()>&)>;
 
 std::shared_ptr<RandomAccessStreamImpl> MakeRandomAccessStreamImpl(ReferenceDescriptor descriptor,
@@ -229,10 +234,9 @@ void ValidateFileTypeFilter(const std::vector<std::string>& extensions, const st
 
 bool IsValidReferenceChildName(std::string_view name) noexcept;
 
-FileReference MakeLocalFileReference(File file, bool writable,
-                                                   std::optional<std::string> content_type = {},
-                                                   FileReferenceCoordination coordination = {},
-                                                   FileReferenceBookmark bookmark = {});
+FileReference MakeLocalFileReference(File file, bool writable, std::optional<std::string> content_type = {},
+                                     FileReferenceCoordination coordination = {}, FileReferenceBookmark bookmark = {},
+                                     std::shared_ptr<const void> storage = {});
 
 Task<IoResult<std::shared_ptr<FileReferenceBackend>>> MakeLocalDirectoryBackend(File directory);
 

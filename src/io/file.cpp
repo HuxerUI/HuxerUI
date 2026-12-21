@@ -43,6 +43,9 @@
 #include <dirent.h>
 #include <limits.h>
 #include <fcntl.h>
+#if !defined(__EMSCRIPTEN__)
+#include <sys/mman.h>
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -981,8 +984,7 @@ DescriptorInfo GetDescriptorInfo(int descriptor) {
 const std::atomic<bool> never_canceled{false};
 
 template <class T, class Operation>
-IoResult<T> LocalReferenceResult(Operation operation) {
-  constexpr auto failure = "HuxerUI external file operation failed";
+IoResult<T> LocalReferenceResult(Operation operation, const char* failure = "HuxerUI external file operation failed") {
   try {
     return IoResult<T>(operation());
   } catch (const ReferenceFailure& error) {
@@ -1480,6 +1482,41 @@ std::uint64_t DescriptorSize(int descriptor) {
 #endif
 }
 
+#if !defined(__EMSCRIPTEN__)
+BufferReference MapReadOnlyDescriptor(int descriptor, std::shared_ptr<const void> owner) {
+  PrepareRandomAccessDescriptor(descriptor, FileAccessMode::ReadOnly, FileOpenMode::OpenExisting);
+  // Use the opened file's current length. Picker metadata may be stale or unavailable.
+  const auto length = DescriptorSize(descriptor);
+  if (length == 0) {
+    return {};
+  }
+  CheckReference(length <= std::numeric_limits<std::ptrdiff_t>::max(), IoErrorCode::TooLarge);
+  const auto size = static_cast<std::size_t>(length);
+#if defined(_WIN32)
+  const auto file = reinterpret_cast<HANDLE>(_get_osfhandle(descriptor));
+  HANDLE section = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+  CheckReferenceIo(section != nullptr);
+  ReferenceHandle mapping(section);
+  void* address = MapViewOfFile(mapping.Get(), FILE_MAP_READ, 0, 0, size);
+  CheckReferenceIo(address != nullptr);
+  std::shared_ptr<const void> view(address, [owner = std::move(owner)](void* data) {
+    UnmapViewOfFile(data);
+  });
+#else
+  void* address = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, descriptor, 0);
+  if (address == MAP_FAILED) {
+    CheckReference(errno != ENODEV && errno != EINVAL && errno != ENOSYS, IoErrorCode::Unsupported);
+    CheckReference(errno != ENOMEM, IoErrorCode::TooLarge);
+    CheckLocalIo(false);
+  }
+  std::shared_ptr<const void> view(address, [owner = std::move(owner), size](void* data) {
+    munmap(data, size);
+  });
+#endif
+  return BufferReference({static_cast<const std::byte*>(address), size}, std::move(view));
+}
+#endif
+
 // Path-backed grants and application-local copy destinations share this implementation. Apple access
 // owners are retained by coordination_; directory children share anchor_ and the original write limit.
 // AsFile exposes only the stored path; reference I/O still uses coordination and grant-relative access.
@@ -1487,7 +1524,7 @@ class LocalFileReferenceBackend final : public FileReferenceBackend,
                                         public std::enable_shared_from_this<LocalFileReferenceBackend> {
 public:
   LocalFileReferenceBackend(File file, bool writable, FileReferenceCoordination coordination = {},
-                            FileReferenceBookmark bookmark = {});
+                            FileReferenceBookmark bookmark = {}, std::shared_ptr<const void> storage = {});
   ~LocalFileReferenceBackend() override;
 
   FileReference Reference(std::optional<std::string> content_type = {});
@@ -1505,6 +1542,8 @@ public:
   IoResult<OutputStream> OpenWriteSync() override;
 
   IoResult<RandomAccessStream> OpenRandomAccessSync(FileAccessMode access, FileOpenMode mode) override;
+
+  IoResult<BufferReference> MapReadOnlySync() override;
 
   IoResult<Bytes> ReadBytesSync() override;
 
@@ -1564,6 +1603,7 @@ private:
   File file_;
   FileReferenceCoordination coordination_;
   FileReferenceBookmark bookmark_;
+  std::shared_ptr<const void> storage_;
   bool writable_;
   std::shared_ptr<Anchor> anchor_;
   std::string relative_;
@@ -1602,8 +1642,10 @@ struct LocalFileReferenceBackend::Anchor {
 };
 
 LocalFileReferenceBackend::LocalFileReferenceBackend(
-    File file, bool writable, FileReferenceCoordination coordination, FileReferenceBookmark bookmark
-) : file_(std::move(file)), coordination_(std::move(coordination)), bookmark_(std::move(bookmark)), writable_(writable) {
+    File file, bool writable, FileReferenceCoordination coordination, FileReferenceBookmark bookmark,
+    std::shared_ptr<const void> storage
+) : file_(std::move(file)), coordination_(std::move(coordination)), bookmark_(std::move(bookmark)),
+    storage_(std::move(storage)), writable_(writable) {
   const fs::path canonical = fs::canonical(PlatformPath(file_.Path()));
   file_ = File(PublicPath(canonical));
 #if defined(_WIN32)
@@ -1624,8 +1666,9 @@ LocalFileReferenceBackend::LocalFileReferenceBackend(
 
 LocalFileReferenceBackend::LocalFileReferenceBackend(const LocalFileReferenceBackend& parent, std::string name,
                                                      int parent_descriptor)
-    : file_(parent.file_.Child(name)), coordination_(parent.coordination_), writable_(parent.writable_),
-      anchor_(parent.anchor_), relative_(parent.relative_.empty() ? name : parent.relative_ + "/" + name) {
+    : file_(parent.file_.Child(name)), coordination_(parent.coordination_), storage_(parent.storage_),
+      writable_(parent.writable_), anchor_(parent.anchor_),
+      relative_(parent.relative_.empty() ? name : parent.relative_ + "/" + name) {
   metadata_ = Metadata(&entry_key_, parent_descriptor);
 }
 
@@ -1707,6 +1750,21 @@ IoResult<RandomAccessStream> LocalFileReferenceBackend::OpenRandomAccessSync(Fil
     CheckReference(stream != nullptr, IoErrorCode::Io);
     return StreamAccess::MakeRandomAccessStream(std::move(stream));
   });
+}
+
+IoResult<BufferReference> LocalFileReferenceBackend::MapReadOnlySync() {
+#if defined(__EMSCRIPTEN__)
+  return FileReferenceBackend::MapReadOnlySync();
+#else
+  // Page faults can read the file long after a coordinated accessor has returned.
+  if (coordination_) {
+    return FileReferenceBackend::MapReadOnlySync();
+  }
+  return LocalReferenceResult<BufferReference>([&] {
+    ReferenceDescriptor descriptor(OpenFile());
+    return MapReadOnlyDescriptor(descriptor.Get(), shared_from_this());
+  });
+#endif
 }
 
 std::function<void()> LocalFileReferenceBackend::OpenRead(FileReferenceInputStreamCompletion completion) {
@@ -2359,10 +2417,12 @@ std::function<void()> LocalFileReferenceBackend::ReplaceWith(File source, FileRe
 }
 
 FileReference MakeLocalFileReference(File file, bool writable, std::optional<std::string> content_type,
-                                     FileReferenceCoordination coordination, FileReferenceBookmark bookmark) {
+                                     FileReferenceCoordination coordination, FileReferenceBookmark bookmark,
+                                     std::shared_ptr<const void> storage) {
   std::optional<FileReference> reference;
   auto create = [&] {
-    auto backend = std::make_shared<LocalFileReferenceBackend>(file, writable, coordination, std::move(bookmark));
+    auto backend = std::make_shared<LocalFileReferenceBackend>(
+        file, writable, coordination, std::move(bookmark), std::move(storage));
     reference = backend->Reference(std::move(content_type));
   };
   if (coordination) {
@@ -2718,6 +2778,18 @@ Task<IoResult<AsyncOutputStream>> File::OpenWriteAsync(FileWriteMode mode) const
   const bool persist = detail::RequiresPersistence(path_);
   return detail::RunFileOperation<IoResult<AsyncOutputStream>>(
       [path = path_, mode] { return detail::OpenFileAsyncOutput(path, mode); }, persist);
+}
+
+IoResult<BufferReference> File::MapReadOnly() const {
+#if defined(__EMSCRIPTEN__)
+  return IoResult<BufferReference>(IoError{IoErrorCode::Unsupported, "HuxerUI Web files cannot be memory-mapped"});
+#else
+  return detail::LocalReferenceResult<BufferReference>([&] {
+    auto descriptor =
+        detail::OpenRandomAccessFileDescriptor(path_, FileAccessMode::ReadOnly, FileOpenMode::OpenExisting);
+    return detail::MapReadOnlyDescriptor(descriptor.Get());
+  }, "HuxerUI read-only file mapping failed");
+#endif
 }
 
 IoResult<Bytes> File::ReadBytes() const {

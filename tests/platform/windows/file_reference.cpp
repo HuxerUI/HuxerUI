@@ -241,6 +241,12 @@ TEST_CASE("WindowsDirectoryGrantsDoNotFollowReplacedRoots") {
   REQUIRE(selected.MoveTo(moved));
   REQUIRE(selected.CreateDirectories());
   REQUIRE(selected.Child("value.txt").WriteString("unrelated"));
+  {
+    const auto mapped = child->MapReadOnly();
+    REQUIRE(mapped.Succeeded());
+    REQUIRE(mapped->AsBytes().size() == 8);
+    REQUIRE(mapped->AsBytes().front() == std::byte{'o'});
+  }
   std::string contents;
   bool list_succeeded = false;
   bool create_succeeded = false;

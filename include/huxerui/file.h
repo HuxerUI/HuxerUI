@@ -197,6 +197,14 @@ public:
       FileAccessMode access = FileAccessMode::ReadOnly, FileOpenMode mode = FileOpenMode::OpenExisting
   ) const;
 
+  /// @brief Maps an ordinary file into read-only memory on the calling thread without copying its contents.
+  /// @return A retained view of the whole file, empty for an empty file. Web and files that cannot be mapped
+  /// report Unsupported. A file too large to address reports TooLarge.
+  /// Copies and slices keep the mapping alive. AsBytes() only borrows the memory.
+  /// @warning Keep the file unchanged until the last view is released. Truncation or loss of the backing
+  /// storage can fault on a later memory access, after this call has succeeded.
+  IoResult<BufferReference> MapReadOnly() const;
+
   /// @brief Reads an entire ordinary file into owned memory.
   /// @return Bytes, including an empty buffer for an empty file, or an IoError such as NotFound, IsDirectory,
   /// Unsupported for a non-ordinary entry, or TooLarge when the result cannot be represented.
@@ -464,6 +472,13 @@ public:
   IoResult<RandomAccessStream> OpenRandomAccess(
       FileAccessMode access = FileAccessMode::ReadOnly, FileOpenMode mode = FileOpenMode::OpenExisting
   ) const;
+
+  /// @brief Maps the whole referenced file on the calling thread, retaining access for the mapping's lifetime.
+  /// @return A read-only view, empty for an empty file. Providers without direct mapping support, including
+  /// Web and documents requiring coordinated reads, report Unsupported without copying the file.
+  /// @throws std::logic_error If this reference was moved from.
+  /// @warning As with File::MapReadOnly(), keep the file unchanged while any view or slice survives.
+  IoResult<BufferReference> MapReadOnly() const;
 
   /// @brief Reads the complete referenced file into owned memory on the calling thread.
   /// @return Bytes or an IoError. An empty file yields a successful empty buffer. A provider without

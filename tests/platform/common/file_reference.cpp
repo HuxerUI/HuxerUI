@@ -417,6 +417,8 @@ TEST_CASE("Synchronous file reference operations retain access and work without 
           operation();
         });
     const int calls_after_creation = *calls;
+    REQUIRE(reference.MapReadOnly().Error().code == IoErrorCode::Unsupported);
+    REQUIRE(*calls == calls_after_creation);
     const auto read = reference.ReadBytes();
     REQUIRE(read.Succeeded());
     REQUIRE(read.Value().size() == original.size());
@@ -452,8 +454,37 @@ TEST_CASE("Synchronous file reference operations retain access and work without 
 
   const auto folder = detail::MakeLocalFileReference(directory, true);
   REQUIRE(folder.OpenRead().Error().code == IoErrorCode::IsDirectory);
+  REQUIRE(folder.MapReadOnly().Error().code == IoErrorCode::IsDirectory);
   REQUIRE(folder.ReadString().Error().code == IoErrorCode::IsDirectory);
 }
+
+#if !defined(__EMSCRIPTEN__)
+TEST_CASE("Read-only mappings use the opened size and retain the file reference through the last slice") {
+  TemporaryDirectory temporary;
+  const File file = temporary.Directories().executable_directory->Child("mapped.txt");
+  REQUIRE(file.WriteString(""));
+  std::weak_ptr<detail::FileReferenceBackend> grant;
+  BufferReference slice;
+  {
+    auto original = detail::MakeLocalFileReference(file, false);
+    const auto reference = std::move(original);
+    REQUIRE_THROWS_AS(original.MapReadOnly(), std::logic_error);
+    grant = detail::FileReferenceBackend::Of(reference);
+    REQUIRE(reference.MapReadOnly()->AsBytes().empty());
+    REQUIRE(file.WriteString("updated"));
+    REQUIRE(reference.Size() == 0);
+    const auto mapped = reference.MapReadOnly();
+    REQUIRE(mapped.Succeeded());
+    REQUIRE(mapped->AsBytes().size() == 7);
+    slice = mapped->Slice(1, 3);
+  }
+  REQUIRE_FALSE(grant.expired());
+  REQUIRE(slice.AsBytes().front() == std::byte{'p'});
+  REQUIRE(slice.AsBytes().back() == std::byte{'a'});
+  slice = {};
+  REQUIRE(grant.expired());
+}
+#endif
 
 TEST_CASE("File references without synchronous provider operations report Unsupported") {
   const auto reference = detail::MakeFileReference({.name = "external", .can_write = true},
@@ -461,6 +492,7 @@ TEST_CASE("File references without synchronous provider operations report Unsupp
   REQUIRE(reference.OpenRead().Error().code == IoErrorCode::Unsupported);
   REQUIRE(reference.OpenWrite().Error().code == IoErrorCode::Unsupported);
   REQUIRE(reference.OpenRandomAccess().Error().code == IoErrorCode::Unsupported);
+  REQUIRE(reference.MapReadOnly().Error().code == IoErrorCode::Unsupported);
   REQUIRE(reference.ReadBytes().Error().code == IoErrorCode::Unsupported);
   REQUIRE(reference.ReadString().Error().code == IoErrorCode::Unsupported);
 }

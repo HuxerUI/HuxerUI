@@ -830,6 +830,16 @@ public:
     }
   }
 
+  IoResult<AndroidStreamDescriptor> OpenRandomDescriptor(FileAccessMode access, bool retain_parcel) {
+    return RunAndroidReferenceSync<AndroidStreamDescriptor>([&](auto completion) {
+      Start(CompleteDescriptor(bridge_, std::move(completion)), [&](JNIEnv* environment, jlong handle) {
+        const jboolean writing = access == FileAccessMode::ReadOnly ? JNI_FALSE : JNI_TRUE;
+        return android::LocalRef<jobject>(environment, environment->CallObjectMethod(
+            reference_, bridge_->PrepareOpenRandomAccess(), handle, writing, static_cast<jboolean>(retain_parcel)));
+      }, true);
+    });
+  }
+
   IoResult<InputStream> OpenReadSync() override {
     return RunAndroidReferenceSync<InputStream>([&](auto completion) {
       OpenStream(bridge_->PrepareOpenRead(), std::move(completion), MakeAndroidInput, true);
@@ -869,14 +879,22 @@ public:
     }
   }
 
-  IoResult<AndroidStreamDescriptor> OpenRandomDescriptor(FileAccessMode access, bool retain_parcel) {
-    return RunAndroidReferenceSync<AndroidStreamDescriptor>([&](auto completion) {
-      Start(CompleteDescriptor(bridge_, std::move(completion)), [&](JNIEnv* environment, jlong handle) {
-        const jboolean writing = access == FileAccessMode::ReadOnly ? JNI_FALSE : JNI_TRUE;
-        return android::LocalRef<jobject>(environment, environment->CallObjectMethod(
-            reference_, bridge_->PrepareOpenRandomAccess(), handle, writing, static_cast<jboolean>(retain_parcel)));
-      }, true);
-    });
+  IoResult<BufferReference> MapReadOnlySync() override {
+    auto opened = OpenRandomDescriptor(FileAccessMode::ReadOnly, true);
+    if (!opened.Succeeded()) {
+      return IoResult<BufferReference>(std::move(opened).Error());
+    }
+    // Keep the provider's parcel and grant alive until the last mapped slice is released.
+    struct MappedDocument {
+      std::shared_ptr<FileReferenceBackend> owner;
+      AndroidStreamDescriptor descriptor;
+    };
+    auto document = std::make_shared<MappedDocument>(shared_from_this(), std::move(opened).Value());
+    try {
+      return IoResult<BufferReference>(MapReadOnlyDescriptor(document->descriptor.Get(), document));
+    } catch (const ReferenceFailure& error) {
+      return IoResult<BufferReference>(IoError{error.code, "HuxerUI Android document mapping failed"});
+    }
   }
 
   IoResult<Bytes> ReadBytesSync() override {
@@ -1928,7 +1946,7 @@ IoResult<void> FileDescriptor::Close() {
   return IoResult<void>::Success();
 }
 
-IoResult<FileDescriptor> OpenSeekableFileDescriptor(const FileReference& reference,
+IoResult<FileDescriptor> OpenFileDescriptor(const FileReference& reference,
     FileAccessMode access, FileOpenMode mode) {
   using namespace huxerui::detail;
   ValidateRandomAccessOpen(access, mode);

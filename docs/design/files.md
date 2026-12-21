@@ -24,6 +24,10 @@ Sequential streams are move-only: synchronous reads borrow a span and return `0`
 
 Random-access opens acquire one owned descriptor and its coordination/authorization. Shared code validates access and mode before acquisition, and native code verifies type and seekability before truncating; local creation is exclusive. Reads and writes use absolute offsets with upfront bounds checks. Read/size failures allow later operations, while write/close failures end the session (`Close` reports finalization without implying rollback or durability). Browser-selected references do not support synchronous random access, and persistent Web files reject writable opens before creation or truncation.
 
+Read-only mappings validate the opened descriptor and use its current length, preserving reference-relative lookup even if a path has been replaced. Empty files bypass the OS mapping call. Windows uses a read-only file view and POSIX uses a private read-only mapping. A shared `BufferReference` owner unmaps the view before releasing its grant, including the Android parcel for provider files. Slices share that owner.
+
+Web and providers that require coordination on each read reject mapping with `Unsupported`. A page fault can occur after a coordinated accessor returns. On iOS the source of a private copy is coordinated during import, then the local backend retains the temporary storage independently of coordination.
+
 ## Application directories
 
 `Runtime` initializes and validates `AppDirectories` before publishing services and running hooks; retained application handles can still query directories after `Runtime` retirement, while the process working directory is queried live. Apple uses Application Support, Caches, and temporary directories; Android uses `Context` plus a temporary child under cache; Windows uses Local App Data; Linux reads `/proc/self/exe`, uses valid absolute UTF-8 `XDG_DATA_HOME`/`XDG_CACHE_HOME` (or home fallbacks), and uses `XDG_RUNTIME_DIR` only when owned by the effective user (otherwise validated owner-only directories under system temp).

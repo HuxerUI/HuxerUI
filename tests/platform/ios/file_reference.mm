@@ -105,6 +105,26 @@ NSSet<NSString*>* TemporaryCopies() {
   [NSFileManager.defaultManager removeItemAtURL:imported error:nil];
 }
 
+- (void)testMappedSliceKeepsPrivateCopyAlive {
+  NSURL* source = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+  XCTAssertTrue([@"content" writeToURL:source atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+  NSURL* copied = nil;
+  huxerui::BufferReference tail;
+  @autoreleasepool {
+    HUXFileReference* reference = [HUXFileReference copyFromFileURL:source error:nil];
+    XCTAssertNotNil(reference);
+    XCTAssertTrue([NSFileManager.defaultManager removeItemAtURL:source error:nil]);
+    if (!reference) { return; }
+    copied = reference.fileURL;
+    auto mapped = [reference referenceForHuxerUI].MapReadOnly();
+    XCTAssertTrue(mapped.Succeeded());
+    if (!mapped.Succeeded()) { return; }
+    tail = mapped->Slice(6, 1);
+  }
+  XCTAssertTrue([NSFileManager.defaultManager fileExistsAtPath:copied.path]);
+  XCTAssertTrue(tail.AsBytes().front() == std::byte{'t'});
+}
+
 - (void)testCopyFailuresPreserveErrorsAndRemoveTemporaryDirectories {
   NSSet<NSString*>* before = TemporaryCopies();
   NSArray<NSURL*>* invalid = @[

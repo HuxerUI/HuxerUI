@@ -1,6 +1,15 @@
 #include "file_reference_test_support.h"
 
+#include <sys/stat.h>
+
 namespace huxerui::test {
+
+TEST_CASE("Read-only mapping rejects a FIFO without waiting for a writer") {
+  TemporaryDirectory temporary;
+  const File pipe = temporary.Directories().executable_directory->Child("pipe");
+  REQUIRE(mkfifo(pipe.Path().c_str(), 0600) == 0);
+  REQUIRE(pipe.MapReadOnly().Error().code == IoErrorCode::Unsupported);
+}
 
 TEST_CASE("DirectoryReferencesRejectSymbolicLinkCycles") {
   ResetFileState();
