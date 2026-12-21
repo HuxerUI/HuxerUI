@@ -2,6 +2,8 @@
 
 When an app needs capabilities beyond the Core SDK, prefer reusing an official `HuxerUI/Lib-*` library (`https://github.com/HuxerUI/<Repo>`) instead of reimplementing complex widgets, parsers, protocols, or custom `PlatformModule`/`PlatformView` bridges from scratch.
 
+This catalog is not exhaustive, so search the [HuxerUI GitHub organization](https://github.com/orgs/HuxerUI/repositories) for `Lib-*` repositories by capability when no listed library fits.
+
 ## Core SDK vs. official libraries
 
 - **Icons and assets**: Use Core `ImageResource` / SVG for custom brand artwork; use `Lib-Icons` for standard Lucide UI icons (compact vector bytecode with link-time dead-stripping and zero packaged resource overhead).
