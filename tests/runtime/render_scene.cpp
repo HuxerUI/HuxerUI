@@ -684,6 +684,9 @@ TEST_CASE("FrameCommitSeparatesRuntimeWorkFromPlatformScheduling") {
 
 TEST_CASE("ExternalTextureFramesReusePaintAndDamageOnlyTheVisibleTexture") {
   const auto texture = std::make_shared<ExternalTextureTestTexture>(Size{40.0F, 20.0F});
+  int notifications = 0;
+  auto subscription = texture->SubscribeFrameAvailable([&] { ++notifications; });
+  REQUIRE_FALSE(texture->IsActive());
   render_scene_external_texture = texture;
   render_scene_external_texture_visible = true;
   TestPlatform platform;
@@ -702,8 +705,10 @@ TEST_CASE("ExternalTextureFramesReusePaintAndDamageOnlyTheVisibleTexture") {
   const PaintCommand* commands = before->content.Commands().data();
 
   const int requests_before_frame = platform.requested_frames;
+  REQUIRE(texture->IsActive());
   texture->PublishFrame();
   texture->PublishFrame();
+  REQUIRE(notifications == 2);
   REQUIRE(platform.requested_frames == requests_before_frame);
   platform.RunPlatformModuleTasks();
   REQUIRE(platform.requested_frames == requests_before_frame + 1);
@@ -721,8 +726,10 @@ TEST_CASE("ExternalTextureFramesReusePaintAndDamageOnlyTheVisibleTexture") {
   runtime.InvalidateRoot();
   runtime.BuildRenderFrame();
   const int requests_after_hiding = platform.requested_frames;
+  REQUIRE_FALSE(texture->IsActive());
   texture->PublishFrame();
   platform.RunPlatformModuleTasks();
+  REQUIRE(notifications == 3);
   REQUIRE(platform.requested_frames == requests_after_hiding);
 
   TestPlatform other_platform;
@@ -735,7 +742,9 @@ TEST_CASE("ExternalTextureFramesReusePaintAndDamageOnlyTheVisibleTexture") {
 
   const int first_runtime_requests = platform.requested_frames;
   const int second_runtime_requests = other_platform.requested_frames;
+  subscription.Cancel();
   texture->PublishFrame();
+  REQUIRE(notifications == 3);
   platform.RunPlatformModuleTasks();
   other_platform.RunPlatformModuleTasks();
   REQUIRE(platform.requested_frames == first_runtime_requests + 1);

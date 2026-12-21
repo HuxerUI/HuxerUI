@@ -206,6 +206,19 @@ External files preserve security-scoped access, permissions require bundle usage
 
 ## Reading ExternalTexture frames
 
+`ExternalTexture::SubscribeFrameAvailable()` observes new publications even when no `Image` displays the texture. Keep the returned `FrameSubscription` alive. Subscribing leaves `IsActive()` unchanged and does not start the producer. On Android this also works for a `SurfaceStreamTexture` receiving frames offscreen.
+
+To include a frame that may already be available, register first and then check `Revision()`. Here `schedule` queues a read of the latest frame on the consumer's thread and coalesces duplicate requests.
+
+```cpp
+auto subscription = source->SubscribeFrameAvailable(schedule);
+if (source->Revision() != 0) {
+  schedule();
+}
+```
+
+The handler runs synchronously on the publishing thread and may run concurrently, recursively, or before registration returns. Keep it short and nonblocking. Use weak captures when a consumer can go away during delivery. Calling `Cancel()` or destroying the subscription skips future delivery and lets in-flight calls finish. A notification does not reserve a specific frame. When coalescing work, recheck the revision after clearing the pending flag so a final publication during processing is not missed.
+
 Call a concrete texture's `AcquireFrame()` to obtain the latest published frame (empty before first publication). Consumers acquire independently of `Image` and can hold an older frame across later publications, `Finish()`, or source destruction while the graphics device stays valid. Treat frame pixels as read-only and keep the frame or imported resource alive through GPU use:
 
 - **Android** (`GlTexture`, `SurfaceStreamTexture`): returns `GlFrame`. Make a compatible OpenGL ES context current on the same `EGLDisplay` and call `ImportCurrent()` to get a caller-owned premultiplied, bottom-left `GL_TEXTURE_2D`; delete it from a compatible context when done.

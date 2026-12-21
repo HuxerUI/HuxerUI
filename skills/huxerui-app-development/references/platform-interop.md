@@ -68,9 +68,15 @@ Task<IoResult<Bytes>> ReadHeaderFromDocument(FileReference reference) {
 
 ## ExternalTexture frames and snapshots
 
-Each platform `<huxerui/<platform>/external_texture.h>` also exposes read-only frame/snapshot interop where supported:
+Keep the move-only `ExternalTexture::FrameSubscription` returned by `texture->SubscribeFrameAvailable(schedule)`. Notifications work offscreen, including on Android `SurfaceStreamTexture`. Subscribing leaves `IsActive()` unchanged and does not start the producer.
 
-- **Cross-platform readback**: `ExternalTexture::SnapshotAsync()` (`<huxerui/external_texture.h>`) produces `Task<Result<Bitmap, SnapshotError>>` for the latest committed frame.
+- Subscriptions do not replay existing frames. After subscribing, call `schedule()` if `texture->Revision() != 0`. Coalesce duplicate requests and recheck the revision after clearing the pending flag to catch a final frame published during processing.
+- The no-argument handler runs synchronously on the publishing thread. Calls may overlap, reenter or begin before registration returns. Keep the handler nonblocking and use weak captures. Serialize operations on the same subscription. `Cancel()` and destruction allow in-flight calls to finish.
+- A notification does not reserve a frame. On a compatible thread, use the concrete texture's `AcquireFrame()` where supported and keep the latest read-only frame alive through GPU use.
+- For bitmap readback, call `ExternalTexture::SnapshotAsync()` on the owning UI thread. It selects the frame at call time and returns `Task<std::optional<Bitmap>>`. Awaiting yields `std::nullopt` before the first frame and throws `std::runtime_error` if readback is unsupported.
+
+Include `<huxerui/<platform>/external_texture.h>` for platform frame types and accessors.
+
 - **Windows (`<huxerui/windows/external_texture.h>`)**: `windows::D3D11Frame` (`PixelWidth()`, `PixelHeight()`, `Alpha()`, `TryCopyTo(...)`), `windows::D3D11Texture::Alpha`, `windows::PixelFormat`.
 - **Linux (`<huxerui/linux/external_texture.h>`)**: `linux::GdkFrame` (`Texture()`, `TextureOrigin()`, `GlTextureNameCurrent()`), `linux::PixelFormat`.
 - **Android (`<huxerui/android/external_texture.h>`)**: `android::GlFrame` (`PixelWidth()`, `PixelHeight()`, `ImportCurrent()`), `android::GlTexture::Frame` (optional `acquire_fence_fd`).

@@ -34,6 +34,8 @@ public final class HuxerUIUiTestingTest extends Instrumentation {
             }
             copyAssets(getContext().getAssets(), "package", packageRoot);
             System.loadLibrary("huxerui_ui_testing_smoke");
+            String surfaceError = verifySurfaceStream();
+            if (!surfaceError.isEmpty()) throw new AssertionError(surfaceError);
             HuxerUIPermissionTest.verify(this);
             HuxerUIFileReferenceTest.verify(this);
             HuxerUIActivityResultTest.verify(this);
@@ -79,6 +81,8 @@ public final class HuxerUIUiTestingTest extends Instrumentation {
             }
         }
     }
+
+    private static native String verifySurfaceStream();
 
     private static native String runNative(String packagePath);
 }
