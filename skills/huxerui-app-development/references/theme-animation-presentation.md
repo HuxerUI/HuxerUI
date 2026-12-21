@@ -53,19 +53,20 @@ For exact default heights, hit areas, and corner radii of `HuxerTheme` vs `Mater
 ## Animation
 
 - Specs: `SnapSpec`, `TweenSpec`, `SpringSpec`, `KeyframeSpec`, `AnimationPlayback` (delay, iterations, restart/reverse).
-- Declarative presentation animation: `AnimateTo` with `Opacity`, `Offset`, `Scale`, `Rotation`, or `Transition` (does not change parent layout). Retained custom progression: `MotionController` driven from `FrameInfo`. Honor `FrameInfo::reduced_motion`; never drive animation via per-frame `State` writes.
+- Declarative presentation animation: `AnimateTo` with `Opacity`, `Offset`, `Scale`, `Rotation`, or `ViewMotion` (does not change parent layout). Retained custom progression: `MotionController` driven from `FrameInfo`. Honor `FrameInfo::reduced_motion`; never drive animation via per-frame `State` writes.
+- Configure overlay entry and exit with `PresentationMotion` and `PresentationEffect`. Override timing on individual tracks or set `scrim_motion` for dialogs, sheets and drawers. Share pure effects returning `TransitionSample` (opacity and transform only) between `ViewMotion` and `PresentationEffect`.
 - Scene transitions (`UseSceneTransition()`): `RunFromView(view_handle, spec, mutation)`, `RunAt(window_point, spec, mutation)`, or `RunFromCurrentInteraction(spec, mutation)` inside synchronous Click/component/Menu/key/accessibility callbacks (throws `std::logic_error` outside that callback; async work captures geometry and calls `RunAt`). Custom effects are copied, equality-comparable values with pure `TransitionFrame Evaluate(const TransitionContext&) const` returning `TransitionSample` + `ClipShape` factories.
 
 ```cpp
 Button("Next").OnClick([transition, page] {
   transition.RunFromCurrentInteraction(
-      TransitionSpec{CircularRevealTransition{}, TweenSpec{0.36, Easing::EaseInOut}},
+      Transition{CircularRevealTransition{}, TweenSpec{0.36, Easing::EaseInOut}},
       [page] { page += 1; }
   );
 });
 ```
 
-- Page transitions: attach `.With(PageTransition{push, pop, replace})` to a `NavigationStack` page root (overrides `NavigationStyle::motion`; empty = immediate; `TransitionSpec::Reversed()` swaps samples and draw order).
+- Page transitions: attach `.With(PageTransition{push, pop, replace})` to a `NavigationStack` page root (overrides `NavigationStyle::motion`; empty = immediate; `Transition::Reversed()` swaps samples and draw order).
 - Shared transitions (`<huxerui/animation.h>`): attach `.With(SharedElement(key))` (same content) or `.With(SharedBounds(key))` (crossfade inside moving bounds), plus optional `BoundsTransform(value)` (`Rect Evaluate(Rect, Rect, float) const`). `NavigationStack` pairs pages automatically; local mutations use `UseSharedTransition()`, `container.With(handle.Scope())`, and `handle.Run(AnimationSpec, sync_mutation)`. Keys must be unique per side and never match both ancestor and descendant. Local scopes block input during playback; missing, ancestor-clipped, native, external-texture, or unsupported-transform content skips pairing.
 
 ## Presentation services
@@ -74,7 +75,7 @@ Button("Next").OnClick([transition, page] {
 - `UseSnackBar()`: single window-scoped actionable banner (`snack_bar.Show("Item deleted", "Undo", RestoreItem)`); newer calls atomically replace the current request.
 - `UseDialog()`: modal dialogs—standard 1-button `dialogs.Show(title, msg, positive, on_pos)` and 2-button `dialogs.Show(title, msg, positive, negative, on_pos, on_neg)`, or custom `DialogFactory` taking `DialogContext` with `.Dismiss()`, plus `DialogHandle::Update(...)`. Custom factory dialogs do **not** auto-wrap in a themed card (style the surface with `Background`, `Padding`, `CornerRadius`, `Frame`, `Shadow`) and should call a `[[huxerui::composable]]` function when using `UseState`. Set `DialogOptions::initial_focus` to a bound [ViewHandle](modifiers.md#mounted-view-targets) inside the dialog for one focus attempt (falls back to first eligible control; closing restores prior focus).
 - `UseBottomSheet()`: bottom modal sheet (`BottomSheetOptions`, `BottomSheetContext`).
-- `UsePopup()`: `Show(target, factory, options)` tracks a bound `ViewHandle` across layout/scroll/transforms (factory receives `PopupContext` with `.Dismiss()`); `ShowAtAnchor(target, local_bounds, ...)` + `UpdateAnchor(id, local_bounds)` tracks a node-local rect (`false` if stale or wrong mode); `ShowAt(window_point, ...)` uses fixed window DIPs; `Update(...)` updates live content. Configure `PopupOptions` (`placement` `AnchorPlacement{AnchorSide, AnchorAlignment}`, `gap`, `viewport_margin`, `offset`, `dismiss_on_outside_press`, `retain_anchor_focus` so non-focusable popup clicks keep focus on an anchored editor) and `PopupStyle::motion` (`std::optional<PresentationMotion>` with `{.initial_scale, .slide_distance, .enter, .exit}`—`MaterialTheme` enables subtle scale+fade by default).
+- `UsePopup()`: `Show(target, factory, options)` tracks a bound `ViewHandle` across layout/scroll/transforms (factory receives `PopupContext` with `.Dismiss()`); `ShowAtAnchor(target, local_bounds, ...)` + `UpdateAnchor(id, local_bounds)` tracks a node-local rect (`false` if stale or wrong mode); `ShowAt(window_point, ...)` uses fixed window DIPs; `Update(...)` updates live content. Configure `PopupOptions` (`placement` `AnchorPlacement{AnchorSide, AnchorAlignment}`, `gap`, `viewport_margin`, `offset`, `dismiss_on_outside_press`, `retain_anchor_focus` so non-focusable popup clicks keep focus on an anchored editor) and `PopupStyle::motion` (`std::optional<PresentationMotion>` with distinct enter and exit effects. `MaterialTheme` enables subtle scale+fade by default).
 - `UseMenu()`: anchored menus (`menu.Show(target, {MenuItem("Rename", RenameItem), MenuItem("Delete", DeleteItem)})` or `ShowAt(window_point, ...)`; `MenuItem` also supports `Checked`, `IconTint`, `Enabled`, and `MenuItem(TextEditingAction)`).
 - `Tooltip`: modifier for hover, focus, and long-press help.
 

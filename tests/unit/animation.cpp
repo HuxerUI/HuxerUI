@@ -174,29 +174,29 @@ struct SampleEffect {
 };
 }
 
-TEST_CASE("TransitionSpecCopiesAndComparesEffectValuesAndTiming") {
-  const TransitionSpec first{SampleEffect{12.0F}, TweenSpec{0.5}, 0.1};
-  REQUIRE(first == TransitionSpec{SampleEffect{12.0F}, TweenSpec{0.5}, 0.1});
-  REQUIRE_FALSE(first == TransitionSpec{SampleEffect{13.0F}, TweenSpec{0.5}, 0.1});
-  REQUIRE_FALSE(first == TransitionSpec{FadeTransition{}, TweenSpec{0.5}, 0.1});
-  REQUIRE(first == TransitionSpec{first});
+TEST_CASE("TransitionCopiesAndComparesEffectValuesAndTiming") {
+  const Transition first{SampleEffect{12.0F}, TweenSpec{0.5}, 0.1};
+  REQUIRE(first == Transition{SampleEffect{12.0F}, TweenSpec{0.5}, 0.1});
+  REQUIRE_FALSE(first == Transition{SampleEffect{13.0F}, TweenSpec{0.5}, 0.1});
+  REQUIRE_FALSE(first == Transition{FadeTransition{}, TweenSpec{0.5}, 0.1});
+  REQUIRE(first == Transition{first});
   REQUIRE(first == first.Reversed().Reversed());
   REQUIRE_FALSE(first == first.Reversed());
-  REQUIRE(std::holds_alternative<SnapSpec>(TransitionSpec{}.Animation()));
-  REQUIRE(TransitionSpec{}.Delay() == 0.0);
-  REQUIRE(TransitionSpec{}.IsImmediate());
-  REQUIRE(TransitionSpec{FadeTransition{}, TweenSpec{0.0}}.IsImmediate());
-  REQUIRE_FALSE(TransitionSpec{FadeTransition{}, SnapSpec{}, 0.1}.IsImmediate());
-  REQUIRE_FALSE(TransitionSpec{FadeTransition{}, TweenSpec{0.0}, 0.1}.IsImmediate());
+  REQUIRE(std::holds_alternative<SnapSpec>(Transition{}.Animation()));
+  REQUIRE(Transition{}.Delay() == 0.0);
+  REQUIRE(Transition{}.IsImmediate());
+  REQUIRE(Transition{FadeTransition{}, TweenSpec{0.0}}.IsImmediate());
+  REQUIRE_FALSE(Transition{FadeTransition{}, SnapSpec{}, 0.1}.IsImmediate());
+  REQUIRE_FALSE(Transition{FadeTransition{}, TweenSpec{0.0}, 0.1}.IsImmediate());
   REQUIRE_FALSE(first.IsImmediate());
-  REQUIRE_FALSE(TransitionSpec{FadeTransition{}, SpringSpec{}}.IsImmediate());
-  REQUIRE_THROWS_AS((TransitionSpec{SampleEffect{}, SpringSpec{.damping_ratio = 0.0F}}), std::invalid_argument);
-  REQUIRE_THROWS_AS((TransitionSpec{SampleEffect{}, TweenSpec{-1.0}}), std::invalid_argument);
-  REQUIRE_THROWS_AS((TransitionSpec{SampleEffect{}, TweenSpec{}, -1.0}), std::invalid_argument);
+  REQUIRE_FALSE(Transition{FadeTransition{}, SpringSpec{}}.IsImmediate());
+  REQUIRE_THROWS_AS((Transition{SampleEffect{}, SpringSpec{.damping_ratio = 0.0F}}), std::invalid_argument);
+  REQUIRE_THROWS_AS((Transition{SampleEffect{}, TweenSpec{-1.0}}), std::invalid_argument);
+  REQUIRE_THROWS_AS((Transition{SampleEffect{}, TweenSpec{}, -1.0}), std::invalid_argument);
 }
 
 TEST_CASE("TransitionReversalSwapsBothSidesAndDrawingOrder") {
-  const TransitionSpec transition{SampleEffect{}, TweenSpec{1.0}, 0.2};
+  const Transition transition{SampleEffect{}, TweenSpec{1.0}, 0.2};
   const TransitionContext context{0.25F, {0.0F, 0.0F, 100.0F, 80.0F}, std::nullopt};
   const TransitionFrame reversed = transition.Reversed().Evaluate(context);
   const TransitionFrame forward = transition.Evaluate({0.75F, context.bounds, std::nullopt});
@@ -209,22 +209,22 @@ TEST_CASE("TransitionReversalSwapsBothSidesAndDrawingOrder") {
 }
 
 TEST_CASE("TransitionSamplesPreserveFiniteOvershootAndRejectInvalidOutput") {
-  const TransitionSpec transition{SampleEffect{}, SpringSpec{}};
+  const Transition transition{SampleEffect{}, SpringSpec{}};
   const TransitionContext context{1.2F, {0.0F, 0.0F, 100.0F, 80.0F}, std::nullopt};
   const auto frame = transition.Evaluate(context);
   REQUIRE(frame.outgoing.opacity == 0.0F);
   REQUIRE(frame.incoming.opacity == 1.0F);
   REQUIRE(frame.incoming.transform.translate_x == Catch::Approx(-2.0F));
-  const TransitionSpec invalid{SampleEffect{std::numeric_limits<float>::infinity()}, TweenSpec{}};
+  const Transition invalid{SampleEffect{std::numeric_limits<float>::infinity()}, TweenSpec{}};
   REQUIRE_THROWS_AS(invalid.Evaluate(context), std::invalid_argument);
   REQUIRE_THROWS_AS(transition.Evaluate({std::numeric_limits<float>::quiet_NaN(), {}, {}}), std::invalid_argument);
 }
 
 TEST_CASE("BuiltInTransitionEffectsJoinTheirStableEndpoints") {
   const Rect bounds{10.0F, 20.0F, 100.0F, 80.0F};
-  for (const TransitionSpec& transition : {
-      TransitionSpec{FadeTransition{}, TweenSpec{}}, TransitionSpec{SlideTransition{}, TweenSpec{}},
-      TransitionSpec{ScaleFadeTransition{}, TweenSpec{}},
+  for (const Transition& transition : {
+      Transition{FadeTransition{}, TweenSpec{}}, Transition{SlideTransition{}, TweenSpec{}},
+      Transition{ScaleFadeTransition{}, TweenSpec{}},
   }) {
     const auto start = transition.Evaluate({0.0F, bounds, {}});
     const auto end = transition.Evaluate({1.0F, bounds, {}});
@@ -233,7 +233,7 @@ TEST_CASE("BuiltInTransitionEffectsJoinTheirStableEndpoints") {
     REQUIRE(end.incoming.transform.IsIdentity());
     REQUIRE(end.incoming.opacity == 1.0F);
   }
-  const TransitionSpec reveal{CircularRevealTransition{}, TweenSpec{}};
+  const Transition reveal{CircularRevealTransition{}, TweenSpec{}};
   REQUIRE_THROWS_AS(reveal.Evaluate({0.0F, bounds, {}}), std::logic_error);
   REQUIRE(reveal.Evaluate({0.0F, bounds, Point{30.0F, 40.0F}}).incoming.clip ==
           ClipShape::Circle({30.0F, 40.0F}, 0.0F));
@@ -285,7 +285,7 @@ struct FragmentEffect {
 }
 
 TEST_CASE("TransitionFragmentsAndDecorationsShareReversedProgress") {
-  const TransitionSpec effect{FragmentEffect{}, TweenSpec{1.0, Easing::Linear}};
+  const Transition effect{FragmentEffect{}, TweenSpec{1.0, Easing::Linear}};
   const TransitionContext context{0.25F, {0.0F, 0.0F, 100.0F, 80.0F}};
   const auto reversed = effect.Reversed();
   const auto frame = reversed.Evaluate(context);
@@ -304,17 +304,17 @@ TEST_CASE("TransitionFragmentsAndDecorationsShareReversedProgress") {
 
 TEST_CASE("TransitionFragmentsValidateEveryVisualAndKeepOptionalPaintEmpty") {
   const TransitionContext context{1.2F, {0.0F, 0.0F, 100.0F, 80.0F}};
-  const TransitionSpec clamped{FragmentEffect{2.0F}, TweenSpec{1.0}};
+  const Transition clamped{FragmentEffect{2.0F}, TweenSpec{1.0}};
   const auto frame = clamped.Evaluate(context);
   REQUIRE(frame.outgoing.fragments.front().opacity == 1.0F);
   REQUIRE(frame.outgoing.fragments.front().transform.translate_x == Catch::Approx(24.0F));
-  REQUIRE_THROWS_AS((TransitionSpec{FragmentEffect{std::numeric_limits<float>::quiet_NaN()}, TweenSpec{1.0}}
+  REQUIRE_THROWS_AS((Transition{FragmentEffect{std::numeric_limits<float>::quiet_NaN()}, TweenSpec{1.0}}
       .Evaluate(context)), std::invalid_argument);
-  REQUIRE_THROWS_AS((TransitionSpec{FragmentEffect{1.0F, std::numeric_limits<float>::infinity()}, TweenSpec{1.0}}
+  REQUIRE_THROWS_AS((Transition{FragmentEffect{1.0F, std::numeric_limits<float>::infinity()}, TweenSpec{1.0}}
       .Evaluate(context)), std::invalid_argument);
   Drawing drawing;
   PaintContext paint{drawing, context.bounds};
-  TransitionSpec{FadeTransition{}, TweenSpec{1.0}}.Paint(paint, context);
+  Transition{FadeTransition{}, TweenSpec{1.0}}.Paint(paint, context);
   paint.Finish();
   REQUIRE(drawing.Commands().empty());
 }

@@ -117,7 +117,7 @@ View StoryPage(int index, State<bool> slow) {
   const auto navigation = UseNavigation();
   const ThemeSpec& theme = UseTheme();
   const Story& story = stories[static_cast<std::size_t>(index)];
-  const TransitionSpec fade{FadeTransition{}, Timing(slow)};
+  const Transition fade{FadeTransition{}, Timing(slow)};
   return Column {
     Row {
       Button("Back").OnClick([navigation] { navigation.Pop(); }).Key("back"),

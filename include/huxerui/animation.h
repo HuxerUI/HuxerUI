@@ -3,6 +3,7 @@
 /// @file
 /// Animation timing, retained presentation modifiers, shared elements, and custom page and Scene transition effects.
 
+#include <array>
 #include <concepts>
 #include <cstdint>
 #include <functional>
@@ -26,7 +27,7 @@ class PaintContext;
 namespace detail {
 struct InternalAccess;
 class SceneTransitionService;
-class TransitionExtension;
+class ViewMotionExtension;
 class SharedTransitionCoordinator;
 
 struct SharedBoundsEvaluator {
@@ -141,7 +142,7 @@ struct TweenSpec {
 
 /// Describes a damped spring evaluated independently of frame rate.
 ///
-/// A zero damping ratio is valid for general motion but is rejected by one-shot TransitionSpec timing.
+/// A zero damping ratio is valid for general motion but is rejected by one-shot Transition timing.
 /// @code
 /// SpringSpec spring{.stiffness = 240.0F, .damping_ratio = 0.8F};
 /// @endcode
@@ -233,6 +234,17 @@ struct AnimationPlayback {
 
   /// Compares every playback field.
   bool operator==(const AnimationPlayback&) const = default;
+};
+
+/// Controls how a modal scrim fades independently of its content.
+/// Without an override the scrim follows the main motion. Drag gestures control it directly.
+struct ScrimMotion {
+  /// Timing from transparent to the configured scrim color.
+  AnimationSpec enter = TweenSpec{.duration = 0.18};
+  /// Timing from the configured scrim color to transparent.
+  AnimationSpec exit = TweenSpec{.duration = 0.14};
+
+  bool operator==(const ScrimMotion&) const = default;
 };
 
 /// Reports the observable and scheduling effects of one MotionController::Advance() call.
@@ -370,7 +382,7 @@ template <class T> struct Animated {
   bool operator==(const Animated&) const = default;
 };
 
-/// Creates a declarative animated target for Opacity, Offset, Scale, Rotation, or Transition.
+/// Creates a declarative animated target for Opacity, Offset, Scale, Rotation, or ViewMotion.
 /// @code
 /// return std::move(content).With(
 ///     Opacity(AnimateTo(visible ? 1.0F : 0.0F, TweenSpec{0.2, Easing::EaseOut}))
@@ -483,88 +495,6 @@ struct Rotation {
   bool operator==(const Rotation&) const = default;
 };
 
-/// Projects one immediate or animated unit-interval progress value onto synchronized presentation properties.
-///
-/// A Transition is an rvalue-qualified fluent modifier so all configured tracks share exactly one retained progress
-/// controller and surrounding modifier position.
-/// @code
-/// return std::move(content).With(
-///     Transition{AnimateTo(selected ? 1.0F : 0.0F, TweenSpec{0.2, Easing::EaseOut})}
-///         .Opacity(0.6F, 1.0F)
-///         .Offset({-8.0F, 0.0F}, {})
-///         .Scale(0.96F, 1.0F)
-/// );
-/// @endcode
-class Transition {
-public:
-  /// Constructs a transition at immediate progress in the unit interval.
-  explicit Transition(float progress);
-  /// Constructs a transition from animated progress whose target is in the unit interval.
-  explicit Transition(Animated<float> progress);
-
-  /// Adds an opacity track whose endpoints are in the unit interval.
-  /// @param from Finite opacity at progress zero, in the unit interval.
-  /// @param to Finite opacity at progress one, in the unit interval.
-  /// @return The configured modifier; replaces an existing opacity track.
-  /// @throws std::invalid_argument If either endpoint is invalid.
-  Transition Opacity(float from, float to) &&;
-
-  /// Adds a finite translation track in logical units.
-  /// @param from Finite logical translation at progress zero.
-  /// @param to Finite logical translation at progress one.
-  /// @return The configured modifier; replaces an existing offset track.
-  /// @throws std::invalid_argument If either endpoint is not finite.
-  Transition Offset(Point from, Point to) &&;
-
-  /// Adds a finite non-negative uniform scale track around an origin.
-  /// @param from Finite non-negative uniform scale at progress zero.
-  /// @param to Finite non-negative uniform scale at progress one.
-  /// @param origin Finite pivot fractions relative to the affected View's bounds.
-  /// @return The configured modifier; replaces an existing scale track.
-  /// @throws std::invalid_argument If scale endpoints or origin are invalid.
-  Transition Scale(float from, float to, TransformOrigin origin = {}) &&;
-
-  /// Adds a finite rotation track in degrees around an origin.
-  /// @param from_degrees Finite angle in degrees at progress zero.
-  /// @param to_degrees Finite angle in degrees at progress one.
-  /// @param origin Finite pivot fractions relative to the affected View's bounds.
-  /// @return The configured modifier; replaces an existing rotation track.
-  /// @throws std::invalid_argument If angles or origin are not finite.
-  Transition Rotation(float from_degrees, float to_degrees, TransformOrigin origin = {}) &&;
-
-  /// Returns the retained-modifier descriptor used by View::With().
-  /// @return The framework modifier descriptor; attach the value through With().
-  static const detail::ModifierDescriptor& Descriptor();
-
-  /// Compares progress and every configured projection track.
-  bool operator==(const Transition&) const = default;
-
-private:
-  struct ScalarTrack {
-    float from;
-    float to;
-
-    bool operator==(const ScalarTrack&) const = default;
-  };
-
-  struct PointTrack {
-    Point from;
-    Point to;
-
-    bool operator==(const PointTrack&) const = default;
-  };
-
-  std::variant<float, Animated<float>> progress_;
-  std::optional<ScalarTrack> opacity_;
-  std::optional<PointTrack> offset_;
-  std::optional<ScalarTrack> scale_;
-  std::optional<ScalarTrack> rotation_;
-  TransformOrigin scale_origin_;
-  TransformOrigin rotation_origin_;
-
-  friend class detail::TransitionExtension;
-};
-
 /// Inputs to a pure effect evaluation in container-local logical coordinates.
 struct TransitionContext {
   /// Finite normalized progress; spring-driven execution may overshoot the unit interval.
@@ -598,7 +528,7 @@ struct TransitionFragment {
 struct TransitionSample {
   /// Finite affine transform applied to this side's content in container-local logical coordinates.
   Transform2D transform;
-  /// Finite group opacity, clamped to the unit interval by TransitionSpec::Evaluate().
+  /// Finite group opacity, clamped to the unit interval by Transition::Evaluate().
   float opacity = 1.0F;
   /// Optional clipping after the transform; absence adds no restriction and an empty shape hides the group.
   std::optional<ClipShape> clip;
@@ -607,6 +537,161 @@ struct TransitionSample {
   /// All fragments share this sample's transform, opacity factor, and final clip.
   std::vector<TransitionFragment> fragments;
   bool operator==(const TransitionSample&) const = default;
+};
+
+namespace detail {
+template <class T>
+concept MotionEvaluator = std::copy_constructible<T> && std::equality_comparable<T> &&
+    requires(const T& effect, const TransitionContext& context) {
+      { effect.Evaluate(context) } -> std::same_as<TransitionSample>;
+    };
+
+class MotionTracks {
+public:
+  enum Channel { Opacity, Offset, Scale, Rotation, Count };
+  using Progress = std::array<float, Count>;
+
+  template <MotionEvaluator T>
+  void SetEffect(T value) {
+    effect_ = std::make_shared<EffectValue<T>>(std::move(value));
+  }
+
+  void SetOpacity(float from, float to);
+  void SetOffset(Point from, Point to);
+  void SetScale(float from, float to, std::optional<TransformOrigin> origin = {});
+  void SetRotation(float from, float to, std::optional<TransformOrigin> origin = {});
+  TransitionSample Sample(const ViewNode& node, float progress, const Progress& values,
+                          TransformOrigin origin = {}) const;
+
+  bool FadesFromZero() const { return opacity_ && opacity_->from == 0.0F; }
+
+  bool operator==(const MotionTracks& other) const;
+
+private:
+  struct Effect {
+    virtual ~Effect() = default;
+    virtual TransitionSample Evaluate(const TransitionContext& context) const = 0;
+    virtual bool Equals(const Effect& other) const = 0;
+  };
+
+  template <class T>
+  struct EffectValue final : Effect {
+    explicit EffectValue(T value) : value(std::move(value)) {}
+
+    TransitionSample Evaluate(const TransitionContext& context) const override { return value.Evaluate(context); }
+
+    bool Equals(const Effect& other) const override {
+      const auto* typed = dynamic_cast<const EffectValue*>(&other);
+      return typed && value == typed->value;
+    }
+
+    T value;
+  };
+
+  struct ScalarTrack {
+    float from;
+    float to;
+
+    bool operator==(const ScalarTrack&) const = default;
+  };
+
+  struct PointTrack {
+    Point from;
+    Point to;
+
+    bool operator==(const PointTrack&) const = default;
+  };
+
+  std::optional<ScalarTrack> opacity_;
+  std::optional<PointTrack> offset_;
+  std::optional<ScalarTrack> scale_;
+  std::optional<ScalarTrack> rotation_;
+  std::optional<TransformOrigin> scale_origin_;
+  std::optional<TransformOrigin> rotation_origin_;
+
+  std::shared_ptr<const Effect> effect_;
+
+  void RequireTracks() const;
+};
+} // namespace detail
+
+/// Projects a single immediate or animated progress value onto synchronized visual properties.
+/// Spring overshoot is preserved for geometry. Opacity stays in the unit interval and scale stays non-negative.
+///
+/// All tracks share one retained controller. Rotation and scale are applied before the logical offset.
+/// A custom effect must be copyable and equality-comparable. Evaluate() must be pure and may only return
+/// finite transform and opacity values. Use Transition for two-sided effects, clips or fragments.
+/// @code
+/// return std::move(content).With(
+///     ViewMotion{AnimateTo(selected ? 1.0F : 0.0F, TweenSpec{0.2, Easing::EaseOut})}
+///         .Opacity(0.6F, 1.0F)
+///         .Offset({-8.0F, 0.0F}, {})
+///         .Scale(0.96F, 1.0F)
+/// );
+/// @endcode
+class ViewMotion {
+public:
+  /// Applies an immediate progress value in the unit interval.
+  explicit ViewMotion(float progress);
+
+  /// Animates toward a progress target in the unit interval.
+  explicit ViewMotion(Animated<float> progress);
+
+  /// Samples a pure custom effect using externally supplied progress.
+  /// The effect returns a TransitionSample with only transform and opacity. Do not combine it with property tracks.
+  template <detail::MotionEvaluator Effect>
+  ViewMotion(float progress, Effect effect) : ViewMotion(progress) {
+    tracks_.SetEffect(std::move(effect));
+  }
+
+  /// Samples a pure custom effect as progress animates, including any spring overshoot.
+  template <detail::MotionEvaluator Effect>
+  ViewMotion(Animated<float> progress, Effect effect) : ViewMotion(std::move(progress)) {
+    tracks_.SetEffect(std::move(effect));
+  }
+
+  /// Adds an opacity track whose endpoints are in the unit interval.
+  /// @param from Finite opacity at progress zero, in the unit interval.
+  /// @param to Finite opacity at progress one, in the unit interval.
+  /// @return The configured modifier; replaces an existing opacity track.
+  /// @throws std::invalid_argument If either endpoint is invalid.
+  ViewMotion Opacity(float from, float to) &&;
+
+  /// Adds a finite translation track in logical units.
+  /// @param from Finite logical translation at progress zero.
+  /// @param to Finite logical translation at progress one.
+  /// @return The configured modifier; replaces an existing offset track.
+  /// @throws std::invalid_argument If either endpoint is not finite.
+  ViewMotion Offset(Point from, Point to) &&;
+
+  /// Adds a finite non-negative uniform scale track around an origin.
+  /// @param from Finite non-negative uniform scale at progress zero.
+  /// @param to Finite non-negative uniform scale at progress one.
+  /// @param origin Finite pivot fractions relative to the affected View's bounds.
+  /// @return The configured modifier; replaces an existing scale track.
+  /// @throws std::invalid_argument If scale endpoints or origin are invalid.
+  ViewMotion Scale(float from, float to, TransformOrigin origin = {}) &&;
+
+  /// Adds a finite rotation track in degrees around an origin.
+  /// @param from_degrees Finite angle in degrees at progress zero.
+  /// @param to_degrees Finite angle in degrees at progress one.
+  /// @param origin Finite pivot fractions relative to the affected View's bounds.
+  /// @return The configured modifier; replaces an existing rotation track.
+  /// @throws std::invalid_argument If angles or origin are not finite.
+  ViewMotion Rotation(float from_degrees, float to_degrees, TransformOrigin origin = {}) &&;
+
+  /// Returns the retained-modifier descriptor used by View::With().
+  /// @return The framework modifier descriptor; attach the value through With().
+  static const detail::ModifierDescriptor& Descriptor();
+
+  /// Compares progress and every configured projection track.
+  bool operator==(const ViewMotion&) const = default;
+
+private:
+  std::variant<float, Animated<float>> progress_;
+  detail::MotionTracks tracks_;
+
+  friend class detail::ViewMotionExtension;
 };
 
 /// Selects which transition side paints above the other, independently from navigation history.
@@ -637,7 +722,7 @@ struct TransitionFrame {
 
 /// Crossfades outgoing and incoming opacity, clamping progress to the unit interval.
 /// @code
-/// const TransitionSpec fade{FadeTransition{}, TweenSpec{0.2}};
+/// const Transition fade{FadeTransition{}, TweenSpec{0.2}};
 /// @endcode
 struct FadeTransition {
   /// Samples this effect without advancing time or retaining execution state.
@@ -652,7 +737,7 @@ struct FadeTransition {
 ///
 /// Opacity remains one, and finite progress overshoot is preserved.
 /// @code
-/// const TransitionSpec slide{
+/// const Transition slide{
 ///     SlideTransition{.incoming_offset = {0.0F, 1.0F}, .outgoing_offset = {0.0F, -0.2F}}, TweenSpec{0.3}
 /// };
 /// @endcode
@@ -674,7 +759,7 @@ struct SlideTransition {
 ///
 /// Scale interpolation preserves finite overshoot, while opacity is clamped to the unit interval.
 /// @code
-/// const TransitionSpec zoom{ScaleFadeTransition{.incoming_scale = 0.9F}, TweenSpec{0.24}};
+/// const Transition zoom{ScaleFadeTransition{.incoming_scale = 0.9F}, TweenSpec{0.24}};
 /// @endcode
 struct ScaleFadeTransition {
   /// Finite non-negative incoming scale at progress zero; it reaches one at progress one.
@@ -697,7 +782,7 @@ struct ScaleFadeTransition {
 /// An explicit context origin or mounted Scene anchor is required. The circle expands to the farthest bounds corner;
 /// progress is clamped to the unit interval. Page effects must provide their own origin data when using this effect.
 /// @code
-/// transition.RunAt({24.0F, 24.0F}, TransitionSpec{CircularRevealTransition{}, TweenSpec{0.36}}, mutation);
+/// transition.RunAt({24.0F, 24.0F}, Transition{CircularRevealTransition{}, TweenSpec{0.36}}, mutation);
 /// @endcode
 struct CircularRevealTransition {
   /// Samples this effect without advancing time or retaining execution state.
@@ -728,29 +813,32 @@ struct CircularRevealTransition {
 ///   }
 ///   bool operator==(const LiftEffect&) const = default;
 /// };
-/// const TransitionSpec enter{LiftEffect{}, TweenSpec{0.28}, 0.05};
-/// const TransitionSpec leave = enter.Reversed(TweenSpec{0.2});
+/// const Transition enter{LiftEffect{}, TweenSpec{0.28}, 0.05};
+/// const Transition leave = enter.Reversed(TweenSpec{0.2});
 /// @endcode
-class TransitionSpec {
+class Transition {
 public:
-  TransitionSpec() = default;
+  /// Creates an immediate transition with no delay.
+  Transition() = default;
 
+  /// Pairs a two-sided scene or page effect with a single playback.
+  /// @param delay Finite non-negative delay in seconds.
+  /// @throws std::invalid_argument If the timing is invalid or the spring cannot settle.
   template <class Effect>
-    requires (!std::same_as<std::remove_cvref_t<Effect>, TransitionSpec>) &&
+    requires (!std::same_as<std::remove_cvref_t<Effect>, Transition>) &&
              std::copy_constructible<std::remove_cvref_t<Effect>> &&
              std::equality_comparable<std::remove_cvref_t<Effect>> &&
              requires(const std::remove_cvref_t<Effect>& effect, const TransitionContext& context) {
                { effect.Evaluate(context) } -> std::same_as<TransitionFrame>;
              }
-
-  TransitionSpec(Effect effect, AnimationSpec animation, double delay = 0.0)
+  Transition(Effect effect, AnimationSpec animation, double delay = 0.0)
       : effect_(std::make_shared<EffectValue<std::remove_cvref_t<Effect>>>(std::move(effect))),
         animation_(std::move(animation)), delay_(delay) {
     ValidateTiming();
   }
 
   /// Borrows the immutable timing description.
-  /// @return Timing valid while this TransitionSpec remains alive and unmodified.
+  /// @return Timing valid while this Transition remains alive and unmodified.
   const AnimationSpec& Animation() const noexcept { return animation_; }
 
   /// Reports the configured start delay.
@@ -780,15 +868,15 @@ public:
 
   /// Exchanges sides, including their fragments, and drawing order while evaluating at one minus progress.
   /// @return A reversed description preserving timing and delay; reversing twice restores the original description.
-  TransitionSpec Reversed() const;
+  Transition Reversed() const;
 
   /// Reverses the effect while replacing its timing and preserving the configured delay.
   /// @param animation Valid one-shot timing, with positive damping for springs.
   /// @return A reversed description using animation and the original delay.
   /// @throws std::invalid_argument If animation is invalid.
-  TransitionSpec Reversed(AnimationSpec animation) const;
+  Transition Reversed(AnimationSpec animation) const;
 
-  bool operator==(const TransitionSpec& other) const;
+  bool operator==(const Transition& other) const;
 
 private:
   struct EffectBase {
@@ -963,7 +1051,7 @@ SharedTransitionHandle UseSharedTransition();
 /// @code
 /// auto scene_transition = UseSceneTransition();
 /// return Button("Next").OnClick([scene_transition, page] {
-///   scene_transition.Run(TransitionSpec{FadeTransition{}, TweenSpec{0.22}}, [page] { page += 1; });
+///   scene_transition.Run(Transition{FadeTransition{}, TweenSpec{0.22}}, [page] { page += 1; });
 /// });
 /// @endcode
 class SceneTransitionHandle {
@@ -975,11 +1063,11 @@ public:
   /// @throws std::invalid_argument If mutation is empty or effect input/output is invalid.
   /// @throws std::logic_error If disconnected, required origin is missing, or the call re-enters mutation/evaluation.
   /// @note Mutation exceptions propagate without rolling back state writes; active visual retention is released.
-  void Run(TransitionSpec transition, std::function<void()> mutation) const;
+  void Run(Transition transition, std::function<void()> mutation) const;
 
   /// Runs the effect from the mounted target's presentation center, captured before mutation.
   /// @throws std::logic_error If the target is unavailable or belongs to another window.
-  void RunFromView(const ViewHandle& target, TransitionSpec transition, std::function<void()> mutation) const;
+  void RunFromView(const ViewHandle& target, Transition transition, std::function<void()> mutation) const;
 
   /// Runs the effect with a finite window-local logical origin.
   ///
@@ -991,7 +1079,7 @@ public:
   /// @throws std::invalid_argument If origin, mutation, or evaluated geometry is invalid.
   /// @throws std::logic_error If disconnected or called recursively from mutation/evaluation.
   /// @see Run
-  void RunAt(Point origin, TransitionSpec transition, std::function<void()> mutation) const;
+  void RunAt(Point origin, Transition transition, std::function<void()> mutation) const;
 
   /// Runs an effect from the current synchronous pointer, keyboard, or semantic interaction.
   ///
@@ -1000,9 +1088,8 @@ public:
   /// `std::logic_error`; retain explicit geometry and use RunAt() for asynchronous work.
   /// @code
   /// Button("Next").OnClick([transition, page] {
-  ///   transition.RunFromCurrentInteraction(
-  ///       TransitionSpec{CircularRevealTransition{}, TweenSpec{0.36}}, [page] { page += 1; }
-  ///   );
+  ///   transition.RunFromCurrentInteraction(Transition{CircularRevealTransition{}, TweenSpec{0.36}},
+  ///                                        [page] { page += 1; });
   /// });
   /// @endcode
   /// @param transition One-shot visual effect and timing.
@@ -1010,7 +1097,7 @@ public:
   /// @throws std::logic_error If no synchronous origin exists, the service is disconnected, or the call re-enters.
   /// @throws std::invalid_argument If mutation or evaluated geometry is invalid.
   /// @see Run
-  void RunFromCurrentInteraction(TransitionSpec transition, std::function<void()> mutation) const;
+  void RunFromCurrentInteraction(Transition transition, std::function<void()> mutation) const;
 
 private:
   SceneTransitionHandle(std::shared_ptr<detail::SceneTransitionService> service, bool reduced_motion)
@@ -1029,7 +1116,7 @@ private:
 /// @code
 /// auto transition = UseSceneTransition();
 /// return Button("Toggle").OnClick([transition, enabled] {
-///   transition.Run(TransitionSpec{FadeTransition{}, TweenSpec{0.22}}, [enabled] { enabled = !enabled; });
+///   transition.Run(Transition{FadeTransition{}, TweenSpec{0.22}}, [enabled] { enabled = !enabled; });
 /// });
 /// @endcode
 /// @return The current window's transition handle with a stable per-call-site anchor.

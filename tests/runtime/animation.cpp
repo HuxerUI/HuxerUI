@@ -23,7 +23,7 @@ View SynchronizedTransitionApp() {
   synchronized_transition_selected = selected;
   return Stack {}.With(
       Frame{100.0F, 50.0F},
-      Transition{AnimateTo(selected ? 1.0F : 0.0F, TweenSpec{1.0, Easing::Linear})}
+      ViewMotion{AnimateTo(selected ? 1.0F : 0.0F, TweenSpec{1.0, Easing::Linear})}
           .Opacity(0.5F, 1.0F)
           .Offset({-10.0F, 0.0F}, {})
   );
@@ -37,7 +37,9 @@ View SceneTransitionApp() {
   return Column {
     Button("Change")
         .OnClick([transition, changed] {
-          transition.RunFromCurrentInteraction(TransitionSpec{CircularRevealTransition{}, TweenSpec{0.36, Easing::EaseInOut}}, [changed] { changed = true; });
+          transition.RunFromCurrentInteraction(
+              Transition{CircularRevealTransition{}, TweenSpec{0.36, Easing::EaseInOut}},
+              [changed] { changed = true; });
         })
         .With(Frame{80.0F, 40.0F}),
     Text(changed ? "new" : "old"),
@@ -52,9 +54,8 @@ View PlatformSceneTransitionApp() {
   return Column {
     Button("Change")
         .OnClick([transition, target, changed] {
-          transition.RunFromView(
-              target, TransitionSpec{CircularRevealTransition{}, TweenSpec{0.36, Easing::EaseInOut}},
-              [changed] { changed = true; });
+          transition.RunFromView(target, Transition{CircularRevealTransition{}, TweenSpec{0.36, Easing::EaseInOut}},
+                                 [changed] { changed = true; });
         })
         .With(target, Frame{80.0F, 40.0F}),
     Stack {
@@ -87,13 +88,13 @@ View DuplicateSceneTransitionAnchorApp() {
 View UndampedSceneTransitionApp() {
   auto transition = UseSceneTransition();
   return Button("Change").OnClick([transition] {
-    transition.Run(TransitionSpec{FadeTransition{}, SpringSpec{.damping_ratio = 0.0F}}, [] {});
+    transition.Run(Transition{FadeTransition{}, SpringSpec{.damping_ratio = 0.0F}}, [] {});
   });
 }
 
 } // namespace
 
-TEST_CASE("TransitionProjectsOneProgressOntoPresentationProperties") {
+TEST_CASE("ViewMotionProjectsOneProgressOntoPresentationProperties") {
   TestPlatform platform;
   UiWindow runtime{SynchronizedTransitionApp, platform};
   runtime.SetWindowMetrics({.viewport = {240.0F, 160.0F}});
@@ -107,6 +108,64 @@ TEST_CASE("TransitionProjectsOneProgressOntoPresentationProperties") {
   runtime.BuildRenderFrame();
   REQUIRE(runtime.RootNode()->render_node.opacity == Catch::Approx(0.75F));
   REQUIRE(runtime.RootNode()->render_node.transform.translate_x == Catch::Approx(-5.0F));
+}
+
+TEST_CASE("ViewMotion and presentation effects share a pure single-view sample") {
+  struct Lift {
+    float distance = 12.0F;
+
+    TransitionSample Evaluate(const TransitionContext& context) const {
+      TransitionSample sample;
+      sample.transform.translate_y = distance * (1.0F - context.progress);
+      sample.opacity = context.progress;
+      return sample;
+    }
+
+    bool operator==(const Lift&) const = default;
+  };
+
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return Stack {}.With(Frame{80.0F, 40.0F}, ViewMotion{0.25F, Lift{}});
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
+  runtime.BuildRenderFrame();
+  REQUIRE(runtime.RootNode()->render_node.transform.translate_y == Catch::Approx(9.0F));
+  REQUIRE(runtime.RootNode()->render_node.opacity == Catch::Approx(0.25F));
+
+  detail::LayerTransitionState layer;
+  layer.motion.enter = PresentationEffect{Lift{}, TweenSpec{1.0, Easing::Linear}};
+  REQUIRE(layer.Advance({.timestamp = 0.0}));
+  REQUIRE(layer.Advance({.timestamp = 0.25}));
+  const auto sample = layer.Sample(*runtime.RootNode(), {});
+  CHECK(sample.transform == runtime.RootNode()->render_node.transform);
+  CHECK(sample.opacity == runtime.RootNode()->render_node.opacity);
+  CHECK(layer.motion.enter == PresentationEffect{Lift{}, TweenSpec{1.0, Easing::Linear}});
+  CHECK_FALSE(layer.motion.enter == PresentationEffect{Lift{6.0F}, TweenSpec{1.0, Easing::Linear}});
+  CHECK_THROWS_AS((ViewMotion{0.2F, Lift{}}.Opacity(0.0F, 1.0F)), std::invalid_argument);
+  CHECK_THROWS_AS((PresentationEffect{Lift{}, SnapSpec{}}.Scale(0.9F)), std::invalid_argument);
+}
+
+TEST_CASE("ViewMotion preserves spring overshoot in geometry while bounding opacity") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    const auto selected = UseState(false);
+    synchronized_transition_selected = selected;
+    return Stack {}.With(
+        Frame{80.0F, 40.0F},
+        ViewMotion{AnimateTo(selected ? 1.0F : 0.0F, SpringSpec{100.0F, 0.25F})}
+            .Opacity(0.0F, 1.0F)
+            .Offset({}, {20.0F, 0.0F})
+    );
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {200.0F, 100.0F}});
+  runtime.BuildRenderFrame();
+  synchronized_transition_selected = true;
+  runtime.BuildRenderFrame();
+  platform.AdvanceTime(0.3);
+  runtime.BuildRenderFrame();
+  CHECK(runtime.RootNode()->render_node.transform.translate_x > 20.0F);
+  CHECK(runtime.RootNode()->render_node.opacity == 1.0F);
 }
 
 TEST_CASE("SceneTransitionPublishesFrozenAndLiveSceneComposition") {
@@ -144,10 +203,8 @@ TEST_CASE("SceneTransitionRequiresASynchronousInteractionForImplicitOrigin") {
   runtime.BuildRenderFrame();
 
   REQUIRE(interaction_scene_transition.has_value());
-  REQUIRE_THROWS_AS(
-      interaction_scene_transition->RunFromCurrentInteraction(TransitionSpec{CircularRevealTransition{}, TweenSpec{0.36, Easing::EaseInOut}}, [] {}),
-      std::logic_error
-  );
+  REQUIRE_THROWS_AS(interaction_scene_transition->RunFromCurrentInteraction(
+      Transition{CircularRevealTransition{}, TweenSpec{0.36, Easing::EaseInOut}}, [] {}), std::logic_error);
 }
 
 TEST_CASE("SceneTransitionReplacementKeepsTheNewTreeAuthoritative") {
@@ -161,7 +218,8 @@ TEST_CASE("SceneTransitionReplacementKeepsTheNewTreeAuthoritative") {
   platform.AdvanceTime(0.1);
   runtime.BuildRenderFrame();
   REQUIRE(interaction_scene_transition.has_value());
-  interaction_scene_transition->Run(TransitionSpec{FadeTransition{}, TweenSpec{0.22, Easing::EaseInOut}}, [] { scene_transition_changed = false; });
+  interaction_scene_transition->Run(Transition{FadeTransition{}, TweenSpec{0.22, Easing::EaseInOut}},
+                                    [] { scene_transition_changed = false; });
   const RenderFrame& replacement = runtime.BuildRenderFrame();
   REQUIRE(replacement.damage.full);
   REQUIRE(replacement.scene.root->children.size() == 2);
@@ -185,9 +243,8 @@ TEST_CASE("SceneTransitionRetainedHandleRejectsRequestsAfterRuntimeDestruction")
 
   REQUIRE(interaction_scene_transition.has_value());
   bool mutated = false;
-  REQUIRE_THROWS_AS(
-      interaction_scene_transition->Run(TransitionSpec{FadeTransition{}, TweenSpec{0.22, Easing::EaseInOut}}, [&] { mutated = true; }), std::logic_error
-  );
+  REQUIRE_THROWS_AS(interaction_scene_transition->Run(
+      Transition{FadeTransition{}, TweenSpec{0.22, Easing::EaseInOut}}, [&] { mutated = true; }), std::logic_error);
   REQUIRE_FALSE(mutated);
 }
 
@@ -229,7 +286,7 @@ TEST_CASE("SceneTransitionAnchorCanUnmountAndMountAgain") {
 
   scene_transition_anchor_visible = false;
   runtime.BuildRenderFrame();
-  const TransitionSpec effect{CircularRevealTransition{}, TweenSpec{0.36}};
+  const Transition effect{CircularRevealTransition{}, TweenSpec{0.36}};
   int mutations = 0;
   REQUIRE_THROWS_AS(interaction_scene_transition->RunFromView(*scene_target, effect, [&] { ++mutations; }),
                     std::logic_error);
@@ -275,7 +332,7 @@ struct ClippedSceneEffect {
 
 struct RecursiveSceneEffect {
   TransitionFrame Evaluate(const TransitionContext&) const {
-    interaction_scene_transition->Run(TransitionSpec{}, [] {});
+    interaction_scene_transition->Run(Transition{}, [] {});
     return {};
   }
 
@@ -297,7 +354,7 @@ TEST_CASE("SceneTransitionEvaluatesCustomClipsTransformsAndOrder") {
   UiWindow runtime{SceneTransitionApp, platform};
   runtime.SetWindowMetrics({.viewport = {240.0F, 160.0F}});
   runtime.BuildRenderFrame();
-  interaction_scene_transition->Run(TransitionSpec{ClippedSceneEffect{}, TweenSpec{1.0, Easing::Linear}}, [] {});
+  interaction_scene_transition->Run(Transition{ClippedSceneEffect{}, TweenSpec{1.0, Easing::Linear}}, [] {});
   runtime.BuildRenderFrame();
   platform.AdvanceTime(0.5);
   const auto* composite = runtime.BuildRenderFrame().scene.root;
@@ -316,16 +373,16 @@ TEST_CASE("SceneTransitionRejectsReentryAndPreservesWritesOnMutationFailure") {
   runtime.SetWindowMetrics({.viewport = {240.0F, 160.0F}});
   runtime.BuildRenderFrame();
   bool inner_mutation = false;
-  REQUIRE_THROWS_AS(interaction_scene_transition->Run(TransitionSpec{}, [&] {
+  REQUIRE_THROWS_AS(interaction_scene_transition->Run(Transition{}, [&] {
     scene_transition_changed = true;
-    interaction_scene_transition->Run(TransitionSpec{}, [&] { inner_mutation = true; });
+    interaction_scene_transition->Run(Transition{}, [&] { inner_mutation = true; });
   }), std::logic_error);
   REQUIRE(scene_transition_changed.Get());
   REQUIRE_FALSE(inner_mutation);
   REQUIRE_THROWS_AS(interaction_scene_transition->Run(
-      TransitionSpec{RecursiveSceneEffect{}, TweenSpec{}}, [] {}), std::logic_error);
+      Transition{RecursiveSceneEffect{}, TweenSpec{}}, [] {}), std::logic_error);
   REQUIRE_NOTHROW(runtime.BuildRenderFrame());
-  REQUIRE_NOTHROW(interaction_scene_transition->Run(TransitionSpec{}, [] {}));
+  REQUIRE_NOTHROW(interaction_scene_transition->Run(Transition{}, [] {}));
 }
 
 TEST_CASE("SceneTransitionValidatesOriginBeforeMutationAndRecoversFromEffectFailure") {
@@ -335,9 +392,9 @@ TEST_CASE("SceneTransitionValidatesOriginBeforeMutationAndRecoversFromEffectFail
   runtime.BuildRenderFrame();
   bool mutated = false;
   REQUIRE_THROWS_AS(interaction_scene_transition->Run(
-      TransitionSpec{CircularRevealTransition{}, TweenSpec{}}, [&] { mutated = true; }), std::logic_error);
+      Transition{CircularRevealTransition{}, TweenSpec{}}, [&] { mutated = true; }), std::logic_error);
   REQUIRE_FALSE(mutated);
-  interaction_scene_transition->Run(TransitionSpec{FailingSceneEffect{}, TweenSpec{1.0}}, [] {
+  interaction_scene_transition->Run(Transition{FailingSceneEffect{}, TweenSpec{1.0}}, [] {
     scene_transition_changed = true;
   });
   runtime.BuildRenderFrame();
@@ -352,7 +409,7 @@ TEST_CASE("SceneTransitionReplacesCommittedVisualAcrossSameFrameRequests") {
   UiWindow runtime{SceneTransitionApp, platform};
   runtime.SetWindowMetrics({.viewport = {240.0F, 160.0F}});
   const auto identity = runtime.BuildRenderFrame().scene.root->id;
-  const TransitionSpec effect{FadeTransition{}, TweenSpec{1.0}};
+  const Transition effect{FadeTransition{}, TweenSpec{1.0}};
   int mutations = 0;
   for (int index = 0; index < 4; ++index) {
     interaction_scene_transition->Run(effect, [&] {
@@ -364,7 +421,7 @@ TEST_CASE("SceneTransitionReplacesCommittedVisualAcrossSameFrameRequests") {
     REQUIRE(root->id != identity);
   }
   REQUIRE(mutations == 8);
-  interaction_scene_transition->Run(TransitionSpec{}, [] {});
+  interaction_scene_transition->Run(Transition{}, [] {});
   interaction_scene_transition->Run(effect, [] {});
   REQUIRE(runtime.BuildRenderFrame().scene.root->id == identity);
 }
@@ -378,7 +435,7 @@ TEST_CASE("SceneTransitionReducedMotionRunsMutationWithoutRetainingVisuals") {
   }, platform);
   runtime.SetWindowMetrics({.viewport = {240.0F, 160.0F}});
   const auto identity = runtime.BuildRenderFrame().scene.root->id;
-  interaction_scene_transition->Run(TransitionSpec{ClippedSceneEffect{}, TweenSpec{10.0}}, [] {
+  interaction_scene_transition->Run(Transition{ClippedSceneEffect{}, TweenSpec{10.0}}, [] {
     scene_transition_changed = true;
   });
   REQUIRE(scene_transition_changed.Get());
@@ -586,7 +643,7 @@ TEST_CASE("SceneFragmentsRetainUniqueStableInstancesAndSynchronizedDecorations")
   UiWindow runtime{SceneTransitionApp, platform};
   runtime.SetWindowMetrics({.viewport = {240.0F, 160.0F}});
   runtime.BuildRenderFrame();
-  interaction_scene_transition->Run(TransitionSpec{SplitSceneEffect{}, TweenSpec{1.0, Easing::Linear}}, [] {
+  interaction_scene_transition->Run(Transition{SplitSceneEffect{}, TweenSpec{1.0, Easing::Linear}}, [] {
     scene_transition_changed = true;
   });
   const RenderNode* root = runtime.BuildRenderFrame().scene.root;
@@ -619,10 +676,10 @@ TEST_CASE("SceneDecorationFailureValidatesBeforeMutationAndReleasesActiveVisuals
   runtime.BuildRenderFrame();
   bool mutated = false;
   REQUIRE_THROWS_AS(interaction_scene_transition->Run(
-      TransitionSpec{FailingScenePainter{}, TweenSpec{1.0}}, [&] { mutated = true; }), std::invalid_argument);
+      Transition{FailingScenePainter{}, TweenSpec{1.0}}, [&] { mutated = true; }), std::invalid_argument);
   REQUIRE_FALSE(mutated);
   interaction_scene_transition->Run(
-      TransitionSpec{FailingScenePainter{false}, TweenSpec{1.0}}, [] { scene_transition_changed = true; });
+      Transition{FailingScenePainter{false}, TweenSpec{1.0}}, [] { scene_transition_changed = true; });
   runtime.BuildRenderFrame();
   platform.AdvanceTime(0.1);
   REQUIRE_THROWS_AS(runtime.BuildRenderFrame(), std::invalid_argument);
@@ -672,7 +729,7 @@ TEST_CASE("SceneFragmentReplacementKeepsIdentitiesUniqueAndReleasesVisualsOnComp
   UiWindow runtime{SceneTransitionApp, platform};
   runtime.SetWindowMetrics({.viewport = {240.0F, 160.0F}});
   const auto live_identity = runtime.BuildRenderFrame().scene.root->id;
-  const TransitionSpec effect{SplitSceneEffect{}, TweenSpec{1.0}};
+  const Transition effect{SplitSceneEffect{}, TweenSpec{1.0}};
   std::size_t previous_size = 0;
   for (int index = 0; index < 4; ++index) {
     interaction_scene_transition->Run(effect, [] { scene_transition_changed = !scene_transition_changed.Get(); });

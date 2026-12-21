@@ -73,7 +73,7 @@ View GoodEditorScreen(State<TextEditingValue> query, State<int> elapsed_seconds,
 
 ## Animation, paint, and GPU efficiency
 
-- **Never animate through per-frame `State` writes**: use `AnimateTo` (`Opacity`, `Offset`, `Scale`, `Rotation`, `Transition`), `SharedElement`/`SharedBounds`, `SceneTransitionHandle`, or a retained `NodeExtension` + `MotionController`. Presentation modifiers update drawing and hit testing without re-running composition or parent layout.
+- **Never animate through per-frame `State` writes**: use `AnimateTo` (`Opacity`, `Offset`, `Scale`, `Rotation`, `ViewMotion`), `SharedElement`/`SharedBounds`, `SceneTransitionHandle`, or a retained `NodeExtension` + `MotionController`. Presentation modifiers update drawing and hit testing without re-running composition or parent layout.
 - **Idle cleanly in `NodeExtension::OnFrame`**: return `{.needs_frame = true}` only while an animation or continuous update is actually active (or use `wake_after` for spaced timers). Leaving `needs_frame = true` unconditionally keeps the frame scheduler active.
 - **Separate frame scheduling from paint invalidation**: returning `needs_frame = true` does not invalidate cached `Drawing` output—call protected `InvalidatePaint()` only when paint-visible state actually changed. Make custom `NodeExtension` specs equality-comparable so unchanged recompositions skip `Update`.
 - **Use `Backdrop` sparingly**: Gaussian blur and custom backdrop shaders capture and filter underlying pixels per decorated node; reserve them for floating bars, sheets, popups, or hero panels rather than dozens of scrolling list rows.

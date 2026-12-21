@@ -32,6 +32,74 @@
 
 namespace huxerui::detail {
 
+bool LayerTransitionState::Advance(const FrameInfo& frame) {
+  if (!initialized_) {
+    visible_ = !target_visible || !enter_on_mount;
+    progress_.Set(visible_ ? 1.0F : 0.0F);
+    initialized_ = true;
+  }
+  if (visible_ != target_visible) {
+    visible_ = target_visible;
+    const float target = visible_ ? 1.0F : 0.0F;
+    const auto& timing = visible_ ? motion.enter : motion.exit;
+    // On reversal, keep the current geometry and controllers so different hidden endpoints cannot cause a jump.
+    // Retarget those controllers with the new direction's timing, falling back to its shared timing per property.
+    if (!running_) {
+      entering_ = visible_;
+      overrides_.clear();
+      for (const auto& track : timing.overrides_) {
+        overrides_.emplace_back(track.first, MotionController{progress_.Value()});
+      }
+      scrim_.reset();
+      if (scrim_motion) scrim_.emplace(progress_.Value());
+    }
+    progress_.AnimateTo(target, timing.animation_);
+    for (auto& [channel, controller] : overrides_) {
+      const auto it = std::ranges::find_if(timing.overrides_, [channel](const auto& t) { return t.first == channel; });
+      controller.AnimateTo(target, it == timing.overrides_.end() ? timing.animation_ : it->second);
+    }
+    if (scrim_) {
+      const auto& animation = scrim_motion ? (visible_ ? scrim_motion->enter : scrim_motion->exit) : timing.animation_;
+      ValidateTransitionTiming(animation, 0.0);
+      scrim_->AnimateTo(target, animation);
+    }
+    running_ = true;
+  }
+  if (!running_) return false;
+
+  running_ = progress_.Advance(frame).needs_frame;
+  for (auto& track : overrides_) running_ |= track.second.Advance(frame).needs_frame;
+  if (scrim_) running_ |= scrim_->Advance(frame).needs_frame;
+  if (!running_) {
+    if (visible_) {
+      enter_on_mount = false;
+    } else if (on_exit_complete) {
+      on_exit_complete();
+    }
+  }
+  return running_;
+}
+
+TransitionSample LayerTransitionState::Sample(const ViewNode& node, TransformOrigin origin) const {
+  if (!running_ && visible_) return {};
+  MotionTracks::Progress values;
+  values.fill(progress_.Value());
+  for (const auto& [channel, controller] : overrides_) values[channel] = controller.Value();
+  const auto& effect = Effect();
+  return effect.tracks_.Sample(node, progress_.Value(), values, effect.origin_.value_or(origin));
+}
+
+float LayerTransitionState::ScrimOpacity() const {
+  const float opacity = scrim_ ? scrim_->Value() : progress_.Value();
+  return std::clamp(opacity, 0.0F, 1.0F) * (1.0F - drag_fraction);
+}
+
+bool LayerTransitionState::FadesTogether() const {
+  // A shared fade must composite the surface and its scrim once, especially over translucent backgrounds.
+  return !scrim_ && Effect().tracks_.FadesFromZero() &&
+         std::ranges::none_of(overrides_, [](const auto& track) { return track.first == MotionTracks::Opacity; });
+}
+
 namespace {
 
 class CompositionFailure final : public std::exception {
@@ -244,71 +312,46 @@ public:
 
 struct LayerTransition {
   std::shared_ptr<LayerTransitionState> state;
+  std::optional<Color> scrim;
 
   static const ModifierDescriptor& Descriptor();
 };
 
 class LayerTransitionExtension final : public NodeExtension {
 public:
-  LayerTransitionExtension(huxerui::ViewNode& node, const LayerTransition& modifier) {
-    Update(node, modifier);
-  }
+  LayerTransitionExtension(ViewNode& node, const LayerTransition& modifier) { Update(node, modifier); }
 
-  void Update(huxerui::ViewNode&, const LayerTransition& modifier) {
-    if (state_ == modifier.state) {
-      return;
-    }
+  void Update(ViewNode&, const LayerTransition& modifier) {
     state_ = modifier.state;
-    initialized_ = false;
-    completion_sent_ = false;
+    scrim_ = modifier.scrim;
   }
 
-  FrameResult OnFrame(huxerui::ViewNode& node, const FrameInfo& frame) override {
-    if (!state_) {
-      return {};
+  FrameResult OnFrame(ViewNode& node, const FrameInfo& frame) override {
+    const bool running = state_->Advance(frame);
+    if (state_->FadesTogether()) {
+      auto& mounted = static_cast<MountedNode&>(node);
+      mounted.presentation.local_opacity *= std::clamp(state_->Progress(), 0.0F, 1.0F);
     }
-    if (!initialized_) {
-      if (state_->target_visible && state_->enter_on_mount) {
-        opacity_.Set(state_->hidden_opacity);
-        target_visible_ = false;
-      } else {
-        opacity_.Set(1.0F);
-        target_visible_ = true;
-      }
-      initialized_ = true;
-    }
-    if (target_visible_ != state_->target_visible) {
-      target_visible_ = state_->target_visible;
-      opacity_.AnimateTo(
-          target_visible_ ? 1.0F : state_->hidden_opacity,
-          target_visible_ ? state_->enter : state_->exit
-      );
-      if (target_visible_) {
-        completion_sent_ = false;
-      }
-    }
+    return {running};
+  }
 
-    auto& mounted = static_cast<MountedNode&>(node);
-    const MotionAdvanceResult result = opacity_.Advance(frame);
-    mounted.presentation.local_opacity *= opacity_.Value();
-    if (!result.needs_frame && !result.wake_after.has_value() && target_visible_) {
-      state_->enter_on_mount = false;
-    }
-    if (!result.needs_frame && !result.wake_after.has_value() && !target_visible_ && !completion_sent_) {
-      completion_sent_ = true;
-      if (state_->on_exit_complete) {
-        state_->on_exit_complete();
-      }
-    }
-    return {result.needs_frame, result.wake_after};
+  PaintInvalidation PrepareGeometry(ViewNode&, TextMeasurer&) override {
+    // The sheet updates its drag fraction after the layer's OnFrame. Read it here to paint the same frame.
+    auto color = scrim_;
+    if (color && !state_->FadesTogether()) color->alpha *= state_->ScrimOpacity();
+    if (color == painted_scrim_) return PaintInvalidation::None;
+    painted_scrim_ = color;
+    return PaintInvalidation::Content;
+  }
+
+  void PaintBehindContent(const ViewNode& node, PaintContext& context) const override {
+    if (painted_scrim_) context.DrawRect(node.Bounds(), *painted_scrim_);
   }
 
 private:
   std::shared_ptr<LayerTransitionState> state_;
-  MotionController opacity_;
-  bool initialized_ = false;
-  bool target_visible_ = false;
-  bool completion_sent_ = false;
+  std::optional<Color> scrim_;
+  std::optional<Color> painted_scrim_;
 };
 
 const ModifierDescriptor& LayerTransition::Descriptor() {
@@ -3852,11 +3895,10 @@ void UiWindow::ComposeLayers() {
         }
         const auto color = presentation.barrier_color.has_value() ? presentation.barrier_color
                                                                  : entry.options.barrier_color;
-        if (barrier && color.has_value()) {
-          result = std::move(result).With(Background{*color});
-        }
         if (entry.transition) {
-          result = std::move(result).With(LayerTransition{entry.transition});
+          result = std::move(result).With(LayerTransition{entry.transition, barrier ? color : std::nullopt});
+        } else if (barrier && color.has_value()) {
+          result = std::move(result).With(Background{*color});
         }
         return result;
       }).LayoutValue<LayerEntrySnapshotValue>(LayerEntrySnapshot{

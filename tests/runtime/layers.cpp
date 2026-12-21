@@ -31,7 +31,6 @@ State<int> layer_anchor_variant;
 State<bool> local_anchor_transform_changed;
 State<int> layer_environment_value;
 State<bool> layer_environment_provider_visible;
-State<bool> invalid_popup_motion;
 int layer_app_compositions = 0;
 int layer_background_clicks = 0;
 int popup_focus_clicks = 0;
@@ -136,12 +135,11 @@ View SectionMenuLayerApp() {
 
 View AnimatedPopupLayerApp() {
   PopupStyle style = PopupStyle::Default();
-  style.motion = PresentationMotion{
-      .initial_scale = 0.8F,
-      .slide_distance = 12.0F,
-      .enter = TweenSpec{.duration = 0.2, .easing = Easing::Linear},
-      .exit = TweenSpec{.duration = 0.2, .easing = Easing::Linear},
-  };
+  const auto effect = PresentationEffect{TweenSpec{0.2, Easing::Linear}}
+                          .Opacity(0.0F)
+                          .Offset({0.0F, -12.0F})
+                          .Scale(0.8F);
+  style.motion = PresentationMotion{.enter = effect, .exit = effect};
   ThemeDefinition definition;
   definition.Set(std::move(style));
   return Theme {std::move(definition), LayerApp()};
@@ -149,11 +147,8 @@ View AnimatedPopupLayerApp() {
 
 View AnimatedMenuLayerApp() {
   MenuStyle style = MenuStyle::Default();
-  style.motion = PresentationMotion{
-      .initial_scale = 0.9F,
-      .enter = TweenSpec{.duration = 0.2},
-      .exit = TweenSpec{.duration = 0.2},
-  };
+  const auto effect = PresentationEffect{TweenSpec{0.2}}.Opacity(0.0F).Scale(0.9F);
+  style.motion = PresentationMotion{.enter = effect, .exit = effect};
   ThemeDefinition definition;
   definition.Set(std::move(style));
   return Theme {std::move(definition), LayerApp()};
@@ -364,18 +359,6 @@ View InvalidBottomSheetShadowApp() {
   style.surface.shadow->spread = std::numeric_limits<float>::infinity();
   ThemeDefinition definition;
   definition.Set(style);
-  return Theme {std::move(definition), LayerApp()};
-}
-
-View InvalidPopupMotionApp() {
-  invalid_popup_motion = UseState(true);
-  if (!invalid_popup_motion.Get()) {
-    return LayerApp();
-  }
-  PopupStyle style = PopupStyle::Default();
-  style.motion = PresentationMotion{.initial_scale = 0.0F};
-  ThemeDefinition definition;
-  definition.Set(std::move(style));
   return Theme {std::move(definition), LayerApp()};
 }
 
@@ -598,21 +581,10 @@ TEST_CASE("TestPresentationStylesRejectInvalidShadowsBeforeAttachingLayers") {
     REQUIRE_THROWS_AS(layer_bottom_sheet->Show([] { return Text("sheet"); }), std::invalid_argument);
   }
 
-  {
-    layer_popup.reset();
-    TestPlatform platform;
-    UiWindow runtime{InvalidPopupMotionApp, platform};
-    runtime.SetWindowMetrics({.viewport = {200.0F, 120.0F}});
-    runtime.BuildFrame();
-    const PopupHandle invalid_popup = *layer_popup;
-    REQUIRE_THROWS_AS(invalid_popup.Show(*layer_popup_target, [] { return Text("popup"); }), std::invalid_argument);
-
-    invalid_popup_motion = false;
-    runtime.BuildFrame();
-    const LayerId popup = layer_popup->Show(*layer_popup_target, [] { return Text("popup"); });
-    runtime.BuildFrame();
-    REQUIRE_THROWS_AS(invalid_popup.Update(popup, [] { return Text("updated"); }), std::invalid_argument);
-  }
+  REQUIRE_THROWS_AS(PresentationEffect{}.Scale(0.0F), std::invalid_argument);
+  REQUIRE_THROWS_AS(PresentationEffect{}.Opacity(1.1F), std::invalid_argument);
+  REQUIRE_THROWS_AS(PresentationEffect{}.Rotation(5.0F, TweenSpec{-1.0}), std::invalid_argument);
+  REQUIRE_THROWS_AS(PresentationEffect{SpringSpec{.damping_ratio = 0.0F}}, std::invalid_argument);
 }
 
 TEST_CASE("TestAnchoredPresentationClampsOversizedViewportMargin") {
@@ -1326,6 +1298,62 @@ TEST_CASE("TestBottomSheetDragUsesDismissRequestCallback") {
       FindPresentedRectWithColor(runtime.BuildFrame(), *style.surface.background);
   REQUIRE(settled_surface.has_value());
   REQUIRE(settled_surface->y == Catch::Approx(initial_surface->y));
+}
+
+TEST_CASE("Dialog tracks reverse without jumping and keep the barrier until the scrim settles", "[layers]") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    DialogStyle style;
+    style.scrim = Color::Rgb(0, 0, 0, 0.8F);
+    style.motion = PresentationMotion{
+        .enter = PresentationEffect{TweenSpec{0.4, Easing::Linear}}
+                     .Opacity(0.0F, TweenSpec{0.2, Easing::Linear})
+                     .Offset({0.0F, 20.0F}),
+        .exit = PresentationEffect{TweenSpec{0.15, Easing::Linear}}.Opacity(0.0F).Offset({0.0F, -10.0F}),
+    };
+    style.scrim_motion = ScrimMotion{TweenSpec{0.4, Easing::Linear}, TweenSpec{0.5, Easing::Linear}};
+    ThemeDefinition definition;
+    definition.Set(std::move(style));
+    return Theme {std::move(definition), LayerApp()};
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
+  runtime.BuildFrame();
+
+  const auto content = [] { return Text("timed"); };
+  const LayerId dialog = layer_dialogs->Show(content);
+  runtime.BuildFrame();
+  platform.AdvanceTime(0.1);
+  const auto& entering = runtime.BuildFrame();
+  const auto* label = FindMountedText(*detail::InternalAccess::MountedRoot(runtime.CoreRuntime()), "timed");
+  REQUIRE(label != nullptr);
+  const Rect before = label->PresentationBounds();
+  CHECK(label->PresentationOpacity() == Catch::Approx(0.5F));
+  CHECK(RectAlpha(entering, {0.0F, 0.0F, 320.0F, 240.0F}).value() == Catch::Approx(0.2F));
+  REQUIRE(layer_dialogs->Dismiss(dialog));
+  runtime.BuildFrame();
+  label = FindMountedText(*detail::InternalAccess::MountedRoot(runtime.CoreRuntime()), "timed");
+  REQUIRE(label != nullptr);
+  CHECK(label->PresentationBounds() == before);
+  CHECK(label->PresentationOpacity() == Catch::Approx(0.5F));
+
+  platform.AdvanceTime(0.08);
+  runtime.BuildFrame();
+  REQUIRE(layer_dialogs->Update(dialog, content));
+  runtime.BuildFrame();
+  SettlePresentation(platform, runtime);
+  const auto* reopened = FindMountedText(*detail::InternalAccess::MountedRoot(runtime.CoreRuntime()), "timed");
+  REQUIRE(reopened != nullptr);
+  CHECK(reopened->PresentationOpacity() == 1.0F);
+  REQUIRE(layer_dialogs->Dismiss(dialog));
+  runtime.BuildFrame();
+  platform.AdvanceTime(0.25);
+  const auto& closing = runtime.BuildFrame();
+  CHECK(RectAlpha(closing, {0.0F, 0.0F, 320.0F, 240.0F}).value() == Catch::Approx(0.4F));
+  const int clicks = layer_background_clicks;
+  ClickAt(runtime, {30.0F, 15.0F});
+  CHECK(layer_background_clicks == clicks);
+  SettlePresentation(platform, runtime);
+  CHECK_FALSE(layer_dialogs->Update(dialog, content));
 }
 
 TEST_CASE("TestCapturedReducedMotionSettlesBothLayerAndPresentationMotionImmediately") {

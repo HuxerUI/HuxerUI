@@ -59,7 +59,7 @@ struct NavigationTransition {
   bool complete_operation = true;
   std::vector<std::uint64_t> retire_ids;
   bool gesture_driven = false;
-  std::optional<TransitionSpec> spec{};
+  std::optional<Transition> spec{};
   TransitionContext context{};
   TransitionFrame frame{};
   bool native_fallback = false;
@@ -246,7 +246,7 @@ public:
     return entries_;
   }
 
-  const std::optional<NavigationTransition>& Transition() const noexcept {
+  const std::optional<NavigationTransition>& CurrentTransition() const noexcept {
     return transition_;
   }
 
@@ -409,7 +409,7 @@ public:
     }
   }
 
-  void SetTransitionSpec(TransitionSpec spec) {
+  void SetTransition(Transition spec) {
     if (transition_ && !transition_->spec) {
       transition_->spec = std::move(spec);
     }
@@ -723,7 +723,7 @@ public:
 
     std::uint64_t source_id = 0;
     std::uint64_t destination_id = (*coordinator)->ActiveEntryId();
-    if (const auto& transition = (*coordinator)->Transition()) {
+    if (const auto& transition = (*coordinator)->CurrentTransition()) {
       source_id = transition->source_id;
       destination_id = transition->destination_id;
     }
@@ -769,7 +769,7 @@ struct NavigationPageModifier {
 void ApplyNavigationPagePresentation(MountedNode& page, const NavigationCoordinator& coordinator,
                                      std::uint64_t entry_id) {
   page.presentation.local_opacity = entry_id == coordinator.ActiveEntryId() ? 1.0F : 0.0F;
-  const auto& transition = coordinator.Transition();
+  const auto& transition = coordinator.CurrentTransition();
   if (transition && transition->spec) {
     if (entry_id != transition->source_id && entry_id != transition->destination_id) {
       page.presentation.local_opacity = 0.0F;
@@ -802,7 +802,7 @@ public:
       mounted.presentation.local_opacity = 0.0F;
       return {};
     }
-    const auto& transition = coordinator_->Transition();
+    const auto& transition = coordinator_->CurrentTransition();
     mounted.local_enabled = !transition && entry_id_ == coordinator_->ActiveEntryId();
     ApplyNavigationPagePresentation(mounted, *coordinator_, entry_id_);
     return {};
@@ -910,7 +910,7 @@ public:
       return {};
     }
     const PageTransition* selected = nullptr;
-    const auto& active = coordinator_->Transition();
+    const auto& active = coordinator_->CurrentTransition();
     const std::uint64_t policy_id = active
         ? (active->kind == NavigationOperationKind::Pop ? active->source_id : active->destination_id) : 0;
     for (huxerui::ViewNode& child : node.Children()) {
@@ -927,11 +927,11 @@ public:
     }
     if (!active->spec) {
       const PageTransition policy = selected ? *selected : style_.motion.value_or(PageTransition{});
-      coordinator_->SetTransitionSpec(active->kind == NavigationOperationKind::Pop ? policy.pop
+      coordinator_->SetTransition(active->kind == NavigationOperationKind::Pop ? policy.pop
           : active->kind == NavigationOperationKind::Push ? policy.push : policy.replace);
     }
     const NavigationTransition& transition = *active;
-    const TransitionSpec& spec = *transition.spec;
+    const Transition& spec = *transition.spec;
     if (transition.interactive) {
       progress_.Seek(transition.progress);
       animation_initialized_ = false;
@@ -994,7 +994,7 @@ public:
 
   void PaintAboveContent(const huxerui::ViewNode& node, PaintContext& paint) const override {
     if (!coordinator_) { return; }
-    const auto& transition = coordinator_->Transition();
+    const auto& transition = coordinator_->CurrentTransition();
     if (!painted_ || !transition || !transition->spec || transition->native_fallback) { return; }
     try {
       paint.PushClip(node.Bounds());

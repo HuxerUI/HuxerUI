@@ -286,10 +286,12 @@ private:
             ? detail::InterpolateColor(
                   switch_style_.disabled_unchecked_thumb, switch_style_.disabled_checked_thumb, progress)
             : detail::InterpolateColor(switch_style_.unchecked_thumb, switch_style_.checked_thumb, progress);
-    const float stretch = std::clamp(press_stretch_.Value(), 0.0F, travel);
+    // The thumb reaches its full extension at mid-travel and returns to its resting width at either end.
+    const float moving_stretch = switch_style_.pressed_thumb_extension * 4.0F * progress * (1.0F - progress);
+    const float stretch = std::clamp(std::max(press_stretch_.Value(), moving_stretch), 0.0F, travel);
     const float diameter = radius * 2.0F;
     const float thumb_width = diameter + stretch;
-    const float offset = std::clamp(travel * progress - (checked_ ? stretch : 0.0F), 0.0F, travel - stretch);
+    const float offset = (travel - stretch) * progress;
     const float thumb_x = start_x - radius + offset;
     const Rect thumb_rect{
         thumb_x,

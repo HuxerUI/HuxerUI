@@ -18,7 +18,7 @@ return HuxerDarkTheme {
 
 Without an explicit theme, scroll bars and page transitions use the same defaults as `HuxerTheme`. The scroll bar is 3.5 logical pixels wide, and the full-width page slide takes 220 ms in either direction. Explicit scroll bar styles and page transitions take precedence.
 
-`HuxerTheme` combines a fade with a small scale change for popups, menus, and dialogs. Toasts and snack bars slide a short distance as they fade. Modal drawers and bottom sheets slide in from the edge. Set `ThemeSpec::motion.reduced_motion` to skip these transitions.
+`HuxerTheme` opens menus from their anchors, lifts dialogs into place and slides sheets and drawers from the edge. `ThemeSpec::motion` provides the `enter` and `exit` curves and the `gentle` and `responsive` springs. Set `reduced_motion` to skip the animations.
 
 `MenuStyle`, `SelectStyle`, `ComboBoxStyle`, and `TreeViewStyle` use `item_corner_radii` for row highlights and interaction feedback. Huxer Design uses an 8 DIP radius and neutral hover and press colors. The popup surface and the field that opens it keep their own corner radii.
 
@@ -138,14 +138,32 @@ Gaussian sigma is in logical pixels. `PaintContext::DrawBackdrop(rect, filter, r
 
 ## Animation
 
-Retained animations update mounted presentation state without recomposing every frame, sharing frame scheduling and reduced-motion policy across `MotionController`, theme transitions, and scene transitions. `TransitionSpec` pairs a copyable, equality-comparable effect (`FadeTransition`, `SlideTransition`, `ScaleFadeTransition`, `CircularRevealTransition`, or a custom type), an `AnimationSpec`, and an optional delay in seconds; default `TransitionSpec` is immediate, and transitions reject repeats and undamped springs (`MotionController` supports broader playback).
+Use `ViewMotion` for a single View driven by one progress value. Use `PresentationMotion` to define separate hidden endpoints for an overlay. Each `PresentationEffect` animates between its hidden values and the unmodified visible content. An optional timing on a property overrides the shared timing for that property.
+
+```cpp
+DialogStyle dialog = DialogStyle::Default();
+dialog.motion = PresentationMotion{
+    .enter = PresentationEffect{SpringSpec{}}
+                 .Opacity(0.0F, TweenSpec{0.12})
+                 .Offset({0.0F, 8.0F})
+                 .Scale(0.94F),
+    .exit = PresentationEffect{TweenSpec{0.15}}.Opacity(0.0F).Scale(0.98F),
+};
+dialog.scrim_motion = ScrimMotion{TweenSpec{0.18}, TweenSpec{0.14}};
+```
+
+`DialogStyle`, `BottomSheetStyle` and `DrawerMotion` accept optional `scrim_motion`. Without an override the scrim follows the primary progress. `BottomSheetStyle::hidden_opacity` controls fading separately from travel. Use `1.0F` to slide an opaque sheet. Closing keeps the existing input barrier until all exit animations finish.
+
+A copyable, equality-comparable effect with `TransitionSample Evaluate(const TransitionContext&) const` works in both `ViewMotion{progress, effect}` and `PresentationEffect{effect, animation}`. Return only transform and opacity, with identity at progress one for presentations. Do not mix a custom effect with property tracks. For two scenes or pages use `Transition` and return a `TransitionFrame` instead.
+
+Retained animations update mounted presentation state without recomposing every frame, sharing frame scheduling and reduced-motion policy across `MotionController`, theme transitions, and scene transitions. `Transition` pairs a copyable, equality-comparable effect (`FadeTransition`, `SlideTransition`, `ScaleFadeTransition`, `CircularRevealTransition`, or a custom type), an `AnimationSpec`, and an optional delay in seconds; default `Transition` is immediate, and transitions reject repeats and undamped springs (`MotionController` supports broader playback).
 
 Scene transitions animate outgoing and incoming content on one progress clock. Inside a synchronous component event, call `RunFromCurrentInteraction` to anchor a circular reveal at the pointer or keyboard/accessibility activation center:
 
 ```cpp
 Button("Next").OnClick([transition, page] {
   transition.RunFromCurrentInteraction(
-      TransitionSpec{CircularRevealTransition{}, TweenSpec{0.36, Easing::EaseInOut}},
+      Transition{CircularRevealTransition{}, TweenSpec{0.36, Easing::EaseInOut}},
       [page] { page += 1; }
   );
 });
@@ -194,7 +212,7 @@ frame.outgoing.fragments = {
 };
 ```
 
-An effect may also define `void Paint(PaintContext&, const TransitionContext&) const` (include `<huxerui/paint.h>`) to draw synchronized decoration clipped to the transition container above both sides (`TransitionSpec::Paint()` forwards it, and `Reversed()` passes `1 - progress`). Keep `Paint` pure, balance every pushed clip and transform, do not retain or finish the context, and compute particles deterministically from `progress` with fixed seeds instead of integrating state across frames.
+An effect may also define `void Paint(PaintContext&, const TransitionContext&) const` (include `<huxerui/paint.h>`) to draw synchronized decoration clipped to the transition container above both sides (`Transition::Paint()` forwards it, and `Reversed()` passes `1 - progress`). Keep `Paint` pure, balance every pushed clip and transform, do not retain or finish the context, and compute particles deterministically from `progress` with fixed seeds instead of integrating state across frames.
 
 Fragments replay retained render commands (more fragments increase render cost), cannot replicate native `PlatformView`s (Navigation falls back to a decoration-free fade when a fragmented page contains one), and keep `ExternalTexture` producer-backed pixels live.
 
@@ -203,13 +221,13 @@ Fragments replay retained render commands (more fragments increase render cost),
 Attach `PageTransition` to the page root (including a transparent `Scope` or `Environment` boundary) to override `NavigationStyle::motion` (`PageTransition{}` disables all three):
 
 ```cpp
-const TransitionSpec enter{LiftTransition{}, TweenSpec{0.28}};
+const Transition enter{LiftTransition{}, TweenSpec{0.28}};
 return Column {
   Text("Product details"),
 }.With(PageTransition{
     .push = enter,
     .pop = enter.Reversed(TweenSpec{0.22}),
-    .replace = TransitionSpec{FadeTransition{}, TweenSpec{0.18}},
+    .replace = Transition{FadeTransition{}, TweenSpec{0.18}},
 });
 ```
 

@@ -26,6 +26,7 @@
 #include <huxerui/lifecycle.h>
 #include <huxerui/modifier.h>
 #include <huxerui/platform_registry.h>
+#include <huxerui/presentation.h>
 #include <huxerui/state.h>
 #include <huxerui/task.h>
 #include <huxerui/view.h>
@@ -190,10 +191,33 @@ struct LayerTransitionState {
   bool target_visible = true;
   // A transition attached to content that is already visible starts settled and is retained only for its later exit.
   bool enter_on_mount = true;
-  float hidden_opacity = 0.0F;
-  AnimationSpec enter = TweenSpec{.duration = 0.2};
-  AnimationSpec exit = TweenSpec{.duration = 0.14};
+  PresentationMotion motion;
+  std::optional<ScrimMotion> scrim_motion;
   std::function<void()> on_exit_complete;
+  float drag_fraction = 0.0F;
+
+  // The layer advances before content sampling. A sheet dismissed during sampling can start its exit
+  // at the same timestamp without advancing elapsed time twice.
+  bool Advance(const FrameInfo& frame);
+
+  TransitionSample Sample(const ViewNode& node, TransformOrigin origin) const;
+
+  float Progress() const { return progress_.Value(); }
+
+  float ScrimOpacity() const;
+
+  bool FadesTogether() const;
+
+private:
+  const PresentationEffect& Effect() const { return entering_ ? motion.enter : motion.exit; }
+
+  MotionController progress_;
+  std::vector<std::pair<MotionTracks::Channel, MotionController>> overrides_;
+  std::optional<MotionController> scrim_;
+  bool initialized_ = false;
+  bool visible_ = false;
+  bool entering_ = true;
+  bool running_ = false;
 };
 
 struct LayerPlacement {
@@ -269,7 +293,7 @@ struct LayerEntry {
 };
 
 struct SceneTransitionRequest {
-  TransitionSpec transition;
+  Transition transition;
   std::optional<Point> origin;
 };
 

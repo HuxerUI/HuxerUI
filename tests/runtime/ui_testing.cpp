@@ -54,7 +54,7 @@ View Animated() {
   animated = UseState(false);
   return Stack {}.With(
       Frame{100.0F, 50.0F},
-      Transition{AnimateTo(animated.Get() ? 1.0F : 0.0F, TweenSpec{1.0, Easing::Linear})}
+      ViewMotion{AnimateTo(animated.Get() ? 1.0F : 0.0F, TweenSpec{1.0, Easing::Linear})}
           .Offset({}, {100.0F, 0.0F})
   ).Key("animated");
 }

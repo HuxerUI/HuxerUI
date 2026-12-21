@@ -95,10 +95,25 @@ struct ElevationScheme {
   bool operator==(const ElevationScheme&) const = default;
 };
 
+/// Shared theme timings in seconds, easing curves and spring presets.
 struct MotionScheme {
+  /// Short interaction timing.
   double fast = 0.12;
+  /// Standard transition timing.
   double normal = 0.2;
+  /// Extended transition timing.
   double slow = 0.32;
+  /// Curve for changes between visible states.
+  TimingCurve standard = Easing::EaseInOut;
+  /// Deceleration for appearing content.
+  TimingCurve enter = CubicBezierCurve{0.2F, 0.0F, 0.0F, 1.0F};
+  /// Acceleration for disappearing content.
+  TimingCurve exit = CubicBezierCurve{0.4F, 0.0F, 1.0F, 1.0F};
+  /// Spring for large surfaces and drag recovery.
+  SpringSpec gentle{360.0F, 0.88F};
+  /// Spring for small controls and selection indicators.
+  SpringSpec responsive{460.0F, 0.80F};
+  /// Immediately resolve animations to their targets.
   bool reduced_motion = false;
 
   bool operator==(const MotionScheme&) const = default;

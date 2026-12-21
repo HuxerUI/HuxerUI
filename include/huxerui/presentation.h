@@ -29,6 +29,7 @@ namespace huxerui {
 class Environment;
 
 namespace detail {
+struct LayerTransitionState;
 class BottomSheetService;
 class DialogExtension;
 class DialogService;
@@ -71,19 +72,77 @@ auto BindPresentationFactory(Factory&& factory, Arguments&&... arguments) {
 }
 } // namespace detail
 
-/// Configures shared enter and exit motion for a presentation surface.
-///
-/// A neutral scale and zero slide distance produce a fade-only transition. Store std::nullopt in a style's optional
-/// motion field to disable transitions entirely.
+/// Describes the hidden end of one presentation animation. Omitted properties keep their visible values.
+/// Tracks share the main timing unless given an override. All timings must settle in a single playback.
+/// Enter runs from the hidden endpoint to the visible content. Exit runs in the opposite direction.
+/// A repeated property replaces its value and timing. The layer stays mounted until all tracks settle.
+/// @code
+/// auto enter = PresentationEffect{SpringSpec{}}
+///     .Opacity(0.0F, TweenSpec{0.14})
+///     .Offset({0.0F, 8.0F})
+///     .Scale(0.94F);
+/// @endcode
+class PresentationEffect {
+public:
+  /// Creates an immediate effect with no visual changes.
+  PresentationEffect() = default;
+
+  /// Sets the shared animation for this effect. Undamped springs are invalid.
+  explicit PresentationEffect(AnimationSpec animation);
+
+  /// Samples a pure custom effect with progress zero when hidden and one when visible.
+  /// Return an identity transform and full opacity at one. Clips, fragments and fluent tracks are unsupported.
+  template <detail::MotionEvaluator Effect>
+  PresentationEffect(Effect effect, AnimationSpec animation) : PresentationEffect(std::move(animation)) {
+    tracks_.SetEffect(std::move(effect));
+  }
+
+  /// Sets the hidden opacity in [0, 1] using the shared animation.
+  PresentationEffect Opacity(float value) &&;
+
+  /// Fades from or to the hidden opacity with independent timing.
+  PresentationEffect Opacity(float value, AnimationSpec animation) &&;
+
+  /// Sets the hidden translation in logical units relative to the final position.
+  PresentationEffect Offset(Point value) &&;
+
+  /// Translates from or to the hidden offset with independent timing.
+  PresentationEffect Offset(Point value, AnimationSpec animation) &&;
+
+  /// Sets the positive hidden scale about the resolved origin.
+  PresentationEffect Scale(float value) &&;
+
+  /// Scales from or to the hidden size with independent timing.
+  PresentationEffect Scale(float value, AnimationSpec animation) &&;
+
+  /// Sets the hidden clockwise rotation in degrees.
+  PresentationEffect Rotation(float degrees) &&;
+
+  /// Rotates from or to the hidden angle with independent timing.
+  PresentationEffect Rotation(float degrees, AnimationSpec animation) &&;
+
+  /// Overrides the placement-dependent pivot for scale and rotation with fractions of the content bounds.
+  PresentationEffect Origin(TransformOrigin origin) &&;
+
+  bool operator==(const PresentationEffect&) const = default;
+
+private:
+  void SetTiming(detail::MotionTracks::Channel channel, const AnimationSpec& animation);
+
+  AnimationSpec animation_ = SnapSpec{};
+  detail::MotionTracks tracks_;
+  std::optional<TransformOrigin> origin_;
+  std::vector<std::pair<detail::MotionTracks::Channel, AnimationSpec>> overrides_;
+
+  friend struct detail::LayerTransitionState;
+};
+
+/// Pairs independent entry and dismissal effects. An interrupted effect can reverse along its current path.
 struct PresentationMotion {
-  /// Scale at the hidden endpoint; 1 keeps presentation size unchanged.
-  float initial_scale = 1.0F;
-  /// Translation distance in DIPs along the presentation's placement direction.
-  float slide_distance = 0.0F;
-  /// Animation used when the presentation becomes visible.
-  AnimationSpec enter = TweenSpec{.duration = 0.2};
-  /// Animation used when the presentation is dismissed.
-  AnimationSpec exit = TweenSpec{.duration = 0.14};
+  /// Runs from the hidden state to the normal appearance.
+  PresentationEffect enter;
+  /// Runs from the normal appearance to the hidden state.
+  PresentationEffect exit;
 
   bool operator==(const PresentationMotion&) const = default;
 };
@@ -237,7 +296,12 @@ struct DialogStyle {
   /// Horizontal alignment of the standard action region.
   HorizontalAlignment action_alignment = HorizontalAlignment::End;
   /// Optional enter and exit motion; std::nullopt disables transitions.
-  std::optional<PresentationMotion> motion = PresentationMotion{};
+  std::optional<PresentationMotion> motion = PresentationMotion{
+      .enter = PresentationEffect{TweenSpec{0.2}}.Opacity(0.0F),
+      .exit = PresentationEffect{TweenSpec{0.14}}.Opacity(0.0F),
+  };
+  /// Optional independent scrim timing. Defaults to the main progress and is disabled with motion.
+  std::optional<ScrimMotion> scrim_motion{};
 
   /// Returns the default Huxer Design Dialog appearance.
   static DialogStyle Default();
@@ -263,12 +327,16 @@ struct BottomSheetStyle {
   EdgeInsets drag_handle_padding;
   /// Maximum BottomSheet width in DIPs.
   float maximum_width = 640.0F;
+  /// Opacity at the hidden edge in [0, 1]. Use one for an opaque slide.
+  float hidden_opacity = 0.0F;
   /// Animation used when the BottomSheet becomes visible.
   AnimationSpec enter = TweenSpec{.duration = 0.24};
   /// Animation used when the BottomSheet is dismissed.
   AnimationSpec exit = TweenSpec{.duration = 0.18};
   /// Returns the sheet to its resting position after a drag without dismissal. Defaults to enter when unset.
   std::optional<AnimationSpec> settle_motion{};
+  /// Optional independent scrim timing. Without it, the scrim follows the sheet.
+  std::optional<ScrimMotion> scrim_motion{};
 
   /// Returns the default Huxer Design BottomSheet appearance.
   static BottomSheetStyle Default();

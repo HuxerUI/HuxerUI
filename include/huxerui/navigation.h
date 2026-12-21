@@ -78,18 +78,18 @@ bool CheckNavigationAccess(const std::weak_ptr<NavigationCoordinator>& weak_coor
 /// The complete policy overrides NavigationStyle::motion; default members finish immediately. The selected value is
 /// frozen for an operation. Declare it on the page root, including transparent Scope or Environment boundaries.
 /// @code
-/// const TransitionSpec enter{SlideTransition{}, TweenSpec{0.28}};
+/// const Transition enter{SlideTransition{}, TweenSpec{0.28}};
 /// return Text("Details").With(PageTransition{.push = enter, .pop = enter.Reversed(), .replace = enter});
 /// @endcode
 /// Page content is disabled for interaction during an active operation and restored when it ends.
 /// Container-level Back and predictive cancellation remain available; visual fragments add no input targets.
 struct PageTransition {
   /// Effect selected from the incoming page for Push.
-  TransitionSpec push;
+  Transition push;
   /// Effect selected from the departing page for Pop, including predictive Back.
-  TransitionSpec pop;
+  Transition pop;
   /// Effect selected from the incoming page for Replace.
-  TransitionSpec replace;
+  Transition replace;
 
   /// Returns the root modifier descriptor used by View::With().
   /// @return The framework descriptor; applications normally attach the value with With().
@@ -276,6 +276,8 @@ struct DrawerMotion {
   AnimationSpec open = TweenSpec{.duration = 0.3};
   /// Timing for closing the modal drawer.
   AnimationSpec close = TweenSpec{.duration = 0.2};
+  /// Optional independent modal scrim timing. While dragging, the scrim follows the panel.
+  std::optional<ScrimMotion> scrim_motion{};
 
   bool operator==(const DrawerMotion&) const = default;
 };

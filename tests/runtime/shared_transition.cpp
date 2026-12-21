@@ -308,7 +308,7 @@ TEST_CASE("SharedNavigationUsesCanonicalBoundsAndPredictiveCancellation") {
   runtime.SetWindowMetrics({.viewport = {320.0F, 180.0F}});
   runtime.BuildRenderFrame();
   controller->Push([]() -> View {
-    const TransitionSpec slide{SlideTransition{}, TweenSpec{1.0, Easing::Linear}};
+    const Transition slide{SlideTransition{}, TweenSpec{1.0, Easing::Linear}};
     return Stack {
       Canvas([](PaintContext& paint, Size size) {
         paint.DrawRect({0.0F, 0.0F, size.width, size.height}, Color::Rgb(251, 17, 83));
@@ -562,7 +562,7 @@ TEST_CASE("SharedNavigationRemovesOriginalsBeforePageFragmentsAreCopied") {
   runtime.BuildRenderFrame();
   navigation->Push([]() -> View {
     return Stack {SharedBox(80.0F, 100.0F)}.With(PageTransition{
-        .push = TransitionSpec{SharedFragmentEffect{}, TweenSpec{1.0, Easing::Linear}},
+        .push = Transition{SharedFragmentEffect{}, TweenSpec{1.0, Easing::Linear}},
     });
   });
   runtime.BuildRenderFrame();

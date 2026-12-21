@@ -7,8 +7,8 @@ The subsystem is structured in four layers:
 ```text
 TimingCurve and AnimationSpec   (immutable motion descriptions)
   -> MotionController           (retained scalar executor)
-  -> Animated<T> / Transition   (presentation projection without recomposition)
-  -> component motion, TransitionSpec scene/page transitions, shared transitions
+  -> Animated<T> / ViewMotion   (presentation projection without recomposition)
+  -> component motion, Transition scene/page transitions, shared transitions
 ```
 
 ## Timing and playback
@@ -24,24 +24,32 @@ Public animation types live in [animation.h](../../include/huxerui/animation.h).
 
 `AnimationPlayback` configures `delay`, optional `iterations` (`std::nullopt` means unbounded), and `RepeatMode` (`Restart` or `Reverse`). Tween and keyframe specs support repetition; `SpringSpec` allows only one iteration because repeating a physically settled oscillator has no single velocity-reset policy.
 
-## MotionController and synchronized Transition
+## MotionController and synchronized ViewMotion
 
 `MotionController` ([animation.h](../../include/huxerui/animation.h)) is the public retained scalar executor used by built-in and custom `NodeExtension`s. It exposes current value, requested target, velocity, and running state. `Set()` snaps to a new target, `Seek()` sets value and velocity for gesture handoff or predictive interaction, `AnimateTo()` retargets from current state, and `Advance(frame)` returns whether the visible value changed along with frame-scheduling hints (`needs_frame`, `wake_after`). Completing a reversed iteration can leave the visible value at its origin without altering the requested target, so an unchanged declarative target does not restart completed motion.
 
 `UiWindow` resolves `FrameInfo::reduced_motion` node-locally before running extensions; reduced motion snaps active controllers immediately to target. `Animated<T>` pairs a declarative target with `AnimationSpec` and `AnimationPlayback` for built-in presentation modifiers (geometry values use independent scalar controllers internally).
 
-`Transition` is a retained modifier that projects one shared progress clock onto opacity, offset, scale, and rotation (applied in fixed offset, rotation, scale order) without animating layout, paint structure, or clipping:
+`ViewMotion` is a retained modifier that projects one shared progress clock onto opacity, offset, scale, and rotation (applied in fixed rotation, scale, offset order) without animating layout, paint structure, or clipping:
 
 ```cpp
 return content.With(
-    Transition{AnimateTo(selected ? 1.0F : 0.0F, TweenSpec{0.2, Easing::EaseOut})}
+    ViewMotion{AnimateTo(selected ? 1.0F : 0.0F, TweenSpec{0.2, Easing::EaseOut})}
         .Opacity(0.6F, 1.0F)
         .Offset({-8.0F, 0.0F}, {})
         .Scale(0.96F, 1.0F)
 );
 ```
 
-Like other presentation modifiers, `Transition` affects content, descendants, foreground drawing, clipping, and hit testing without changing measurement or placement.
+Like other presentation modifiers, `ViewMotion` affects content, descendants, foreground drawing, clipping, and hit testing without changing measurement or placement.
+
+## Presentation motion
+
+`ViewMotion` and `PresentationEffect` sample the same transform and opacity tracks. Clamping applies to final opacity and scale, so a spring can overshoot the destination. A custom single-view effect returns `TransitionSample` without a clip or fragments. Evaluation runs under the same read-only rules as scene effects.
+
+A retained layer advances a shared clock before its content samples that frame. A property with its own timing or an independent scrim uses an extra controller. The scrim and content share a single opacity group for an ordinary fade. Otherwise the scrim is painted separately so a fast fade does not dim the moving surface. Bottom sheets and drawers keep their size-dependent translation and gesture handling.
+
+Reversing during playback retargets from the current values along the active path to avoid switching between different hidden endpoints mid-frame. After settling, the next direction uses its own geometry. Exit completes only when all active clocks have settled. The layer retains its existing input and focus policy until removal. Reduced motion resolves all clocks in the same frame.
 
 ## Scene transitions
 
@@ -52,7 +60,7 @@ auto scene_transition = UseSceneTransition();
 
 return Button("Dark theme").OnClick([scene_transition, dark] {
   scene_transition.RunFromCurrentInteraction(
-      TransitionSpec{CircularRevealTransition{}, TweenSpec{0.36, Easing::EaseInOut}},
+      Transition{CircularRevealTransition{}, TweenSpec{0.36, Easing::EaseInOut}},
       [dark] { dark = !dark; }
   );
 });
@@ -75,7 +83,7 @@ Scene transitions and Navigation are independent owners. Placing a navigation mu
 
 ## Extensible transitions
 
-`TransitionSpec` ([animation.h](../../include/huxerui/animation.h)) describes one outgoing/incoming visual effect paired with an `AnimationSpec` and optional non-negative delay. Default-constructed `TransitionSpec{}` completes immediately. Effect types must be copyable and equality-comparable and are privately type-erased. Non-settling springs and invalid timing throw `std::invalid_argument` before execution starts.
+`Transition` ([animation.h](../../include/huxerui/animation.h)) describes one outgoing/incoming visual effect paired with an `AnimationSpec` and optional non-negative delay. Default-constructed `Transition{}` completes immediately. Effect types must be copyable and equality-comparable and are privately type-erased. Non-settling springs and invalid timing throw `std::invalid_argument` before execution starts.
 
 ### Effect evaluation and ClipShape
 
@@ -104,7 +112,7 @@ struct LiftTransition {
 
 `ClipShape` ([vector.h](../../include/huxerui/vector.h)) constructs validated clipping geometry via `Rectangle`, `RoundedRectangle`, `Circle`, and `FromPath` (default `PathFillRule::NonZero`, optional `EvenOdd`), throwing `std::invalid_argument` on non-finite values or negative extents/radii. An absent `std::optional<ClipShape>` adds no clip; an empty shape clips all content. Shared rendering converts `ClipShape` to `RenderClip` (`PushClipCommand` / `PushPathClipCommand`) without exposing renderer internals to effects.
 
-Built-in effects (`FadeTransition`, `SlideTransition`, `ScaleFadeTransition`, `CircularRevealTransition`) use this same evaluation path and cover 2D affine transforms, group opacity, rect/path clips, and draw order. `TransitionSpec::Reversed()` (with an optional replacement `AnimationSpec`) evaluates the original effect at `1 - progress`, swaps outgoing and incoming samples (including fragments), reverses `TransitionOrder`, and passes reversed progress to `Paint()` while keeping decoration above both sides.
+Built-in effects (`FadeTransition`, `SlideTransition`, `ScaleFadeTransition`, `CircularRevealTransition`) use this same evaluation path and cover 2D affine transforms, group opacity, rect/path clips, and draw order. `Transition::Reversed()` (with an optional replacement `AnimationSpec`) evaluates the original effect at `1 - progress`, swaps outgoing and incoming samples (including fragments), reverses `TransitionOrder`, and passes reversed progress to `Paint()` while keeping decoration above both sides.
 
 ### Fragment composition
 
@@ -153,7 +161,7 @@ Bounds are axis-aligned rectangles in container-local logical coordinates exclud
 
 The private `SharedTransitionSession` (`transition_internal.h`, `shared_transition.cpp`) holds pair metadata, immutable subtree captures, and synthetic render wrappers with independent node IDs; Navigation or local `SharedTransitionCoordinator` drives progress. `UiWindow` invokes `PrepareSharedTransitions` after layout and presentation geometry settle, before input/semantics publication and scene assembly.
 
-Captures reuse normal content and foreground recording, suppressing real source/destination painting before page fragments copy their sources. Final draw order inside the container clip is: page content and fragments, shared visuals (unaffected by page transforms), `TransitionSpec::Paint` decoration, then window layers. Navigation pages stay non-interactive during transitions; local scopes exclude content interaction without applying disabled styling while external controls stay usable.
+Captures reuse normal content and foreground recording, suppressing real source/destination painting before page fragments copy their sources. Final draw order inside the container clip is: page content and fragments, shared visuals (unaffected by page transforms), `Transition::Paint` decoration, then window layers. Navigation pages stay non-interactive during transitions; local scopes exclude content interaction without applying disabled styling while external controls stay usable.
 
 | Condition | Behavior |
 | --- | --- |

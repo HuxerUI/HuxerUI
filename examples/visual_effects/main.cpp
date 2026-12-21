@@ -148,12 +148,11 @@ View SpotlightPreview(State<bool> active, State<int> activation_count, SceneTran
     )
         .OnClick([scene, active, activation_count] {
           scene.RunFromCurrentInteraction(
-              TransitionSpec{CircularRevealTransition{}, TweenSpec{0.46, Easing::EaseInOut}},
+              Transition{CircularRevealTransition{}, TweenSpec{0.46, Easing::EaseInOut}},
               [active, activation_count] {
                 active = !active;
                 activation_count += 1;
-              }
-          );
+              });
         })
         .With(Frame{.min_width = 240.0F}),
     Row {
@@ -389,7 +388,7 @@ View EffectsStage(State<bool> active, State<int> activation_count) {
       Spacing(compact ? 24.0F : 34.0F),
       Frame{.max_width = 1100.0F},
       CrossAlign(CrossAxisAlignment::Stretch),
-      Transition{AnimateTo(entered ? 1.0F : 0.0F, TweenSpec{0.5, Easing::EaseOut})}
+      ViewMotion{AnimateTo(entered ? 1.0F : 0.0F, TweenSpec{0.5, Easing::EaseOut})}
           .Opacity(0.0F, 1.0F)
           .Offset({0.0F, 18.0F}, {})
   );

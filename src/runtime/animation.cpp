@@ -8,6 +8,8 @@
 #include <huxerui/theme.h>
 
 #include "mounted_node_internal.h"
+#include "transition_internal.h"
+#include "graphics/geometry_internal.h"
 
 namespace huxerui {
 
@@ -581,70 +583,101 @@ MotionAdvanceResult MotionController::Advance(const FrameInfo& frame) noexcept {
   return {value_ != previous_value, running_, std::nullopt};
 }
 
-Transition::Transition(float progress) : progress_(progress) {
-  if (!std::isfinite(progress) || progress < 0.0F || progress > 1.0F) {
-    throw std::invalid_argument("HuxerUI transition progress must be in the unit interval");
+namespace detail {
+
+void MotionTracks::RequireTracks() const {
+  if (effect_) {
+    throw std::invalid_argument("HuxerUI custom motion cannot be combined with property tracks");
   }
 }
 
-Transition::Transition(Animated<float> progress) : progress_(std::move(progress)) {
-  const float target = std::get<Animated<float>>(progress_).target;
-  if (!std::isfinite(target) || target < 0.0F || target > 1.0F) {
-    throw std::invalid_argument("HuxerUI transition progress must be in the unit interval");
-  }
-}
-
-Transition Transition::Opacity(float from, float to) && {
+void MotionTracks::SetOpacity(float from, float to) {
+  RequireTracks();
   if (!std::isfinite(from) || !std::isfinite(to) || from < 0.0F || from > 1.0F || to < 0.0F || to > 1.0F) {
     throw std::invalid_argument("HuxerUI transition opacity must be in the unit interval");
   }
   opacity_ = ScalarTrack{from, to};
-  return std::move(*this);
 }
 
-Transition Transition::Offset(Point from, Point to) && {
+void MotionTracks::SetOffset(Point from, Point to) {
+  RequireTracks();
   if (!std::isfinite(from.x) || !std::isfinite(from.y) || !std::isfinite(to.x) || !std::isfinite(to.y)) {
     throw std::invalid_argument("HuxerUI transition offset must be finite");
   }
   offset_ = PointTrack{from, to};
-  return std::move(*this);
 }
 
-Transition Transition::Scale(float from, float to, TransformOrigin origin) && {
-  ValidateOrigin(origin);
+void MotionTracks::SetScale(float from, float to, std::optional<TransformOrigin> origin) {
+  RequireTracks();
+  if (origin) ValidateOrigin(*origin);
   if (!std::isfinite(from) || !std::isfinite(to) || from < 0.0F || to < 0.0F) {
     throw std::invalid_argument("HuxerUI transition scale must be finite and non-negative");
   }
   scale_ = ScalarTrack{from, to};
   scale_origin_ = origin;
-  return std::move(*this);
 }
 
-Transition Transition::Rotation(float from_degrees, float to_degrees, TransformOrigin origin) && {
-  ValidateOrigin(origin);
+void MotionTracks::SetRotation(float from_degrees, float to_degrees, std::optional<TransformOrigin> origin) {
+  RequireTracks();
+  if (origin) ValidateOrigin(*origin);
   if (!std::isfinite(from_degrees) || !std::isfinite(to_degrees)) {
     throw std::invalid_argument("HuxerUI transition rotation must be finite");
   }
   rotation_ = ScalarTrack{from_degrees, to_degrees};
   rotation_origin_ = origin;
-  return std::move(*this);
 }
 
-namespace detail {
+TransitionSample MotionTracks::Sample(const ViewNode& node, float progress, const Progress& values,
+                                      TransformOrigin origin) const {
+  TransitionSample sample;
+  if (effect_) {
+    TransitionEvaluationScope scope;
+    sample = effect_->Evaluate({progress, node.Bounds(), ResolveOrigin(node, origin)});
+    if (sample.clip || !sample.fragments.empty()) {
+      throw std::invalid_argument("HuxerUI view motion supports only opacity and transform");
+    }
+  } else {
+    if (opacity_) sample.opacity = std::lerp(opacity_->from, opacity_->to, values[Opacity]);
+    if (rotation_) {
+      constexpr float degrees_to_radians = 3.14159265358979323846F / 180.0F;
+      const float radians = std::lerp(rotation_->from, rotation_->to, values[Rotation]) * degrees_to_radians;
+      const Transform2D rotation{std::cos(radians), std::sin(radians), -std::sin(radians), std::cos(radians)};
+      const Point pivot = ResolveOrigin(node, rotation_origin_.value_or(origin));
+      sample.transform = ComposeTransform(AroundOriginTransform(rotation, pivot), sample.transform);
+    }
+    if (scale_) {
+      const float scale = std::max(0.0F, std::lerp(scale_->from, scale_->to, values[Scale]));
+      const Point pivot = ResolveOrigin(node, scale_origin_.value_or(origin));
+      sample.transform = ComposeTransform(AroundOriginTransform({scale, 0.0F, 0.0F, scale}, pivot), sample.transform);
+    }
+    // Apply the logical offset last so a changing scale or pivot cannot distort the requested travel.
+    if (offset_) {
+      sample.transform.translate_x += std::lerp(offset_->from.x, offset_->to.x, values[Offset]);
+      sample.transform.translate_y += std::lerp(offset_->from.y, offset_->to.y, values[Offset]);
+    }
+  }
+  if (!std::isfinite(sample.opacity) || !IsFiniteTransform(sample.transform)) {
+    throw std::invalid_argument("HuxerUI motion must produce finite opacity and transform values");
+  }
+  sample.opacity = std::clamp(sample.opacity, 0.0F, 1.0F);
+  return sample;
+}
 
-class TransitionExtension final : public NodeExtension {
+bool MotionTracks::operator==(const MotionTracks& other) const {
+  return opacity_ == other.opacity_ && offset_ == other.offset_ && scale_ == other.scale_ &&
+         rotation_ == other.rotation_ && scale_origin_ == other.scale_origin_ &&
+         rotation_origin_ == other.rotation_origin_ &&
+         (effect_ == other.effect_ || (effect_ && other.effect_ && effect_->Equals(*other.effect_)));
+}
+
+class ViewMotionExtension final : public NodeExtension {
 public:
-  TransitionExtension(huxerui::ViewNode& node, const Transition& modifier) {
+  ViewMotionExtension(huxerui::ViewNode& node, const ViewMotion& modifier) {
     Update(node, modifier);
   }
 
-  void Update(huxerui::ViewNode&, const Transition& modifier) {
-    opacity_ = modifier.opacity_;
-    offset_ = modifier.offset_;
-    scale_ = modifier.scale_;
-    rotation_ = modifier.rotation_;
-    scale_origin_ = modifier.scale_origin_;
-    rotation_origin_ = modifier.rotation_origin_;
+  void Update(huxerui::ViewNode&, const ViewMotion& modifier) {
+    tracks_ = modifier.tracks_;
     if (const auto* immediate = std::get_if<float>(&modifier.progress_)) {
       progress_.Set(*immediate);
       initialized_ = true;
@@ -661,55 +694,55 @@ public:
 
   FrameResult OnFrame(huxerui::ViewNode& node, const FrameInfo& frame) override {
     const MotionAdvanceResult result = progress_.Advance(frame);
-    const float progress = std::clamp(progress_.Value(), 0.0F, 1.0F);
-    auto& mounted = static_cast<detail::MountedNode&>(node);
-    if (opacity_.has_value()) {
-      mounted.presentation.local_opacity *= Interpolate(*opacity_, progress);
-    }
-    if (offset_.has_value()) {
-      const Point offset{
-          offset_->from.x + (offset_->to.x - offset_->from.x) * progress,
-          offset_->from.y + (offset_->to.y - offset_->from.y) * progress,
-      };
-      mounted.presentation.local_transform =
-          ComposeTransform(TranslationTransform(offset), mounted.presentation.local_transform);
-    }
-    if (rotation_.has_value()) {
-      constexpr float degrees_to_radians = 3.14159265358979323846F / 180.0F;
-      const float radians = Interpolate(*rotation_, progress) * degrees_to_radians;
-      const Transform2D rotation{std::cos(radians), std::sin(radians), -std::sin(radians), std::cos(radians)};
-      mounted.presentation.local_transform = ComposeTransform(
-          AroundOriginTransform(rotation, ResolveOrigin(node, rotation_origin_)),
-          mounted.presentation.local_transform
-      );
-    }
-    if (scale_.has_value()) {
-      const float scale = Interpolate(*scale_, progress);
-      const Transform2D transform{scale, 0.0F, 0.0F, scale};
-      mounted.presentation.local_transform = ComposeTransform(
-          AroundOriginTransform(transform, ResolveOrigin(node, scale_origin_)),
-          mounted.presentation.local_transform
-      );
-    }
+    MotionTracks::Progress values;
+    values.fill(progress_.Value());
+    const TransitionSample sample = tracks_.Sample(node, progress_.Value(), values);
+    auto& mounted = static_cast<MountedNode&>(node);
+    mounted.presentation.local_opacity *= sample.opacity;
+    mounted.presentation.local_transform = ComposeTransform(sample.transform, mounted.presentation.local_transform);
     return {result.needs_frame, result.wake_after};
   }
 
 private:
-  static float Interpolate(const Transition::ScalarTrack& track, float progress) noexcept {
-    return track.from + (track.to - track.from) * progress;
-  }
-
   MotionController progress_;
-  std::optional<Transition::ScalarTrack> opacity_;
-  std::optional<Transition::PointTrack> offset_;
-  std::optional<Transition::ScalarTrack> scale_;
-  std::optional<Transition::ScalarTrack> rotation_;
-  TransformOrigin scale_origin_;
-  TransformOrigin rotation_origin_;
+  MotionTracks tracks_;
   bool initialized_ = false;
 };
 
 } // namespace detail
+
+ViewMotion::ViewMotion(float progress) : progress_(progress) {
+  if (!std::isfinite(progress) || progress < 0.0F || progress > 1.0F) {
+    throw std::invalid_argument("HuxerUI transition progress must be in the unit interval");
+  }
+}
+
+ViewMotion::ViewMotion(Animated<float> progress) : progress_(std::move(progress)) {
+  const float target = std::get<Animated<float>>(progress_).target;
+  if (!std::isfinite(target) || target < 0.0F || target > 1.0F) {
+    throw std::invalid_argument("HuxerUI transition progress must be in the unit interval");
+  }
+}
+
+ViewMotion ViewMotion::Opacity(float from, float to) && {
+  tracks_.SetOpacity(from, to);
+  return std::move(*this);
+}
+
+ViewMotion ViewMotion::Offset(Point from, Point to) && {
+  tracks_.SetOffset(from, to);
+  return std::move(*this);
+}
+
+ViewMotion ViewMotion::Scale(float from, float to, TransformOrigin origin) && {
+  tracks_.SetScale(from, to, origin);
+  return std::move(*this);
+}
+
+ViewMotion ViewMotion::Rotation(float from_degrees, float to_degrees, TransformOrigin origin) && {
+  tracks_.SetRotation(from_degrees, to_degrees, origin);
+  return std::move(*this);
+}
 
 const detail::ModifierDescriptor& Opacity::Descriptor() {
   return detail::ModifierDescriptorFor<Opacity, OpacityExtension>();
@@ -727,8 +760,8 @@ const detail::ModifierDescriptor& Rotation::Descriptor() {
   return detail::ModifierDescriptorFor<Rotation, RotationExtension>();
 }
 
-const detail::ModifierDescriptor& Transition::Descriptor() {
-  return detail::ModifierDescriptorFor<Transition, detail::TransitionExtension>();
+const detail::ModifierDescriptor& ViewMotion::Descriptor() {
+  return detail::ModifierDescriptorFor<ViewMotion, detail::ViewMotionExtension>();
 }
 
 } // namespace huxerui

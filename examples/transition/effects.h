@@ -44,6 +44,6 @@ inline constexpr std::array effects{
 
 const EffectInfo& Describe(Effect effect);
 
-huxerui::TransitionSpec MakeTransition(Effect effect, bool slow);
+huxerui::Transition MakeTransition(Effect effect, bool slow);
 
 } // namespace transition_studio

@@ -23,7 +23,7 @@
 | `ScrollPhysics`, `ScrollBar` | Scroll physics and scrollbar presentation |
 | `Indication` | Focus, hover, press, ripple visual state |
 | `PointerCursor` | Portable mouse/pen cursor ([gestures-and-drag-drop.md](gestures-and-drag-drop.md#pointer-cursors)) |
-| `Offset`, `Scale`, `Rotation`, `Transition`, `PageTransition`, `SharedElement`, `SharedBounds`, `SharedTransitionScope` | Presentation and shared/page transition modifiers without changing parent measurement |
+| `Offset`, `Scale`, `Rotation`, `ViewMotion`, `PageTransition`, `SharedElement`, `SharedBounds`, `SharedTransitionScope` | Presentation and shared/page transition modifiers without changing parent measurement |
 | `WindowDragRegion`, `SystemBarsAppearance` | Native window drag area (custom/none chrome) and system bar appearance |
 | `Semantics` | Accessibility role, label, state, actions, collection metadata |
 | `MultiTapGesture`, `LongPressGesture`, `DragGesture`, `TransformGesture`, `DragSource`, `DropTarget`, `FileDropTarget` | Gestures and drag-and-drop ([gestures-and-drag-drop.md](gestures-and-drag-drop.md)) |

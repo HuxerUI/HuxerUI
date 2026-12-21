@@ -355,6 +355,7 @@ export namespace huxerui {
     using huxerui::PopupHandle;
     using huxerui::PopupOptions;
     using huxerui::PopupStyle;
+    using huxerui::PresentationEffect;
     using huxerui::PresentationMotion;
     using huxerui::PreventFocusChange;
     using huxerui::ProcessMetrics;
@@ -406,6 +407,7 @@ export namespace huxerui {
     using huxerui::ScaleFadeTransition;
     using huxerui::SceneTransitionHandle;
     using huxerui::Scope;
+    using huxerui::ScrimMotion;
     using huxerui::ScrollActivity;
     using huxerui::ScrollAlignment;
     using huxerui::ScrollBar;
@@ -603,7 +605,6 @@ export namespace huxerui {
     using huxerui::TransitionFrame;
     using huxerui::TransitionOrder;
     using huxerui::TransitionSample;
-    using huxerui::TransitionSpec;
     using huxerui::TreeItemInfo;
     using huxerui::TreeView;
     using huxerui::TreeViewEvents;
@@ -655,6 +656,7 @@ export namespace huxerui {
     using huxerui::ViewFactory;
     using huxerui::ViewHandle;
     using huxerui::ViewModifier;
+    using huxerui::ViewMotion;
     using huxerui::ViewNode;
     using huxerui::ViewportBreakpoints;
     using huxerui::ViewportClass;

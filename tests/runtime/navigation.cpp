@@ -1005,8 +1005,8 @@ State<PageTransition> custom_page_policy;
 
 View CustomPolicyPage() {
   auto policy = UseState(PageTransition{
-      TransitionSpec{SlideTransition{.incoming_offset = {0.5F, 0.0F}}, TweenSpec{1.0, Easing::Linear}},
-      TransitionSpec{}, TransitionSpec{},
+      Transition{SlideTransition{.incoming_offset = {0.5F, 0.0F}}, TweenSpec{1.0, Easing::Linear}},
+      Transition{}, Transition{},
   });
   custom_page_policy = policy;
   return Text("Custom page").With(policy.Get());
@@ -1057,7 +1057,7 @@ TEST_CASE("PageTransitionRecognizesTransparentRootsAndCompleteImmediateOverrides
   navigation->Push([] {
     return HuxerTheme {Scope([] {
       return Text("Immediate page").With(
-          PageTransition{TransitionSpec{SlideTransition{}, TweenSpec{10.0}}}, PageTransition{}
+          PageTransition{Transition{SlideTransition{}, TweenSpec{10.0}}}, PageTransition{}
       );
     })};
   });
@@ -1095,7 +1095,7 @@ TEST_CASE("PageTransitionBlocksPointerInputUntilItCompletes") {
   navigation->Push([&] {
     return Column {
       Button("Clipped").OnClick([&] { ++clicks; }).With(Frame{100.0F, 40.0F}),
-    }.With(PageTransition{TransitionSpec{PageClipEffect{}, TweenSpec{1.0, Easing::Linear}}});
+    }.With(PageTransition{Transition{PageClipEffect{}, TweenSpec{1.0, Easing::Linear}}});
   });
   runtime.BuildFrame();
   platform.AdvanceTime(0.5);
@@ -1118,7 +1118,7 @@ TEST_CASE("PageTransitionPredictiveBackSeeksAndSettlesWithoutItsStartDelay") {
   runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
   runtime.BuildFrame();
   navigation->Push([] {
-    const TransitionSpec pop{SlideTransition{}, TweenSpec{1.0, Easing::Linear}, 5.0};
+    const Transition pop{SlideTransition{}, TweenSpec{1.0, Easing::Linear}, 5.0};
     return Text("Gesture page").With(PageTransition{.pop = pop.Reversed()});
   });
   runtime.BuildFrame();
@@ -1187,7 +1187,7 @@ TEST_CASE("PageFragmentsBlockContentInputAndRetainOnlyOnePageState") {
     ++compositions;
     return Column {
       Button("Fragment button").OnClick([&] { ++clicks; }).With(Frame{100.0F, 40.0F}),
-    }.With(PageTransition{TransitionSpec{SplitPageEffect{}, TweenSpec{1.0, Easing::Linear}}});
+    }.With(PageTransition{Transition{SplitPageEffect{}, TweenSpec{1.0, Easing::Linear}}});
   });
   runtime.BuildFrame();
   const int initial_compositions = compositions;
@@ -1226,7 +1226,7 @@ TEST_CASE("PageFragmentDecorationsFollowPredictiveBackAndClearAfterCancellation"
   runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
   runtime.BuildFrame();
   navigation->Push([] {
-    const TransitionSpec effect{SplitPageEffect{}, TweenSpec{1.0, Easing::Linear}};
+    const Transition effect{SplitPageEffect{}, TweenSpec{1.0, Easing::Linear}};
     return Text("Fragment back").With(PageTransition{.pop = effect.Reversed()});
   });
   runtime.BuildFrame();
@@ -1300,8 +1300,8 @@ TEST_CASE("PageFragmentsPreserveCustomMotionAndDecorationWhenPaintOutputGrows") 
     command_count = UseState(0);
     const int count = command_count.Get();
     const TweenSpec timing{1.0, Easing::Linear};
-    const TransitionSpec effect = decorated ? TransitionSpec{ManyFragmentPageEffect{}, timing}
-                                           : TransitionSpec{UndecoratedManyFragmentPageEffect{}, timing};
+    const Transition effect = decorated ? Transition{ManyFragmentPageEffect{}, timing}
+                                           : Transition{UndecoratedManyFragmentPageEffect{}, timing};
     return Column {
       Text("Fragment page"),
       Canvas([&, count](PaintContext& paint, Size) {
@@ -1359,7 +1359,7 @@ TEST_CASE("PageFragmentsKeepPredictiveCancellationWithLargePaintOutput") {
   navigation->Push([&] {
     command_count = UseState(0);
     const int count = command_count.Get();
-    const TransitionSpec effect{ManyFragmentPageEffect{}, TweenSpec{1.0, Easing::Linear}};
+    const Transition effect{ManyFragmentPageEffect{}, TweenSpec{1.0, Easing::Linear}};
     return Column {
       Text("Fragment back"),
       Canvas([count](PaintContext& paint, Size) {
@@ -1410,7 +1410,7 @@ TEST_CASE("PageFragmentNativeEligibilityIsResolvedBeforeGeometryAndPainting") {
   State<bool> show_native;
   navigation->Push([&] {
     show_native = UseState(initially_native);
-    const TransitionSpec effect{ManyFragmentPageEffect{}, TweenSpec{1.0, Easing::Linear}};
+    const Transition effect{ManyFragmentPageEffect{}, TweenSpec{1.0, Easing::Linear}};
     return Column {
       Text("Native fragment page"),
       show_native.Get() ? huxerui::PlatformView("test/View").With(Frame{100.0F, 40.0F}) : View{},
@@ -1460,7 +1460,7 @@ TEST_CASE("PageFragmentsReleaseMountedCachesWhenTheStackIsRemoved") {
   runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
   runtime.BuildFrame();
   navigation->Push([] {
-    return Text("Fragment page").With(PageTransition{TransitionSpec{SplitPageEffect{}, TweenSpec{1.0}}});
+    return Text("Fragment page").With(PageTransition{Transition{SplitPageEffect{}, TweenSpec{1.0}}});
   });
   REQUIRE(PageDecoration(runtime.BuildFrame()).has_value());
   REQUIRE(FragmentCacheCount(*runtime.RootNode()) == 1);
@@ -1488,7 +1488,7 @@ TEST_CASE("PageFragmentsReleaseCachesWhenAnInvisibleAncestorStopsParticipatingIn
   runtime.BuildFrame();
   navigation->Push([] {
     return Text("Invisible fragment page").With(
-        PageTransition{TransitionSpec{InvisibleFragmentPageEffect{}, TweenSpec{1.0}}});
+        PageTransition{Transition{InvisibleFragmentPageEffect{}, TweenSpec{1.0}}});
   });
   runtime.BuildRenderFrame();
   REQUIRE(FragmentCacheCount(*runtime.RootNode()) == 1);

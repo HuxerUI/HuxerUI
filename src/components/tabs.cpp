@@ -15,6 +15,7 @@
 #include <huxerui/animation.h>
 #include <huxerui/theme.h>
 
+#include "indication_internal.h"
 #include "internal_access.h"
 #include "graphics/paint_internal.h"
 #include "runtime/mounted_node_internal.h"
@@ -313,12 +314,8 @@ public:
     if (width <= 0.0F || height <= 0.0F || !detail::BrushIsVisible(indicator_fill)) {
       return;
     }
-    const Rect pill{
-        frame.x + indicator_x_.Value(),
-        frame.y + pad.top,
-        width,
-        height,
-    };
+    const Rect pill = detail::SelectionIndicatorBounds(
+        {frame.x + indicator_x_.Value(), frame.y + pad.top, width, height}, indicator_x_, style_.indicator_motion);
     const CornerRadii radii{std::max(0.0F, style_.indicator_corner_radius)};
     if (style_.indicator_shadow.has_value() && style_.indicator_shadow->color.alpha > 0.0F) {
       const Shadow& s = *style_.indicator_shadow;
@@ -353,16 +350,10 @@ public:
         !detail::BrushIsVisible(indicator_fill)) {
       return;
     }
-    context.DrawRect(
-        {
-            frame.x + indicator_x_.Value(),
-            frame.y + frame.height - height,
-            width,
-            height,
-        },
-        indicator_fill,
-        std::max(0.0F, style_.indicator_corner_radius)
-    );
+    const Rect underline = detail::SelectionIndicatorBounds(
+        {frame.x + indicator_x_.Value(), frame.y + frame.height - height, width, height},
+        indicator_x_, style_.indicator_motion);
+    context.DrawRect(underline, indicator_fill, std::max(0.0F, style_.indicator_corner_radius));
   }
 
 private:

@@ -367,7 +367,7 @@ const EffectInfo& Describe(Effect effect) {
   throw std::invalid_argument("HuxerUI transition example effect is invalid");
 }
 
-huxerui::TransitionSpec MakeTransition(Effect effect, bool slow) {
+huxerui::Transition MakeTransition(Effect effect, bool slow) {
   using namespace huxerui;
   const double duration = slow ? 1.8 : 0.65;
   const TweenSpec smooth{duration, CubicBezierCurve{0.22F, 0.0F, 0.12F, 1.0F}};
@@ -381,7 +381,7 @@ huxerui::TransitionSpec MakeTransition(Effect effect, bool slow) {
   case Effect::Iris:
     return {CenteredReveal{}, smooth};
   case Effect::IrisClose:
-    return TransitionSpec{CenteredReveal{}, smooth}.Reversed();
+    return Transition{CenteredReveal{}, smooth}.Reversed();
   case Effect::Diagonal:
     return {DiagonalSweep{}, smooth};
   case Effect::Shutters:

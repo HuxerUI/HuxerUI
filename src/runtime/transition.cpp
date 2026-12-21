@@ -116,7 +116,7 @@ TransitionFrame CircularRevealTransition::Evaluate(const TransitionContext& cont
   return frame;
 }
 
-void TransitionSpec::ValidateTiming() const {
+void Transition::ValidateTiming() const {
   detail::ValidateTransitionTiming(animation_, delay_);
 }
 
@@ -128,7 +128,7 @@ void detail::ValidateTransitionTiming(const AnimationSpec& animation, double del
   validator.AnimateTo(1.0F, animation, AnimationPlayback{.delay = delay});
 }
 
-TransitionFrame TransitionSpec::Evaluate(const TransitionContext& context) const {
+TransitionFrame Transition::Evaluate(const TransitionContext& context) const {
   ValidateContext(context);
   detail::TransitionEvaluationScope evaluation_scope;
   TransitionContext input = context;
@@ -149,7 +149,7 @@ TransitionFrame TransitionSpec::Evaluate(const TransitionContext& context) const
   return frame;
 }
 
-void TransitionSpec::Paint(PaintContext& paint, const TransitionContext& context) const {
+void Transition::Paint(PaintContext& paint, const TransitionContext& context) const {
   ValidateContext(context);
   detail::TransitionEvaluationScope evaluation_scope;
   TransitionContext input = context;
@@ -157,29 +157,29 @@ void TransitionSpec::Paint(PaintContext& paint, const TransitionContext& context
   if (effect_) { effect_->Paint(paint, input); }
 }
 
-bool detail::InternalAccess::HasTransitionPaint(const TransitionSpec& transition) noexcept {
+bool detail::InternalAccess::HasTransitionPaint(const Transition& transition) noexcept {
   return transition.effect_ && transition.effect_->HasPaint();
 }
 
-TransitionSpec TransitionSpec::Reversed() const {
-  TransitionSpec reversed = *this;
+Transition Transition::Reversed() const {
+  Transition reversed = *this;
   reversed.reversed_ = !reversed.reversed_;
   return reversed;
 }
 
-TransitionSpec TransitionSpec::Reversed(AnimationSpec animation) const {
-  TransitionSpec reversed = Reversed();
+Transition Transition::Reversed(AnimationSpec animation) const {
+  Transition reversed = Reversed();
   reversed.animation_ = std::move(animation);
   reversed.ValidateTiming();
   return reversed;
 }
 
-bool TransitionSpec::operator==(const TransitionSpec& other) const {
+bool Transition::operator==(const Transition& other) const {
   return animation_ == other.animation_ && delay_ == other.delay_ && reversed_ == other.reversed_ &&
       (effect_ == other.effect_ || (effect_ && other.effect_ && effect_->Equals(*other.effect_)));
 }
 
-bool TransitionSpec::IsImmediate() const noexcept {
+bool Transition::IsImmediate() const noexcept {
   return detail::IsImmediateTransitionTiming(animation_, delay_);
 }
 
@@ -387,26 +387,23 @@ void SceneTransitionService::Disconnect() noexcept {
 
 namespace huxerui {
 
-void SceneTransitionHandle::Run(TransitionSpec transition, std::function<void()> mutation) const {
+void SceneTransitionHandle::Run(Transition transition, std::function<void()> mutation) const {
   service_->Run({std::move(transition), std::nullopt}, std::move(mutation), reduced_motion_);
 }
 
-void SceneTransitionHandle::RunFromView(
-    const ViewHandle& target, TransitionSpec transition, std::function<void()> mutation
-) const {
+void SceneTransitionHandle::RunFromView(const ViewHandle& target, Transition transition,
+                                        std::function<void()> mutation) const {
   RunAt(service_->ViewOrigin(target), std::move(transition), std::move(mutation));
 }
 
-void SceneTransitionHandle::RunAt(Point origin, TransitionSpec transition, std::function<void()> mutation) const {
+void SceneTransitionHandle::RunAt(Point origin, Transition transition, std::function<void()> mutation) const {
   if (!std::isfinite(origin.x) || !std::isfinite(origin.y)) {
     throw std::invalid_argument("HuxerUI scene transition origin must be finite");
   }
   service_->Run({std::move(transition), origin}, std::move(mutation), reduced_motion_);
 }
 
-void SceneTransitionHandle::RunFromCurrentInteraction(
-    TransitionSpec transition, std::function<void()> mutation
-) const {
+void SceneTransitionHandle::RunFromCurrentInteraction(Transition transition, std::function<void()> mutation) const {
   const std::optional<Point> origin = service_->CurrentInteractionOrigin();
   if (!origin.has_value()) {
     throw std::logic_error("HuxerUI scene transition requires a current interaction origin");

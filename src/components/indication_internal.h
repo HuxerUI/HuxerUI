@@ -27,6 +27,8 @@ bool HasIndicationForeground(const Indication& indication);
 
 const IndicationLayer* ActiveIndicationLayer(const Indication& indication, const InteractionState& state);
 
+Rect SelectionIndicatorBounds(Rect bounds, const MotionController& position, const AnimationSpec& motion);
+
 struct IndicationRippleState {
   std::uint64_t press_id = 0;
   Point local_origin;

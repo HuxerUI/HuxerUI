@@ -383,7 +383,7 @@ std::optional<LayerOptions> InternalAccess::EntryOptions(const LayerController& 
   return layers.EntryOptions(id);
 }
 
-std::shared_ptr<LayerTransitionState> InternalAccess::Transition(const LayerController& layers, LayerId id) {
+std::shared_ptr<LayerTransitionState> InternalAccess::LayerTransitionFor(const LayerController& layers, LayerId id) {
   return layers.Transition(id);
 }
 

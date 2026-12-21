@@ -45,7 +45,7 @@ For Web ([web/navigation.h](../../include/huxerui/web/navigation.h)), `web::Brow
 
 ## Page transition customization
 
-Page motion uses `TransitionSpec` from [Animation](animation.md#extensible-transitions). `NavigationStyle::motion` supplies defaults (Huxer Design: full-width slide; Material: parallax slide; both with reversed `Pop`). Attaching `PageTransition` to the page root (lookup crosses transparent `Scope` and `Environment` boundaries and rejects arbitrary descendants) replaces the themed policy; `PageTransition{}` or an absent theme policy selects immediate switches.
+Page motion uses `Transition` from [Animation](animation.md#extensible-transitions). `NavigationStyle::motion` supplies defaults (Huxer Design: full-width slide; Material: parallax slide; both with reversed `Pop`). Attaching `PageTransition` to the page root (lookup crosses transparent `Scope` and `Environment` boundaries and rejects arbitrary descendants) replaces the themed policy; `PageTransition{}` or an absent theme policy selects immediate switches.
 
 | Operation | Selected effect |
 | --- | --- |
@@ -57,7 +57,7 @@ One retained controller drives both pages and shared elements. Predictive Back s
 
 ## Shared-element transitions
 
-`SharedElement` and `SharedBounds` follow the matcher, retention, and fallback rules in [Shared transitions](animation.md#shared-transitions). Navigation scopes matching strictly to its outgoing and incoming pages (excluding nested `NavigationStack`s) and skips capture on immediate, initial, and reduced-motion transitions. `Push` and `Replace` prefer destination configuration; `Pop` prefers departing configuration and samples in reverse. Matched pairs suppress real source/destination painting before page-fragment capture and render above pages and below `TransitionSpec::Paint` decoration and window layers inside the stack clip. Later invalidation ends only the affected pair while page motion continues.
+`SharedElement` and `SharedBounds` follow the matcher, retention, and fallback rules in [Shared transitions](animation.md#shared-transitions). Navigation scopes matching strictly to its outgoing and incoming pages (excluding nested `NavigationStack`s) and skips capture on immediate, initial, and reduced-motion transitions. `Push` and `Replace` prefer destination configuration; `Pop` prefers departing configuration and samples in reverse. Matched pairs suppress real source/destination painting before page-fragment capture and render above pages and below `Transition::Paint` decoration and window layers inside the stack clip. Later invalidation ends only the affected pair while page motion continues.
 
 ## Back event model
 

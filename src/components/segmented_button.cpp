@@ -137,7 +137,7 @@ public:
       return;
     }
     const Rect frame = node.Bounds();
-    const Rect pill{
+    Rect pill{
         frame.x + glider_x_.Value(),
         frame.y + glider_y_,
         std::max(0.0F, glider_width_.Value()),
@@ -145,6 +145,9 @@ public:
     };
     if (pill.width <= 0.0F || pill.height <= 0.0F) {
       return;
+    }
+    if (style_.selection_animation) {
+      pill = detail::SelectionIndicatorBounds(pill, glider_x_, *style_.selection_animation);
     }
     const CornerRadii radii = style_.segment_corner_radii.value_or(style_.corner_radii);
     if (style_.selected_shadow.has_value() && style_.selected_shadow->color.alpha > 0.0F) {

@@ -29,7 +29,7 @@ class Application;
 class SharedBounds;
 class SharedElement;
 class SharedTransitionScope;
-class TransitionSpec;
+class Transition;
 class View;
 }
 
@@ -126,9 +126,9 @@ struct InternalAccess {
 
 #pragma endregion
 
-#pragma region TransitionSpec
+#pragma region Transition
 
-  static bool HasTransitionPaint(const TransitionSpec& transition) noexcept;
+  static bool HasTransitionPaint(const Transition& transition) noexcept;
 
 #pragma endregion
 
@@ -191,7 +191,7 @@ struct InternalAccess {
 
   static std::optional<LayerOptions> EntryOptions(const LayerController& layers, LayerId id);
 
-  static std::shared_ptr<LayerTransitionState> Transition(const LayerController& layers, LayerId id);
+  static std::shared_ptr<LayerTransitionState> LayerTransitionFor(const LayerController& layers, LayerId id);
 
   static LayerController::DismissRequestResult RequestDismiss(const LayerController& layers, LayerId id);
 

@@ -13,6 +13,7 @@
 #include <huxerui/theme.h>
 
 #include "runtime/mounted_node_internal.h"
+#include "runtime/transition_internal.h"
 #include "graphics/paint_internal.h"
 #include "internal_access.h"
 #include "resources/resource_internal.h"
@@ -918,6 +919,7 @@ struct DrawerStyleBinding {
 struct DrawerPresentationState {
   DrawerPlacement placement = DrawerPlacement::Modal;
   float progress = 0.0F;
+  float scrim_progress = 0.0F;
   bool target_visible = false;
   bool allow_open_gesture = true;
 };
@@ -982,7 +984,8 @@ public:
     auto& mounted = static_cast<detail::MountedNode&>(node);
     const float progress = std::clamp(state_->progress, 0.0F, 1.0F);
     if (role_ == DrawerPresentationRole::Scrim) {
-      mounted.presentation.local_opacity *= state_->placement == DrawerPlacement::Modal ? progress : 0.0F;
+      mounted.presentation.local_opacity *= state_->placement == DrawerPlacement::Modal
+          ? std::clamp(state_->scrim_progress, 0.0F, 1.0F) : 0.0F;
       return {};
     }
     const bool inline_placement = state_->placement == DrawerPlacement::Inline;
@@ -1093,6 +1096,7 @@ public:
     const DrawerPlacement placement = Placement();
     if (placement_ != placement) {
       placement_ = placement;
+      scrim_.reset();
       edge_dragging_ = false;
       interactive_ = false;
       ResetPointer();
@@ -1102,7 +1106,7 @@ public:
       edge_dragging_ = false;
       target_visible_ = target_visible;
       if (IsModal()) {
-        progress_.AnimateTo(target_visible ? 1.0F : 0.0F, Motion(target_visible));
+        Animate(target_visible);
       } else {
         progress_.Set(target_visible ? 1.0F : 0.0F);
       }
@@ -1117,18 +1121,23 @@ public:
       mounted.trap_focus = false;
       return {focus_changed, std::nullopt};
     }
+    if ((dragging_ || edge_dragging_) && frame.timestamp - last_drag_time_ >= 0.1) {
+      progress_.Set(progress_.Value());
+    }
     const MotionAdvanceResult result = progress_.Advance(frame);
+    const bool scrim_running = scrim_ && scrim_->Advance(frame).needs_frame;
     if (configuration_.presentation) {
       configuration_.presentation->progress = progress_.Value();
+      configuration_.presentation->scrim_progress = scrim_ ? scrim_->Value() : progress_.Value();
     }
     auto& mounted = static_cast<detail::MountedNode&>(node);
-    const bool trap_focus = target_visible || progress_.Value() > 0.001F;
+    const bool trap_focus = target_visible || progress_.Value() > 0.001F || scrim_running;
     if (!trap_focus) {
       mounted.presentation.children_clips.push_back(ClipShape{});
     }
     const bool focus_changed = mounted.trap_focus != trap_focus;
     mounted.trap_focus = trap_focus;
-    return {result.needs_frame || focus_changed, result.wake_after};
+    return {result.needs_frame || scrim_running || focus_changed, result.wake_after};
   }
 
   bool HitTest(ViewNode& node, Point position) const override {
@@ -1193,7 +1202,7 @@ public:
       if (outside_press_) {
         EmitOpenChanged(node, false);
         target_visible_ = false;
-        progress_.AnimateTo(0.0F, Motion(false));
+        Animate(false);
         ResetPointer();
         return PointerResult::Handled;
       }
@@ -1201,7 +1210,7 @@ public:
         const bool next_open = progress_.Value() >= 0.5F;
         EmitOpenChanged(node, next_open);
         target_visible_ = next_open;
-        progress_.AnimateTo(next_open ? 1.0F : 0.0F, Motion(next_open));
+        Animate(next_open);
         ResetPointer();
         return PointerResult::Handled;
       }
@@ -1212,7 +1221,7 @@ public:
       const bool was_active = outside_press_ || dragging_;
       if (dragging_) {
         target_visible_ = TargetVisible();
-        progress_.AnimateTo(target_visible_ ? 1.0F : 0.0F, Motion(target_visible_));
+        Animate(target_visible_);
       }
       ResetPointer();
       return was_active ? PointerResult::Handled : PointerResult::Ignored;
@@ -1230,6 +1239,7 @@ public:
     switch (event.phase) {
     case BackPhase::Begin:
       interactive_ = true;
+      scrim_.reset();
       progress_.Set(1.0F);
       return true;
     case BackPhase::Update:
@@ -1239,20 +1249,20 @@ public:
       return true;
     case BackPhase::Cancel:
       interactive_ = false;
-      progress_.AnimateTo(1.0F, Motion(true));
+      Animate(true);
       return true;
     case BackPhase::Commit:
       interactive_ = false;
       EmitOpenChanged(node, false);
       target_visible_ = false;
-      progress_.AnimateTo(0.0F, Motion(false));
+      Animate(false);
       return true;
     }
     return false;
   }
 
   bool IsModalActive() const noexcept {
-    return IsModal() && (progress_.Value() > 0.001F || TargetVisible());
+    return IsModal() && (progress_.Value() > 0.001F || TargetVisible() || (scrim_ && scrim_->IsRunning()));
   }
 
   bool CanBeginEdgeOpen(const ViewNode& node, float x) const noexcept {
@@ -1288,7 +1298,7 @@ public:
     const bool next_open = progress_.Value() >= 0.5F;
     EmitOpenChanged(node, next_open);
     target_visible_ = next_open;
-    progress_.AnimateTo(next_open ? 1.0F : 0.0F, Motion(next_open));
+    Animate(next_open);
   }
 
   void CancelEdgeOpen() {
@@ -1297,7 +1307,7 @@ public:
     }
     edge_dragging_ = false;
     target_visible_ = TargetVisible();
-    progress_.AnimateTo(target_visible_ ? 1.0F : 0.0F, Motion(target_visible_));
+    Animate(target_visible_);
   }
 
 private:
@@ -1313,11 +1323,19 @@ private:
     return configuration_.presentation ? configuration_.presentation->target_visible : configuration_.requested_open;
   }
 
-  AnimationSpec Motion(bool opening) const {
-    if (!configuration_.motion.has_value()) {
-      return SnapSpec{};
+  void Animate(bool opening) {
+    const auto& motion = configuration_.motion;
+    const float target = opening ? 1.0F : 0.0F;
+    if (motion && motion->scrim_motion) {
+      const auto& timing = opening ? motion->scrim_motion->enter : motion->scrim_motion->exit;
+      detail::ValidateTransitionTiming(timing, 0.0);
+      if (!scrim_) scrim_.emplace(progress_.Value());
+      scrim_->AnimateTo(target, timing);
+    } else {
+      scrim_.reset();
     }
-    return opening ? configuration_.motion->open : configuration_.motion->close;
+    progress_.AnimateTo(target, motion ? (opening ? motion->open : motion->close) : AnimationSpec{SnapSpec{}});
+    last_drag_time_ = -1.0;
   }
 
   float PanelWidth(ViewNode& node) const {
@@ -1342,7 +1360,17 @@ private:
   void UpdateDragProgress(ViewNode& node, float x) {
     const float width = std::max(1.0F, PanelWidth(node));
     const float delta = configuration_.side == DrawerSide::Start ? x - drag_origin_ : drag_origin_ - x;
-    progress_.Set(std::clamp(drag_origin_progress_ + delta / width, 0.0F, 1.0F));
+    // A drag owns both positions. Independent timing resumes from this value on release.
+    scrim_.reset();
+    const float next = std::clamp(drag_origin_progress_ + delta / width, 0.0F, 1.0F);
+    const auto* window = static_cast<const detail::MountedNode&>(node).ui_window;
+    const double now = window ? window->Now() : 0.0;
+    // Discard momentum after a 100 ms pause. Progress spans one drawer width, so limiting it to
+    // three widths per second keeps closely spaced pointer events from overdriving the spring.
+    const double dt = now - last_drag_time_;
+    const float velocity = dt > 0.0 && dt < 0.1 ? (next - progress_.Value()) / static_cast<float>(dt) : 0.0F;
+    progress_.Seek(next, std::clamp(velocity, -3.0F, 3.0F));
+    last_drag_time_ = now;
     if (configuration_.presentation) {
       configuration_.presentation->progress = progress_.Value();
     }
@@ -1366,10 +1394,12 @@ private:
 
   DrawerOverlayConfiguration configuration_;
   MotionController progress_;
+  std::optional<MotionController> scrim_;
   std::optional<std::int64_t> pointer_id_;
   Point down_position_{};
   float drag_origin_ = 0.0F;
   float drag_origin_progress_ = 0.0F;
+  double last_drag_time_ = -1.0;
   bool initialized_ = false;
   bool close_candidate_ = false;
   bool dragging_ = false;
