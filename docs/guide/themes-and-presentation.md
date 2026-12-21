@@ -169,7 +169,7 @@ Button("Next").OnClick([transition, page] {
 });
 ```
 
-Use `RunAt` with retained geometry for async work, and `Anchor` + `Run` when the reveal belongs to a stable View. Under reduced motion, the runtime takes the reduced or immediate path automatically while still running mutations. Explore ten built-in and custom effects in the [Transition Studio example](../../examples/transition/main.cpp) and its [custom effects](../../examples/transition/effects.cpp).
+Use `RunAt` with retained geometry for async work, and `RunFromView` with a `ViewHandle` when the reveal belongs to a stable View. Under reduced motion, the runtime takes the reduced or immediate path automatically while still running mutations. In [UI Gallery’s Motion studio](../../examples/ui_gallery/motion.cpp), replay an entrance or use the palette button beside it to apply the [selected effect](../../examples/ui_gallery/effects.cpp) to a window-wide theme change.
 
 ### Custom effects
 
@@ -286,7 +286,7 @@ struct ArcBounds {
 Image(product.image).With(SharedElement(product.id).BoundsTransform(ArcBounds{}));
 ```
 
-`SharedElement` paints one visual (source locally, destination on Push/Replace, departing page on Pop), while `SharedBounds` crossfades; text scales/crossfades with retained paint instead of reflowing. Prepare images and scroll positions beforehand: missing, unrealized, ancestor-clipped, rotated/skewed, fragmented, `PlatformView`, and `ExternalTexture` subtrees fall back to ordinary drawing, and target geometry/content or scope visibility changes release the active pair. Shared visuals draw above page fragments and below effect decoration. See the [Shared Transitions example](../../examples/shared_transition/main.cpp) and [Shared transitions](../design/animation.md#shared-transitions).
+`SharedElement` paints one visual (source locally, destination on Push/Replace, departing page on Pop), while `SharedBounds` crossfades; text scales/crossfades with retained paint instead of reflowing. Prepare images and scroll positions beforehand: missing, unrealized, ancestor-clipped, rotated/skewed, fragmented, `PlatformView`, and `ExternalTexture` subtrees fall back to ordinary drawing, and target geometry/content or scope visibility changes release the active pair. Shared visuals draw above page fragments and below effect decoration. See the [Reading Room navigation example](../../examples/navigation/main.cpp) and [Shared transitions](../design/animation.md#shared-transitions).
 
 ## Tooltips
 
@@ -314,6 +314,21 @@ Only one `SnackBar` is active per window (a new call atomically replaces the pre
 ## Dialog and BottomSheet
 
 `Dialog` and `BottomSheet` are modal root services whose View factories capture the caller's `Environment`. The service owns modality, focus trapping, scrim interaction, animation, and focus restoration, while application code owns controlled state and action results.
+
+Use `UseDialog().Show(...)` for a command. To drive a dialog from state, attach a `Dialog` modifier and update the same state on both explicit and system dismissal:
+
+```cpp
+auto visible = UseState(false);
+return Button("Details").OnClick([visible] { visible = true; }).With(Dialog{
+    .visible = visible,
+    .content = [visible] {
+      return Button("Close").OnClick([visible] { visible = false; });
+    },
+    .dismiss_on_outside_press = true,
+    .dismiss_on_cancel = true,
+    .on_dismiss_request = [visible] { visible = false; },
+});
+```
 
 `BottomSheetStyle::settle_motion` controls how a sheet returns to rest when a drag ends without dismissal. Leaving it unset reuses `enter`. Huxer Design uses a timed slide for entry and a spring for the return.
 
@@ -343,7 +358,7 @@ return Column {
 
 In macOS top-level windows, `MenuBar` publishes to the system menu bar and returns an empty `View`—apply `Theme` and layout modifiers to a containing View such as `WindowTitleBar` instead of wrapping `MenuBar` directly (which fails `Theme`'s non-empty child check). `AppOptions::menu_bar` is macOS-only: a `MenuRole::Application` submenu stays visible alongside active window menus, other app menus appear when no window menu is active (including with all windows closed), and `MenuRole::Window`/`Help` map to AppKit's standard menus. In-window menu headings are transparent until hovered or opened and show the theme's focus ring during keyboard navigation. On Windows, Linux, and embedded/offscreen hosts, place `MenuBar` below the system title bar or inside `WindowTitleBar`.
 
-`Shortcut()` binds an exact active key combination (duplicates with active menu items or `OnShortcut()` are an error; macOS system menus require an AppKit key equivalent). In-window menus render shortcut labels in `body_small` using `MenuStyle::shortcut_foreground` (a muted `on_surface_variant`) and `MenuStyle::shortcut_spacing`. Focused controls still handle keys first, unmodified `F10` toggles in-window menu bars after app shortcuts, and `TextEditingAction` items act on the editor or selection active when opened. See `example_menu_bar` ([Menu bar example](../../examples/menu_bar/main.cpp)) for command icons, `MenuSection{}`, `MenuSeparatorMode::BetweenSections`, and macOS app-menu window creation.
+`Shortcut()` binds an exact active key combination (duplicates with active menu items or `OnShortcut()` are an error; macOS system menus require an AppKit key equivalent). In-window menus render shortcut labels in `body_small` using `MenuStyle::shortcut_foreground` (a muted `on_surface_variant`) and `MenuStyle::shortcut_spacing`. Focused controls still handle keys first, unmodified `F10` toggles in-window menu bars after app shortcuts, and `TextEditingAction` items act on the editor or selection active when opened. See [the Window Chrome example](../../examples/window_chrome/main.cpp) for command icons, `MenuSection{}`, `MenuSeparatorMode::BetweenSections`, and macOS app-menu window creation.
 
 ## Layer ordering
 

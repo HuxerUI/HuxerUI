@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <numbers>
+#include <utility>
+#include <vector>
 
 #include <huxerui/huxerui.h>
 #include <visual_effects_resources.h>
@@ -91,57 +93,8 @@ View AmbientCanvas(bool active) {
   }).With(Semantics{.hidden = true});
 }
 
-View EffectBadge(StringVariant label, Color accent) {
-  return Row {
-    Stack {}.With(Background(accent), CornerRadius(4.0F), Frame{.width = 8.0F, .height = 8.0F}),
-    Text(std::move(label)).Style({Font::System(11.0F).WithWeight(FontWeight::SemiBold), Color::Rgb(213, 215, 228)}),
-  }.With(
-      Spacing(8.0F),
-      Padding(EdgeInsets::Symmetric(12.0F, 7.0F)),
-      Background(Color::Rgb(255, 255, 255, 0.055F)),
-      Border{.color = Color::Rgb(255, 255, 255, 0.09F)},
-      CornerRadius(18.0F),
-      CrossAlign(CrossAxisAlignment::Center)
-  );
-}
-
-View EffectCard(StringVariant index, StringVariant title, StringVariant description, Color accent, View preview) {
-  return Column {
-    Row {
-      Text(std::move(index)).Style({Font::System(11.0F).WithWeight(FontWeight::Bold), accent}),
-      Spacer(),
-      Stack {}.With(Background(accent), CornerRadius(5.0F), Frame{.width = 10.0F, .height = 10.0F}),
-    }.With(CrossAlign(CrossAxisAlignment::Center)),
-    Text(std::move(title)).Style({Font::System(24.0F).WithWeight(FontWeight::Bold), Color::Rgb(246, 244, 255)}),
-    Text(std::move(description)).Style({Font::System(14.0F), Color::Rgb(173, 177, 197)}),
-    Spacer(),
-    std::move(preview),
-  }.With(
-      Spacing(14.0F),
-      Padding(EdgeInsets::All(24.0F)),
-      Frame{.min_height = 310.0F},
-      Background(LinearGradient{
-          .start = {0.0F, 0.0F},
-          .end = {1.0F, 1.0F},
-          .stops = {
-              {0.0F, Color::Rgb(28, 31, 47, 0.94F)},
-              {1.0F, Color::Rgb(14, 17, 27, 0.9F)},
-          },
-      }),
-      Border{.color = Color::Rgb(255, 255, 255, 0.12F)},
-      CornerRadius(24.0F),
-      Shadow{.color = Color::Rgb(0, 0, 0, 0.34F), .blur_radius = 30.0F},
-      CrossAlign(CrossAxisAlignment::Stretch)
-  );
-}
-
 View SpotlightPreview(State<bool> active, State<int> activation_count, SceneTransitionHandle scene) {
   return Column {
-    Flow {
-      EffectBadge(visual_effects::strings::badge_pointer, Color::Rgb(196, 172, 255)),
-      EffectBadge(visual_effects::strings::badge_canvas, Color::Rgb(255, 126, 103)),
-      EffectBadge(visual_effects::strings::badge_reveal, Color::Rgb(255, 190, 104)),
-    }.With(Spacing(8.0F)),
     SpotlightButton(
         active ? StringVariant(visual_effects::strings::button_active)
                      : StringVariant(visual_effects::strings::button_idle)
@@ -154,8 +107,8 @@ View SpotlightPreview(State<bool> active, State<int> activation_count, SceneTran
                 activation_count += 1;
               });
         })
-        .With(Frame{.min_width = 240.0F}),
-    Row {
+        .With(Frame{.min_height = 74.0F}),
+    Flow {
       Stack {}.With(
           Background(active ? Color::Rgb(255, 190, 104) : Color::Rgb(151, 117, 255)),
           CornerRadius(5.0F),
@@ -291,138 +244,68 @@ View AuroraPreview() {
   );
 }
 
+struct Demo {
+  StringResource label;
+  StringResource title;
+  StringResource description;
+  View (*preview)();
+};
+
 [[huxerui::composable]]
-View EffectsStage(State<bool> active, State<int> activation_count) {
-  const ViewportClass viewport = UseViewportClass();
-  const SceneTransitionHandle scene = UseSceneTransition();
-  const State<bool> entered = UseState(false);
-  Lifecycle([entered] { entered = true; });
-
-  const bool compact = viewport == ViewportClass::Compact;
-  const float page_padding = compact ? 16.0F : 36.0F;
-  const float study_spacing = compact ? 16.0F : 24.0F;
-
-  View spotlight = EffectCard(
-      visual_effects::strings::study_spotlight,
-      active ? StringVariant(visual_effects::strings::spotlight_title_active)
-                   : StringVariant(visual_effects::strings::spotlight_title_idle),
-      visual_effects::strings::spotlight_description,
-      Color::Rgb(196, 172, 255),
-      SpotlightPreview(active, activation_count, scene)
-  );
-  View gradient = EffectCard(
-      visual_effects::strings::study_gradient,
-      visual_effects::strings::gradient_title,
-      visual_effects::strings::gradient_description,
-      Color::Rgb(244, 114, 255),
-      GradientPreview()
-  );
-  View shimmer = EffectCard(
-      visual_effects::strings::study_shimmer,
-      visual_effects::strings::shimmer_title,
-      visual_effects::strings::shimmer_description,
-      Color::Rgb(80, 224, 255),
-      ShimmerPreview()
-  );
-  View particles = EffectCard(
-      visual_effects::strings::study_particles,
-      visual_effects::strings::particle_title,
-      visual_effects::strings::particle_description,
-      Color::Rgb(255, 126, 103),
-      ParticlePreview()
-  );
-  View orbit = EffectCard(
-      visual_effects::strings::study_orbit,
-      visual_effects::strings::orbit_title,
-      visual_effects::strings::orbit_description,
-      Color::Rgb(255, 190, 104),
-      OrbitPreview()
-  );
-  View aurora = EffectCard(
-      visual_effects::strings::study_aurora,
-      visual_effects::strings::aurora_title,
-      visual_effects::strings::aurora_description,
-      Color::Rgb(112, 245, 217),
-      AuroraPreview()
-  );
-
-  View studies;
-  if (compact) {
-    studies = Column {
-      std::move(spotlight),
-      std::move(gradient),
-      std::move(shimmer),
-      std::move(particles),
-      std::move(orbit),
-      std::move(aurora),
-    }.With(Spacing(study_spacing), CrossAlign(CrossAxisAlignment::Stretch));
-  } else {
-    studies = Column {
-      Row {
-        std::move(spotlight).With(Grow()),
-        std::move(gradient).With(Grow()),
-      }.With(Spacing(study_spacing), CrossAlign(CrossAxisAlignment::Stretch)),
-      Row {
-        std::move(shimmer).With(Grow()),
-        std::move(particles).With(Grow()),
-      }.With(Spacing(study_spacing), CrossAlign(CrossAxisAlignment::Stretch)),
-      Row {
-        std::move(orbit).With(Grow()),
-        std::move(aurora).With(Grow()),
-      }.With(Spacing(study_spacing), CrossAlign(CrossAxisAlignment::Stretch)),
-    }.With(Spacing(study_spacing), CrossAlign(CrossAxisAlignment::Stretch));
-  }
-
-  View content = Column {
-    Column {
-      Text(visual_effects::strings::page_eyebrow)
-          .Style({Font::System(12.0F).WithWeight(FontWeight::Bold), Color::Rgb(198, 174, 255)}),
-      Text(visual_effects::strings::page_title)
-          .Style({Font::System(compact ? 34.0F : 48.0F).WithWeight(FontWeight::Bold), Color::Rgb(246, 244, 255)}),
-      Text(visual_effects::strings::page_description)
-          .Style({Font::System(compact ? 14.0F : 16.0F), Color::Rgb(173, 177, 197)})
-          .With(Frame{.max_width = 760.0F}),
-    }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Start)),
-    std::move(studies),
-  }.With(
-      Spacing(compact ? 24.0F : 34.0F),
-      Frame{.max_width = 1100.0F},
-      CrossAlign(CrossAxisAlignment::Stretch),
-      ViewMotion{AnimateTo(entered ? 1.0F : 0.0F, TweenSpec{0.5, Easing::EaseOut})}
-          .Opacity(0.0F, 1.0F)
-          .Offset({0.0F, 18.0F}, {})
-  );
-
+View EffectsStage() {
+  using namespace strings;
+  const auto selected = UseState<std::size_t>(0);
+  const auto active = UseState(false);
+  const auto count = UseState(0);
+  const auto scene = UseSceneTransition();
+  const std::vector<Demo> demos{
+      {study_spotlight, active ? spotlight_title_active : spotlight_title_idle, spotlight_description, nullptr},
+      {study_gradient, gradient_title, gradient_description, GradientPreview},
+      {study_shimmer, shimmer_title, shimmer_description, ShimmerPreview},
+      {study_particles, particle_title, particle_description, ParticlePreview},
+      {study_orbit, orbit_title, orbit_description, OrbitPreview},
+      {study_aurora, aurora_title, aurora_description, AuroraPreview},
+      {study_taiji, taiji_title, taiji_description, [] { return CanvasPreview(Study::Taiji); }},
+      {study_canvas_orbit, canvas_orbit_title, canvas_orbit_description, [] { return CanvasPreview(Study::Orbit); }},
+      {study_path, path_title, path_description, [] { return CanvasPreview(Study::Path); }},
+  };
+  const auto& demo = demos[selected];
+  const auto& colors = UseTheme().colors;
+  const std::size_t index = selected;
+  // Mount one study at a time so inactive simulations stop requesting frames.
+  View preview = demo.preview ? demo.preview() : SpotlightPreview(active, count, scene);
   return Stack {
     AmbientCanvas(active),
     ScrollView {
-      Stack {std::move(content)}.With(
-          Padding(EdgeInsets::All(page_padding)),
-          Align(HorizontalAlignment::Center, VerticalAlignment::Start)
-      ),
+      Stack {
+        Column {
+          Text(page_eyebrow, TextRole::Label).With(Foreground(colors.primary)),
+          Select(demos, index, [](const Demo& item) { return Text(item.label); })
+              .OnChanged([selected](std::size_t next) { selected = next; }),
+          Column {
+            Text(demo.title, TextRole::Title),
+            Text(demo.description).With(Foreground(colors.on_surface_variant)),
+            std::move(preview).Key(index),
+          }.With(
+              Padding(20), Spacing(20), CrossAlign(CrossAxisAlignment::Stretch), Background(colors.surface),
+              Border{colors.outline, 1.0F}, CornerRadius(22)
+          ),
+        }.With(Frame{.max_width = 620.0F}, Spacing(18), CrossAlign(CrossAxisAlignment::Stretch)),
+      }.With(Padding(18), Align(HorizontalAlignment::Center, VerticalAlignment::Start)),
     }.With(ScrollBar()),
   }.With(Align(HorizontalAlignment::Stretch, VerticalAlignment::Stretch));
 }
 
-[[huxerui::composable]]
-View ExampleApp() {
-  const State<bool> active = UseState(false);
-  const State<int> activation_count = UseState(0);
-  return Theme(EffectsTheme(), EffectsStage(active, activation_count));
-}
-
-AppOptions BuildOptions() {
-  AppOptions options;
-  options.window.title = "HuxerUI Visual Effects";
-  options.window.initial_size = {1120.0F, 820.0F};
-  options.window.minimum_size = Size{360.0F, 560.0F};
-  options.window.content_mode = WindowContentMode::SafeArea;
-  options.window.chrome_mode = WindowChromeMode::System;
-  options.show_debug_overlay = false;
-  return options;
-}
+View ExampleApp() { return Theme(EffectsTheme(), EffectsStage()); }
 
 } // namespace
 } // namespace visual_effects
 
-const huxerui::Application application{visual_effects::ExampleApp, visual_effects::BuildOptions()};
+const huxerui::Application application{
+    visual_effects::ExampleApp,
+    {.window = {
+        .title = "Visual Effects",
+        .initial_size = {740.0F, 620.0F},
+        .content_mode = huxerui::WindowContentMode::SafeArea,
+    }}
+};

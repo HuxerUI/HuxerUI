@@ -1,5 +1,7 @@
 #include <huxerui/huxerui.h>
 
+#include <bitmap_example_resources.h>
+
 #include <algorithm>
 #include <exception>
 #include <string>
@@ -7,19 +9,39 @@
 
 using namespace huxerui;
 
-[[huxerui::composable]] View BitmapEditor() {
+[[huxerui::composable]]
+View BitmapEditor() {
+  const auto logo = UseImage(bitmap_example::images::logo);
+  const auto mark = UseVectorImage(bitmap_example::images::mark);
+  const auto about = UseRawResource(bitmap_example::raw::about_txt);
   const auto picker = UseService<FilePicker>();
   const auto tasks = UseTaskScope();
   const auto destination = UseApplication().Directories().temporary_directory.Child("bitmap-crop.png");
   auto bitmap = UseState(Bitmap{});
   auto busy = UseState(false);
-  auto status = UseState(std::string{"Open a PNG or JPEG."});
+  auto status = UseState(std::string{});
   const auto& theme = UseTheme();
+  const Bitmap& preview = bitmap;
 
   return ScrollView {
     Column {
-      Text("Bitmap editor", TextRole::Title),
+      Row {
+        Image(mark).Tint(theme.colors.primary).With(Frame{32.0F, 32.0F}),
+        Text("Bitmap editor", TextRole::Title),
+      }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center)),
       Flow {
+        Button("Use logo").With(Enabled(!busy)).OnClick([=] {
+          busy = true;
+          tasks.Launch([=]() -> Task<void> {
+            try {
+              bitmap = co_await logo.DecodeAsync();
+              status = "Using the packaged logo.";
+            } catch (const std::exception& error) {
+              status = std::string(error.what());
+            }
+            busy = false;
+          });
+        }),
         Button("Open image").With(Enabled(!busy && picker->CanOpenFiles())).OnClick([=] {
           busy = true;
           tasks.Launch([=]() -> Task<void> {
@@ -65,7 +87,7 @@ using namespace huxerui;
         }),
       }.With(Spacing(theme.spacing.small)),
       bitmap->HasValue() ? View(Column {
-        Image(bitmap.Get()).Fit(ImageFit::Contain).With(Frame{.height = 300.0F}),
+        Image(preview).Fit(ImageFit::Contain).With(Frame{.height = 300.0F}),
         Text(std::to_string(bitmap->PixelWidth()) + " × " + std::to_string(bitmap->PixelHeight()) + " px"),
       }.With(
           Padding(theme.spacing.medium),
@@ -73,8 +95,13 @@ using namespace huxerui;
           CrossAlign(CrossAxisAlignment::Stretch),
           Background(theme.colors.surface_container_low),
           CornerRadius(theme.shapes.medium)
-      )) : View{},
-      Text(status.Get()),
+      )) : View(Column {
+        Text(bitmap_example::strings::title, TextRole::Label),
+        Image(logo).Fit(ImageFit::Contain).With(Frame{.height = 200.0F}),
+        Text::Format(bitmap_example::strings::selected_variant, logo.Scale(), logo.PixelWidth(), logo.PixelHeight()),
+        Text(about.ReadString(true)),
+      }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center))),
+      Text(status),
     }.With(
         Padding(theme.spacing.large),
         Spacing(theme.spacing.medium),
@@ -84,7 +111,7 @@ using namespace huxerui;
 }
 
 View App() {
-  return MaterialTheme {BitmapEditor()};
+  return BitmapEditor();
 }
 
 const Application application{

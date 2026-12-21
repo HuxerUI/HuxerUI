@@ -49,6 +49,8 @@ return Column {
 };
 ```
 
+For a `std::vector<Record> initial_records`, initialize the list with `auto records = UseStateList(initial_records)`. Calling `records.Move(records.Size() - 1, 0)` on a nonempty list brings the last record to the front. A keyed composable row keeps its local `UseState` values with the record through the move. Removing the row ends that lifetime.
+
 ## Controlled values
 
 Application-owned values—text, selection, checked state, progress, and declarative visibility—are controlled: components emit requested changes and your state supplies the next value, while mounted framework state owns transient hover, press, animation, momentum, caret, and IME bookkeeping.

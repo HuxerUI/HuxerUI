@@ -214,7 +214,7 @@ return TreeView<Node>(roots, [](const Node& node) {
     .With(Frame{.height = 320.0F});
 ```
 
-See the [File Tree example](../../examples/tree_view/main.cpp) for a complete implementation with handle-based nodes and async child loading. `expanded` and `selected` are controlled (programmatic updates emit no events); omitting `selected` makes a row nonselectable, while a `bool` enables single selection (selecting a new row emits one event without a separate clear event, and collapsing preserves descendant data and selection).
+See the [folder browser in Files](../../examples/files/main.cpp) for a complete implementation with handle-based nodes and async child loading. `expanded` and `selected` are controlled (programmatic updates emit no events); omitting `selected` makes a row nonselectable, while a `bool` enables single selection (selecting a new row emits one event without a separate clear event, and collapsing preserves descendant data and selection).
 
 `expandable` may be `true` while `Children` is empty (e.g., during async loading); `Children` runs synchronously only for expanded items. Start loading from `OnExpandedChanged` or app lifecycle (including for initially expanded items), keep async tasks above virtual rows since row eviction cancels row `TaskScope`s, and copy owning `Node` handles because event references are borrowed. Place `.Key(...)` on the factory's root View (unique among siblings), make complex row bodies `[[huxerui::composable]]` so they execute only when realized, and note that scrolling never reruns `factory` or `Children`.
 

@@ -8,7 +8,6 @@
 namespace gallery {
 
 using namespace huxerui;
-using transition_studio::Effect;
 
 namespace {
 
@@ -167,11 +166,7 @@ View Artwork(Player player, std::size_t index) {
 // The stack is local to the preview, so the transition never captures the editor or the timeline.
 void Enter(NavigationController navigation, Player player, std::size_t index) {
   const auto& clip = player.film->clips[index];
-  const auto effect = transition_studio::MakeTransition(clip.effect, false);
-  auto tween = std::get<TweenSpec>(effect.Animation());
-  tween.duration = clip.duration;
-  // Reversing twice keeps the original effect and its decorations while replacing just the timing.
-  const auto spec = effect.Reversed().Reversed(tween);
+  const auto spec = MakeTransition(clip.effect, clip.duration);
   navigation.Replace([=] { return Artwork(player, index).With(PageTransition{.replace = spec}); });
 }
 
@@ -202,8 +197,12 @@ View Editor(Gallery gallery, Player player) {
   const std::size_t index = player.selected;
   const auto clip = player.film->clips[index];
   const auto previous = (index + 2) % 3;
-  std::vector<std::string> effects;
-  for (const auto& effect : transition_studio::effects) effects.emplace_back(effect.name);
+  const auto scene = UseSceneTransition();
+  const bool dark = UseTheme().brightness == ThemeBrightness::Dark;
+  std::vector<std::string> effects{
+      "Prism sweep", "Split gate", "Cascade mosaic", "Circular reveal", "Circular close",
+      "Diagonal sweep", "Venetian blinds", "Orbit & settle", "Curtain lift", "Crimson rift",
+  };
   const auto rename = [=](const TextEditingValue& value) {
     auto next = clip;
     next.poster.title = value;
@@ -211,7 +210,7 @@ View Editor(Gallery gallery, Player player) {
   };
   const auto change = [=](std::size_t i) {
     auto next = clip;
-    next.effect = transition_studio::effects[i].effect;
+    next.effect = static_cast<Effect>(i);
     player.Edit(next);
     player.Replay(index);
   };
@@ -259,7 +258,15 @@ View Editor(Gallery gallery, Player player) {
           next.duration = value;
           player.Edit(next);
         }))),
-    Button("Replay entrance").OnClick([=] { player.Replay(index); }),
+    Row {
+      Button("Replay entrance").OnClick([=] { player.Replay(index); }).With(Grow()),
+      IconButton(images::palette, "Switch theme with this effect")
+          .OnClick([=] {
+            scene.RunFromCurrentInteraction(MakeTransition(clip.effect, clip.duration), [=] {
+              gallery.appearance = dark ? 1 : 2;
+            });
+          }).With(Tooltip("Switch theme with this effect")),
+    }.With(Spacing(6.0F), CrossAlign(middle)),
   }.With(Padding(16.0F), Spacing(14.0F), CrossAlign(fill));
 }
 

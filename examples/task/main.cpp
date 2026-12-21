@@ -1,194 +1,119 @@
 #include <huxerui/huxerui.h>
 
-#include <memory>
-#include <stop_token>
+#include <chrono>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <thread>
 
 using namespace huxerui;
 
-using UserId = int;
+namespace {
 
-int CountPrimes(int limit) {
-  int count = 0;
-  for (int candidate = 2; candidate <= limit; ++candidate) {
-    bool prime = true;
-    for (int divisor = 2; divisor <= candidate / divisor; ++divisor) {
-      if (candidate % divisor == 0) {
-        prime = false;
-        break;
-      }
-    }
-    if (prime) {
-      ++count;
-    }
-  }
-  return count;
+[[huxerui::composable]]
+View Lookup(std::size_t index) {
+  auto tasks = UseTaskScope();
+  auto name = UseState(std::string{});
+  Lifecycle([=] {
+    name = "Looking up contact…";
+    const auto request = tasks.Launch([=]() -> Task<void> {
+      co_await Delay(600ms);
+      name = index == 0 ? "Ada Lovelace" : "Grace Hopper";
+    });
+    return [request] { request.Cancel(); };
+  }, index);
+  return Text(name);
 }
 
-void RunSequencedWork(std::stop_token stop_token, int steps) {
-  for (int step = 0; step < steps; ++step) {
-    if (stop_token.stop_requested()) {
-      return;
-    }
+void ProcessBatch(std::stop_token stop, int count) {
+  for (int i = 0; i < count && !stop.stop_requested(); ++i) {
     std::this_thread::sleep_for(20ms);
   }
 }
 
-class UserService {
-public:
-  Task<std::string> LoadName(UserId user_id) {
-    co_await Delay(500ms);
-    co_return user_id == 1 ? "Ada Lovelace" : "Grace Hopper";
-  }
-};
-
 [[huxerui::composable]]
-View UserName(UserId user_id, std::shared_ptr<UserService> service) {
+View ExportQueue(WorkerSequence sequence) {
   auto tasks = UseTaskScope();
-  auto name = UseState(std::string{"Loading..."});
-
-  Lifecycle([=] {
-    name = "Loading...";
-    TaskHandle request = tasks.Launch([=]() -> Task<void> {
-      name = co_await service->LoadName(user_id);
+  auto running = UseState(false);
+  auto cancelable = UseState(false);
+  auto active = UseState(TaskHandle{});
+  auto status = UseState(std::string{"The second export waits for the first to finish or stop."});
+  const auto start = [=] {
+    running = true;
+    cancelable = true;
+    status = "Exporting contacts. Summary queued.";
+    active = tasks.Launch([=]() -> Task<void> {
+      try {
+        co_await sequence.Run(ProcessBatch, 80);
+        status = "Contacts exported. Preparing summary…";
+      } catch (const std::runtime_error& error) {
+        status = error.what();
+      }
+      cancelable = false;
     });
-
-    return [request] {
-      request.Cancel();
-    };
-  }, user_id);
-
-  const ThemeSpec& theme = UseTheme();
+    tasks.Launch([=]() -> Task<void> {
+      try {
+        co_await sequence.Run(ProcessBatch, 40);
+        status = "Summary ready. Queue empty.";
+      } catch (const std::runtime_error& error) {
+        status = error.what();
+      }
+      running = false;
+    });
+  };
   return Column {
-    Text(name, TextRole::Title),
-    Text("The loaded value is written directly to State on the owning UI thread."),
-    Button("Reload").OnClick([=] {
-      tasks.Launch([=]() -> Task<void> {
-        name = co_await service->LoadName(user_id);
-      });
-    }),
-  }.With(
-      Padding(theme.spacing.large),
-      Spacing(theme.spacing.medium),
-      Background(theme.colors.surface_container_low),
-      CornerRadius(theme.shapes.medium)
-  );
+    Text("Ordered exports", TextRole::Title),
+    Text(status),
+    Flow {
+      Button("Queue both").OnClick(start).With(Enabled(!running)),
+      Button("Cancel contacts").With(Enabled(cancelable)).OnClick([=] {
+        active->Cancel();
+        cancelable = false;
+        status = "Stopping the first export. Summary still queued.";
+      }),
+    }.With(Spacing(8)),
+  }.With(Spacing(12));
 }
 
-[[huxerui::composable]]
-View TaskContent(std::shared_ptr<UserService> service, WorkerSequence worker_sequence) {
-  auto tasks = UseTaskScope();
-  auto user_id = UseState<UserId>(1);
-  auto worker_status = UseState(std::string{"Worker has not run."});
-  auto sequence_status = UseState(std::string{"No sequenced work is pending."});
-  auto active_sequence_task = UseState(std::shared_ptr<TaskHandle>{});
-  auto posted_updates = UseState(0);
-  const ThemeSpec& theme = UseTheme();
-
-  return ScrollView {
-    Column {
-      Text("Task and structured concurrency", TextRole::Title),
-      Text(
-          "TaskScope owns launched work for the component scope. Lifecycle explicitly cancels the request when its "
-          "user dependency changes."
-      ),
-      Row {
-        Button("Ada").OnClick([user_id] { user_id = 1; }),
-        Button("Grace").OnClick([user_id] { user_id = 2; }),
-      }.With(
-          Spacing(theme.spacing.medium),
-          CrossAlign(CrossAxisAlignment::Center)
-      ),
-      UserName(user_id, service),
-      Text("Worker and UI dispatch", TextRole::Title),
-      Text(
-          "RunWorker uses the shared bounded worker executor. Post schedules an owned callback on this component's "
-          "UI scope."
-      ),
-      Text(worker_status),
-      Text::Format("Posted UI updates: {}", posted_updates),
-      Row {
-        Button("Run worker").OnClick([=] {
-          worker_status = "Running...";
-          tasks.Launch([=]() -> Task<void> {
-            try {
-              const int count = co_await RunWorker(CountPrimes, 25000);
-              worker_status = std::to_string(count) + " primes found.";
-            } catch (const std::runtime_error&) {
-              worker_status = "Worker execution is unavailable in this build.";
-            }
-          });
-        }),
-        Button("Post UI update").OnClick([=] {
-          tasks.Post([posted_updates] { posted_updates += 1; });
-        }),
-      }.With(
-          Spacing(theme.spacing.medium),
-          CrossAlign(CrossAxisAlignment::Center)
-      ),
-      Text("Ordered worker operations", TextRole::Title),
-      Text(
-          "WorkerSequence runs blocking operations one at a time. Cancellation requests the active stop token before "
-          "the next operation starts."
-      ),
-      Text(sequence_status),
-      Row {
-        Button("Run sequence").OnClick([=] {
-          sequence_status = "First operation running; second queued.";
-          TaskHandle first = tasks.Launch([=]() -> Task<void> {
-            try {
-              co_await worker_sequence.Run(RunSequencedWork, 30);
-              sequence_status = "First operation finished; second running.";
-            } catch (const std::runtime_error&) {
-              sequence_status = "Worker execution is unavailable in this build.";
-            }
-          });
-          active_sequence_task = std::make_shared<TaskHandle>(first);
-          tasks.Launch([=]() -> Task<void> {
-            try {
-              co_await worker_sequence.Run(RunSequencedWork, 15);
-              sequence_status = "Sequence finished in submission order.";
-            } catch (const std::runtime_error&) {
-              sequence_status = "Worker execution is unavailable in this build.";
-            }
-          });
-        }),
-        Button("Cancel active").OnClick([=] {
-          if (const std::shared_ptr<TaskHandle> active = active_sequence_task) {
-            active->Cancel();
-            active_sequence_task = {};
-            sequence_status = "Cancellation requested; queued work will continue.";
-          }
-        }),
-      }.With(
-          Spacing(theme.spacing.medium),
-          CrossAlign(CrossAxisAlignment::Center)
-      ),
-    }.With(
-        Padding(theme.spacing.extra_large),
-        Spacing(theme.spacing.large),
-        CrossAlign(CrossAxisAlignment::Stretch)
-    ),
-  }.With(
-      ScrollBar(),
-      Background(theme.colors.background)
-  );
-}
+} // namespace
 
 View App() {
-  static const auto service = std::make_shared<UserService>();
-  static const WorkerSequence worker_sequence;
-  return MaterialTheme {TaskContent(service, worker_sequence)};
+  static const auto workers = WorkerExecutor::ThreadPool(2);
+  static const WorkerSequence sequence(workers);
+  auto contact = UseState<std::size_t>(0);
+  auto visible = UseState(true);
+  auto tasks = UseTaskScope();
+  auto checked = UseState(std::string{"Check a contact independently of queued exports."});
+  auto checking = UseState(false);
+  return ScrollView {
+    Column {
+      Text("Contact lookup", TextRole::Title),
+      Switch("Show contact", visible).OnChanged([=](bool on) { visible = on; }),
+      SegmentedButton({"Ada", "Grace"}, contact).OnChanged([=](std::size_t next) { contact = next; }),
+      visible ? Lookup(contact) : Text("Lookup canceled on unmount."),
+      Divider(),
+      Text("Background check", TextRole::Title),
+      Text(checked),
+      Button("Check contact").With(Enabled(!checking)).OnClick([=] {
+        checking = true;
+        checked = "Checking…";
+        tasks.Launch([=, index = std::size_t(contact)]() -> Task<void> {
+          try {
+            auto result = co_await workers.Run([](std::size_t id) {
+              std::this_thread::sleep_for(400ms);
+              return std::string(id == 0 ? "Ada verified." : "Grace verified.");
+            }, index);
+            checked = result;
+          } catch (const std::runtime_error& error) {
+            checked = error.what();
+          }
+          checking = false;
+        });
+      }),
+      Divider(),
+      ExportQueue(sequence),
+    }.With(Padding(24), Spacing(14), CrossAlign(CrossAxisAlignment::Stretch)),
+  }.With(ScrollBar(), Background(UseTheme().colors.background));
 }
 
-const Application application{
-    App,
-    {
-        .window = {
-            .title = "HuxerUI Task",
-            .initial_size = {720.0F, 520.0F},
-        },
-    }
-};
+const Application application{App, {.window = {.title = "Tasks", .initial_size = {580.0F, 560.0F}}}};

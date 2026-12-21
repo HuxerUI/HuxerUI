@@ -1,216 +1,118 @@
 #include <huxerui/huxerui.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
+#include <stop_token>
 #include <string>
 #include <utility>
 
 using namespace huxerui;
 
-constexpr auto download_url = "https://httpbingo.org/bytes/262144";
+namespace {
 
-struct RequestState {
-  bool loading {false};
-  std::string status {"Ready"};
-  std::string body {"Press Send to perform an HTTPS GET request."};
+enum class Operation { Get, Download, Upload };
+
+struct Transfer {
+  bool busy = false;
+  std::string message;
+  float progress = 0;
 };
 
-struct DownloadState {
-  bool downloading {false};
-  bool complete {false};
-  std::uint64_t transferred_bytes = 0;
-  std::optional<std::uint64_t> total_bytes{};
-  std::string status {"Ready"};
-  std::string detail {"Press Download to stream 256 KiB into application temporary storage."};
-};
+constexpr std::size_t sample_bytes = 256 * 1024;
 
-ProgressBar DownloadProgressBar(const DownloadState& download) {
-  if (download.complete) {
-    return ProgressBar(1.0F);
-  }
-  if (!download.total_bytes || *download.total_bytes == 0) {
-    return download.downloading ? ProgressBar() : ProgressBar(0.0F);
-  }
-  const double fraction =
-      static_cast<double>(download.transferred_bytes) / static_cast<double>(*download.total_bytes);
-  return ProgressBar(static_cast<float>(std::clamp(fraction, 0.0, 1.0)));
+// Generate a bounded chunk on demand so the upload never reads the user's files.
+Task<IoResult<AsyncInputStream>> OpenSample() {
+  auto reader = [remaining = sample_bytes](std::stop_token, std::size_t maximum) mutable -> Task<IoResult<Bytes>> {
+    const auto count = std::min({remaining, maximum, std::size_t{16384}});
+    remaining -= count;
+    co_return IoResult<Bytes>::Success(Bytes(count, std::byte{'x'}));
+  };
+  co_return IoResult<AsyncInputStream>::Success(AsyncInputStream::FromReader(std::move(reader)));
 }
 
-std::string DownloadProgressText(const DownloadState& download) {
-  if (!download.total_bytes || *download.total_bytes == 0) {
-    return std::to_string(download.transferred_bytes) + " bytes downloaded";
-  }
-  const double fraction =
-      static_cast<double>(download.transferred_bytes) / static_cast<double>(*download.total_bytes);
-  const int percent = static_cast<int>(std::clamp(fraction, 0.0, 1.0) * 100.0);
-  return std::to_string(download.transferred_bytes) + " / " + std::to_string(*download.total_bytes) + " bytes (" +
-         std::to_string(percent) + "%)";
-}
-
-Task<void> DownloadFile(std::shared_ptr<HttpClient> http, File output, State<DownloadState> download) {
-  download = {
-    .downloading = true,
-    .status = "Opening response",
-    .detail = "Waiting for response headers...",
-  };
-
-  HttpRequest stream_request{
-      .url = download_url,
-      .headers = {{"Accept", "application/octet-stream"}},
-  };
-  HttpResult<HttpResponse> opened = co_await http->SendAsync(
-      std::move(stream_request),
-      [download](HttpProgress progress) {
-        if (progress.kind != HttpProgressKind::Download) {
-          return;
-        }
-        download.Update([progress](DownloadState& state) {
-          state.transferred_bytes = progress.transferred_bytes;
-          state.total_bytes = progress.total_bytes;
-        });
-      });
-  if (!opened.Succeeded()) {
-    download.Update([message = opened.Error().message](DownloadState& state) {
-      state.downloading = false;
-      state.status = "Request failed";
-      state.detail = message;
-    });
-    co_return;
+Task<void> Send(std::shared_ptr<HttpClient> http, Operation operation, File destination, State<Transfer> transfer) {
+  HttpRequest request{.url = "https://httpbingo.org/get"};
+  if (operation == Operation::Upload) {
+    request.url = "https://httpbingo.org/post";
+    request.method = HttpMethod::Post;
+    request.headers = {{"Content-Type", "text/plain"}};
+    request.body = HttpBody::FromStream(OpenSample, sample_bytes);
+  } else if (operation == Operation::Download) {
+    request.url = "https://httpbingo.org/bytes/262144";
   }
 
-  const int status_code = opened->StatusCode();
-  if (status_code < 200 || status_code >= 300) {
-    download.Update([status_code](DownloadState& state) {
-      state.downloading = false;
-      state.status = "Download rejected";
-      state.detail = "The server returned HTTP " + std::to_string(status_code) + ".";
-    });
-    co_return;
-  }
-
-  IoResult<AsyncOutputStream> opened_output = co_await output.OpenWriteAsync();
-  if (!opened_output.Succeeded()) {
-    download.Update([message = opened_output.Error().message](DownloadState& state) {
-      state.downloading = false;
-      state.status = "File open failed";
-      state.detail = message;
-    });
-    co_return;
-  }
-
-  const auto report_failure = [download](const IoError& error) {
-    download.Update([message = error.message](DownloadState& state) {
-      state.downloading = false;
-      state.status = "Download failed";
-      state.detail = message;
-    });
-  };
-  AsyncOutputStream output_stream = std::move(opened_output).Value();
-  auto copied = co_await opened->Body().CopyToAsync(output_stream, 64U * 1024U);
-  if (!copied.Succeeded()) {
-    report_failure(copied.Error());
-    co_return;
-  }
-  auto closed = co_await output_stream.CloseAsync();
-  if (!closed.Succeeded()) {
-    report_failure(closed.Error());
-    co_return;
-  }
-
-  const std::string path = output.Path();
-  download.Update([path, status_code](DownloadState& state) {
-    state.downloading = false;
-    state.complete = true;
-    state.status = "HTTP " + std::to_string(status_code) + " · Download complete";
-    state.detail = "Saved to " + path;
+  const auto direction = operation == Operation::Upload ? HttpProgressKind::Upload : HttpProgressKind::Download;
+  auto response = co_await http->SendAsync(std::move(request), [transfer, direction](HttpProgress progress) {
+    if (progress.kind != direction) return;
+    const auto total = progress.total_bytes.value_or(0);
+    const float fraction = total ? static_cast<float>(progress.transferred_bytes) / static_cast<float>(total) : 0;
+    transfer = {true, std::to_string(progress.transferred_bytes) + " bytes transferred", std::min(fraction, 1.0F)};
   });
+  if (!response.Succeeded()) {
+    transfer = {false, response.Error().message};
+    co_return;
+  }
+  const auto status = "HTTP " + std::to_string(response->StatusCode());
+  if (response->StatusCode() < 200 || response->StatusCode() >= 300) {
+    transfer = {false, status};
+    co_return;
+  }
+  if (operation == Operation::Get) {
+    auto body = co_await response->ReadStringAsync();
+    transfer = body.Succeeded() ? Transfer{false, status + "\n" + body.Value(), 1.0F}
+                                : Transfer{false, body.Error().message};
+  } else if (operation == Operation::Upload) {
+    transfer = {false, status + "  ·  Sample uploaded", 1.0F};
+  } else {
+    auto output = co_await destination.OpenWriteAsync();
+    if (!output.Succeeded()) {
+      transfer = {false, output.Error().message};
+      co_return;
+    }
+    auto copied = co_await response->Body().CopyToAsync(output.Value(), 64 * 1024);
+    if (!copied.Succeeded()) {
+      transfer = {false, copied.Error().message};
+      co_return;
+    }
+    auto closed = co_await output->CloseAsync();
+    transfer = closed.Succeeded() ? Transfer{false, status + "  ·  Saved to " + destination.Path(), 1.0F}
+                                  : Transfer{false, closed.Error().message};
+  }
 }
 
-[[huxerui::composable]]
-View HttpContent() {
-  auto http = UseService<HttpClient>();
-  auto application = UseApplication();
-  auto tasks = UseTaskScope();
-  auto request = UseState(RequestState{});
-  auto download = UseState(DownloadState{});
-  auto& theme = UseTheme();
-  const File download_file = application.Directories().temporary_directory.Child("huxerui-http-download.bin");
-
-  return ScrollView {
-    Column {
-      Text("HTTP", TextRole::Title),
-      Text("HttpClient performs a platform request and resumes its Task on the owning UI thread."),
-      Text("Buffered response", TextRole::Title),
-      Text("https://httpbingo.org/get", TextRole::Label).With(Foreground(theme.colors.primary)),
-      Button(request->loading ? "Loading..." : "Send").With(Enabled(!request->loading)).OnClick([=] {
-        tasks.Launch([=]() -> Task<void> {
-          request = {true, "Loading", "Waiting for the response..."};
-
-          HttpRequest buffered_request{
-              .url = "https://httpbingo.org/get",
-              .headers = {{"Accept", "application/json"}},
-          };
-          HttpResult<HttpResponse> result = co_await http->SendAsync(std::move(buffered_request));
-          if (!result.Succeeded()) {
-            request = {false, "Request failed", result.Error().message};
-            co_return;
-          }
-          auto body = co_await result->ReadStringAsync();
-          const std::string status = "HTTP " + std::to_string(result->StatusCode()) + " · " + result->Url();
-          if (body.Succeeded()) {
-            request = {false, status, body->empty() ? "(empty response body)" : std::move(body).Value()};
-          } else {
-            request = {false, status + " · Read failed", body.Error().message};
-          }
-        });
-      }),
-      Text(request->status, TextRole::Label),
-      SelectionArea {
-        Text(request->body),
-      }.With(
-          Padding(theme.spacing.large),
-          Background(theme.colors.surface_container_low),
-          CornerRadius(theme.shapes.medium)
-      ),
-      Text("Streaming download", TextRole::Title),
-      Text("The response body is copied into an asynchronous file stream."),
-      Text(download_url, TextRole::Label).With(Foreground(theme.colors.primary)),
-      Button(download->downloading ? "Downloading..." : "Download")
-          .With(Enabled(!download->downloading))
-          .OnClick([=] { tasks.Launch(DownloadFile(http, download_file, download)); }),
-      DownloadProgressBar(download),
-      Text(DownloadProgressText(download), TextRole::Label),
-      Text(download->status, TextRole::Label),
-      SelectionArea {
-        Text(download->detail),
-      }.With(
-          Padding(theme.spacing.large),
-          Background(theme.colors.surface_container_low),
-          CornerRadius(theme.shapes.medium)
-      ),
-    }.With(
-        Padding(theme.spacing.extra_large),
-        Spacing(theme.spacing.medium),
-        CrossAlign(CrossAxisAlignment::Stretch)
-    ),
-  }.With(
-      ScrollBar(),
-      Background(theme.colors.background)
-  );
-}
+} // namespace
 
 View App() {
-  return MaterialTheme {HttpContent()};
+  const auto http = UseService<HttpClient>();
+  const auto tasks = UseTaskScope();
+  const auto file = UseApplication().Directories().temporary_directory.Child("huxerui-http-download.bin");
+  const auto transfer = UseState(Transfer{false, "Ready"});
+  const auto active = UseState(TaskHandle{});
+  const auto start = [=](Operation operation) {
+    transfer = {true, "Connecting…"};
+    active = tasks.Launch(Send(http, operation, file, transfer));
+  };
+  return ScrollView {
+    Column {
+      Text("HTTP transfers", TextRole::Title),
+      Text("Read JSON, download 256 KiB to temporary storage, or upload 256 KiB of generated text to httpbingo.org."),
+      Flow {
+        Button("Get JSON").OnClick([=] { start(Operation::Get); }),
+        Button("Download").OnClick([=] { start(Operation::Download); }),
+        Button("Upload sample").OnClick([=] { start(Operation::Upload); }),
+      }.With(Spacing(8), Enabled(!transfer->busy)),
+      ProgressBar(transfer->progress),
+      Button("Cancel").With(Enabled(transfer->busy)).OnClick([=] {
+        active->Cancel();
+        transfer = {false, "Canceled"};
+      }),
+      SelectionArea {
+        Text(transfer->message),
+      },
+    }.With(Padding(20), Spacing(14), CrossAlign(CrossAxisAlignment::Stretch)),
+  }.With(ScrollBar(), Background(UseTheme().colors.background));
 }
 
-const Application application{
-    App,
-    {
-        .window = {
-            .title = "HuxerUI HTTP",
-            .initial_size = {760.0F, 620.0F},
-        },
-    }
-};
+const Application application{App, {.window = {.title = "HTTP transfers", .initial_size = {680.0F, 540.0F}}}};

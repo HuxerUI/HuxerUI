@@ -4,7 +4,7 @@ huxerui_add_example(
         "com.huxerui.visual-effects"
 )
 
-target_sources(example_visual_effects PRIVATE advanced_effects.cpp spotlight_hover.cpp)
+target_sources(example_visual_effects PRIVATE canvas.cpp advanced_effects.cpp spotlight_hover.cpp)
 
 huxerui_add_resources(example_visual_effects
         ROOT "${CMAKE_CURRENT_SOURCE_DIR}/resources"

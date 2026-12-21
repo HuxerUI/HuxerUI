@@ -1,298 +1,259 @@
 #include <huxerui/huxerui.h>
 
+#include <files_example_resources.h>
+
 #include <cstddef>
-#include <cstdint>
+#include <memory>
 #include <optional>
-#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
 
 using namespace huxerui;
 
-struct FileOperationState {
-  bool busy {false};
-  std::string status {"Ready"};
-  std::string detail {"Write, append, read, or delete the example file."};
+namespace {
+
+enum class FileAction { Idle, Copy, Read, Write, Append, Export, Delete };
+
+struct Entry {
+  FileReference file;
+  std::size_t id;
+  bool expanded = false;
+  bool loading = false;
+  bool loaded = false;
+  std::vector<std::shared_ptr<Entry>> children;
+
+  std::string Label() const {
+    const auto name = file.Name();
+    return name.find_first_not_of(" \r\n\t") == std::string::npos ? "Untitled" : name;
+  }
 };
 
-struct FileReceptionState {
-  std::vector<FileReference> references;
-  std::uint64_t batch {0};
-  std::string status {"No files received yet."};
-  bool failed {false};
+using Node = std::shared_ptr<Entry>;
+
+struct Browser {
+  std::vector<Node> roots;
+  Node selected;
+  std::size_t next_id = 0;
+
+  std::vector<Node> Entries(std::vector<FileReference> files) {
+    std::vector<Node> entries;
+    for (auto& file : files) {
+      entries.push_back(std::make_shared<Entry>(std::move(file), next_id++));
+    }
+    return entries;
+  }
 };
 
 [[huxerui::composable]]
-View DirectoryPath(std::string label, const File& directory) {
-  const ThemeSpec& theme = UseTheme();
-  return Column {
-    Text(label, TextRole::Label).With(Foreground(theme.colors.primary)),
-    SelectionArea {
-      Text(directory.Path()),
-    },
-  }.With(Spacing(theme.spacing.extra_small));
+View FileTree(State<Browser> browser, State<std::string> status) {
+  const auto tasks = UseTaskScope();
+  const auto colors = UseTheme().colors;
+  const Node selected = browser->selected;
+  return TreeView<Node>(browser->roots, [colors](const Node& node) {
+    const bool folder = node->file.Type() == FileType::Directory;
+    return Row {
+      Image(folder ? files_example::images::folder : files_example::images::file)
+          .Tint(folder ? colors.primary : colors.on_surface_variant).With(Frame{18.0F, 18.0F}),
+      Text(node->Label()).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
+      node->loading ? ProgressCircle().With(Frame{16.0F, 16.0F}) : View{},
+    }.With(Spacing(8), CrossAlign(CrossAxisAlignment::Center)).Key(node->id);
+  }, [selected](const Node& node) {
+    return TreeItemInfo{
+        .label = node->Label(),
+        .expandable = node->file.Type() == FileType::Directory,
+        .expanded = node->expanded,
+        .selected = node == selected,
+    };
+  }).Children([](const Node& node) {
+    return node->children;
+  }).OnExpandedChanged([=](Node node, bool expanded) {
+    const bool load = expanded && !node->loaded && !node->loading;
+    browser.Update([&](Browser&) {
+      node->expanded = expanded;
+      if (load) node->loading = true;
+    });
+    if (!load) return;
+    tasks.Launch([=]() -> Task<void> {
+      auto result = co_await node->file.ListChildrenAsync();
+      const bool loaded = result.Succeeded();
+      browser.Update([&](Browser& tree) {
+        node->loading = false;
+        node->loaded = loaded;
+        if (node->loaded) node->children = tree.Entries(std::move(result).Value());
+        else node->expanded = false;
+      });
+      if (!loaded) status = result.Error().message;
+    });
+  }).OnSelectionChanged([=](Node node, bool select) {
+    browser.Update([&](Browser& tree) { tree.selected = select ? node : nullptr; });
+  }).Label("Files").DisclosureIcon(files_example::images::disclosure).With(Frame{.height = 210.0F});
 }
 
-[[huxerui::composable]] View FilesContent() {
-  auto application = UseApplication();
-  auto picker = UseService<FilePicker>();
-  auto tasks = UseTaskScope();
-  const FilePickerFilter text_filter{
-      .name = "Text files",
-      .extensions = {"txt", "md", "json"},
-      .content_types = {"text/*", "application/json"},
+[[huxerui::composable]]
+View DirectoryCopy(FileReference source, State<std::string> status, State<FileAction> action) {
+  const FileAction current = action;
+  const bool busy = current != FileAction::Idle;
+  const auto picker = UseService<FilePicker>();
+  const auto tasks = UseTaskScope();
+  const File local = UseApplication().Directories().data_directory.Child("copied-directory");
+  const auto overwrite = UseState(false);
+  const auto active = UseState(TaskHandle{});
+  const auto copy = [=](bool choose_destination) {
+    action = FileAction::Copy;
+    status = "Copying folder contents…";
+    active = tasks.Launch([=, replace = bool(overwrite)]() -> Task<void> {
+      std::optional<FileReference> output;
+      if (choose_destination) {
+        output = co_await picker->OpenDirectoryAsync(true);
+        if (!output) {
+          status = "No destination selected.";
+          action = FileAction::Idle;
+          co_return;
+        }
+      } else if (!(co_await local.CreateDirectoriesAsync())) {
+        status = "Could not create the application directory.";
+        action = FileAction::Idle;
+        co_return;
+      }
+      auto result = output ? co_await source.CopyDirectoryContentsToAsync(*output, replace)
+                           : co_await source.CopyDirectoryContentsToAsync(local, replace);
+      status = result.Succeeded() ? "Copied " + std::to_string(result->files_copied) + " files to " +
+          (output ? output->Name() : local.Path()) : result.Error().message;
+      action = FileAction::Idle;
+    });
   };
-  auto content = UseState(TextEditingValue::FromText("Hello from HuxerUI."));
-  auto operation = UseState(FileOperationState{});
-  auto hovering = UseState(false);
-  auto reception = UseState(FileReceptionState{});
-  const auto receive_files = [reception](std::vector<FileReference> selected) {
-    const auto count = selected.size();
-    reception = {
-      std::move(selected),
-      reception->batch + 1,
-      "Received " + std::to_string(count) + (count == 1 ? " file." : " files.") +
-          " Nothing has been read or imported.",
-      false
-    };
+  return Column {
+    Text("Copy all contents, including hidden files. Canceling keeps completed copies."),
+    Checkbox("Overwrite existing files", overwrite).OnChanged([=](bool on) { overwrite = on; }).With(Enabled(!busy)),
+    Flow {
+      Button("Copy to app storage").OnClick([=] { copy(false); }).With(Enabled(!busy)),
+      Button("Copy to folder…").OnClick([=] { copy(true); }).With(Enabled(!busy && picker->CanOpenDirectories(true))),
+      Button("Cancel").OnClick([=] {
+        active->Cancel();
+        action = FileAction::Idle;
+        status = "Copy canceled. A write already in progress may still finish.";
+      }).With(Enabled(current == FileAction::Copy)),
+    }.With(Spacing(8)),
+  }.With(Spacing(8));
+}
+
+[[huxerui::composable]]
+View FilesContent() {
+  const auto& theme = UseTheme();
+  const auto tasks = UseTaskScope();
+  const auto picker = UseService<FilePicker>();
+  const auto application = UseApplication();
+  const auto& directories = application.Directories();
+  const File local = directories.data_directory.Child("example.txt");
+  const FilePickerFilter filter{
+      .name = "Text files", .extensions = {"txt", "md", "json"}, .content_types = {"text/*", "application/json"},
   };
-  const ThemeSpec& theme = UseTheme();
-  const AppDirectories& directories = application.Directories();
-  File example_file(directories.data_directory, "example.txt");
+  const auto browser = UseState(Browser{});
+  const auto status = UseState(std::string{"Select files or expand a folder to browse its contents."});
+  const auto action = UseState(FileAction::Idle);
+  const FileAction current = action;
+  const bool busy = current != FileAction::Idle;
+  const auto hovering = UseState(false);
+  const auto content = UseState(TextEditingValue::FromText("Hello from HuxerUI."));
+  const auto receive = [=](std::vector<FileReference> files) {
+    const FileAction pending = action;
+    if (pending != FileAction::Idle || files.empty()) return;
+    browser.Update([&](Browser& tree) {
+      tree.roots = tree.Entries(std::move(files));
+      tree.selected = tree.roots.front();
+    });
+    status = "Selection ready. Open a file as text or copy a folder.";
+  };
+  const Node selected = browser->selected;
+  const auto open_text = [=](auto file) {
+    action = FileAction::Read;
+    tasks.Launch([=]() -> Task<void> {
+      auto result = co_await file.ReadStringAsync();
+      if (result.Succeeded()) {
+        content = TextEditingValue::FromText(std::move(result).Value());
+        status = "Loaded into the editor.";
+      } else {
+        status = result.Error().message;
+      }
+      action = FileAction::Idle;
+    });
+  };
+  const auto save = [=](FileAction mode) {
+    action = mode;
+    tasks.Launch([=, text = content->text]() -> Task<void> {
+      const bool saved = mode == FileAction::Append ? co_await local.AppendStringAsync(text)
+                                                    : co_await local.WriteStringAsync(text);
+      if (saved && mode == FileAction::Export) {
+        const auto result = co_await picker->SaveFileAsync(local, {.suggested_name = "example.txt", .filter = filter});
+        status = result.saved ? "Exported." : "Export canceled or unavailable.";
+      } else {
+        status = saved ? "Updated example.txt." : "Could not write example.txt.";
+      }
+      action = FileAction::Idle;
+    });
+  };
 
   return ScrollView {
     Column {
-      Text("Files and application storage", TextRole::Title),
-      Text("Drop text files to retain their references, then choose which one to read into the editor."),
+      Text("Files", TextRole::Title),
+      Flow {
+        Button("Open files…").With(Enabled(!busy && picker->CanOpenFiles())).OnClick([=] {
+          tasks.Launch([=]() -> Task<void> { receive(co_await picker->OpenFilesAsync(filter)); });
+        }),
+        Button("Open folder…").With(Enabled(!busy && picker->CanOpenDirectories())).OnClick([=] {
+          tasks.Launch([=]() -> Task<void> {
+            if (auto dir = co_await picker->OpenDirectoryAsync()) receive({*dir});
+          });
+        }),
+      }.With(Spacing(8)),
       Column {
-        Text("Receive external files", TextRole::Title),
-        Column {
-          Text(hovering ? "Release to receive files" : "Drop text files here", TextRole::Title),
-          Text("TXT, Markdown, JSON and other text files"),
-          Text("References only. No automatic reading or import.", TextRole::Label),
-        }.With(
-            Frame{.min_height = 160.0F},
-            Padding(theme.spacing.large),
-            Spacing(theme.spacing.small),
-            MainAlign(MainAxisAlignment::Center),
-            CrossAlign(CrossAxisAlignment::Center),
-            Background(hovering ? theme.colors.primary : theme.colors.primary_container),
-            Foreground(hovering ? theme.colors.on_primary : theme.colors.on_primary_container),
-            Border{theme.colors.primary, hovering ? 3.0F : 1.0F},
-            CornerRadius(theme.shapes.medium),
-            FileDropTarget::Accepts({
-                .extensions = text_filter.extensions,
-                .content_types = text_filter.content_types,
-            })
-        )
-            .On<FileDropEvents::Entered>([hovering](const auto&, const auto&) { hovering = true; })
-            .On<FileDropEvents::Exited>([hovering](const auto&, const auto&) { hovering = false; })
-            .On<FileDropEvents::Dropped>([receive_files](const auto& selected, const auto&) {
-              receive_files(selected);
-            })
-            .On<FileDropEvents::Failed>([reception](const IoError& error, const auto&) {
-              reception.Update([&](FileReceptionState& value) {
-                value.status = "Could not receive files: " + error.message;
-                value.failed = true;
-              });
-            }),
-        Flow {
-          Button("Choose one file").With(Enabled(!operation->busy && picker->CanOpenFiles())).OnClick([=] {
-            operation = {true, "Choosing a file", "Waiting for a text file selection..."};
-            tasks.Launch([=]() -> Task<void> {
-              std::optional<FileReference> selected = co_await picker->OpenFileAsync(text_filter);
-              if (!selected) {
-                operation = {false, "Selection canceled", "No external file was selected."};
-                co_return;
-              }
-              receive_files({*selected});
-              operation = {false, "File received", "Use Read into editor to open the retained reference."};
-            });
-          }),
-          Button("Choose several files").With(Enabled(!operation->busy && picker->CanOpenFiles())).OnClick([=] {
-            operation = {true, "Choosing files", "Waiting for multiple text file selections..."};
-            tasks.Launch([=]() -> Task<void> {
-              std::vector<FileReference> selected = co_await picker->OpenFilesAsync(text_filter);
-              if (selected.empty()) {
-                operation = {false, "Selection canceled", "No external files were selected."};
-                co_return;
-              }
-              receive_files(std::move(selected));
-              operation = {false, "Files received", "Use Read into editor to open a retained reference."};
-            });
-          }),
-        }.With(Spacing(theme.spacing.small), CrossAlign(CrossAxisAlignment::Center)),
-        Text(reception->status, TextRole::Label)
-            .With(Foreground(reception->failed ? theme.colors.error : theme.colors.primary)),
-        Column {
-          ForEach(std::views::iota(std::size_t{0}, reception->references.size()), [=](std::size_t index) {
-            const FileReference file = reception->references[index];
-            const auto size = file.Size();
-            return Column {
-              Text(file.Name(), TextRole::Label),
-              Flow {
-                Text(size ? std::to_string(*size) + " bytes" : "Size unavailable")
-                    .With(Foreground(theme.colors.on_surface_variant)),
-                Button("Read into editor").With(Enabled(!operation->busy)).OnClick([=] {
-                  operation = {true, "Reading external file", file.Name()};
-                  tasks.Launch([=]() -> Task<void> {
-                    IoResult<std::string> result = co_await file.ReadStringAsync();
-                    if (!result.Succeeded()) {
-                      operation = {false, "Read failed", result.Error().message};
-                      co_return;
-                    }
-                    content = TextEditingValue::FromText(std::move(result).Value());
-                    operation = {false, "Editor updated", "Loaded " + file.Name() + ". The source was not changed."};
-                  });
-                }),
-              }.With(Spacing(theme.spacing.medium), CrossAlign(CrossAxisAlignment::Center)),
-            }.With(
-                Padding(theme.spacing.medium),
-                Spacing(theme.spacing.small),
-                Background(theme.colors.surface),
-                CornerRadius(theme.shapes.small),
-                CrossAlign(CrossAxisAlignment::Stretch)
-            ).Key(index);
-          }),
-        }.With(Spacing(theme.spacing.small), CrossAlign(CrossAxisAlignment::Stretch))
-            .Key(reception->batch),
+        Text(hovering ? "Release to browse" : "Drop text files here", TextRole::Label),
+        // Replacing the root selection unmounts the tree and cancels any pending child listings.
+        browser->roots.empty() ? View{} : FileTree(browser, status).Key(browser->roots.front()->id),
       }.With(
-          Padding(theme.spacing.large),
-          Spacing(theme.spacing.medium),
-          Background(theme.colors.surface_container_low),
-          CornerRadius(theme.shapes.medium),
-          CrossAlign(CrossAxisAlignment::Stretch)
-      ),
-      Column {
-        Text("Text editor and local file", TextRole::Title),
-        SelectionArea {
-          Text(example_file.Path()),
-        },
-        TextField(content)
-            .Label("Content")
-            .Placeholder("Enter UTF-8 text")
-            .LineLimits(TextFieldLineLimits::MultiLine(3, 6))
-            .OnChanged([content](const TextEditingValue& value) { content = value; }),
-        Flow {
-          Button("Write").With(Enabled(!operation->busy)).OnClick([=] {
-            operation = {true, "Writing", "Replacing the file content..."};
-            tasks.Launch([=, value = content->text]() -> Task<void> {
-              const bool succeeded = co_await example_file.WriteStringAsync(value);
-              operation = {
-                false,
-                succeeded ? "Write complete" : "Write failed",
-                succeeded ? "The file now contains the editor text." : "The local write could not be completed."
-              };
-            });
-          }),
-          Button("Append").With(Enabled(!operation->busy)).OnClick([=] {
-            operation = {true, "Appending", "Appending the editor text..."};
-            tasks.Launch([=, value = content->text]() -> Task<void> {
-              const bool succeeded = co_await example_file.AppendStringAsync(value);
-              operation = {
-                false,
-                succeeded ? "Append complete" : "Append failed",
-                succeeded ? "The editor text was appended without implicit separators."
-                          : "The local append could not be completed."
-              };
-            });
-          }),
-          Button("Read").With(Enabled(!operation->busy)).OnClick([=] {
-            operation = {true, "Reading", "Reading the complete file as UTF-8..."};
-            tasks.Launch([=]() -> Task<void> {
-              IoResult<std::string> result = co_await example_file.ReadStringAsync();
-              if (result.Succeeded()) {
-                std::string value = std::move(result).Value();
-                content = TextEditingValue::FromText(value);
-                operation = {
-                  false,
-                  "Read complete",
-                  value.empty() ? "The file is empty." : "Editor content updated."
-                };
-              } else {
-                operation = {false, "Read failed", result.Error().message};
-              }
-            });
-          }),
-          Button("Delete").With(Enabled(!operation->busy)).OnClick([=] {
-            operation = {true, "Deleting", "Removing the example file..."};
-            tasks.Launch([=]() -> Task<void> {
-              const bool succeeded = co_await example_file.DeleteAsync();
-              operation = {
-                false,
-                succeeded ? "Delete complete" : "Delete failed",
-                succeeded ? "The file is absent." : "The local delete could not be completed."
-              };
-            });
-          }),
-          Button("Save editor text").With(Enabled(!operation->busy && picker->CanSaveFiles())).OnClick([=] {
-            operation = {true, "Preparing export", "Writing the editor text to the local example file..."};
-            tasks.Launch([=, value = content->text]() -> Task<void> {
-              if (!co_await example_file.WriteStringAsync(value)) {
-                operation = {false, "Export failed", "The local source file could not be prepared."};
-                co_return;
-              }
-              const auto result = co_await picker->SaveFileAsync(
-                  example_file,
-                  {
-                      .suggested_name = "example.txt",
-                      .filter = text_filter,
-                  }
-              );
-              if (result.saved) {
-                const auto name = result.destination ? result.destination->Name() : std::string{};
-                operation = {false, "Export complete", name.empty() ? "Saved to the selected location." : name};
-              } else {
-                operation = {false, "Export canceled or failed", "The save was canceled or could not be completed."};
-              }
-            });
-          }),
-        }.With(
-            Spacing(theme.spacing.small),
-            CrossAlign(CrossAxisAlignment::Center)
-        ),
-        Text(operation->status, TextRole::Label).With(Foreground(theme.colors.primary)),
-        Text(operation->detail),
-      }.With(
-          Padding(theme.spacing.large),
-          Spacing(theme.spacing.medium),
-          Background(theme.colors.surface_container_low),
-          CornerRadius(theme.shapes.medium)
-      ),
-      Column {
-        Text("Application directories", TextRole::Title),
-        DirectoryPath("Data", directories.data_directory),
-        DirectoryPath("Cache", directories.cache_directory),
-        DirectoryPath("Temporary", directories.temporary_directory),
-        DirectoryPath("Current working directory", application.CurrentDirectory()),
-      }.With(
-          Padding(theme.spacing.large),
-          Spacing(theme.spacing.medium),
-          Background(theme.colors.surface_container_low),
-          CornerRadius(theme.shapes.medium)
-      ),
-    }.With(
-        Padding(theme.spacing.extra_large),
-        Spacing(theme.spacing.large),
-        CrossAlign(CrossAxisAlignment::Stretch)
-    ),
-  }.With(
-      ScrollBar(),
-      Background(theme.colors.background)
-  );
+          Padding(12), Spacing(8), CrossAlign(CrossAxisAlignment::Stretch), Enabled(!busy),
+          Background(theme.colors.surface_container_low), CornerRadius(12),
+          Border{hovering ? theme.colors.primary : theme.colors.outline, 1},
+          FileDropTarget::Accepts({.extensions = filter.extensions, .content_types = filter.content_types})
+      ).On<FileDropEvents::Entered>([=](const auto&, const auto&) { hovering = true; })
+          .On<FileDropEvents::Exited>([=](const auto&, const auto&) { hovering = false; })
+          .On<FileDropEvents::Dropped>([=](const auto& files, const auto&) { receive(files); })
+          .On<FileDropEvents::Failed>([=](const IoError& error, const auto&) { status = error.message; }),
+      selected ? Text(selected->Label(), TextRole::Title) : View{},
+      selected && selected->file.Type() == FileType::Directory ?
+          DirectoryCopy(selected->file, status, action).Key(selected->id) : View{},
+      selected && selected->file.Type() == FileType::File ?
+          Button("Open as text").OnClick([=] { open_text(selected->file); }).With(Enabled(!busy)) : View{},
+      Text(status).With(Foreground(theme.colors.primary)),
+      Divider(),
+      Text("Local draft", TextRole::Title),
+      TextField(content).Label("example.txt").LineLimits(TextFieldLineLimits::MultiLine(3, 6))
+          .OnChanged([=](const TextEditingValue& value) { content = value; }).With(Enabled(!busy)),
+      Flow {
+        Button("Write").OnClick([=] { save(FileAction::Write); }),
+        Button("Append").OnClick([=] { save(FileAction::Append); }),
+        Button("Read").OnClick([=] { open_text(local); }),
+        Button("Delete").OnClick([=] {
+          action = FileAction::Delete;
+          tasks.Launch([=]() -> Task<void> {
+            status = co_await local.DeleteAsync() ? "Deleted example.txt." : "Could not delete example.txt.";
+            action = FileAction::Idle;
+          });
+        }),
+        Button("Save as…").OnClick([=] { save(FileAction::Export); }).With(Enabled(picker->CanSaveFiles())),
+      }.With(Spacing(8), Enabled(!busy)),
+      SelectionArea {
+        Text("Data  " + directories.data_directory.Path() + "\nCache  " + directories.cache_directory.Path() +
+             "\nTemporary  " + directories.temporary_directory.Path() +
+             "\nWorking  " + application.CurrentDirectory().Path()),
+      },
+    }.With(Padding(20), Spacing(12), CrossAlign(CrossAxisAlignment::Stretch)),
+  }.With(ScrollBar(), Background(theme.colors.background));
 }
 
-View App() {
-  return MaterialTheme {FilesContent()};
-}
+} // namespace
 
-const Application application{
-    App,
-    {
-        .window = {
-            .title = "HuxerUI Files",
-            .initial_size = {820.0F, 720.0F},
-        },
-    }
-};
+View App() { return FilesContent(); }
+
+const Application application{App, {.window = {.title = "HuxerUI Files", .initial_size = {820.0F, 720.0F}}}};

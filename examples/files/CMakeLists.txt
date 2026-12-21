@@ -3,3 +3,8 @@ huxerui_add_example(
         "HuxerUI Files"
         "com.huxerui.files"
 )
+
+huxerui_add_resources(example_files
+        ROOT "${CMAKE_CURRENT_SOURCE_DIR}/resources"
+        NAMESPACE "files_example"
+)

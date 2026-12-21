@@ -1,4 +1,4 @@
-#include "effects.h"
+#include "gallery.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,7 +8,7 @@
 
 #include <huxerui/paint.h>
 
-namespace transition_studio {
+namespace gallery {
 namespace {
 
 using namespace huxerui;
@@ -32,7 +32,8 @@ float StaggerProgress(float progress, float delay) {
 Path PrismBand(Rect bounds, int index) {
   const float skew = bounds.width * 0.18F;
   const float left = bounds.x + bounds.width * static_cast<float>(index) / 5.0F - (index == 0 ? skew * 2.0F : 0.0F);
-  const float right = bounds.x + bounds.width * static_cast<float>(index + 1) / 5.0F + (index == 4 ? skew * 2.0F : 0.0F);
+  const float right = bounds.x + bounds.width * static_cast<float>(index + 1) / 5.0F +
+                      (index == 4 ? skew * 2.0F : 0.0F);
   Path path;
   path.MoveTo({left + skew, bounds.y})
       .LineTo({right + skew, bounds.y})
@@ -358,26 +359,16 @@ struct TearTransition {
 
 } // namespace
 
-const EffectInfo& Describe(Effect effect) {
-  for (const auto& item : effects) {
-    if (item.effect == effect) {
-      return item;
-    }
-  }
-  throw std::invalid_argument("HuxerUI transition example effect is invalid");
-}
-
-huxerui::Transition MakeTransition(Effect effect, bool slow) {
+huxerui::Transition MakeTransition(Effect effect, double duration) {
   using namespace huxerui;
-  const double duration = slow ? 1.8 : 0.65;
   const TweenSpec smooth{duration, CubicBezierCurve{0.22F, 0.0F, 0.12F, 1.0F}};
   switch (effect) {
   case Effect::Prism:
-    return {PrismSweep{}, TweenSpec{slow ? 2.0 : 0.80, Easing::Linear}};
+    return {PrismSweep{}, TweenSpec{duration, Easing::Linear}};
   case Effect::SplitGate:
     return {SplitGate{}, TweenSpec{duration, Easing::EaseInOut}};
   case Effect::Mosaic:
-    return {CascadeMosaic{}, TweenSpec{slow ? 2.2 : 0.85, Easing::Linear}};
+    return {CascadeMosaic{}, TweenSpec{duration, Easing::Linear}};
   case Effect::Iris:
     return {CenteredReveal{}, smooth};
   case Effect::IrisClose:
@@ -391,9 +382,9 @@ huxerui::Transition MakeTransition(Effect effect, bool slow) {
   case Effect::Curtain:
     return {CurtainLift{}, smooth};
   case Effect::Tear:
-    return {TearTransition{}, TweenSpec{slow ? 2.2 : 0.78, Easing::EaseInOut}};
+    return {TearTransition{}, TweenSpec{duration, Easing::EaseInOut}};
   }
-  throw std::invalid_argument("HuxerUI transition example effect is invalid");
+  throw std::invalid_argument("HuxerUI Gallery transition effect is invalid");
 }
 
-} // namespace transition_studio
+} // namespace gallery

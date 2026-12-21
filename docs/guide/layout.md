@@ -66,7 +66,7 @@ return SplitLayout {
 });
 ```
 
-Give `SplitLayout` a bounded main axis to enable dragging, keyboard, and accessibility resizing. Apply every `SplitChange`'s `frame` and `grow` together since resizing can switch a pane's sizing mode. See [examples/split_layout/main.cpp](../../examples/split_layout/main.cpp) and [Shared sizing and resize proposals](../design/layout.md#shared-sizing-and-resize-proposals).
+Give `SplitLayout` a bounded main axis to enable dragging, keyboard, and accessibility resizing. Apply every `SplitChange`'s `frame` and `grow` together since resizing can switch a pane's sizing mode. See [resizable Library panes in UI Gallery](../../examples/ui_gallery/library.cpp) and [Shared sizing and resize proposals](../design/layout.md#shared-sizing-and-resize-proposals).
 
 `SplitLayout` and `DockLayout` use the same `DividerStyle` as `Divider`. Both built-in themes use one-DIP lines. Override the color and thickness locally with a theme.
 
@@ -176,6 +176,8 @@ return ScrollView(content)
     );
 ```
 
+For nested scrolling, give the inner scroll view a bounded viewport, such as `.With(Frame{.height = 220.0F})`. When it reaches an edge, the outer scroll view can consume the remaining movement on that axis. Give each view its own controller to observe their offsets independently.
+
 A tap that stops inertial scrolling does not activate an item or move the text cursor. The same touch can still start a drag, long press, or pinch. In custom controls, defer tap actions until `Up` and clear pending work on `Cancel`.
 
 Handle `ViewEvents::ScrollInput` when a view (such as a zoomable canvas) needs wheel/trackpad deltas before default scrolling, returning `true` to consume them. See [Scrolling](../design/scrolling.md).
@@ -220,7 +222,7 @@ return Pager(
     });
 ```
 
-`Pager` is strictly controlled: `OnChanged(std::size_t)` proposes a new index (not emitted for programmatic changes), while `OnSettled(std::size_t)` fires when a transition or rebound finishes settling (including retargeting, canceled drags returning to the same index, and reduced motion, but not initial mount). Use `DragEnabled(false)` to allow only programmatic/accessibility paging, and `Reverse()` for explicit direction inversion. Wheel and trackpad scrolls do not change pages.
+`Pager` is strictly controlled: `OnChanged(std::size_t)` proposes a new index (not emitted for programmatic changes), while `OnSettled(std::size_t)` fires when a transition or rebound finishes settling (including retargeting, canceled drags returning to the same index, and reduced motion, but not initial mount). Use `DragEnabled(false)` to allow only programmatic/accessibility paging, and `Reverse()` for explicit direction inversion. Wheel and trackpad scrolls do not change pages. To reject a proposed page change, leave the selected index unchanged. The [Gallery photo viewer](../../examples/ui_gallery/library.cpp) disables page dragging while zoomed.
 
 ## ScrollController
 
@@ -236,7 +238,23 @@ return VirtualList(records, [](const Record& record) {
 }).EstimatedItemExtent(48.0F).With(Spacing(4.0F));
 ```
 
-Configure `VirtualList` with `ScrollAxis(Axis::Horizontal)`, `ItemExtent()` (fixed), `EstimatedItemExtent()` (variable), and `CacheExtent()` (offscreen mount margin). Use `VirtualGrid` in a bounded viewport with `GridColumns::Fixed()` or `GridColumns::Adaptive()`, `RowExtent()` or `EstimatedRowExtent()`, and `ItemSpans()`. See [virtual_list](../../examples/virtual_list/main.cpp), [horizontal_virtual_list](../../examples/horizontal_virtual_list/main.cpp), and [virtual_grid](../../examples/virtual_grid/main.cpp).
+Configure `VirtualList` with `ScrollAxis(Axis::Horizontal)`, `ItemExtent()` (fixed), `EstimatedItemExtent()` (variable), and `CacheExtent()` (offscreen mount margin). Use `VirtualGrid` in a bounded viewport with `GridColumns::Fixed()` or `GridColumns::Adaptive()`, `RowExtent()` or `EstimatedRowExtent()`, and `ItemSpans()`. The [Gallery photo library](../../examples/ui_gallery/library.cpp) switches between list and grid views and uses a controller to jump through 10,000 items.
+
+For a horizontal strip, set the axis and give the list a bounded height. Replace `ItemExtent(160.0F)` with `EstimatedItemExtent(160.0F)` for tiles of varying widths. For a grid with a featured tile, supply one column span per item:
+
+```cpp
+auto strip = VirtualList(photos, tile)
+    .ScrollAxis(Axis::Horizontal)
+    .ItemExtent(160.0F)
+    .With(Frame{.height = 120.0F});
+
+std::vector<std::size_t> spans(photos.size(), 1);
+if (!spans.empty()) spans.front() = 2;
+auto grid = VirtualGrid(photos, tile)
+    .Columns(GridColumns::Fixed(3))
+    .RowExtent(132.0F)
+    .ItemSpans(std::move(spans));
+```
 
 ## Custom layout
 

@@ -1,32 +1,23 @@
 #include <huxerui/huxerui.h>
 
+#include <string>
+
 using namespace huxerui;
 
-constexpr Color primary_text_color = Color::Rgb(27, 31, 36);
-
 [[huxerui::composable]]
-View Counter(const std::string& button_text, int value) {
-  auto count = UseState(1);
-
-  return Column {
-    Text(count).With(FontSize(32.0F), Foreground(primary_text_color)),
-    Button(button_text).OnClick([count, value] { count += value; }),
-  }.With(Spacing(16.0F));
+View Counter(int step) {
+  auto count = UseState(0);
+  return Row {
+    Text::Format(TextRole::Title, "{}", count),
+    Button("+" + std::to_string(step)).OnClick([count, step] { count += step; }),
+  }.With(Spacing(16), CrossAlign(CrossAxisAlignment::Center));
 }
 
 View App() {
   return Column {
-    Counter("+1", 1),
-    Counter("+2", 2),
-  }.With(Padding(32.0F));
+    Counter(1),
+    Counter(2),
+  }.With(Padding(24), Spacing(12));
 }
 
-const Application application{
-    App,
-    {
-        .window = {
-            .title = "HuxerUI Counter",
-            .initial_size = {520.0F, 360.0F},
-        },
-    }
-};
+const Application application{App, {.window = {.title = "Counter", .initial_size = {360.0F, 240.0F}}}};

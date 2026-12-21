@@ -102,16 +102,24 @@ Open exported JSON traces in [Perfetto](https://perfetto.dev/docs/getting-starte
 
 Examples live in `examples/<name>` as `example_<name>` targets (`cmake --build build --target example_ui_gallery`). On Android, `platform/android/example_runner` selects `-PhuxeruiExample=<name>`, loads example-specific Java/resources/manifests from `examples/<name>/android/src/main/`, and resolves `BuildConfig.HUXERUI_APP_LIBRARY`; on iOS, select `HUXERUI_APP_TARGET=example_<name>`.
 
-- [`example_virtual_table`](../../examples/virtual_table/main.cpp): 10,000 × 100 read-only `VirtualLayout` with dual scroll controllers and density-switch anchor clamping.
-- [`example_transition`](../../examples/transition/main.cpp) ([`effects.cpp`](../../examples/transition/effects.cpp)): Transition Studio with ten page/scene effects, fragments, decoration, slow motion, and reversed return (`transition`).
-- [`example_shared_transition`](../../examples/shared_transition/main.cpp): cross-page `SharedElement`/`SharedBounds` and local arc expansion with retargeting (`shared_transition`).
-- [`example_multi_window`](../../examples/multi_window/main.cpp): moving tabs between desktop windows.
-- [`example_desktop_lyrics`](../../examples/desktop_lyrics/main.cpp): borderless floating desktop panel with drag-to-move and click-through toggle.
+Start with [Counter](../../examples/counter/main.cpp) for a minimal application or [UI Gallery](../../examples/ui_gallery/) for the component showcase. Use **Inspect** in the Gallery to find a control in context and see its declaration.
+
+| Topic | Examples |
+| --- | --- |
+| Layout | [Docking workspace](../../examples/dock_layout/main.cpp), [two-axis virtual table](../../examples/virtual_table/main.cpp) |
+| Navigation and animation | [Reading Room](../../examples/navigation/main.cpp) with typed routes, nested notes, shared visuals and browser history, [Motion studio](../../examples/ui_gallery/motion.cpp) with [ten transition effects](../../examples/ui_gallery/effects.cpp) |
+| Interaction and appearance | [Poster gestures and drag-and-drop](../../examples/gestures/main.cpp), [theme comparison](../../examples/theme/main.cpp), [canvas and retained effects](../../examples/visual_effects/) |
+| Text | [Custom editor](../../examples/custom_editor/main.cpp), [streaming transcript](../../examples/streaming_text/main.cpp), [localization and text direction](../../examples/i18n/main.cpp) |
+| Tasks and I/O | [Component tasks and worker queues](../../examples/task/main.cpp), [HTTP requests and streaming transfers](../../examples/http/main.cpp), [file browser and directory copy](../../examples/files/main.cpp), [image resources and bitmap editing](../../examples/bitmap/main.cpp) |
+| Windows and desktop integration | [Title bar, menus and tray](../../examples/window_chrome/main.cpp), [cross-window tab dragging](../../examples/multi_window/main.cpp), [floating lyrics](../../examples/desktop_lyrics/main.cpp) |
+| Platform integration | [Platform modules](../../examples/platform_module/), [embedded platform views](../../examples/platform_view/), [external textures](../../examples/external_texture/) |
+
+Some examples need platform configuration or specific host capabilities:
+
 - [`example_system_tasks`](../../examples/system_tasks/main.cpp): `ContinuedTask` export, `BackgroundTask` verification, and `OngoingTask` streaming HTTP receive (uses Android foreground/job services and iOS `HUXERUI_APP_INFO_PLIST`).
 - [`example_buffer_reference`](../../examples/buffer_reference/main.cpp): zero-copy row-strided frame analysis via `DirectByteBuffer` (Android), `NSMutableData` (Apple), and native C++ buffers (Windows/Linux; unsupported on Web).
-- `example_application`: lifecycle, activation, activated files, and permissions; on Windows it registers `huxerui-example://` at launch—run `--unregister-url-scheme` before moving the binary ([Windows URL scheme registration](../guide/packaging.md#windows-url-scheme-registration)).
+- [`example_application`](../../examples/application/main.cpp): lifecycle, activation, activated files, and permissions; on Windows it registers `huxerui-example://` at launch—run `--unregister-url-scheme` before moving the binary ([Windows URL scheme registration](../guide/packaging.md#windows-url-scheme-registration)).
 - [`example_local_notification`](../../examples/local_notification/main.cpp): notification authorization, templates, scheduling, and a real user-initiated download with rate-limited progress notifications. Build on Android with `./gradlew :example_runner:assembleDebug -PhuxeruiExample=local_notification`; on iOS select the dedicated `HuxerUINotifications` scheme (see [iOS runner instructions](../../platform/ios/example_runner/README.md#download-notification-example)); on Windows 10+ run the [development cleanup command](../guide/packaging.md#windows-notification-registration) before moving or deleting the binary.
-- `example_streaming_text`: scripted local Agent repair simulation demonstrating virtualized `TextSelectionSource`, independently observed streaming tails, versioned code highlighting, diff/image preview Dialogs, and controlled forms without a Markdown parser or network calls.
 
 ## Source and installed consumption
 

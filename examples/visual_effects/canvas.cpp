@@ -1,10 +1,13 @@
-#include <huxerui/huxerui.h>
+#include "advanced_effects.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <numbers>
 #include <optional>
+#include <utility>
+
+namespace visual_effects {
 
 using namespace huxerui;
 
@@ -171,145 +174,41 @@ void PaintPathStudy(PaintContext& paint, Size size, const ColorScheme& colors) {
   paint.PopClip();
 }
 
-constexpr double taiji_acceleration_duration = 3.0;
-constexpr double taiji_cruise_duration = 2.5;
-constexpr double taiji_deceleration_duration = 3.0;
-constexpr double taiji_cycle_duration =
-    taiji_acceleration_duration + taiji_cruise_duration + taiji_deceleration_duration;
-constexpr float taiji_acceleration_rotation = 1440.0F;
-constexpr float taiji_cruise_rotation = 3600.0F;
-constexpr float taiji_cycle_rotation = 6480.0F;
-
-KeyframeSpec TaijiAnimation() {
-  return KeyframeSpec{
-      taiji_cycle_duration,
-      {
-          {0.0F, 0.0F, Easing::EaseIn},
-          {
-              static_cast<float>(taiji_acceleration_duration / taiji_cycle_duration),
-              taiji_acceleration_rotation / taiji_cycle_rotation,
-              Easing::Linear,
-          },
-          {
-              static_cast<float>(
-                  (taiji_acceleration_duration + taiji_cruise_duration) / taiji_cycle_duration
-              ),
-              (taiji_acceleration_rotation + taiji_cruise_rotation) / taiji_cycle_rotation,
-              Easing::EaseOut,
-          },
-          {1.0F, 1.0F, Easing::Linear},
-      },
-  };
-}
-
-[[huxerui::composable]]
-View TaijiEffect() {
-  const ThemeSpec& theme = UseTheme();
-  auto started = UseState(false);
-  Lifecycle([started] { started = true; });
-  const bool animated = started && !theme.motion.reduced_motion;
-  const ColorScheme colors = theme.colors;
-  const Animated<float> rotation = animated
-                                        ? AnimateTo(
-                                              taiji_cycle_rotation,
-                                              TaijiAnimation(),
-                                              AnimationPlayback{.iterations = std::nullopt}
-                                          )
-                                        : AnimateTo(0.0F, SnapSpec{});
-
-  return Canvas([colors](PaintContext& paint, Size size) { PaintTaiji(paint, size, colors); })
-      .With(
-          Grow(),
-          Rotation(rotation)
-      );
-}
-
-[[huxerui::composable]]
-View OrbitEffect() {
-  const ThemeSpec& theme = UseTheme();
-  auto started = UseState(false);
-  Lifecycle([started] { started = true; });
-  const bool animated = started && !theme.motion.reduced_motion;
-  const ColorScheme colors = theme.colors;
-  const AnimationPlayback loop{.iterations = std::nullopt};
-  const AnimationPlayback pulse{.iterations = std::nullopt, .repeat_mode = RepeatMode::Reverse};
-
-  return Canvas([colors](PaintContext& paint, Size size) { PaintOrbit(paint, size, colors); })
-      .With(
-          Grow(),
-          Rotation(
-              animated ? AnimateTo(-360.0F, TweenSpec{3.15, Easing::Linear}, loop)
-                       : AnimateTo(0.0F, SnapSpec{})
-          ),
-          Scale(
-              animated ? AnimateTo(1.035F, TweenSpec{1.05, Easing::EaseInOut}, pulse)
-                       : AnimateTo(1.0F, SnapSpec{})
-          )
-      );
-}
-
-[[huxerui::composable]]
-View PathEffect() {
-  const ColorScheme colors = UseTheme().colors;
-  return Canvas([colors](PaintContext& paint, Size size) { PaintPathStudy(paint, size, colors); }).With(Grow());
-}
-
-View SelectedEffect(std::size_t selected) {
-  switch (selected) {
-  case 0:
-    return TaijiEffect();
-  case 1:
-    return OrbitEffect();
-  case 2:
-    return PathEffect();
-  default:
-    return {};
-  }
-}
-
 } // namespace
 
 [[huxerui::composable]]
-View CanvasDemo() {
-  const ThemeSpec& theme = UseTheme();
-  auto selected = UseState<std::size_t>(0);
-  const std::size_t selected_index = selected;
+View CanvasPreview(Study study) {
+  const auto& theme = UseTheme();
+  const auto started = UseState(false);
+  Lifecycle([started] { started = true; });
+  const bool animate = started && !theme.motion.reduced_motion;
+  const AnimationPlayback loop{.iterations = std::nullopt};
 
-  return Column {
-    Text("Canvas Effects", TextRole::Title),
-    Text("Transforms animate Canvas drawings without rerecording them."),
-    Tabs({"Taiji", "Orbit", "Path"}, selected)
-        .OnChanged([selected](std::size_t index) { selected = index; }),
-    Stack {
-      SelectedEffect(selected_index).Key(selected_index),
-    }.With(
-        Grow(),
-        Align(HorizontalAlignment::Stretch, VerticalAlignment::Stretch),
-        Padding(theme.spacing.medium),
-        Background(theme.colors.surface_container_low),
-        CornerRadius(theme.shapes.extra_large),
-        Shadow{Color::Rgb(0, 0, 0, 0.16F), {}, theme.elevation.low}
-    ),
-  }.With(
-      Padding(theme.spacing.extra_large),
-      Spacing(theme.spacing.medium),
-      Background(theme.colors.background),
-      CrossAlign(CrossAxisAlignment::Stretch)
-  );
-}
-
-View App() {
-  return MaterialTheme {
-    CanvasDemo(),
-  };
-}
-
-const Application application{
-    App,
-    {
-        .window = {
-            .title = "HuxerUI Canvas",
-            .initial_size = {640.0F, 560.0F},
-        },
+  // Animate the recorded canvas as a whole. Only changing the drawing itself needs new commands.
+  auto art = Canvas([study, colors = theme.colors](PaintContext& paint, Size size) {
+    switch (study) {
+    case Study::Taiji: PaintTaiji(paint, size, colors); break;
+    case Study::Orbit: PaintOrbit(paint, size, colors); break;
+    case Study::Path: PaintPathStudy(paint, size, colors); break;
     }
-};
+  }).With(Frame{.height = 248.0F});
+  if (study == Study::Taiji) {
+    const KeyframeSpec spin{8.5, {
+        {0.0F, 0.0F, Easing::EaseIn},
+        {3.0F / 8.5F, 2.0F / 9.0F, Easing::Linear},
+        {5.5F / 8.5F, 7.0F / 9.0F, Easing::EaseOut},
+        {1.0F, 1.0F, Easing::Linear},
+    }};
+    return std::move(art).With(Rotation(animate ? AnimateTo(6480.0F, spin, loop) : AnimateTo(0.0F, SnapSpec{})));
+  }
+  if (study == Study::Orbit) {
+    const AnimationPlayback pulse{.iterations = std::nullopt, .repeat_mode = RepeatMode::Reverse};
+    return std::move(art).With(
+        Rotation(animate ? AnimateTo(-360.0F, TweenSpec{3.15, Easing::Linear}, loop) : AnimateTo(0.0F, SnapSpec{})),
+        Scale(animate ? AnimateTo(1.035F, TweenSpec{1.05, Easing::EaseInOut}, pulse) : AnimateTo(1.0F, SnapSpec{}))
+    );
+  }
+  return art;
+}
+
+} // namespace visual_effects

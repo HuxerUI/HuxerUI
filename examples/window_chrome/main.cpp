@@ -2,13 +2,40 @@
 
 #include <window_chrome_resources.h>
 
+#include <memory>
+#include <optional>
+#include <utility>
+
 using namespace huxerui;
+
+namespace {
+
+constexpr auto sample_note =
+    "Design review\n\nBring the latest layouts and the open questions to Tuesday's meeting.";
+
+const WindowOptions note_window_options{
+    .title = "HuxerUI Notes",
+    .initial_size = {640.0F, 380.0F},
+    .minimum_size = Size{480.0F, 300.0F},
+    .chrome_mode = WindowChromeMode::Custom,
+    .title_bar_height = 48.0F,
+};
+
+[[huxerui::composable]]
+View NoteEditor(State<TextEditingValue> note) {
+  return TextField(note)
+      .Label("Note")
+      .Placeholder("Write a note")
+      .Variant(TextFieldVariant::Outlined)
+      .LineLimits(TextFieldLineLimits::MultiLine(6))
+      .OnChanged([note](const TextEditingValue& value) { note = value; });
+}
 
 struct WindowChromeViewModel {
   std::optional<WindowHandle> window;
 
   void ShowWindow() const {
-    if (window) window->Activate();
+    if (window && window->IsOpen()) window->Activate();
   }
 };
 
@@ -19,7 +46,7 @@ void InstallWindowChrome(ApplicationContext& context) {
   const auto tray = application.SystemTray();
   tray.OnActivate([model] { model->ShowWindow(); });
   tray.Show(window_chrome::images::tray, {
-      .tooltip = "HuxerUI Window Chrome",
+      .tooltip = "HuxerUI Notes",
       .menu = {
           MenuItem("Show window", [model] { model->ShowWindow(); }),
           MenuSection{},
@@ -41,7 +68,6 @@ View WindowChromeDemo() {
   const SystemTrayHandle tray = application.SystemTray();
   const bool tray_available = tray.IsAvailable();
   auto exit_dialog_open = UseState(false);
-  auto toast = UseToast();
   auto dialog = UseDialog();
 
   Lifecycle([window, tray_available] {
@@ -91,82 +117,71 @@ View WindowChromeDemo() {
       tray_available
   );
 
+  auto note = UseState(TextEditingValue::FromText(sample_note));
+  auto menu_style = UseEnvironment<MenuStyle>();
+  menu_style.separator_mode = MenuSeparatorMode::BetweenSections;
+#if defined(__APPLE__) && TARGET_OS_OSX
+  constexpr KeyModifiers command{.meta = true};
+#else
+  constexpr KeyModifiers command{.control = true};
+#endif
+
   return Column {
-    WindowTitleBar {
-      Text("HuxerUI", TextRole::Label).With(Foreground(theme.colors.on_primary)),
-      Text("samples / window_chrome.cpp", TextRole::Label)
-          .With(Foreground(theme.colors.on_primary), Grow(1.0F)),
-      Button("Hide to tray")
-          .OnClick([toast, tray_available, window] {
-            if (tray_available) {
-              window.Hide();
-            } else {
-              toast.Show("System tray is unavailable");
-            }
-          })
-          .With(Frame{.height = 30.0F}),
-    }.With(
-        Padding(EdgeInsets::Symmetric(theme.spacing.medium, theme.spacing.extra_small)),
-        Spacing(theme.spacing.small),
-        Background(theme.colors.primary)
+    Theme(
+        ThemeDefinition{}.Set(std::move(menu_style)),
+        WindowTitleBar {
+          MenuBar({
+              MenuItem("File", {
+                  MenuItem(window_chrome::images::new_note, "New Note", [note] { note = TextEditingValue{}; })
+                      .Shortcut(Key::N, command),
+                  MenuItem(window_chrome::images::restore_sample, "Restore Sample", [note] {
+                    note = TextEditingValue::FromText(sample_note);
+                  }),
+                  MenuSection{},
+                  MenuItem(window_chrome::images::close_window, "Close Window", [window] { window.Close(); })
+                      .Shortcut(Key::W, command),
+              }),
+              MenuItem("Edit", {
+                  MenuItem(TextEditingAction::Cut),
+                  MenuItem(TextEditingAction::Copy),
+                  MenuItem(TextEditingAction::Paste),
+                  MenuSection{},
+                  MenuItem(TextEditingAction::SelectAll),
+              }),
+          }),
+          Spacer().With(Grow()),
+          Button("Hide to tray").OnClick([window] { window.Hide(); }).With(Enabled(tray_available)),
+        }.With(
+            Padding(EdgeInsets::Symmetric(theme.spacing.medium, 0.0F)),
+            Background(theme.colors.surface_container_low)
+        )
     ),
-    Row {
-      Column {
-        Text("Workspace", TextRole::Title),
-        Text("examples", TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
-        Text("  window_chrome", TextRole::Label),
-        Text("    main.cpp", TextRole::Label).With(Foreground(theme.colors.primary)),
-        Text("    CMakeLists.txt", TextRole::Label),
-        Text("    resources/images/tray.png", TextRole::Label),
-        Spacer().With(Grow(1.0F)),
-        Text("Custom chrome and the system tray form one application shell.", TextRole::Label)
-            .With(Foreground(theme.colors.on_surface_variant)),
-      }.With(
-          Frame{.width = 220.0F},
-          Padding(theme.spacing.large),
-          Spacing(theme.spacing.small),
-          Background(theme.colors.surface_container_low)
-      ),
-      Column {
-        Row {
-          Text("window_chrome.cpp", TextRole::Label),
-          Text("Custom chrome", TextRole::Label)
-              .With(Foreground(theme.colors.on_surface_variant), Grow(1.0F)),
-        }.With(Spacing(theme.spacing.medium)),
-        Divider(),
-        Column {
-          Text("Application-defined window shell", TextRole::Title),
-          Text("Window controls belong to this window; the system tray remains available for the application lifetime."),
-          Text(tray_available ? "System tray is available" : "System tray is unavailable", TextRole::Label)
-              .With(Foreground(tray_available ? theme.colors.primary : theme.colors.error)),
-          Text("Minimize hides the window when the tray is available. Activating the tray icon restores it."),
-          Text("Close asks whether to exit or continue running in the tray."),
-          Button("Interactive controls remain client content")
-              .OnClick([toast] { toast.Show("Client interaction received"); }),
-        }.With(Padding(theme.spacing.extra_large), Spacing(theme.spacing.medium)),
-      }.With(Grow(1.0F), Background(theme.colors.surface)),
-    }.With(Grow(1.0F)),
-  }.With(
-      CrossAlign(CrossAxisAlignment::Stretch),
-      Background(theme.colors.background)
-  );
+    NoteEditor(note).With(Padding(18.0F), Grow()),
+    Text(tray_available ? "Minimize to keep this note in the system tray." : "System tray unavailable.")
+        .With(Padding(EdgeInsets::Symmetric(18, 10)), Foreground(theme.colors.on_surface_variant)),
+  }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.background));
 }
 
-View App() {
-  return MaterialTheme {WindowChromeDemo()};
-}
+View App() { return WindowChromeDemo(); }
+
+} // namespace
 
 const Application application{
     App,
     {
-        .window = {
-            .title = "HuxerUI Window Chrome",
-            .initial_size = {760.0F, 480.0F},
-            .minimum_size = Size{600.0F, 360.0F},
-            .chrome_mode = WindowChromeMode::Custom,
-            .title_bar_height = 48.0F,
-        },
+        .window = note_window_options,
         .show_debug_overlay = false,
+#if defined(__APPLE__) && TARGET_OS_OSX
+        .quit_on_last_window_closed = false,
+#endif
         .application_hooks = {InstallWindowChrome},
-    }
+#if defined(__APPLE__) && TARGET_OS_OSX
+        .menu_bar = {
+            MenuItem("File", {
+                MenuItem("New Window", [] { UseApplication().OpenWindow(App, note_window_options); })
+                    .Shortcut(Key::N, {.meta = true}),
+            }),
+        },
+#endif
+    },
 };

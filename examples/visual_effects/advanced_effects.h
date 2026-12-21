@@ -4,6 +4,10 @@
 
 namespace visual_effects {
 
+enum class Study { Taiji, Orbit, Path };
+
+huxerui::View CanvasPreview(Study study);
+
 huxerui::View GradientGlowSurface(huxerui::View content);
 
 huxerui::View ShimmerSurface(huxerui::View content);

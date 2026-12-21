@@ -15,6 +15,19 @@ struct TabGroup {
 struct WorkspaceTabs {
   TabGroup main{{"Plan", "Notes"}, "Plan"};
   TabGroup secondary{{"Draft", "Review"}, "Draft"};
+
+  void MoveTab(const std::string& name, bool to_secondary) {
+    auto& source = to_secondary ? main : secondary;
+    auto& target = to_secondary ? secondary : main;
+    const auto tab = std::ranges::find(source.tabs, name);
+    if (tab == source.tabs.end()) return;
+    target.tabs.push_back(name);
+    target.selected = name;
+    const auto next = source.tabs.erase(tab);
+    if (source.selected != name) return;
+    if (next != source.tabs.end()) source.selected = *next;
+    else source.selected = source.tabs.empty() ? std::string{} : source.tabs.back();
+  }
 };
 
 struct TabTransfer {
@@ -27,7 +40,7 @@ View TabPanel(State<WorkspaceTabs> workspace, bool secondary) {
   const auto& group = secondary ? workspace->secondary : workspace->main;
   const auto& colors = UseTheme().colors;
   return Column {
-    Row {
+    Flow {
       ForEach(group.tabs, [&](const std::string& tab) {
         const bool selected = tab == group.selected;
         auto preview = [tab, background = colors.primary_container, foreground = colors.on_primary_container] {
@@ -58,26 +71,9 @@ View TabPanel(State<WorkspaceTabs> workspace, bool secondary) {
         DropTarget::Accepts<TabTransfer>([secondary](const TabTransfer& transfer) {
           return transfer.from_secondary != secondary;
         }).Scope(DragDropScope::Application)
-    )
-        .On<DropEvents<TabTransfer>::Dropped>([workspace, secondary](const TabTransfer& transfer, const DropEvent&) {
-          workspace.Update([&](WorkspaceTabs& next) {
-            auto& source = secondary ? next.main : next.secondary;
-            auto& target = secondary ? next.secondary : next.main;
-            const auto tab = std::ranges::find(source.tabs, transfer.tab);
-            if (tab == source.tabs.end()) return;
-
-            target.tabs.push_back(transfer.tab);
-            target.selected = transfer.tab;
-            const auto following = source.tabs.erase(tab);
-            if (source.selected == transfer.tab) {
-              if (source.tabs.empty()) {
-                source.selected.clear();
-              } else {
-                source.selected = following == source.tabs.end() ? source.tabs.back() : *following;
-              }
-            }
-          });
-        }),
+    ).On<DropEvents<TabTransfer>::Dropped>([workspace, secondary](const TabTransfer& transfer, const DropEvent&) {
+      workspace.Update([&](WorkspaceTabs& next) { next.MoveTab(transfer.tab, secondary); });
+    }),
     group.selected.empty() ? View{} : Text("Viewing " + group.selected, TextRole::Title),
   }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
@@ -94,7 +90,10 @@ View App() {
       if (current && current->IsOpen()) {
         current->Activate();
       } else {
-        secondary = application.OpenWindow([workspace] {
+        secondary = application.OpenWindow([workspace, secondary] {
+          Lifecycle([secondary] {
+            return [secondary] { secondary = std::nullopt; };
+          });
           return Column {
             TabPanel(workspace, true),
           }.With(Padding(24.0F), CrossAlign(CrossAxisAlignment::Stretch));

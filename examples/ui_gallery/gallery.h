@@ -12,8 +12,6 @@
 #include <huxerui/huxerui.h>
 #include <ui_gallery_resources.h>
 
-#include "../transition/effects.h"
-
 namespace gallery {
 
 namespace images = ui_gallery::images;
@@ -163,9 +161,22 @@ struct Album {
   std::size_t poster = 0;
 };
 
+enum class Effect {
+  Prism,
+  SplitGate,
+  Mosaic,
+  Iris,
+  IrisClose,
+  Diagonal,
+  Shutters,
+  Orbit,
+  Curtain,
+  Tear,
+};
+
 struct Clip {
   Poster poster;
-  transition_studio::Effect effect;
+  Effect effect;
   float duration;
   std::size_t palette;
 
@@ -258,6 +269,7 @@ huxerui::View MotionPage(Gallery gallery);
 Poster NewPoster(std::size_t index);
 Poster PhotoPoster(const Album& album, std::size_t index);
 huxerui::View AddScene(huxerui::DialogContext dialog, Gallery gallery, Poster poster);
+huxerui::Transition MakeTransition(Effect effect, double duration);
 Film NewFilm(bool abstract);
 huxerui::View Print(const Poster& poster, float zoom = 1.0F);
 FormArt MakeFormArt(std::size_t index, std::size_t palette);
