@@ -119,7 +119,7 @@ void ValidateSelectStyle(const SelectStyle& style) {
                      std::isfinite(style.maximum_popup_height) && style.maximum_popup_height > 0.0F &&
                      std::isfinite(style.indicator_size) && style.indicator_size >= 0.0F &&
                      std::isfinite(style.validation_spacing) && style.validation_spacing >= 0.0F &&
-                     valid_radii(style.corner_radii) &&
+                     valid_radii(style.corner_radii) && valid_radii(style.item_corner_radii) &&
                      (!style.popup_surface.corner_radii || valid_radii(*style.popup_surface.corner_radii)) &&
                      std::isfinite(style.border.width) && style.border.width >= 0.0F;
   if (!valid) {
@@ -368,7 +368,8 @@ public:
       color = selected_background_;
     }
     if (color.alpha > 0.0F) {
-      context.DrawRect(node.Bounds(), color);
+      const auto& surface = static_cast<const detail::MountedNode&>(node).resolved_surface;
+      context.DrawRect(node.Bounds(), color, surface.corner_radii);
     }
   }
 
@@ -505,6 +506,9 @@ View SelectPopupContent(detail::ViewItemSource source, SelectStyle style,
             .index = index,
         }
     );
+    if (style.item_corner_radii != CornerRadii{}) {
+      item = std::move(item).With(CornerRadius{style.item_corner_radii});
+    }
     item = std::move(item).With(detail::DefaultIndication{style.item_indication});
     items.push_back(std::move(item));
   }

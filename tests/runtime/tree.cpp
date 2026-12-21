@@ -132,11 +132,12 @@ const detail::DefaultIndication* FindDefaultIndication(const detail::MountedNode
 
 View IndicatedTreeApp() {
   TreeViewStyle style = TreeViewStyle::Default();
+  style.item_corner_radii = CornerRadii{3.0F, 5.0F, 7.0F, 9.0F};
   style.indication = Indication{
       .hover = IndicationLayer{.fill = Color::Rgb(18, 52, 86)},
   };
   return TreeView<int>({1}, [](int item) { return Text(std::to_string(item)).Key(item); },
-                       [](int item) { return TreeItemInfo{.label = std::to_string(item)}; })
+                       [](int item) { return TreeItemInfo{.label = std::to_string(item), .selected = true}; })
       .Style(style);
 }
 
@@ -432,6 +433,15 @@ TEST_CASE("TreeView applies its configured default indication", "[tree]") {
       },
   };
   REQUIRE(*indication->value == expected);
+  runtime.HandlePointerEvent({PointerEventType::Move, 1, {60.0F, 16.0F}});
+  runtime.BuildFrame();
+  SettlePresentation(platform, runtime);
+  const auto& frame = runtime.BuildFrame();
+  for (const Color color : {TreeViewStyle::Default().selected_background, Color::Rgb(18, 52, 86)}) {
+    const auto* highlight = FindRectWithColor(frame, color);
+    REQUIRE(highlight != nullptr);
+    REQUIRE(highlight->corner_radii == CornerRadii{3.0F, 5.0F, 7.0F, 9.0F});
+  }
 }
 
 TEST_CASE("TreeView default style uses the theme disabled opacity", "[tree]") {

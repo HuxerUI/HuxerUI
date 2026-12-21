@@ -19,6 +19,7 @@
 #include <huxerui/semantics.h>
 #include <huxerui/theme.h>
 
+#include "graphics/paint_internal.h"
 #include "huxerui_builtin_resources.h"
 #include "internal_access.h"
 #include "indication_internal.h"
@@ -265,14 +266,16 @@ public:
   void PaintBehindContent(const ViewNode& node, PaintContext& context) const override {
     const auto& row = value_.snapshot->rows[value_.index];
     const auto& style = value_.snapshot->style;
+    const auto& radii = static_cast<const detail::MountedNode&>(node).resolved_surface.corner_radii;
     if (row.declaration.info.selected.value_or(false)) {
-      context.DrawRect(node.Bounds(), style.selected_background);
+      context.DrawRect(node.Bounds(), style.selected_background, radii);
     } else if (active_ && focused_) {
-      context.DrawRect(node.Bounds(), style.active_background);
+      context.DrawRect(node.Bounds(), style.active_background, radii);
     }
     if (active_ && focused_) {
       const Rect bounds = node.Bounds();
-      context.DrawRect({bounds.x, bounds.y, 2.0F, bounds.height}, style.focus_indicator);
+      const float inset = std::min(std::max(radii.top_left, radii.bottom_left), bounds.height * 0.25F);
+      context.DrawRect({bounds.x, bounds.y + inset, 2.0F, bounds.height - 2.0F * inset}, style.focus_indicator);
     }
   }
 
@@ -378,6 +381,7 @@ View MakeRow(const std::shared_ptr<TreeSession>& session, const std::shared_ptr<
           CrossAlign{CrossAxisAlignment::Center},
           Foreground{row.declaration.info.enabled ? style.foreground : style.disabled_foreground},
           Enabled{row.declaration.info.enabled},
+          CornerRadius{style.item_corner_radii},
           ClipChildren{},
           detail::DefaultIndication{style.indication},
           TreeRowBehavior{session, snapshot, index})
@@ -692,6 +696,7 @@ TreeViewStyle ResolveTreeStyle(const detail::TreeConfiguration& configuration) {
   detail::ValidateTreeExtent(style.indentation, false);
   detail::ValidateTreeExtent(style.indicator_size, false);
   detail::ValidateTreeExtent(style.item_padding, false);
+  detail::ValidateCornerRadii(style.item_corner_radii, "HuxerUI TreeView item radii must be finite and non-negative");
   return style;
 }
 

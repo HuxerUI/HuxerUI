@@ -196,6 +196,66 @@ TEST_CASE("Default scrolling and navigation match an explicit Huxer theme") {
   REQUIRE(NavigationStyle::Default() == ThemeDefinitionValue<NavigationStyle>(theme));
 }
 
+TEST_CASE("Huxer presentation motion follows the surface and respects reduced motion") {
+  for (auto spec : {HuxerLightThemeSpec(), HuxerDarkThemeSpec()}) {
+    const auto theme = HuxerThemeDefinition(spec);
+    const auto popup = ThemeDefinitionValue<PopupStyle>(theme);
+    REQUIRE(popup == PopupStyle::Default());
+    REQUIRE(popup.motion.has_value());
+    REQUIRE(popup.motion == ThemeDefinitionValue<MenuStyle>(theme).motion);
+    REQUIRE(std::get<TweenSpec>(popup.motion->enter).duration == spec.motion.fast);
+    REQUIRE(ThemeDefinitionValue<ToastStyle>(theme).motion.value().slide_distance > 0.0F);
+    REQUIRE(ThemeDefinitionValue<SnackBarStyle>(theme).motion.value().slide_distance > 0.0F);
+    const auto sheet = ThemeDefinitionValue<BottomSheetStyle>(theme);
+    const auto drawer = ThemeDefinitionValue<DrawerStyle>(theme);
+    REQUIRE(drawer.motion.has_value());
+    REQUIRE(drawer.motion->open == sheet.enter);
+    REQUIRE(drawer.motion->close == sheet.exit);
+    REQUIRE(std::holds_alternative<SpringSpec>(sheet.settle_motion.value()));
+
+    spec.motion.reduced_motion = true;
+    const auto reduced = HuxerThemeDefinition(spec);
+    REQUIRE_FALSE(ThemeDefinitionValue<PopupStyle>(reduced).motion);
+    REQUIRE_FALSE(ThemeDefinitionValue<MenuStyle>(reduced).motion);
+    REQUIRE_FALSE(ThemeDefinitionValue<DialogStyle>(reduced).motion);
+    REQUIRE_FALSE(ThemeDefinitionValue<ToastStyle>(reduced).motion);
+    REQUIRE_FALSE(ThemeDefinitionValue<SnackBarStyle>(reduced).motion);
+    REQUIRE_FALSE(ThemeDefinitionValue<DrawerStyle>(reduced).motion);
+    const auto still = ThemeDefinitionValue<BottomSheetStyle>(reduced);
+    REQUIRE(std::holds_alternative<SnapSpec>(still.enter));
+    REQUIRE(std::holds_alternative<SnapSpec>(still.exit));
+    REQUIRE(std::holds_alternative<SnapSpec>(still.settle_motion.value()));
+  }
+  REQUIRE_FALSE(ThemeDefinitionValue<BottomSheetStyle>(MaterialThemeDefinition()).settle_motion);
+}
+
+TEST_CASE("Huxer menu, choice and tree rows share interaction feedback") {
+  for (const auto& theme : {HuxerThemeDefinition(), HuxerDarkThemeDefinition()}) {
+    const auto menu = ThemeDefinitionValue<MenuStyle>(theme);
+    const auto select = ThemeDefinitionValue<SelectStyle>(theme);
+    const auto combo = ThemeDefinitionValue<ComboBoxStyle>(theme);
+    const auto tree = ThemeDefinitionValue<TreeViewStyle>(theme);
+    REQUIRE(menu.separator_mode == MenuSeparatorMode::BetweenSections);
+    REQUIRE(menu.item_corner_radii == CornerRadii{8.0F});
+    REQUIRE(select.item_corner_radii == menu.item_corner_radii);
+    REQUIRE(combo.item_corner_radii == menu.item_corner_radii);
+    REQUIRE(tree.item_corner_radii == menu.item_corner_radii);
+    REQUIRE(select.item_indication == menu.item_indication);
+    REQUIRE(combo.item_indication == menu.item_indication);
+    REQUIRE(tree.indication == menu.item_indication);
+    REQUIRE(select.minimum_item_height == menu.minimum_item_height);
+    REQUIRE(combo.minimum_item_height == menu.minimum_item_height);
+    REQUIRE(combo.active_item_background == select.active_item_background);
+    REQUIRE(tree.active_background == select.active_item_background);
+    REQUIRE(tree.selected_background == select.selected_item_background);
+  }
+  const auto material = MaterialThemeDefinition();
+  REQUIRE(ThemeDefinitionValue<MenuStyle>(material).item_corner_radii == CornerRadii{});
+  REQUIRE(ThemeDefinitionValue<SelectStyle>(material).item_corner_radii == CornerRadii{});
+  REQUIRE(ThemeDefinitionValue<ComboBoxStyle>(material).item_corner_radii == CornerRadii{});
+  REQUIRE(ThemeDefinitionValue<TreeViewStyle>(material).item_corner_radii == CornerRadii{});
+}
+
 TEST_CASE("Huxer Design filters floating surfaces only and can switch to opaque materials") {
   for (const auto& spec : {HuxerLightThemeSpec(), HuxerDarkThemeSpec()}) {
     for (const bool glass : {true, false}) {
@@ -798,7 +858,7 @@ TEST_CASE("Theme updates preserve toast deadlines and a detached provider keeps 
   UiWindow window(SystemThemeApp, platform);
   window.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
   window.BuildFrame();
-  toast->Show("deadline", ToastOptions{0.5});
+  const auto id = toast->Show("deadline", ToastOptions{0.5});
   window.BuildFrame();
   platform.AdvanceTime(0.3);
   platform.UpdateSystemThemeBrightness(ThemeBrightness::Dark);
@@ -811,6 +871,9 @@ TEST_CASE("Theme updates preserve toast deadlines and a detached provider keeps 
   REQUIRE(FindText(window.BuildFrame(), "deadline")->style.foreground == expected);
   platform.AdvanceTime(0.3);
   window.BuildFrame();
+  REQUIRE_FALSE(toast->Dismiss(id));
+  window.BuildFrame();
+  SettlePresentation(platform, window, HuxerDarkThemeSpec().motion.fast);
   REQUIRE(FindText(window.BuildFrame(), "deadline") == nullptr);
 }
 

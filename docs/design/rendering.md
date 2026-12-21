@@ -35,6 +35,8 @@ Renderers composite each node's content, children, and foreground as one opacity
 
 `PaintBehindContent` records after background and before border/content; `PaintAboveContent` records after descendants and before the focus ring. `PrepareGeometry()` runs after layout and presentation resolution with a borrowed `TextMeasurer` and final resolved transform so geometry snapshots (such as text layout or anchored-layer coordinates) stay pure during paint.
 
+`Select`, `ComboBox`, and `TreeView` paint active and selected backgrounds with the row's resolved surface radii so the highlights follow the same corners as the default hover and press indications.
+
 Outside `BuildFrame()`, invalidation schedules through the platform's absolute monotonic deadline API. `Runtime` never calls platform scheduling reentrantly during `BuildFrame()`; extension deadlines merge into `FrameCommit::next_frame_deadline`, which the platform schedules after presenting damage.
 
 ## Frame transaction, PlatformView slices, and damage

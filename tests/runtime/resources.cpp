@@ -1458,6 +1458,8 @@ TEST_CASE("MenuItemsResolveStringAndImageResources") {
       MenuItem(ImageResource("test", "images/menu_icon"), StringResource("test", "strings/menu_item"), [] {}),
       MenuItem(StringVariant::Format(StringResource("test", "strings/greeting"), "Ada"), [] {}),
   });
+  runtime.BuildFrame();
+  SettlePresentation(platform, runtime);
   const FlattenedScene& shown = runtime.BuildFrame();
   REQUIRE(ContainsText(shown, "Resource item"));
   REQUIRE(ContainsText(shown, "Hello Ada"));
@@ -1496,6 +1498,8 @@ TEST_CASE("PresentedStringVariantsRefreshWhenTheResourceConfigurationChanges") {
   REQUIRE(resource_menu.has_value());
 
   resource_menu->Show(*resource_menu_target, {MenuItem(StringResource("test", "strings/menu_item"), [] {})});
+  runtime.BuildFrame();
+  SettlePresentation(platform, runtime);
   REQUIRE(ContainsText(runtime.BuildFrame(), "Chinese item"));
 
   resources.configuration.locale = Locale::FromLanguageTag("en-US");

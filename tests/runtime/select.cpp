@@ -114,8 +114,10 @@ View InvalidSelectStyleApp() {
     style.content_spacing = -1.0F;
   } else if (invalid_select_style_case == 1) {
     style.trigger_padding.left = -1.0F;
-  } else {
+  } else if (invalid_select_style_case == 2) {
     style.popup_surface.shadow->blur_radius = -1.0F;
+  } else {
+    style.item_corner_radii.top_left = -1.0F;
   }
   ThemeDefinition definition;
   definition.Set(style);
@@ -262,7 +264,7 @@ TEST_CASE("CopiedSelectConfigurationsRemainIndependent") {
 }
 
 TEST_CASE("SelectRejectsInvalidThemeGeometry") {
-  for (invalid_select_style_case = 0; invalid_select_style_case < 3; ++invalid_select_style_case) {
+  for (invalid_select_style_case = 0; invalid_select_style_case < 4; ++invalid_select_style_case) {
     TestPlatform platform{BuiltinTestResources()};
     UiWindow runtime{InvalidSelectStyleApp, platform};
     runtime.SetWindowMetrics({.viewport = {320.0F, 120.0F}});
@@ -337,10 +339,20 @@ TEST_CASE("SelectUsesTheThemeIndicationAndForegroundAcrossItsPopup") {
   REQUIRE(indication->value.has_value());
 
   OpenSelect(runtime);
+  SettlePresentation(platform, runtime);
   const FlattenedScene& popup = runtime.BuildFrame();
   const DrawTextCommand* item = FindText(popup, "Three");
   REQUIRE(item != nullptr);
   REQUIRE(item->style.foreground == custom_select_foreground);
+
+  runtime.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::ArrowDown});
+  const auto& moved = runtime.BuildFrame();
+  const auto style = SelectStyle::Default();
+  for (const Color color : {style.active_item_background, style.selected_item_background}) {
+    const auto* highlight = FindRectWithColor(moved, color);
+    REQUIRE(highlight != nullptr);
+    REQUIRE(highlight->corner_radii == style.item_corner_radii);
+  }
 }
 
 TEST_CASE("SelectOpensAnAccessibleChoiceListAndEmitsControlledChanges") {
@@ -365,6 +377,7 @@ TEST_CASE("SelectOpensAnAccessibleChoiceListAndEmitsControlledChanges") {
   ));
   REQUIRE(select_changes == 0);
   REQUIRE(FindRole(*runtime.BuildCommit().semantic_frame, SemanticRole::ComboBox).expanded == false);
+  SettlePresentation(platform, runtime);
 
   OpenSelect(runtime);
   const std::shared_ptr<const SemanticFrame> expanded = runtime.LastCommit().semantic_frame;
@@ -390,7 +403,8 @@ TEST_CASE("SelectOpensAnAccessibleChoiceListAndEmitsControlledChanges") {
   const std::shared_ptr<const SemanticFrame> changed = runtime.BuildCommit().semantic_frame;
   REQUIRE(FindRole(*changed, SemanticRole::ComboBox).expanded == false);
   REQUIRE(FindRole(*changed, SemanticRole::ComboBox).value == "Three");
-  REQUIRE(FindRole(*changed, SemanticRole::ComboBox).focused);
+  SettlePresentation(platform, runtime);
+  REQUIRE(FindRole(*runtime.LastCommit().semantic_frame, SemanticRole::ComboBox).focused);
 }
 
 TEST_CASE("SelectSemanticActivateTogglesItsPopup") {
@@ -573,7 +587,8 @@ TEST_CASE("SelectPointerChoiceCommitsAndRestoresTriggerFocus") {
   REQUIRE(select_index.Get() == 2);
   const SemanticNode& collapsed = FindRole(*runtime.BuildCommit().semantic_frame, SemanticRole::ComboBox);
   REQUIRE(collapsed.expanded == false);
-  REQUIRE(collapsed.focused);
+  SettlePresentation(platform, runtime);
+  REQUIRE(FindRole(*runtime.LastCommit().semantic_frame, SemanticRole::ComboBox).focused);
   const auto& restored = runtime.BuildFrame();
   CHECK(FindBorderWithColor(restored, TextFieldStyle::Default().outlined.focused_border) == nullptr);
 }
@@ -609,6 +624,7 @@ TEST_CASE("SelectKeyboardSkipsDisabledItemsAndCancelDoesNotChangeSelection") {
   REQUIRE(select_changes == 1);
   REQUIRE(select_index.Get() == 2);
   runtime.BuildCommit();
+  SettlePresentation(platform, runtime);
 
   runtime.HandleKeyEvent(KeyEvent{.type = KeyEventType::Down, .key = Key::ArrowDown});
   runtime.BuildCommit();

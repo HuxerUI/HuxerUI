@@ -509,12 +509,20 @@ TEST_CASE("TestSnackBarTimeoutPausesForHoverFocusAndApplicationLifecycle") {
   runtime.SetWindowMetrics({.viewport = {360.0F, 220.0F}});
   runtime.BuildFrame();
 
-  saved_snack_bar->Show("hover pause", SnackBarOptions{1.0});
-  const FlattenedScene& initial = runtime.BuildFrame();
-  const std::optional<Rect> message = FindPresentedTextRect(initial, "hover pause");
-  REQUIRE(message.has_value());
-  platform.AdvanceTime(0.4);
+  const auto check_timeout = [&](LayerId id, double elapsed, const char* message) {
+    platform.AdvanceTime(elapsed);
+    runtime.BuildFrame();
+    REQUIRE_FALSE(saved_snack_bar->Dismiss(id));
+    runtime.BuildFrame();
+    SettlePresentation(platform, runtime);
+    REQUIRE_FALSE(ContainsText(runtime.BuildFrame(), message));
+  };
+
+  const auto hover = saved_snack_bar->Show("hover pause", SnackBarOptions{1.0});
   runtime.BuildFrame();
+  platform.AdvanceTime(0.4);
+  const std::optional<Rect> message = FindPresentedTextRect(runtime.BuildFrame(), "hover pause");
+  REQUIRE(message.has_value());
   runtime.HandlePointerEvent(PointerEvent{
       .type = PointerEventType::Move,
       .pointer_id = 202,
@@ -525,11 +533,9 @@ TEST_CASE("TestSnackBarTimeoutPausesForHoverFocusAndApplicationLifecycle") {
   REQUIRE(ContainsText(runtime.BuildFrame(), "hover pause"));
   runtime.HandlePointerEvent(PointerEvent{.type = PointerEventType::Move, .pointer_id = 202, .position = {1.0F, 1.0F}});
   runtime.BuildFrame();
-  platform.AdvanceTime(0.7);
-  runtime.BuildFrame();
-  REQUIRE(!ContainsText(runtime.BuildFrame(), "hover pause"));
+  check_timeout(hover, 0.7, "hover pause");
 
-  saved_snack_bar->Show("focus pause", "Action", [] {}, SnackBarOptions{1.0});
+  const auto focus = saved_snack_bar->Show("focus pause", "Action", [] {}, SnackBarOptions{1.0});
   runtime.BuildFrame();
   runtime.HandleKeyEvent(KeyEvent{.type = KeyEventType::Down, .key = Key::Tab});
   runtime.HandleKeyEvent(KeyEvent{.type = KeyEventType::Down, .key = Key::Tab});
@@ -538,11 +544,9 @@ TEST_CASE("TestSnackBarTimeoutPausesForHoverFocusAndApplicationLifecycle") {
   REQUIRE(ContainsText(runtime.BuildFrame(), "focus pause"));
   runtime.HandleKeyEvent(KeyEvent{.type = KeyEventType::Down, .key = Key::Tab});
   runtime.BuildFrame();
-  platform.AdvanceTime(1.1);
-  runtime.BuildFrame();
-  REQUIRE(!ContainsText(runtime.BuildFrame(), "focus pause"));
+  check_timeout(focus, 1.1, "focus pause");
 
-  saved_snack_bar->Show("lifecycle pause", SnackBarOptions{0.5});
+  const auto lifecycle = saved_snack_bar->Show("lifecycle pause", SnackBarOptions{0.5});
   runtime.BuildFrame();
   runtime.UpdateApplicationLifecycleState(ApplicationLifecycleState::Background);
   runtime.BuildFrame();
@@ -550,9 +554,7 @@ TEST_CASE("TestSnackBarTimeoutPausesForHoverFocusAndApplicationLifecycle") {
   REQUIRE(ContainsText(runtime.BuildFrame(), "lifecycle pause"));
   runtime.UpdateApplicationLifecycleState(ApplicationLifecycleState::Active);
   runtime.BuildFrame();
-  platform.AdvanceTime(0.6);
-  runtime.BuildFrame();
-  REQUIRE(!ContainsText(runtime.BuildFrame(), "lifecycle pause"));
+  check_timeout(lifecycle, 0.6, "lifecycle pause");
 }
 
 TEST_CASE("TestCommandDialogUpdateRefreshesCapturedEnvironmentAndBarrier") {
@@ -776,6 +778,8 @@ TEST_CASE("TestHuxerDarkPresentationStyles") {
   REQUIRE(style.surface.background.has_value());
   const ThemeSpec dark = huxerui::HuxerDarkThemeSpec();
   saved_toast->Show("dark toast", huxerui::ToastOptions{10.0});
+  runtime.BuildFrame();
+  SettlePresentation(platform, runtime);
   const FlattenedScene& toast = runtime.BuildFrame();
   REQUIRE(FindRectWithColor(toast, *style.surface.background) != nullptr);
   const DrawTextCommand* toast_text = FindText(toast, "dark toast");

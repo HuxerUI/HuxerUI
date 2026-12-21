@@ -25,6 +25,9 @@ AnimationSpec HuxerSpring(float stiffness = 440.0F, float damping_ratio = 0.80F)
   return SpringSpec{.stiffness = stiffness, .damping_ratio = damping_ratio};
 }
 
+constexpr float huxer_item_radius = 8.0F;
+constexpr float huxer_popup_item_height = 38.0F;
+
 struct HuxerTokens {
   Color bar_background;
   Color card_background;
@@ -55,10 +58,10 @@ HuxerTokens ResolveHuxerTokens(const ThemeSpec& theme, HuxerThemeOptions options
   const Color accent = theme.colors.primary;
   if (theme.brightness == ThemeBrightness::Dark) {
     return {
-        .bar_background = Color::Rgb(22, 22, 25, options.glass ? 0.62F : 1.0F),
-        .card_background = Color::Rgb(28, 28, 31, 1.0F),
-        .card_border = Color::Rgb(255, 255, 255, 0.07F),
-        .floating_background = Color::Rgb(36, 36, 40, options.glass ? 0.84F : 1.0F),
+        .bar_background = HuxerAlpha(theme.colors.surface_container_low, options.glass ? 0.62F : 1.0F),
+        .card_background = theme.colors.surface,
+        .card_border = Color::Rgb(208, 223, 255, 0.11F),
+        .floating_background = HuxerAlpha(theme.colors.surface, options.glass ? 0.84F : 1.0F),
         .glass_border = Color::Rgb(255, 255, 255, 0.135F),
         .line = Color::Rgb(255, 255, 255, 0.075F),
         .line_strong = Color::Rgb(255, 255, 255, 0.13F),
@@ -66,7 +69,7 @@ HuxerTokens ResolveHuxerTokens(const ThemeSpec& theme, HuxerThemeOptions options
         .soft_hover = Color::Rgb(255, 255, 255, 0.11F),
         .accent_soft = HuxerAlpha(accent, 0.18F),
         .accent_ink = theme.colors.on_primary_container,
-        .glider_fill = Color::Rgb(58, 58, 64),
+        .glider_fill = theme.colors.surface_container_highest,
         .shadow_card = std::nullopt,
         .shadow_float = Shadow{Color::Rgb(0, 0, 0, 0.44F), {0.0F, 14.0F}, 36.0F, -6.0F},
         .shadow_pill = std::nullopt,
@@ -75,10 +78,10 @@ HuxerTokens ResolveHuxerTokens(const ThemeSpec& theme, HuxerThemeOptions options
     };
   }
   return {
-      .bar_background = Color::Rgb(250, 250, 251, options.glass ? 0.72F : 1.0F),
-      .card_background = Color::White(),
-      .card_border = Color::Rgb(0, 0, 0, 0.06F),
-      .floating_background = Color::Rgb(255, 255, 255, options.glass ? 0.80F : 1.0F),
+      .bar_background = HuxerAlpha(theme.colors.surface_container_low, options.glass ? 0.72F : 1.0F),
+      .card_background = theme.colors.surface,
+      .card_border = Color::Rgb(24, 42, 68, 0.09F),
+      .floating_background = HuxerAlpha(theme.colors.surface, options.glass ? 0.82F : 1.0F),
       .glass_border = Color::Rgb(255, 255, 255, 0.92F),
       .line = Color::Rgb(0, 0, 0, 0.07F),
       .line_strong = Color::Rgb(0, 0, 0, 0.12F),
@@ -112,6 +115,10 @@ Indication HuxerIndication(Color color, const ThemeSpec& theme, float hover_opac
           .exit = InteractionTween(theme.motion.reduced_motion ? 0.0 : theme.motion.normal),
       },
   };
+}
+
+Indication HuxerItemIndication(const ThemeSpec& theme) {
+  return HuxerIndication(theme.colors.on_surface, theme, 0.05F, 0.10F);
 }
 
 SurfaceStyle HuxerSurfaceStyle(const ThemeSpec& theme, const HuxerTokens& c) {
@@ -294,11 +301,12 @@ TreeViewStyle HuxerTreeViewStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       .indentation = 20.0F,
       .indicator_size = 12.0F,
       .item_padding = 10.0F,
+      .item_corner_radii = CornerRadii{huxer_item_radius},
       .disclosure_motion = TweenSpec{
           .duration = theme.motion.reduced_motion ? 0.0 : theme.motion.fast,
           .easing = Easing::EaseOut,
       },
-      .indication = HuxerIndication(theme.colors.on_surface, theme, 0.05F, 0.10F),
+      .indication = HuxerItemIndication(theme),
   };
 }
 
@@ -308,7 +316,7 @@ FocusRing HuxerFieldFocusRing(const ThemeSpec& theme) {
 
 SelectStyle HuxerSelectStyle(const ThemeSpec& theme, const HuxerTokens& c) {
   return {
-      .background = theme.brightness == ThemeBrightness::Dark ? Color::Rgb(24, 24, 27) : theme.colors.surface,
+      .background = theme.colors.surface,
       .foreground = theme.colors.on_surface,
       .border = Border{c.line_strong, 1.0F},
       .focused_border = Border{theme.colors.primary, 2.0F},
@@ -335,12 +343,13 @@ SelectStyle HuxerSelectStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       .validation_spacing = 4.0F,
       .minimum_width = 140.0F,
       .minimum_height = 40.0F,
-      .minimum_item_height = 38.0F,
+      .minimum_item_height = huxer_popup_item_height,
       .maximum_popup_height = 320.0F,
       .indicator_size = 18.0F,
       .corner_radii = CornerRadii{10.0F},
+      .item_corner_radii = CornerRadii{huxer_item_radius},
       .indication = std::nullopt,
-      .item_indication = HuxerIndication(theme.colors.on_surface, theme, 0.045F, 0.09F),
+      .item_indication = HuxerItemIndication(theme),
   };
 }
 
@@ -486,7 +495,7 @@ TextFieldStyle HuxerTextFieldStyle(const ThemeSpec& theme, const HuxerTokens& c)
           .minimum_height = 44.0F,
       },
       .outlined = {
-          .background = theme.brightness == ThemeBrightness::Dark ? Color::Rgb(24, 24, 27) : theme.colors.surface,
+          .background = theme.colors.surface,
           .disabled_background = disabled_container,
           .border = c.line_strong,
           .hovered_border = theme.colors.on_surface_variant,
@@ -562,12 +571,13 @@ ComboBoxStyle HuxerComboBoxStyle(const ThemeSpec& theme, const HuxerTokens& c) {
           .backdrop = c.blur_overlay,
       },
       .foreground = theme.colors.on_surface,
-      .active_item_background = c.accent_soft,
+      .active_item_background = c.soft,
       .item_padding = EdgeInsets::Symmetric(14.0F, 9.0F),
       .popup_padding = EdgeInsets::All(6.0F),
-      .minimum_item_height = 38.0F,
+      .minimum_item_height = huxer_popup_item_height,
       .maximum_popup_height = 320.0F,
-      .item_indication = HuxerIndication(theme.colors.on_surface, theme, 0.05F, 0.10F),
+      .item_corner_radii = CornerRadii{huxer_item_radius},
+      .item_indication = HuxerItemIndication(theme),
   };
 }
 
@@ -708,7 +718,7 @@ SliderStyle HuxerSliderStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       .track_height = 6.0F,
       .inactive_track = c.soft_hover,
       .active_track = theme.colors.primary,
-      .thumb = dark ? Color::Rgb(28, 28, 31) : Color::White(),
+      .thumb = theme.colors.surface,
       .thumb_border = Border{theme.colors.primary, 2.25F},
       .thumb_shadow = Shadow{
           dark ? Color::Rgb(0, 0, 0, 0.30F) : Color::Rgb(15, 23, 42, 0.12F),
@@ -811,6 +821,23 @@ ScrollBarStyle HuxerScrollBarStyle(const ThemeSpec& theme) {
   };
 }
 
+AnimationSpec HuxerEnter(double duration) {
+  return TweenSpec{duration, CubicBezierCurve{0.2F, 0.0F, 0.0F, 1.0F}};
+}
+
+AnimationSpec HuxerExit(double duration) {
+  return TweenSpec{duration, CubicBezierCurve{0.4F, 0.0F, 1.0F, 1.0F}};
+}
+
+std::optional<PresentationMotion> HuxerMessageMotion(const ThemeSpec& theme, float distance, double duration) {
+  if (theme.motion.reduced_motion) return std::nullopt;
+  return PresentationMotion{
+      .slide_distance = distance,
+      .enter = HuxerEnter(duration),
+      .exit = HuxerExit(theme.motion.fast),
+  };
+}
+
 ToastStyle HuxerToastStyle(const ThemeSpec& theme, const HuxerTokens& c) {
   return {
       .surface = {
@@ -829,6 +856,7 @@ ToastStyle HuxerToastStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       .maximum_width = 520.0F,
       .viewport_padding = EdgeInsets{16.0F, 16.0F, 24.0F, 16.0F},
       .placement = VerticalPlacement::Bottom,
+      .motion = HuxerMessageMotion(theme, 8.0F, 0.18),
   };
 }
 
@@ -859,6 +887,7 @@ SnackBarStyle HuxerSnackBarStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       .minimum_height = 50.0F,
       .maximum_width = 560.0F,
       .viewport_padding = EdgeInsets{16.0F, 16.0F, 24.0F, 16.0F},
+      .motion = HuxerMessageMotion(theme, 12.0F, 0.20),
   };
 }
 
@@ -938,9 +967,9 @@ DialogStyle HuxerDialogStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       .motion = theme.motion.reduced_motion
           ? std::optional<PresentationMotion>{std::nullopt}
           : std::optional<PresentationMotion>{PresentationMotion{
-                .initial_scale = 0.95F,
-                .enter = HuxerSpring(440.0F, 0.84F),
-                .exit = InteractionTween(theme.motion.fast),
+                .initial_scale = 0.96F,
+                .enter = HuxerEnter(theme.motion.normal),
+                .exit = HuxerExit(0.14),
             }},
   };
 }
@@ -959,8 +988,18 @@ BottomSheetStyle HuxerBottomSheetStyle(const ThemeSpec& theme, const HuxerTokens
       .drag_handle_size = {38.0F, 4.0F},
       .drag_handle_padding = EdgeInsets{14.0F, 0.0F, 10.0F, 0.0F},
       .maximum_width = 640.0F,
-      .enter = theme.motion.reduced_motion ? AnimationSpec{SnapSpec{}} : HuxerSpring(360.0F, 0.88F),
-      .exit = InteractionTween(theme.motion.normal),
+      .enter = theme.motion.reduced_motion ? AnimationSpec{SnapSpec{}} : HuxerEnter(0.28),
+      .exit = theme.motion.reduced_motion ? AnimationSpec{SnapSpec{}} : HuxerExit(0.20),
+      .settle_motion = theme.motion.reduced_motion ? AnimationSpec{SnapSpec{}} : HuxerSpring(360.0F, 0.88F),
+  };
+}
+
+std::optional<PresentationMotion> HuxerPopupMotion(const ThemeSpec& theme) {
+  if (theme.motion.reduced_motion) return std::nullopt;
+  return PresentationMotion{
+      .initial_scale = 0.98F,
+      .enter = HuxerEnter(theme.motion.fast),
+      .exit = HuxerExit(0.09),
   };
 }
 
@@ -976,19 +1015,20 @@ MenuStyle HuxerMenuStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       .foreground = theme.colors.on_surface,
       .shortcut_foreground = HuxerAlpha(theme.colors.on_surface_variant, 0.65F),
       .icon_tint = theme.colors.on_surface_variant,
-      .item_indication = HuxerIndication(theme.colors.primary, theme, 0.09F, 0.16F),
+      .item_indication = HuxerItemIndication(theme),
       .separator_color = c.line,
-      .separator_mode = MenuSeparatorMode::BetweenItems,
+      .separator_mode = MenuSeparatorMode::BetweenSections,
       .separator_thickness = 1.0F,
       .separator_padding = EdgeInsets::Symmetric(10.0F, 4.0F),
       .content_padding = EdgeInsets::All(6.0F),
       .item_padding = EdgeInsets::Symmetric(12.0F, 8.0F),
-      .item_corner_radii = CornerRadii{8.0F},
+      .item_corner_radii = CornerRadii{huxer_item_radius},
       .item_content_spacing = 10.0F,
       .shortcut_spacing = 24.0F,
       .icon_size = 18.0F,
       .minimum_width = 168.0F,
-      .minimum_item_height = 36.0F,
+      .minimum_item_height = huxer_popup_item_height,
+      .motion = HuxerPopupMotion(theme),
   };
 }
 
@@ -1106,8 +1146,8 @@ DrawerStyle HuxerDrawerStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       .motion = theme.motion.reduced_motion
           ? std::optional<DrawerMotion>{std::nullopt}
           : std::optional<DrawerMotion>{DrawerMotion{
-                .open = HuxerSpring(360.0F, 0.88F),
-                .close = InteractionTween(theme.motion.normal),
+                .open = HuxerEnter(0.28),
+                .close = HuxerExit(0.20),
             }},
   };
 }
@@ -1147,7 +1187,7 @@ ThemeDefinition HuxerDefinition(ThemeSpec theme, HuxerThemeOptions options) {
   definition.Set(HuxerTooltipStyle(theme, c));
   definition.Set(HuxerDialogStyle(theme, c));
   definition.Set(HuxerBottomSheetStyle(theme, c));
-  definition.Set(PopupStyle{});
+  definition.Set(PopupStyle{.motion = HuxerPopupMotion(theme)});
   definition.Set(HuxerMenuStyle(theme, c));
   definition.Set(HuxerNavigationStyle(theme));
   definition.Set(HuxerTopAppBarStyle(theme, c));
@@ -2090,6 +2130,9 @@ ThemeDefinition MaterialDefinition(ThemeSpec theme) {
   definition.Set(MaterialChipStyle(theme));
   definition.Set(MaterialSegmentedButtonStyle(theme));
   definition.Set(MaterialTabsStyle(theme));
+  auto tree = detail::DefaultTreeViewStyle(theme);
+  tree.item_corner_radii = {};
+  definition.Set(std::move(tree));
   definition.Set(MaterialSelectStyle(theme));
   definition.Set(MaterialDatePickerStyle(theme));
   definition.Set(MaterialTimePickerStyle(theme));
@@ -2386,7 +2429,7 @@ BottomSheetStyle BottomSheetStyle::Default() {
 }
 
 PopupStyle PopupStyle::Default() {
-  return {};
+  return {.motion = HuxerPopupMotion(HuxerLightThemeSpec())};
 }
 
 MenuStyle MenuStyle::Default() {
@@ -2445,23 +2488,23 @@ ThemeSpec HuxerLightThemeSpec() {
       .primary = Color::Rgb(23, 99, 235),
       .on_primary = Color::White(),
       .primary_container = Color::Rgb(228, 239, 255),
-      .on_primary_container = Color::Rgb(20, 80, 186),
-      .secondary = Color::Rgb(110, 110, 128),
+      .on_primary_container = Color::Rgb(17, 89, 201),
+      .secondary = Color::Rgb(86, 101, 124),
       .on_secondary = Color::White(),
-      .secondary_container = Color::Rgb(241, 241, 246),
-      .on_secondary_container = Color::Rgb(28, 28, 41),
+      .secondary_container = Color::Rgb(237, 241, 247),
+      .on_secondary_container = Color::Rgb(23, 32, 51),
       .tertiary_container = Color::Rgb(236, 253, 245),
       .on_tertiary_container = Color::Rgb(4, 120, 87),
-      .background = Color::Rgb(244, 247, 252),
+      .background = Color::Rgb(245, 247, 251),
       .surface = Color::White(),
-      .surface_container_low = Color::Rgb(250, 250, 252),
-      .surface_container = Color::Rgb(241, 241, 246),
-      .surface_container_high = Color::Rgb(234, 234, 241),
-      .surface_container_highest = Color::Rgb(226, 226, 235),
-      .on_surface = Color::Rgb(28, 28, 41),
-      .on_surface_variant = Color::Rgb(104, 104, 122),
-      .outline = Color::Rgb(0, 0, 0, 0.12F),
-      .inverse_surface = Color::Rgb(24, 24, 27),
+      .surface_container_low = Color::Rgb(249, 251, 254),
+      .surface_container = Color::Rgb(237, 241, 247),
+      .surface_container_high = Color::Rgb(228, 234, 243),
+      .surface_container_highest = Color::Rgb(217, 225, 237),
+      .on_surface = Color::Rgb(23, 32, 51),
+      .on_surface_variant = Color::Rgb(86, 101, 124),
+      .outline = Color::Rgb(30, 57, 86, 0.19F),
+      .inverse_surface = Color::Rgb(27, 33, 45),
       .inverse_on_surface = Color::White(),
       .scrim = Color::Rgb(0, 0, 0, 0.28F),
       .error = Color::Rgb(220, 38, 38),
@@ -2513,27 +2556,27 @@ ThemeSpec HuxerDarkThemeSpec() {
   ThemeSpec theme;
   theme.brightness = ThemeBrightness::Dark;
   theme.colors = {
-      .primary = Color::Rgb(60, 130, 246),
+      .primary = Color::Rgb(50, 111, 220),
       .on_primary = Color::White(),
       .primary_container = Color::Rgb(24, 51, 96),
-      .on_primary_container = Color::Rgb(155, 199, 255),
-      .secondary = Color::Rgb(160, 160, 178),
-      .on_secondary = Color::Rgb(17, 17, 22),
-      .secondary_container = Color::Rgb(38, 38, 48),
-      .on_secondary_container = Color::Rgb(242, 242, 247),
+      .on_primary_container = Color::Rgb(145, 186, 255),
+      .secondary = Color::Rgb(168, 182, 201),
+      .on_secondary = Color::Rgb(16, 20, 29),
+      .secondary_container = Color::Rgb(40, 47, 62),
+      .on_secondary_container = Color::Rgb(241, 244, 253),
       .tertiary_container = Color::Rgb(6, 58, 45),
       .on_tertiary_container = Color::Rgb(110, 231, 183),
-      .background = Color::Rgb(16, 16, 21),
-      .surface = Color::Rgb(27, 27, 34),
-      .surface_container_low = Color::Rgb(21, 21, 27),
-      .surface_container = Color::Rgb(33, 33, 41),
-      .surface_container_high = Color::Rgb(41, 41, 51),
-      .surface_container_highest = Color::Rgb(51, 51, 63),
-      .on_surface = Color::Rgb(242, 242, 247),
-      .on_surface_variant = Color::Rgb(160, 160, 178),
-      .outline = Color::Rgb(255, 255, 255, 0.12F),
-      .inverse_surface = Color::Rgb(244, 244, 245),
-      .inverse_on_surface = Color::Rgb(18, 18, 20),
+      .background = Color::Rgb(16, 20, 29),
+      .surface = Color::Rgb(27, 33, 45),
+      .surface_container_low = Color::Rgb(22, 27, 38),
+      .surface_container = Color::Rgb(40, 47, 62),
+      .surface_container_high = Color::Rgb(48, 57, 74),
+      .surface_container_highest = Color::Rgb(59, 69, 89),
+      .on_surface = Color::Rgb(241, 244, 253),
+      .on_surface_variant = Color::Rgb(168, 182, 201),
+      .outline = Color::Rgb(204, 221, 255, 0.22F),
+      .inverse_surface = Color::Rgb(245, 247, 251),
+      .inverse_on_surface = Color::Rgb(23, 32, 51),
       .scrim = Color::Rgb(0, 0, 0, 0.56F),
       .error = Color::Rgb(248, 113, 113),
   };

@@ -18,6 +18,10 @@ return HuxerDarkTheme {
 
 Without an explicit theme, scroll bars and page transitions use the same defaults as `HuxerTheme`. The scroll bar is 3.5 logical pixels wide, and the full-width page slide takes 220 ms in either direction. Explicit scroll bar styles and page transitions take precedence.
 
+`HuxerTheme` combines a fade with a small scale change for popups, menus, and dialogs. Toasts and snack bars slide a short distance as they fade. Modal drawers and bottom sheets slide in from the edge. Set `ThemeSpec::motion.reduced_motion` to skip these transitions.
+
+`MenuStyle`, `SelectStyle`, `ComboBoxStyle`, and `TreeViewStyle` use `item_corner_radii` for row highlights and interaction feedback. Huxer Design uses an 8 DIP radius and neutral hover and press colors. The popup surface and the field that opens it keep their own corner radii.
+
 Pass a customized `ThemeSpec` to override tokens while keeping the chosen theme system, or set `TypographyScheme::family` to apply a custom font family across theme-derived styles while keeping sizes independent:
 
 ```cpp
@@ -293,7 +297,11 @@ Only one `SnackBar` is active per window (a new call atomically replaces the pre
 
 `Dialog` and `BottomSheet` are modal root services whose View factories capture the caller's `Environment`. The service owns modality, focus trapping, scrim interaction, animation, and focus restoration, while application code owns controlled state and action results.
 
+`BottomSheetStyle::settle_motion` controls how a sheet returns to rest when a drag ends without dismissal. Leaving it unset reuses `enter`. Huxer Design uses a timed slide for entry and a spring for the return.
+
 ## Popup and Menu
+
+Huxer Design draws a separator only between groups marked with `MenuSection{}`. Set `MenuStyle::separator_mode` to `MenuSeparatorMode::BetweenItems` for a line between every pair of items or `MenuSeparatorMode::None` to hide separators.
 
 `Popup` provides anchored non-modal layers with typed placement, dismissal policy, and optional `PopupStyle::motion` enter/exit transitions; `Menu` builds on it with items, sections, keyboard navigation, semantic roles, and submenus. Bind a `ViewHandle` with `.With(target)` and call `popup.Show(target, ...)` / `menu.Show(target, ...)` to track the View's bounds, `popup.ShowAtAnchor(target, rect, ...)` to track a node-local rectangle (updateable in place with `PopupHandle::UpdateAnchor`), or `ShowAt` for fixed window coordinates such as context menus. Open popups follow a handle across reconciliation and close if it unmounts. `PopupHandle::Update` swaps the content factory and captured `Environment` while preserving layer ID, anchor, policy, and active transition progress; `PopupOptions::retain_anchor_focus` lets non-focusable popup content accept pointer clicks without ending an anchor editor's focus session. Menu icons accept `ImageVariant` and follow menu content tint unless their source provides its own colors.
 

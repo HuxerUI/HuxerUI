@@ -283,6 +283,8 @@ struct TreeViewStyle {
   float indentation = 20.0F;
   float indicator_size = 12.0F;
   float item_padding = 8.0F;
+  /// Corner radii for row highlights and interaction feedback.
+  CornerRadii item_corner_radii{};
   TweenSpec disclosure_motion{0.12, Easing::EaseOut};
   std::optional<Indication> indication;
 
@@ -322,6 +324,8 @@ struct SelectStyle {
   float maximum_popup_height = 320.0F;
   float indicator_size = 16.0F;
   CornerRadii corner_radii{6.0F};
+  /// Corner radii for choice highlights and interaction feedback inside the popup.
+  CornerRadii item_corner_radii{};
   std::optional<Indication> indication;
   std::optional<Indication> item_indication;
 
@@ -508,6 +512,8 @@ struct ComboBoxStyle {
   EdgeInsets popup_padding;
   float minimum_item_height = 36.0F;
   float maximum_popup_height = 320.0F;
+  /// Corner radii for suggestion highlights and interaction feedback inside the popup.
+  CornerRadii item_corner_radii{};
   std::optional<Indication> item_indication;
 
   static ComboBoxStyle Default();

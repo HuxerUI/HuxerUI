@@ -20,6 +20,7 @@
 #include <huxerui/state.h>
 #include <huxerui/theme.h>
 
+#include "graphics/paint_internal.h"
 #include "huxerui_builtin_resources.h"
 #include "indication_internal.h"
 #include "runtime/gesture_internal.h"
@@ -89,6 +90,7 @@ ComboBoxStyle ResolveComboBoxStyle(const std::shared_ptr<const Environment>& env
 }
 
 void ValidateComboBoxStyle(const ComboBoxStyle& style) {
+  detail::ValidateCornerRadii(style.item_corner_radii, "HuxerUI ComboBox item radii must be finite and non-negative");
   const auto valid_insets = [](const EdgeInsets& insets) {
     return std::isfinite(insets.top) && insets.top >= 0.0F && std::isfinite(insets.right) && insets.right >= 0.0F &&
            std::isfinite(insets.bottom) && insets.bottom >= 0.0F && std::isfinite(insets.left) && insets.left >= 0.0F;
@@ -338,7 +340,8 @@ public:
 
   void PaintBehindContent(const ViewNode& node, PaintContext& context) const override {
     if (active_ && active_background_.alpha > 0.0F) {
-      context.DrawRect(node.Bounds(), active_background_);
+      const auto& surface = static_cast<const detail::MountedNode&>(node).resolved_surface;
+      context.DrawRect(node.Bounds(), active_background_, surface.corner_radii);
     }
   }
 
@@ -450,6 +453,9 @@ View ComboBoxPopupContent(detail::ComboBoxSuggestionSource source, ComboBoxStyle
             .generation = state->generation,
         }
     );
+    if (style.item_corner_radii != CornerRadii{}) {
+      item = std::move(item).With(CornerRadius{style.item_corner_radii});
+    }
     item = std::move(item).With(detail::DefaultIndication{style.item_indication});
     items.push_back(std::move(item));
   }

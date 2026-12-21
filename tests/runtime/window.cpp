@@ -345,6 +345,7 @@ TEST_CASE("Overlay docked keyboard constrains presentation layers without recomp
     custom_sheet.exit = SnapSpec{};
     ThemeDefinition theme = HuxerThemeDefinition();
     theme.Set(custom_snack);
+    theme.Set(PopupStyle{});
     theme.Set(custom_dialog);
     theme.Set(custom_sheet);
 

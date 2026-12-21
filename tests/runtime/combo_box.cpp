@@ -149,8 +149,10 @@ View InvalidComboBoxStyleApp() {
     style.item_padding.left = -1.0F;
   } else if (invalid_combo_box_style_case == 1) {
     style.maximum_popup_height = 0.0F;
-  } else {
+  } else if (invalid_combo_box_style_case == 2) {
     style.popup_surface.shadow->blur_radius = -1.0F;
+  } else {
+    style.item_corner_radii.bottom_right = -1.0F;
   }
   ThemeDefinition definition;
   definition.Set(style);
@@ -288,7 +290,7 @@ TEST_CASE("ComboBoxUsesItsDefaultOrDeclaredTrailingIcon") {
 }
 
 TEST_CASE("ComboBoxRejectsInvalidThemeGeometry") {
-  for (invalid_combo_box_style_case = 0; invalid_combo_box_style_case < 3; ++invalid_combo_box_style_case) {
+  for (invalid_combo_box_style_case = 0; invalid_combo_box_style_case < 4; ++invalid_combo_box_style_case) {
     TestPlatform platform{BuiltinTestResources()};
     UiWindow runtime{InvalidComboBoxStyleApp, platform};
     runtime.SetWindowMetrics({.viewport = {320.0F, 120.0F}});
@@ -349,6 +351,11 @@ TEST_CASE("ComboBoxKeyboardNavigationSkipsDisabledSuggestionsAndProposesSelectio
   REQUIRE(ListItemAt(*moved, list, 0).selected == false);
   REQUIRE_FALSE(ListItemAt(*moved, list, 1).enabled);
   REQUIRE(ListItemAt(*moved, list, 2).selected == true);
+  SettlePresentation(platform, runtime);
+  const auto style = ComboBoxStyle::Default();
+  const auto* highlight = FindRectWithColor(runtime.BuildFrame(), style.active_item_background);
+  REQUIRE(highlight != nullptr);
+  REQUIRE(highlight->corner_radii == style.item_corner_radii);
 
   REQUIRE_FALSE(runtime.HandleKeyEvent({
       .type = KeyEventType::Down,
@@ -520,6 +527,7 @@ TEST_CASE("ComboBoxReopensOnClickAfterEscapeWithoutLosingFocus") {
   REQUIRE(field.focused);
   REQUIRE(field.expanded == false);
   REQUIRE_FALSE(HasSemanticRole(*collapsed, SemanticRole::List));
+  SettlePresentation(platform, runtime);
 
   const Point position{field.bounds.x + field.bounds.width * 0.5F, field.bounds.y + field.bounds.height * 0.5F};
   runtime.HandlePointerEvent({PointerEventType::Down, 37, position});
@@ -545,6 +553,7 @@ TEST_CASE("ComboBoxDistinguishesTapsFromDragsOnTheFocusedEditor") {
   const auto& field = FindRole(*collapsed, SemanticRole::ComboBox);
   REQUIRE(field.focused);
   REQUIRE(field.expanded == false);
+  SettlePresentation(platform, runtime);
   const Point arrow{field.bounds.x + field.bounds.width - 18.0F, field.bounds.y + field.bounds.height * 0.5F};
   const Point text{field.bounds.x + 14.0F, arrow.y};
 
@@ -599,11 +608,14 @@ TEST_CASE("ComboBoxExpansionEventsFollowSemanticsOutsideDismissalAndDisable") {
       field, {SemanticActionKind::Collapse, std::monostate{}}
   ));
   REQUIRE(combo_box_expansion_changes == std::vector<bool>{true, false});
+  runtime.BuildCommit();
+  SettlePresentation(platform, runtime);
 
   FocusComboBox(runtime);
   ClickAt(runtime, {319.0F, 1.0F});
   runtime.BuildCommit();
   REQUIRE(combo_box_expansion_changes == std::vector<bool>{true, false, true, false});
+  SettlePresentation(platform, runtime);
 
   FocusComboBox(runtime);
   observable_combo_box_enabled = false;
@@ -631,6 +643,7 @@ TEST_CASE("ComboBoxEmptyContentAndUnmountFollowPopupLifetime") {
   empty.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
   FocusComboBox(empty);
   REQUIRE(HasSemanticRole(*empty.LastCommit().semantic_frame, SemanticRole::List));
+  SettlePresentation(platform, empty);
   REQUIRE(FindText(empty.BuildFrame(), "No suggestions") != nullptr);
 
   TestPlatform absent_platform{platform.platform_resources};

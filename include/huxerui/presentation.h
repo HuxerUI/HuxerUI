@@ -267,6 +267,8 @@ struct BottomSheetStyle {
   AnimationSpec enter = TweenSpec{.duration = 0.24};
   /// Animation used when the BottomSheet is dismissed.
   AnimationSpec exit = TweenSpec{.duration = 0.18};
+  /// Returns the sheet to its resting position after a drag without dismissal. Defaults to enter when unset.
+  std::optional<AnimationSpec> settle_motion{};
 
   /// Returns the default Huxer Design BottomSheet appearance.
   static BottomSheetStyle Default();

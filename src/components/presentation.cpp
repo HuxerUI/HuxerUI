@@ -1017,7 +1017,7 @@ ViewFactory BottomSheetContent(
     ValidateBottomSheetStyle(style);
     transition->enter = style.enter;
     transition->exit = style.exit;
-    drag->settle = style.enter;
+    drag->settle = style.settle_motion.value_or(style.enter);
     std::vector<View> children;
     if (ShowsBottomSheetDragHandle(style)) {
       Frame handle_frame;
@@ -3794,7 +3794,6 @@ LayerId detail::BottomSheetService::Show(
     return InternalAccess::RequestDismiss(layers, *id_value).handled;
   };
   auto drag = std::make_shared<BottomSheetDragState>();
-  drag->settle = style.enter;
   LayerOptions layer_options = BottomSheetLayerOptions(std::move(options), style.scrim);
   detail::LayerPlacement placement;
   placement.kind = detail::LayerPlacementKind::BottomCenter;
