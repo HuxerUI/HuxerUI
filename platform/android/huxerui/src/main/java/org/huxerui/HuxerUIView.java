@@ -37,7 +37,9 @@ import android.view.MotionEvent;
 import android.view.PointerIcon;
 import android.view.Surface;
 import android.view.SurfaceView;
+import android.view.VelocityTracker;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
@@ -254,6 +256,9 @@ public final class HuxerUIView extends ViewGroup {
     private boolean applyingPlatformViewFocus;
     private boolean platformAccessibilityStructureChanged;
     private long touchPlatformViewIdentity;
+    private VelocityTracker scrollTracker;
+    private float lastScrollX;
+    private float lastScrollY;
     private boolean platformTabKeyHandled;
     private HuxerUIApplicationActivation startupApplicationActivation;
     private final ArrayList<HuxerUIApplicationActivation> pendingApplicationActivations = new ArrayList<>();
@@ -594,6 +599,7 @@ public final class HuxerUIView extends ViewGroup {
 
     @Override
     protected void onDetachedFromWindow() {
+        releaseScrollTracker();
         endFileDropHover();
         fileDropStarted = false;
         ViewTreeObserver observer = getViewTreeObserver();
@@ -826,6 +832,19 @@ public final class HuxerUIView extends ViewGroup {
             return false;
         }
         int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            releaseScrollTracker();
+            if (Build.VERSION.SDK_INT >= 34
+                    && event.getClassification() == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE) {
+                scrollTracker = VelocityTracker.obtain();
+                lastScrollX = event.getX();
+                lastScrollY = event.getY();
+            }
+        }
+        if (scrollTracker != null) {
+            sendScrollGesture(event);
+            return true;
+        }
         int actionIndex = event.getActionIndex();
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
             requestFocus();
@@ -895,11 +914,15 @@ public final class HuxerUIView extends ViewGroup {
         if (action == MotionEvent.ACTION_SCROLL) {
             float horizontal = event.getAxisValue(MotionEvent.AXIS_HSCROLL);
             float vertical = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
-            int metaState = event.getMetaState();
-            if (nativeScroll(nativeHandle, event.getX() / density, event.getY() / density,
-                    -horizontal * SCROLL_STEP, -vertical * SCROLL_STEP,
-                    (metaState & KeyEvent.META_SHIFT_ON) != 0, (metaState & KeyEvent.META_CTRL_ON) != 0,
-                    (metaState & KeyEvent.META_ALT_ON) != 0, (metaState & KeyEvent.META_META_ON) != 0)) {
+            float stepX = SCROLL_STEP;
+            float stepY = SCROLL_STEP;
+            if (Build.VERSION.SDK_INT >= 26) {
+                ViewConfiguration config = ViewConfiguration.get(getContext());
+                stepX = config.getScaledHorizontalScrollFactor() / density;
+                stepY = config.getScaledVerticalScrollFactor() / density;
+            }
+            // Android reports positive wheel deltas to the right and up.
+            if (sendScroll(event, horizontal * stepX, -vertical * stepY, 0.0F, 0.0F)) {
                 return true;
             }
             return super.onGenericMotionEvent(event);
@@ -1262,6 +1285,42 @@ public final class HuxerUIView extends ViewGroup {
             return POINTER_DEVICE_PEN;
         }
         return POINTER_DEVICE_TOUCH;
+    }
+
+    private void releaseScrollTracker() {
+        if (scrollTracker != null) {
+            scrollTracker.recycle();
+            scrollTracker = null;
+        }
+    }
+
+    private void sendScrollGesture(MotionEvent event) {
+        // Android reports a classified two-finger swipe as one moving pointer. Position differences
+        // include batched moves and follow the display orientation, just like the tracked velocity.
+        int action = event.getActionMasked();
+        scrollTracker.addMovement(event);
+        float dx = lastScrollX - event.getX();
+        float dy = lastScrollY - event.getY();
+        lastScrollX = event.getX();
+        lastScrollY = event.getY();
+        float vx = 0.0F;
+        float vy = 0.0F;
+        if (action == MotionEvent.ACTION_UP) {
+            scrollTracker.computeCurrentVelocity(1000);
+            vx = -scrollTracker.getXVelocity() / density;
+            vy = -scrollTracker.getYVelocity() / density;
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            releaseScrollTracker();
+        }
+        sendScroll(event, dx / density, dy / density, vx, vy);
+    }
+
+    private boolean sendScroll(MotionEvent event, float dx, float dy, float vx, float vy) {
+        int metaState = event.getMetaState();
+        return nativeScroll(nativeHandle, event.getActionMasked(), event.getX() / density, event.getY() / density,
+                dx, dy, vx, vy, (metaState & KeyEvent.META_SHIFT_ON) != 0, (metaState & KeyEvent.META_CTRL_ON) != 0,
+                (metaState & KeyEvent.META_ALT_ON) != 0, (metaState & KeyEvent.META_META_ON) != 0);
     }
 
     private boolean sendKey(KeyEvent event, boolean down) {
@@ -2887,8 +2946,8 @@ public final class HuxerUIView extends ViewGroup {
     private static native void nativePointer(long handle, int type, int deviceKind, long pointerId, float x, float y,
             int changedButton, int pressedButtons, boolean shift, boolean control, boolean alt, boolean meta);
 
-    private static native boolean nativeScroll(long handle, float x, float y, float deltaX, float deltaY,
-            boolean shift, boolean control, boolean alt, boolean meta);
+    private static native boolean nativeScroll(long handle, int action, float x, float y, float deltaX, float deltaY,
+            float velocityX, float velocityY, boolean shift, boolean control, boolean alt, boolean meta);
 
     private static native boolean nativeKey(long handle, boolean down, int keyCode, byte[] text, boolean shift,
             boolean control, boolean alt, boolean meta, boolean repeat);

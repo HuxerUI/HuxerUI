@@ -186,6 +186,7 @@ bool ExtensionHandlesHover(MountedNode& node, Point position) {
 
 enum class PointerRoutePurpose {
   Input,
+  Scroll,
   Press,
   ContextMenu,
   Cursor,
@@ -229,6 +230,8 @@ bool BuildPointerRouteImpl(MountedNode& node, Point position, std::vector<Mounte
   if (within_node &&
       (HandlesPointer(node) || ExtensionHandlesPointer(node, *local_position) ||
        ExtensionHandlesHover(node, *local_position) || IsScrollContainer(node) || node.IsFocusable() ||
+       (purpose == PointerRoutePurpose::Scroll && node.interaction.enabled &&
+        HasEventBinding<ViewEvents::ScrollInput>(node.event_bindings)) ||
        ((purpose == PointerRoutePurpose::Press || purpose == PointerRoutePurpose::ContextMenu) &&
         InterceptsPointer(node)) ||
        (purpose == PointerRoutePurpose::ContextMenu && node.interaction.enabled &&
@@ -807,6 +810,11 @@ void LayoutNode(MountedNode& node, Point offset) {
 bool BuildPointerRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route) {
   route.clear();
   return BuildPointerRouteImpl(node, position, route, PointerRoutePurpose::Input);
+}
+
+bool BuildScrollInputRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route) {
+  route.clear();
+  return BuildPointerRouteImpl(node, position, route, PointerRoutePurpose::Scroll);
 }
 
 bool BuildPointerPressRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route) {

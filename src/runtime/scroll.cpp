@@ -421,11 +421,11 @@ ScrollMetrics ResolveScrollMetrics(const MountedNode& node, Axis axis) noexcept 
   };
 }
 
-void NotifyScrollNodeActivity(MountedNode& node, Axis axis, ScrollSource source, ScrollPhase phase, float delta) {
+void NotifyScrollNodeActivity(MountedNode& node, Axis axis, ScrollSource source, ScrollPhase phase, float delta,
+                              float release_velocity) {
   if (node.ui_window) {
-    InternalAccess::NotifyScrollActivity(
-        *node.ui_window, node, ScrollActivity{source, phase, axis, delta, ResolveScrollMetrics(node, axis)}
-    );
+    const ScrollActivity activity{source, phase, axis, delta, release_velocity, ResolveScrollMetrics(node, axis)};
+    InternalAccess::NotifyScrollActivity(*node.ui_window, node, activity);
   }
 }
 
@@ -575,14 +575,15 @@ bool ScrollMotion::Stop(MountedNode& node, Axis axis, ScrollPhase phase) {
   return mode == Mode::Momentum;
 }
 
-bool ScrollMotion::StartMomentum(MountedNode& node, Axis axis, float velocity) {
+bool ScrollMotion::StartMomentum(MountedNode& node, Axis axis, float velocity, bool gesture) {
   const ScrollPhysics& physics = ResolveScrollPhysics(node);
-  if (!physics.fling_enabled || !std::isfinite(velocity) || std::abs(velocity) < physics.minimum_fling_velocity ||
-      !CanScrollNode(node, axis, velocity)) {
+  if (!physics.fling_enabled || node.reduced_motion || !std::isfinite(velocity) ||
+      std::abs(velocity) < physics.minimum_fling_velocity || !CanScrollNode(node, axis, velocity)) {
     Reset();
     return false;
   }
   velocity_ = std::clamp(velocity, -physics.maximum_fling_velocity, physics.maximum_fling_velocity);
+  gesture_momentum_ = gesture;
   previous_timestamp_.reset();
   mode_ = Mode::Momentum;
   NotifyScrollNodeActivity(node, axis, ScrollSource::Momentum, ScrollPhase::Begin, 0.0F);
@@ -757,7 +758,10 @@ bool AdvanceMountedNodeFrameImpl(MountedNode& node, const FrameInfo& frame,
     FrameInfo node_frame = frame;
     node_frame.reduced_motion = node_frame.reduced_motion || node.reduced_motion;
     for (Axis axis : node.scroll_state->Axes()) {
-      const auto result = node.scroll_state->Motion(axis).Advance(node, axis, node_frame);
+      auto& motion = node.scroll_state->Motion(axis);
+      // Keep the origin across handoff, even if the original child is later recycled.
+      const bool gesture = motion.IsGestureMomentum();
+      const auto result = motion.Advance(node, axis, node_frame);
       needs_frame |= result.needs_frame;
       if (!result.transfer_velocity) {
         continue;
@@ -766,7 +770,7 @@ bool AdvanceMountedNodeFrameImpl(MountedNode& node, const FrameInfo& frame,
       for (std::size_t index = scroll_ancestors.size(); index > 1; --index) {
         MountedNode& ancestor = *scroll_ancestors[index - 2];
         if (AllowsScrollSource(ancestor, ScrollSource::Momentum) && CanScrollNode(ancestor, axis, velocity) &&
-            ancestor.scroll_state->Motion(axis).StartMomentum(ancestor, axis, velocity)) {
+            ancestor.scroll_state->Motion(axis).StartMomentum(ancestor, axis, velocity, gesture)) {
           needs_frame = true;
           break;
         }
@@ -800,23 +804,29 @@ bool StopScrollNodeMotion(MountedNode& node, ScrollPhase phase) {
 
 namespace {
 
-std::vector<MountedNode*> ScrollCandidates(const std::vector<MountedNode*>& route, Axis axis, ScrollSource source) {
+std::vector<MountedNode*> ScrollCandidates(std::span<MountedNode* const> route, Axis axis, ScrollSource source) {
   std::vector<MountedNode*> candidates;
   for (MountedNode* node : route) {
     if (node->interaction.enabled && IsScrollContainer(*node) && node->scroll_state->Supports(axis) &&
-        AllowsScrollSource(*node, source)) {
+        AllowsScrollSource(*node, source) &&
+        (source != ScrollSource::Momentum || (!node->reduced_motion && ResolveScrollPhysics(*node).fling_enabled))) {
       candidates.push_back(node);
     }
   }
   return candidates;
 }
 
-void BeginDirectActivity(MountedNode& node, Axis axis, std::vector<std::uint64_t>* activity_nodes) {
-  if (!activity_nodes || std::ranges::find(*activity_nodes, node.identity) != activity_nodes->end()) {
+void BeginScrollActivity(MountedNode& node, Axis axis, ScrollSource source,
+                         std::vector<std::uint64_t>* activity_nodes) {
+  if (!activity_nodes) return;
+  const auto previous = std::ranges::find(*activity_nodes, node.identity);
+  if (previous != activity_nodes->end()) {
+    // Release velocity belongs to the last container that moved on this axis.
+    if (source == ScrollSource::Gesture) std::rotate(previous, previous + 1, activity_nodes->end());
     return;
   }
   activity_nodes->push_back(node.identity);
-  NotifyScrollNodeActivity(node, axis, ScrollSource::Drag, ScrollPhase::Begin, 0.0F);
+  NotifyScrollNodeActivity(node, axis, source, ScrollPhase::Begin, 0.0F);
 }
 
 float ConsumeExistingOverscroll(MountedNode& node, Axis axis, float available,
@@ -829,7 +839,7 @@ float ConsumeExistingOverscroll(MountedNode& node, Axis axis, float available,
   const float requested_change = available * resistance;
   const float applied_change = std::abs(requested_change) <= std::abs(current) ? requested_change : -current;
   const float consumed = applied_change / resistance;
-  BeginDirectActivity(node, axis, activity_nodes);
+  BeginScrollActivity(node, axis, ScrollSource::Drag, activity_nodes);
   node.scroll_state->Motion(axis).overscroll_offset += applied_change;
   if (std::abs(node.scroll_state->Motion(axis).overscroll_offset) < scroll_consumption_epsilon) {
     node.scroll_state->Motion(axis).overscroll_offset = 0.0F;
@@ -853,7 +863,7 @@ float ApplyTerminalOverscroll(MountedNode& node, Axis axis, float available,
   if (applied == 0.0F) {
     return 0.0F;
   }
-  BeginDirectActivity(node, axis, activity_nodes);
+  BeginScrollActivity(node, axis, ScrollSource::Drag, activity_nodes);
   node.scroll_state->Motion(axis).overscroll_offset = next;
   NotifyScrollNodeActivity(node, axis, ScrollSource::Drag, ScrollPhase::Update, applied);
   return applied / resistance;
@@ -861,7 +871,7 @@ float ApplyTerminalOverscroll(MountedNode& node, Axis axis, float available,
 
 } // namespace
 
-float ApplyScrollTransaction(const std::vector<MountedNode*>& route, Axis axis, float delta, ScrollSource source,
+float ApplyScrollTransaction(std::span<MountedNode* const> route, Axis axis, float delta, ScrollSource source,
                              std::vector<std::uint64_t>* direct_activity_nodes, bool allow_overscroll) {
   if (!std::isfinite(delta) || std::abs(delta) < scroll_consumption_epsilon) {
     return 0.0F;
@@ -901,7 +911,7 @@ float ApplyScrollTransaction(const std::vector<MountedNode*>& route, Axis axis, 
     if (std::abs(remaining) < scroll_consumption_epsilon || !CanScrollNode(**candidate, axis, remaining)) {
       continue;
     }
-    BeginDirectActivity(**candidate, axis, direct_activity_nodes);
+    BeginScrollActivity(**candidate, axis, source, direct_activity_nodes);
     remaining -= ScrollNodeBy(**candidate, axis, remaining, source);
   }
 
@@ -932,9 +942,9 @@ float ApplyScrollTransaction(const std::vector<MountedNode*>& route, Axis axis, 
   return delta - (std::abs(remaining) < scroll_consumption_epsilon ? 0.0F : remaining);
 }
 
-float ApplyPreFling(const std::vector<MountedNode*>& route, Axis axis, float velocity) {
+bool StartScrollMomentum(std::span<MountedNode* const> route, Axis axis, float velocity, ScrollSource source) {
   float remaining = velocity;
-  for (MountedNode* candidate : ScrollCandidates(route, axis, ScrollSource::Drag)) {
+  for (MountedNode* candidate : ScrollCandidates(route, axis, source)) {
     for (NodeExtensionEntry& entry : candidate->extensions) {
       if (!entry.extension || std::abs(remaining) < scroll_consumption_epsilon) {
         continue;
@@ -946,7 +956,24 @@ float ApplyPreFling(const std::vector<MountedNode*>& route, Axis axis, float vel
       );
     }
   }
-  return std::abs(remaining) < scroll_consumption_epsilon ? 0.0F : remaining;
+  if (std::abs(remaining) < scroll_consumption_epsilon) return false;
+  for (auto candidate = route.rbegin(); candidate != route.rend(); ++candidate) {
+    auto& node = **candidate;
+    if (AllowsScrollSource(node, ScrollSource::Momentum) && CanScrollNode(node, axis, remaining)) {
+      return node.scroll_state->Motion(axis).StartMomentum(node, axis, remaining, source == ScrollSource::Gesture);
+    }
+  }
+  return false;
+}
+
+void CancelGestureMomentum(MountedNode& root) {
+  if (root.scroll_state) {
+    for (Axis axis : root.scroll_state->Axes()) {
+      auto& motion = root.scroll_state->Motion(axis);
+      if (motion.IsGestureMomentum()) motion.Stop(root, axis);
+    }
+  }
+  for (auto& child : root.children) CancelGestureMomentum(*child);
 }
 
 } // namespace huxerui::detail

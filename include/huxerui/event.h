@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <huxerui/geometry.h>
+#include <huxerui/scroll.h>
 
 namespace huxerui {
 
@@ -252,9 +253,20 @@ struct HoverEvent {
   bool operator==(const HoverEvent&) const = default;
 };
 
-/// Carries one platform-recognized wheel or trackpad update before default scrolling.
+/// Identifies how a platform supplies scroll input, independently of the physical device.
+enum class ScrollInputKind {
+  /// One standalone wheel update, also used when the host cannot identify gesture boundaries.
+  Wheel,
+  /// Continuous scrolling under direct user control, such as a two-finger swipe.
+  Gesture,
+  /// Inertial deltas supplied by the host after a gesture ends.
+  Momentum,
+};
+
+/// Carries platform scroll input before default scrolling.
 ///
-/// Touch dragging remains pointer input and does not produce this event.
+/// A wheel sends independent updates. A gesture starts with Begin and ends with End or Cancel.
+/// Platform momentum follows the same phases and retains the gesture target. Touch dragging uses pointer input.
 struct ScrollInputEvent {
   /// Pointer position in window logical coordinates.
   Point position;
@@ -264,6 +276,14 @@ struct ScrollInputEvent {
   float delta_y = 0.0F;
   /// Keyboard modifiers active during the update.
   KeyModifiers modifiers{};
+  /// The kind of scroll input being delivered.
+  ScrollInputKind kind = ScrollInputKind::Wheel;
+  /// Current phase. Begin and End can carry movement, while Cancel discards any remaining movement.
+  ScrollPhase phase = ScrollPhase::Update;
+  /// Signed content velocity at Gesture End in logical pixels per second. Zero if unavailable.
+  Point release_velocity{};
+  /// At Gesture End, suppress framework inertia. The host may follow with a separate Momentum sequence.
+  bool platform_momentum = false;
 
   bool operator==(const ScrollInputEvent&) const = default;
 };
@@ -553,10 +573,11 @@ struct ViewEvents {
   /// are ignored and delivery continues outside the View until Up or Cancel.
   struct PointerIntercept : Event<bool(const PointerEvent&)> {};
 
-  /// Offers one platform wheel or trackpad update to the deepest enabled bound View before default scrolling.
+  /// Offers platform scroll input to the deepest enabled bound View before default scrolling.
   ///
-  /// Return true to consume both axes or false to run the built-in nested scroll transaction. The event is direct and
-  /// does not bubble, capture, or join pointer-sequence ownership.
+  /// Return true to consume both axes or false to run the built-in nested scroll transaction.
+  /// Continuous input keeps its initial target, including during platform momentum. The event does not bubble.
+  /// Framework inertia advances mounted containers without synthesizing input events.
   /// @code
   /// canvas.On<ViewEvents::ScrollInput>([](const ScrollInputEvent& event) {
   ///   return event.modifiers.control && ZoomAt(event.position, event.delta_y);

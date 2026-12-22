@@ -1,5 +1,6 @@
 #include "runtime_test_support.h"
 
+#include <limits>
 #include <numeric>
 
 namespace huxerui::test {
@@ -425,6 +426,156 @@ TEST_CASE("Scroll input may consume the complete platform update before default 
   REQUIRE(runtime.RootNode()->scroll_state->Motion(Axis::Vertical).overscroll_offset == 0.0F);
 }
 
+TEST_CASE("Scroll gestures retain the initial handler and discard late packets", "[scroll-input]") {
+  TestPlatform platform;
+  static std::vector<ScrollPhase> phases;
+  phases.clear();
+  UiWindow runtime{[]() -> View {
+    return Column {
+      Spacer().With(huxerui::Frame{100.0F, 50.0F}).On<ViewEvents::ScrollInput>([](const ScrollInputEvent& event) {
+        phases.push_back(event.phase);
+        return true;
+      }),
+      Spacer().With(huxerui::Frame{100.0F, 50.0F}),
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+  runtime.BuildFrame();
+
+  ScrollInputEvent event{{30.0F, 20.0F}, 2.0F, 4.0F, {}, ScrollInputKind::Gesture, ScrollPhase::Begin};
+  REQUIRE(runtime.HandleScrollInput(event) == Point{2.0F, 4.0F});
+  event.position.y = 80.0F;
+  event.phase = ScrollPhase::Update;
+  REQUIRE(runtime.HandleScrollInput(event) == Point{2.0F, 4.0F});
+  runtime.HandlePointerEvent({PointerEventType::Down, 42, event.position, PointerDeviceKind::Touch});
+  event.position.y = 20.0F;
+  REQUIRE(runtime.HandleScrollInput(event) == Point{});
+  event.kind = ScrollInputKind::Momentum;
+  event.phase = ScrollPhase::Begin;
+  REQUIRE(runtime.HandleScrollInput(event) == Point{});
+  REQUIRE(phases == std::vector{ScrollPhase::Begin, ScrollPhase::Update, ScrollPhase::Cancel});
+
+  event.kind = ScrollInputKind::Wheel;
+  REQUIRE_THROWS_AS(runtime.HandleScrollInput(event), std::invalid_argument);
+  event.phase = ScrollPhase::Update;
+  event.release_velocity.x = std::numeric_limits<float>::infinity();
+  REQUIRE_THROWS_AS(runtime.HandleScrollInput(event), std::invalid_argument);
+}
+
+TEST_CASE("Re-enabling a scroll target does not revive its old gesture", "[scroll-input]") {
+  TestPlatform platform;
+  UiWindow runtime{DisableableOverscrollApp, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+  runtime.BuildFrame();
+
+  ScrollInputEvent event{{50.0F, 20.0F}, 0.0F, 12.0F, {}, ScrollInputKind::Gesture, ScrollPhase::Begin};
+  REQUIRE(runtime.HandleScrollInput(event).y == 12.0F);
+  disableable_scroll_enabled = false;
+  runtime.BuildFrame();
+  disableable_scroll_enabled = true;
+  runtime.BuildFrame();
+  event.phase = ScrollPhase::Update;
+  REQUIRE(runtime.HandleScrollInput(event) == Point{});
+  event.phase = ScrollPhase::Begin;
+  REQUIRE(runtime.HandleScrollInput(event).y == 12.0F);
+}
+
+TEST_CASE("Re-enabling a scroll target does not revive pending platform momentum", "[scroll-input]") {
+  consume_scroll_input = false;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    auto enabled = UseState(true);
+    disableable_scroll_enabled = enabled;
+    return ScrollInputApp().With(Enabled(enabled));
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+  runtime.BuildFrame();
+
+  const Point point{50.0F, 20.0F};
+  const ScrollInputEvent begin{point, 0.0F, 12.0F, {}, ScrollInputKind::Gesture, ScrollPhase::Begin};
+  REQUIRE(runtime.HandleScrollInput(begin).y == 12.0F);
+  runtime.HandleScrollInput({point, 0.0F, 0.0F, {}, ScrollInputKind::Gesture, ScrollPhase::End, {}, true});
+  received_scroll_input.reset();
+  disableable_scroll_enabled = false;
+  runtime.BuildFrame();
+  disableable_scroll_enabled = true;
+  runtime.BuildFrame();
+
+  const ScrollInputEvent inertia{point, 0.0F, 5.0F, {}, ScrollInputKind::Momentum, ScrollPhase::Begin};
+  CHECK(runtime.HandleScrollInput(inertia) == Point{});
+  CHECK_FALSE(received_scroll_input.has_value());
+  CHECK(scroll_input_controller.Offset() == 12.0F);
+}
+
+TEST_CASE("Gesture release chooses exactly one source of inertia", "[scroll-input]") {
+  consume_scroll_input = false;
+  TestPlatform platform;
+  UiWindow runtime{ScrollInputApp, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+  runtime.BuildFrame();
+
+  ScrollInputEvent event{{50.0F, 20.0F}, 0.0F, 10.0F, {}, ScrollInputKind::Gesture, ScrollPhase::Begin};
+  REQUIRE(runtime.HandleScrollInput(event).y == 10.0F);
+  event.phase = ScrollPhase::End;
+  event.release_velocity.y = 800.0F;
+  event.position.y = 250.0F;
+
+  SECTION("Platform inertia stays on the original route until its end") {
+    event.platform_momentum = true;
+    REQUIRE(runtime.HandleScrollInput(event).y == 10.0F);
+    runtime.BuildFrame();
+    platform.AdvanceTime(0.016);
+    runtime.BuildFrame();
+    REQUIRE(scroll_input_controller.Offset() == 20.0F);
+    event = {{50.0F, 250.0F}, 0.0F, 5.0F, {}, ScrollInputKind::Momentum, ScrollPhase::Begin};
+    REQUIRE(runtime.HandleScrollInput(event).y == 5.0F);
+    REQUIRE(received_scroll_input == event);
+    event.phase = ScrollPhase::End;
+    REQUIRE(runtime.HandleScrollInput(event).y == 5.0F);
+    REQUIRE(runtime.HandleScrollInput(event) == Point{});
+    REQUIRE(scroll_input_controller.Offset() == 30.0F);
+  }
+
+  SECTION("Framework inertia is interrupted by the next wheel even outside the original route") {
+    REQUIRE(runtime.HandleScrollInput(event).y == 10.0F);
+    runtime.BuildFrame();
+    platform.AdvanceTime(0.016);
+    runtime.BuildFrame();
+    const float moved = scroll_input_controller.Offset();
+    REQUIRE(moved > 20.0F);
+    REQUIRE(received_scroll_input == event);
+    runtime.HandleScrollInput({{50.0F, 250.0F}, 0.0F, 10.0F});
+    platform.AdvanceTime(0.016);
+    runtime.BuildFrame();
+    REQUIRE(scroll_input_controller.Offset() == moved);
+  }
+}
+
+TEST_CASE("Scroll gesture activity reports velocity even when physics suppresses inertia", "[scroll-input]") {
+  scroll_activities.clear();
+  TestPlatform platform;
+  UiWindow runtime{ScrollActivityApp, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+  runtime.BuildFrame();
+
+  ScrollInputEvent event{{50.0F, 20.0F}, 0.0F, 20.0F, {}, ScrollInputKind::Gesture, ScrollPhase::Begin};
+  runtime.HandleScrollInput(event);
+  event.delta_y = 0.0F;
+  event.phase = ScrollPhase::End;
+  event.release_velocity.y = 700.0F;
+  event.platform_momentum = true;
+  runtime.HandleScrollInput(event);
+  REQUIRE(scroll_activities.size() == 3);
+  REQUIRE(scroll_activities[0].phase == ScrollPhase::Begin);
+  REQUIRE(scroll_activities[1].phase == ScrollPhase::Update);
+  REQUIRE(scroll_activities[2].phase == ScrollPhase::End);
+  REQUIRE(scroll_activities[2].source == ScrollSource::Gesture);
+  REQUIRE(scroll_activities[2].release_velocity == 700.0F);
+  REQUIRE(runtime.HandleScrollInput({event.position, 0.0F, 4.0F, {}, ScrollInputKind::Momentum, ScrollPhase::Begin}) ==
+          Point{});
+  REQUIRE(activity_scroll.Offset() == 20.0F);
+}
+
 TEST_CASE("Diagonal scroll input coordinates each axis independently") {
   TestPlatform platform;
   UiWindow runtime{CrossAxisNestedScrollApp, platform};
@@ -434,6 +585,12 @@ TEST_CASE("Diagonal scroll input coordinates each axis independently") {
   REQUIRE(runtime.HandleScrollInput({{50.0F, 20.0F}, 25.0F, 30.0F}) == Point{25.0F, 30.0F});
   REQUIRE(cross_axis_inner_scroll.Offset() == 25.0F);
   REQUIRE(cross_axis_outer_scroll.Offset() == 30.0F);
+
+  runtime.HandleScrollInput({{50.0F, 5.0F}, 5.0F, 10.0F, {}, ScrollInputKind::Gesture, ScrollPhase::Begin});
+  runtime.BuildFrame();
+  runtime.HandleScrollInput({{50.0F, 70.0F}, 10.0F, 5.0F, {}, ScrollInputKind::Gesture, ScrollPhase::End});
+  REQUIRE(cross_axis_inner_scroll.Offset() == 40.0F);
+  REQUIRE(cross_axis_outer_scroll.Offset() == 45.0F);
 }
 
 TEST_CASE("A two-axis ScrollView keeps moving when one axis reaches its boundary", "[scroll2d]") {

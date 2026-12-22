@@ -1154,8 +1154,26 @@ public:
     });
   }
 
-  bool Scroll(float x, float y, float delta_x, float delta_y, KeyModifiers modifiers) {
-    const Point consumed = UiWindow::HandleScrollInput({{x, y}, delta_x, delta_y, modifiers});
+  bool Scroll(int action, ScrollInputEvent event) {
+    if (action != AMOTION_EVENT_ACTION_SCROLL) {
+      event.kind = ScrollInputKind::Gesture;
+      switch (action) {
+      case AMOTION_EVENT_ACTION_DOWN:
+        event.phase = ScrollPhase::Begin;
+        break;
+      case AMOTION_EVENT_ACTION_MOVE:
+        break;
+      case AMOTION_EVENT_ACTION_UP:
+        event.phase = ScrollPhase::End;
+        break;
+      case AMOTION_EVENT_ACTION_CANCEL:
+        event.phase = ScrollPhase::Cancel;
+        break;
+      default:
+        return false;
+      }
+    }
+    const Point consumed = UiWindow::HandleScrollInput(event);
     return consumed.x != 0.0F || consumed.y != 0.0F;
   }
 
@@ -2333,13 +2351,14 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_huxerui_HuxerUIView_nativeFileDra
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_org_huxerui_HuxerUIView_nativeScroll(
-    JNIEnv* environment, jclass, jlong handle, jfloat x, jfloat y, jfloat delta_x, jfloat delta_y, jboolean shift,
-    jboolean control, jboolean alt, jboolean meta
-) {
+    JNIEnv* environment, jclass, jlong handle, jint action, jfloat x, jfloat y, jfloat delta_x, jfloat delta_y,
+    jfloat velocity_x, jfloat velocity_y, jboolean shift, jboolean control, jboolean alt, jboolean meta) {
   try {
     if (auto* session = huxerui::detail::Session(handle)) {
-      return session->Scroll(x, y, delta_x, delta_y, {shift != JNI_FALSE, control != JNI_FALSE, alt != JNI_FALSE,
-                                                       meta != JNI_FALSE});
+      huxerui::ScrollInputEvent event{{x, y}, delta_x, delta_y,
+                                     {shift != JNI_FALSE, control != JNI_FALSE, alt != JNI_FALSE, meta != JNI_FALSE}};
+      event.release_velocity = {velocity_x, velocity_y};
+      return session->Scroll(action, event);
     }
   } catch (const std::exception& exception) {
     huxerui::detail::ThrowJavaException(environment, exception.what());

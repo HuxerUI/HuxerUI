@@ -199,7 +199,9 @@ public:
   // Only interrupted momentum consumes a touch tap. Stopping overscroll settlement does not.
   bool Stop(MountedNode& node, Axis axis, ScrollPhase phase = ScrollPhase::Cancel);
 
-  bool StartMomentum(MountedNode& node, Axis axis, float velocity);
+  bool IsGestureMomentum() const noexcept { return mode_ == Mode::Momentum && gesture_momentum_; }
+
+  bool StartMomentum(MountedNode& node, Axis axis, float velocity, bool gesture);
 
   bool StartOverscrollSettlement(MountedNode& node, Axis axis);
 
@@ -217,6 +219,7 @@ private:
   void Reset() noexcept;
 
   float velocity_ = 0.0F;
+  bool gesture_momentum_ = false;
   std::optional<double> previous_timestamp_;
   Mode mode_ = Mode::Idle;
 };
@@ -723,6 +726,8 @@ void UpdateInteraction(MountedNode& node, InteractionState state, std::optional<
 
 bool BuildPointerRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
 
+bool BuildScrollInputRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
+
 bool BuildPointerPressRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
 
 bool BuildContextMenuRoute(MountedNode& node, Point position, std::vector<MountedNode*>& route);
@@ -761,17 +766,20 @@ const ScrollPhysics& ResolveScrollPhysics(const MountedNode& node);
 
 void ValidateScrollPhysics(const ScrollPhysics& physics);
 
-void NotifyScrollNodeActivity(MountedNode& node, Axis axis, ScrollSource source, ScrollPhase phase, float delta);
+void NotifyScrollNodeActivity(MountedNode& node, Axis axis, ScrollSource source, ScrollPhase phase, float delta,
+                              float release_velocity = 0.0F);
 
 bool StopScrollNodeMotion(MountedNode& node, Axis axis, ScrollPhase phase = ScrollPhase::Cancel);
 
 bool StopScrollNodeMotion(MountedNode& node, ScrollPhase phase = ScrollPhase::Cancel);
 
-float ApplyScrollTransaction(const std::vector<MountedNode*>& route, Axis axis, float delta, ScrollSource source,
+float ApplyScrollTransaction(std::span<MountedNode* const> route, Axis axis, float delta, ScrollSource source,
                              std::vector<std::uint64_t>* direct_activity_nodes = nullptr,
                              bool allow_overscroll = false);
 
-float ApplyPreFling(const std::vector<MountedNode*>& route, Axis axis, float velocity);
+bool StartScrollMomentum(std::span<MountedNode* const> route, Axis axis, float velocity, ScrollSource source);
+
+void CancelGestureMomentum(MountedNode& root);
 
 bool AdvanceMountedNodeFrame(MountedNode& node, const FrameInfo& frame);
 

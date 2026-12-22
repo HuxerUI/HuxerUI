@@ -180,7 +180,7 @@ For nested scrolling, give the inner scroll view a bounded viewport, such as `.W
 
 A tap that stops inertial scrolling does not activate an item or move the text cursor. The same touch can still start a drag, long press, or pinch. In custom controls, defer tap actions until `Up` and clear pending work on `Cancel`.
 
-Handle `ViewEvents::ScrollInput` when a view (such as a zoomable canvas) needs wheel/trackpad deltas before default scrolling, returning `true` to consume them. See [Scrolling](../design/scrolling.md).
+Handle `ViewEvents::ScrollInput` to inspect input before default scrolling. Return `true` to consume both axes or `false` to let the scroll containers handle them. `ScrollInputKind::Wheel` delivers standalone updates. A recognized `Gesture` retains its initial target through release and any system-supplied `Momentum`. Check `event.phase` for `Begin`, `Update`, `End`, or `Cancel`. Touch dragging uses pointer events. See [Scrolling](../design/scrolling.md#platform-scroll-input).
 
 ## RefreshBox
 
@@ -222,7 +222,7 @@ return Pager(
     });
 ```
 
-`Pager` is strictly controlled: `OnChanged(std::size_t)` proposes a new index (not emitted for programmatic changes), while `OnSettled(std::size_t)` fires when a transition or rebound finishes settling (including retargeting, canceled drags returning to the same index, and reduced motion, but not initial mount). Use `DragEnabled(false)` to allow only programmatic/accessibility paging, and `Reverse()` for explicit direction inversion. Wheel and trackpad scrolls do not change pages. To reject a proposed page change, leave the selected index unchanged. The [Gallery photo viewer](../../examples/ui_gallery/library.cpp) disables page dragging while zoomed.
+`Pager` is strictly controlled: `OnChanged(std::size_t)` proposes a new index (not emitted for programmatic changes), while `OnSettled(std::size_t)` fires when a transition or rebound finishes settling (including retargeting, canceled drags returning to the same index, and reduced motion, but not initial mount). Use `DragEnabled(false)` to allow only programmatic/accessibility paging, and `Reverse()` for explicit direction inversion. A continuous scroll gesture along the paging axis can turn one page. Standalone wheel updates and inertia do not turn pages. To reject a proposed page change, leave the selected index unchanged. The [Gallery photo viewer](../../examples/ui_gallery/library.cpp) disables page dragging while zoomed.
 
 ## ScrollController
 

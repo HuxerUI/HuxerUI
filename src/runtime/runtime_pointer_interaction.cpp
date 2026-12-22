@@ -135,6 +135,33 @@ bool HasMultipleButtons(PointerButton buttons) noexcept {
   return std::popcount(static_cast<std::uint32_t>(buttons)) > 1;
 }
 
+bool ResolveScrollRoute(MountedNode& root, const ScrollInputSession& session,
+                        std::vector<MountedNode*>* route = nullptr) {
+  // Follow identities only within their recorded parent. Sibling order can change between input packets.
+  if (route) route->reserve(session.path.size());
+  MountedNode* node = nullptr;
+  for (const auto identity : session.path) {
+    if (!node) {
+      node = &root;
+    } else {
+      const auto child = std::ranges::find(node->children, identity, &MountedNode::identity);
+      if (child == node->children.end()) return false;
+      node = child->get();
+    }
+    if (node->identity != identity || !node->participates_in_layout || !node->local_enabled ||
+        node->exclude_input || !node->pointer_events_enabled) return false;
+    if (identity == session.handler && !HasEventBinding<ViewEvents::ScrollInput>(node->event_bindings)) return false;
+    if (route) route->push_back(node);
+  }
+  return node && (node->identity == session.handler || IsScrollContainer(*node));
+}
+
+std::span<MountedNode* const> ScrollRouteTo(std::span<MountedNode* const> route, std::uint64_t target) {
+  const auto end = std::ranges::find(route, target, &MountedNode::identity);
+  if (end == route.end()) return {};
+  return route.first(static_cast<std::size_t>(end - route.begin()) + 1);
+}
+
 bool IsValidTransformPhase(TransformInputPhase phase) noexcept {
   switch (phase) {
   case TransformInputPhase::Begin:
@@ -1745,11 +1772,12 @@ void detail::PointerInteraction::ApplyDragScroll(
   }
 }
 
-bool detail::PointerInteraction::FinishDragScroll(ScrollRecognitionState& scroll, Axis axis, ScrollPhase phase) {
+bool detail::PointerInteraction::FinishDragScroll(ScrollRecognitionState& scroll, Axis axis, ScrollPhase phase,
+                                                  float velocity) {
   bool settling = false;
   for (std::uint64_t identity : std::exchange(scroll.active_nodes[ScrollAxisIndex(axis)], {})) {
     if (auto* node = FindNode(*runtime_state_.mounted_root_, identity); node && IsScrollContainer(*node)) {
-      NotifyScrollNodeActivity(*node, axis, ScrollSource::Drag, phase, 0.0F);
+      NotifyScrollNodeActivity(*node, axis, ScrollSource::Drag, phase, 0.0F, velocity);
       if (node->scroll_state->Supports(axis)) {
         settling |= node->scroll_state->Motion(axis).StartOverscrollSettlement(*node, axis);
       }
@@ -1854,6 +1882,7 @@ void detail::PointerInteraction::HandlePointerEvent(const PointerEvent& input_ev
         UpdatePointerCursor(std::nullopt);
       }
       if (event.type == PointerEventType::Down) {
+        CancelScrollInput();
         PointerSession session;
         session.down_position = event.position;
         session.last_position = event.position;
@@ -1890,6 +1919,164 @@ void detail::PointerInteraction::HandlePointerEvent(const PointerEvent& input_ev
     }
     if (event.type == PointerEventType::Up || event.type == PointerEventType::Cancel) {
       pointer_sessions_.erase(event.pointer_id);
+    }
+    throw;
+  }
+}
+
+void detail::PointerInteraction::CancelScrollInput() {
+  auto session = std::exchange(scroll_input_, {});
+  auto& root = runtime_state_.mounted_root_;
+  if (!root) return;
+  if (runtime_state_.scroll_motion_active_) CancelGestureMomentum(*root);
+  if (!session) return;
+
+  ScrollInputEvent cancel{
+      .position = session->last.position,
+      .modifiers = session->last.modifiers,
+      .kind = session->last.kind,
+      .phase = ScrollPhase::Cancel,
+  };
+  // An End handler may dismiss its own layer before the affected containers have finished.
+  FinishScrollInput(*session, cancel, {});
+  if (session->handler && session->last.phase != ScrollPhase::End) {
+    if (auto* node = FindNode(*root, session->handler)) {
+      HUXERUI_DISCARD(EmitEvent<ViewEvents::ScrollInput>(node->event_bindings, cancel));
+    }
+  }
+}
+
+void detail::PointerInteraction::FinishScrollInput(ScrollInputSession& session, const ScrollInputEvent& event,
+                                                    const std::vector<MountedNode*>& route) {
+  const bool gesture = event.kind == ScrollInputKind::Gesture;
+  const auto source = gesture ? ScrollSource::Gesture : ScrollSource::Momentum;
+  for (Axis axis : scroll_axes) {
+    const auto index = ScrollAxisIndex(axis);
+    const auto target = session.momentum_targets[index];
+    const float velocity = axis == Axis::Horizontal ? event.release_velocity.x : event.release_velocity.y;
+    for (auto identity : std::exchange(session.active_nodes[index], {})) {
+      auto* node = FindNode(*runtime_state_.mounted_root_, identity);
+      if (!node || !node->scroll_state || !node->scroll_state->Supports(axis)) continue;
+      const float speed = gesture && identity == target && event.phase == ScrollPhase::End ? velocity : 0.0F;
+      NotifyScrollNodeActivity(*node, axis, source, event.phase, 0.0F, speed);
+    }
+    if (!gesture || !target || event.phase != ScrollPhase::End || event.platform_momentum || velocity == 0.0F) {
+      continue;
+    }
+    const auto path = ScrollRouteTo(route, target);
+    if (!path.empty() && AllowsScrollSource(*path.back(), ScrollSource::Momentum) &&
+        StartScrollMomentum(path, axis, velocity, source)) {
+      runtime_state_.scroll_motion_active_ = true;
+      runtime_state_.owner_.RequestFrame();
+    }
+  }
+}
+
+Point detail::PointerInteraction::HandleScrollInput(const ScrollInputEvent& event) {
+  if (!std::isfinite(event.position.x) || !std::isfinite(event.position.y) || !std::isfinite(event.delta_x) ||
+      !std::isfinite(event.delta_y) || !std::isfinite(event.release_velocity.x) ||
+      !std::isfinite(event.release_velocity.y)) {
+    throw std::invalid_argument("HuxerUI scroll input values must be finite");
+  }
+  const bool wheel = event.kind == ScrollInputKind::Wheel;
+  const bool gesture = event.kind == ScrollInputKind::Gesture;
+  const bool begin = event.phase == ScrollPhase::Begin;
+  const bool end = event.phase == ScrollPhase::End;
+  if ((!wheel && !gesture && event.kind != ScrollInputKind::Momentum) ||
+      (wheel && event.phase != ScrollPhase::Update) ||
+      (!begin && !end && event.phase != ScrollPhase::Update && event.phase != ScrollPhase::Cancel)) {
+    throw std::invalid_argument("HuxerUI scroll input kind or phase is invalid");
+  }
+  auto& root = runtime_state_.mounted_root_;
+  if (!root) return {};
+
+  InteractionOriginScope origin(runtime_state_.current_interaction_origin_, event.position, true);
+  std::vector<MountedNode*> route;
+  MountedNode* handler = nullptr;
+  if (wheel || (gesture && begin)) {
+    CancelScrollInput();
+    if (!BuildScrollInputRoute(*root, event.position, route) || route.empty() ||
+        route.back()->kind == NodeKind::PlatformView) return {};
+    for (auto it = route.rbegin(); it != route.rend(); ++it) {
+      if ((*it)->interaction.enabled && HasEventBinding<ViewEvents::ScrollInput>((*it)->event_bindings)) {
+        handler = *it;
+        break;
+      }
+    }
+    if (gesture) {
+      while (!route.empty() && route.back() != handler && !IsScrollContainer(*route.back())) route.pop_back();
+      if (route.empty()) return {};
+      scroll_input_ = std::make_shared<ScrollInputSession>();
+      scroll_input_->handler = handler ? handler->identity : 0;
+      for (auto* node : route) {
+        scroll_input_->path.push_back(node->identity);
+        if (IsScrollContainer(*node)) StopScrollNodeMotion(*node);
+      }
+    }
+  } else {
+    // Only a matching platform continuation can resume an ended gesture. Never re-hit-test a late packet.
+    if (!scroll_input_) return {};
+    const auto& last = scroll_input_->last;
+    if (begin) {
+      if (last.kind != ScrollInputKind::Gesture || last.phase != ScrollPhase::End || !last.platform_momentum) return {};
+    } else if (last.kind != event.kind || last.phase == ScrollPhase::End) {
+      return {};
+    }
+    if (event.phase == ScrollPhase::Cancel) scroll_input_->last = event;
+    if (event.phase == ScrollPhase::Cancel || !ResolveScrollRoute(*root, *scroll_input_, &route)) {
+      CancelScrollInput();
+      return {};
+    }
+    if (scroll_input_->handler) handler = ScrollRouteTo(route, scroll_input_->handler).back();
+  }
+
+  // Input callbacks may synchronously dismiss their layer and cancel this session.
+  const auto session = scroll_input_;
+  if (session) session->last = event;
+  try {
+    const bool handled = handler && EmitEvent<ViewEvents::ScrollInput>(handler->event_bindings, event).value_or(false);
+    if (scroll_input_ != session) return {};
+    const auto apply = [&](Axis axis, float delta) {
+      if (wheel) {
+        if (handled || delta == 0.0F) return delta;
+        for (auto* node : route) {
+          if (node->interaction.enabled && IsScrollContainer(*node) && node->scroll_state->Supports(axis)) {
+            StopScrollNodeMotion(*node, axis);
+          }
+        }
+        return ApplyScrollTransaction(route, axis, delta, ScrollSource::Wheel);
+      }
+      const auto index = ScrollAxisIndex(axis);
+      auto& target = session->momentum_targets[index];
+      if (handled) {
+        if (delta != 0.0F || end) target = 0;
+        return delta;
+      }
+      if (delta == 0.0F) return 0.0F;
+      auto& active = session->active_nodes[index];
+      if (gesture) {
+        const float consumed = ApplyScrollTransaction(route, axis, delta, ScrollSource::Gesture, &active);
+        if (!active.empty()) target = active.back();
+        return consumed;
+      }
+      const auto path = ScrollRouteTo(route, target);
+      if (path.empty() || !AllowsScrollSource(*path.back(), ScrollSource::Momentum) ||
+          path.back()->reduced_motion || !ResolveScrollPhysics(*path.back()).fling_enabled) return 0.0F;
+      return ApplyScrollTransaction(path, axis, delta, ScrollSource::Momentum, &active);
+    };
+    const Point consumed{apply(Axis::Horizontal, event.delta_x), apply(Axis::Vertical, event.delta_y)};
+    if (session && end && scroll_input_ == session) {
+      if (!gesture || !event.platform_momentum) scroll_input_.reset();
+      FinishScrollInput(*session, event, route);
+    }
+    return consumed;
+  } catch (...) {
+    if (session && scroll_input_ == session) {
+      try {
+        CancelScrollInput();
+      } catch (...) {
+        // Preserve the original dispatch failure.
+      }
     }
     throw;
   }
@@ -1934,6 +2121,7 @@ bool detail::PointerInteraction::HandleTransformInput(const TransformInputEvent&
   }
 
   if (event.phase == TransformInputPhase::Begin) {
+    CancelScrollInput();
     if (transform_input_.has_value()) {
       CancelTransformInput();
     }
@@ -2137,6 +2325,7 @@ void detail::PointerInteraction::HandlePointerDown(const PointerEvent& event) {
   const auto build_route = secondary ? BuildContextMenuRoute : BuildPointerPressRoute;
   if (!build_route(*runtime_state_.mounted_root_, event.position, route) &&
       (event.device_kind != PointerDeviceKind::Touch || initiating_button != PointerButton::Primary)) {
+    CancelScrollInput();
     return;
   }
   if (!primary) {
@@ -2148,9 +2337,16 @@ void detail::PointerInteraction::HandlePointerDown(const PointerEvent& event) {
   for (detail::MountedNode* node : route) {
     if (primary && IsScrollContainer(*node)) {
       session.interrupted_momentum |= StopScrollNodeMotion(*node);
+      if (scroll_input_ && scroll_input_->last.kind == ScrollInputKind::Momentum) {
+        session.interrupted_momentum |= std::ranges::any_of(scroll_input_->active_nodes, [node](const auto& active) {
+          return std::ranges::find(active, node->identity) != active.end();
+        });
+      }
     }
     session.route.push_back(node->identity);
   }
+  // Test for interrupted inertia on the press route before canceling the full scroll session.
+  CancelScrollInput();
   session.down_position = event.position;
   session.last_position = event.position;
   session.device_kind = event.device_kind;
@@ -2524,12 +2720,13 @@ void detail::PointerInteraction::HandlePointerUp(const PointerEvent& event) {
       const bool both_axes = scroll->both_axes;
       for (Axis axis : ScrollAxes(scroll_axis, both_axes)) {
         auto& active_scroll = std::get<ScrollRecognitionState>(session.recognitions[*owner].state);
-        const bool settling = FinishDragScroll(active_scroll, axis, ScrollPhase::End);
+        auto& velocity = scroll_velocity[ScrollAxisIndex(axis)];
+        if (session.device_kind == PointerDeviceKind::Touch) {
+          velocity = EstimateScrollVelocity(session, axis, runtime_state_.owner_.Now());
+        }
+        if (FinishDragScroll(active_scroll, axis, ScrollPhase::End, velocity.value_or(0.0F))) velocity.reset();
         if (!continue_release()) {
           return;
-        }
-        if (!settling && session.device_kind == PointerDeviceKind::Touch) {
-          scroll_velocity[ScrollAxisIndex(axis)] = EstimateScrollVelocity(session, axis, runtime_state_.owner_.Now());
         }
       }
     } else {
@@ -2671,16 +2868,9 @@ void detail::PointerInteraction::HandlePointerUp(const PointerEvent& event) {
       if (!requested) {
         continue;
       }
-      const float velocity = ApplyPreFling(route, axis, *requested);
-      for (auto candidate = route.rbegin(); candidate != route.rend(); ++candidate) {
-        if (!AllowsScrollSource(**candidate, ScrollSource::Momentum) || !CanScrollNode(**candidate, axis, velocity)) {
-          continue;
-        }
-        if ((*candidate)->scroll_state->Motion(axis).StartMomentum(**candidate, axis, velocity)) {
-          runtime_state_.scroll_motion_active_ = true;
-          runtime_state_.owner_.RequestFrame();
-        }
-        break;
+      if (StartScrollMomentum(route, axis, *requested, ScrollSource::Drag)) {
+        runtime_state_.scroll_motion_active_ = true;
+        runtime_state_.owner_.RequestFrame();
       }
     }
   }
@@ -2832,6 +3022,7 @@ void detail::PointerInteraction::Disconnect() noexcept {
     if (session.drag_drop && session.drag_drop->window_drag) session.drag_drop->window_drag->Cancel();
   }
   pointer_hover_.reset();
+  scroll_input_.reset();
   transform_input_.reset();
 }
 
@@ -2845,9 +3036,12 @@ void detail::PointerInteraction::ValidateTargets() {
       pointer_hover_->event_nodes.clear();
       pointer_hover_->extensions.clear();
     }
+    scroll_input_.reset();
     transform_input_.reset();
     return;
   }
+  // Losing the target between Gesture End and Momentum Begin also ends ownership.
+  if (scroll_input_ && !ResolveScrollRoute(*runtime_state_.mounted_root_, *scroll_input_)) CancelScrollInput();
   std::vector<PointerEvent> cancellations;
   for (const auto& [pointer_id, session] : pointer_sessions_) {
     const bool references_inactive = std::ranges::any_of(session.route, [this](std::uint64_t identity) {
@@ -2909,7 +3103,9 @@ void detail::PointerInteraction::ValidateTargets() {
   }
 }
 
-void detail::PointerInteraction::DeactivateSubtree(const MountedNode& root) {
+void detail::PointerInteraction::DeactivateSubtree(MountedNode& root) {
+  if (scroll_input_ && ContainsNodeIdentity(root, scroll_input_->path.back())) CancelScrollInput();
+  if (runtime_state_.scroll_motion_active_) CancelGestureMomentum(root);
   std::vector<PointerEvent> cancellations;
   for (const auto& [pointer_id, session] : pointer_sessions_) {
     if (PointerSessionReferencesNode(session, root)) {

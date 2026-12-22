@@ -14,6 +14,7 @@
 #include <huxerui/huxerui.h>
 
 #include "win32_application_runner.h"
+#include "win32_internal.h"
 #include "win32_vsync_pacer.h"
 
 namespace huxerui::test {
@@ -125,6 +126,27 @@ std::atomic<int>* g_one_shot_frame_count = nullptr;
 double g_one_shot_delay_seconds = 0.05;
 
 } // namespace
+
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
+TEST_CASE("Direct Manipulation only suppresses duplicate touchpad wheels during an active gesture", "[scroll-input]") {
+  detail::Win32ManipulationFrames frames;
+  REQUIRE_FALSE(frames.NeedsFrame(1.0));
+  frames.Contact(1.0);
+  REQUIRE(frames.NeedsFrame(1.01));
+  REQUIRE_FALSE(frames.SuppressWheel(IMDT_TOUCHPAD, false));
+  REQUIRE_FALSE(frames.NeedsFrame(1.3));
+
+  frames.Activate();
+  REQUIRE(frames.NeedsFrame(3.0));
+  REQUIRE(frames.SuppressWheel(IMDT_TOUCHPAD, false));
+  REQUIRE_FALSE(frames.SuppressWheel(IMDT_TOUCHPAD, true));
+  REQUIRE_FALSE(frames.SuppressWheel(IMDT_MOUSE, false));
+  REQUIRE_FALSE(frames.SuppressWheel(IMDT_UNAVAILABLE, false));
+  frames.Stop();
+  REQUIRE_FALSE(frames.NeedsFrame(3.0));
+  REQUIRE_FALSE(frames.SuppressWheel(IMDT_TOUCHPAD, false));
+}
+#endif
 
 TEST_CASE("Win32VsyncPacerClampsRefreshIntervalsSafely") {
   using detail::Win32VsyncPacer;

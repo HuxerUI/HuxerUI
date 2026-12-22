@@ -30,9 +30,11 @@ enum class ScrollAlignment {
 enum class ScrollSource {
   /// Direct pointer dragging of scrollable content.
   Drag,
-  /// A platform-recognized wheel or trackpad update.
+  /// A standalone wheel update without a gesture lifecycle.
   Wheel,
-  /// Retained motion after direct input ends.
+  /// A continuous scrolling gesture while the user controls the motion.
+  Gesture,
+  /// Platform or framework inertia after direct input ends.
   Momentum,
   /// Retained overscroll settlement after direct input ends.
   Overscroll,
@@ -48,11 +50,11 @@ enum class ScrollSource {
   DragDrop,
 };
 
-/// Identifies the lifecycle phase of transient scroll activity.
+/// Identifies the phase of a scroll input event or mounted scroll activity.
 enum class ScrollPhase {
   /// Begins an activity with an explicit lifecycle.
   Begin,
-  /// Reports an actual offset or overscroll displacement change.
+  /// Reports requested movement for input, or actual offset or overscroll changes for mounted activity.
   Update,
   /// Completes the activity normally.
   End,
@@ -89,6 +91,9 @@ struct ScrollActivity {
   Axis axis = Axis::Vertical;
   /// Actual signed content-offset or logical overscroll change in logical pixels.
   float delta = 0.0F;
+  /// Signed speed along this axis at Drag or Gesture end, in logical pixels per second. Zero if unavailable.
+  /// Drag reports the speed before nested fling consumption. Gesture reports it only to the last container to move.
+  float release_velocity = 0.0F;
   /// Metrics after applying the change.
   ScrollMetrics metrics;
 

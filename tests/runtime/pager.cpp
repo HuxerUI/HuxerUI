@@ -448,6 +448,67 @@ TEST_CASE("Pager uses direct drag without mapping wheel input and honors DragEna
   REQUIRE(pager_proposals == std::vector<std::size_t>{2});
 }
 
+TEST_CASE("Pager uses only touch velocity left by its parent", "[scroll-input]") {
+  struct ConsumeFling {
+    class Extension final : public NodeExtension {
+    public:
+      Extension(ViewNode&, const ConsumeFling&) {}
+
+      void Update(ViewNode&, const ConsumeFling&) {}
+
+      float OnPreFling(ViewNode&, Axis, float available_velocity) override {
+        return available_velocity;
+      }
+    };
+
+    bool operator==(const ConsumeFling&) const = default;
+  };
+
+  const bool nested = GENERATE(false, true);
+  const RootFactory nested_pager = []() -> View {
+    return ScrollView {
+      InteractivePagerApp().With(huxerui::Frame{100.0F, 80.0F}),
+    }.ScrollAxis(Axis::Horizontal).With(ConsumeFling{});
+  };
+  pager_proposals.clear();
+  accept_pager_proposals = true;
+  TestPlatform platform;
+  UiWindow runtime{nested ? nested_pager : InteractivePagerApp, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 80.0F}});
+  runtime.BuildFrame();
+
+  runtime.HandlePointerEvent({PointerEventType::Down, 1, {80.0F, 40.0F}, PointerDeviceKind::Touch});
+  platform.AdvanceTime(0.02);
+  runtime.HandlePointerEvent({PointerEventType::Move, 1, {60.0F, 40.0F}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Up, 1, {60.0F, 40.0F}, PointerDeviceKind::Touch});
+  runtime.BuildFrame();
+  if (nested) {
+    REQUIRE(pager_proposals.empty());
+  } else {
+    REQUIRE(pager_proposals == std::vector<std::size_t>{2});
+  }
+}
+
+TEST_CASE("Pager accepts one gesture proposal and ignores subsequent platform inertia", "[scroll-input]") {
+  pager_proposals.clear();
+  accept_pager_proposals = true;
+  TestPlatform platform;
+  UiWindow runtime{InteractivePagerApp, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 80.0F}});
+  runtime.BuildFrame();
+
+  const Point point{50.0F, 40.0F};
+  runtime.HandleScrollInput({point, 12.0F, 0.0F, {}, ScrollInputKind::Gesture, ScrollPhase::Begin});
+  runtime.HandleScrollInput({point, 0.0F, 0.0F, {}, ScrollInputKind::Gesture, ScrollPhase::End, {900.0F, 0.0F}, true});
+  runtime.BuildFrame();
+  REQUIRE(pager_proposals == std::vector<std::size_t>{2});
+  const ScrollInputEvent inertia{point, -80.0F, 0.0F, {}, ScrollInputKind::Momentum, ScrollPhase::Begin};
+  REQUIRE(runtime.HandleScrollInput(inertia) == Point{});
+  runtime.HandleScrollInput({point, 0.0F, 0.0F, {}, ScrollInputKind::Momentum, ScrollPhase::End});
+  runtime.BuildFrame();
+  REQUIRE(pager_proposals == std::vector<std::size_t>{2});
+}
+
 TEST_CASE("Pager returns to controlled selection when a proposal is rejected") {
   pager_settlements.clear();
   pager_proposals.clear();

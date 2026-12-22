@@ -1549,7 +1549,9 @@ UIViewController* GetUIKitViewController(UiWindow& ui_window) {
 
 } // namespace huxerui::ios::detail
 
-@implementation HuxerUIView
+@implementation HuxerUIView {
+  CGPoint huxeruiScrollTranslation;
+}
 
 - (instancetype)initWithFrame:(CGRect)frame {
   self = [super initWithFrame:frame];
@@ -1564,6 +1566,14 @@ UIViewController* GetUIKitViewController(UiWindow& ui_window) {
   self.contentMode = UIViewContentModeRedraw;
   huxeruiTouches = [[NSMutableSet alloc] init];
   huxeruiPointerButtons = [[NSMutableDictionary alloc] init];
+  // Keep direct touches in the pointer path. UIKit separates wheel ticks from continuous trackpad pans.
+  for (UIScrollTypeMask mask : {UIScrollTypeMaskContinuous, UIScrollTypeMaskDiscrete}) {
+    UIPanGestureRecognizer* scroll = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(scroll:)];
+    scroll.allowedTouchTypes = @[];
+    scroll.allowedScrollTypesMask = mask;
+    scroll.cancelsTouchesInView = NO;
+    [self addGestureRecognizer:scroll];
+  }
   huxerui::detail::InstallIosFileDrop(self);
   return self;
 }
@@ -1638,6 +1648,53 @@ UIViewController* GetUIKitViewController(UiWindow& ui_window) {
   if (huxeruiPlatformWindow != nullptr) {
     huxeruiPlatformWindow->UpdateResourceConfiguration();
   }
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer*)recognizer {
+  if ([recognizer isKindOfClass:UIPanGestureRecognizer.class] &&
+      ((UIPanGestureRecognizer*)recognizer).allowedScrollTypesMask != 0) {
+    const CGPoint point = [recognizer locationInView:self];
+    if (huxeruiPlatformWindow == nullptr ||
+        huxeruiPlatformWindow->HitTestPlatformView({static_cast<float>(point.x), static_cast<float>(point.y)}, nil)) {
+      return NO;
+    }
+  }
+  return [super gestureRecognizerShouldBegin:recognizer];
+}
+
+- (void)scroll:(UIPanGestureRecognizer*)scroll {
+  if (huxeruiWindow == nullptr) return;
+  const CGPoint point = [scroll locationInView:self];
+  const CGPoint translation = [scroll translationInView:self];
+  const UIKeyModifierFlags flags = scroll.modifierFlags;
+  huxerui::ScrollInputEvent input{
+      {static_cast<float>(point.x), static_cast<float>(point.y)},
+      static_cast<float>(-translation.x),
+      static_cast<float>(-translation.y),
+      {static_cast<bool>(flags & UIKeyModifierShift), static_cast<bool>(flags & UIKeyModifierControl),
+       static_cast<bool>(flags & UIKeyModifierAlternate), static_cast<bool>(flags & UIKeyModifierCommand)},
+  };
+  if (scroll.allowedScrollTypesMask == UIScrollTypeMaskDiscrete) {
+    if (scroll.state == UIGestureRecognizerStateCancelled) return;
+    [scroll setTranslation:CGPointZero inView:self];
+  } else {
+    input.kind = huxerui::ScrollInputKind::Gesture;
+    if (scroll.state == UIGestureRecognizerStateBegan) {
+      input.phase = huxerui::ScrollPhase::Begin;
+      huxeruiScrollTranslation = CGPointZero;
+    } else if (scroll.state == UIGestureRecognizerStateEnded) {
+      input.phase = huxerui::ScrollPhase::End;
+      const CGPoint velocity = [scroll velocityInView:self];
+      input.release_velocity = {static_cast<float>(-velocity.x), static_cast<float>(-velocity.y)};
+    } else if (scroll.state == UIGestureRecognizerStateCancelled) {
+      input.phase = huxerui::ScrollPhase::Cancel;
+    }
+    // Resetting translation on each update also resets UIKit's release velocity.
+    input.delta_x += static_cast<float>(huxeruiScrollTranslation.x);
+    input.delta_y += static_cast<float>(huxeruiScrollTranslation.y);
+    huxeruiScrollTranslation = translation;
+  }
+  huxeruiWindow->HandleScrollInput(input);
 }
 
 - (void)sendTouches:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event type:(huxerui::PointerEventType)type {

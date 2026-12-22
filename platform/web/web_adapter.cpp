@@ -610,6 +610,7 @@ EM_JS(
                         if (token && platformViewWins(token, point)) {
                           return;
                         }
+                        // WheelEvent exposes units but no reliable gesture or inertia boundaries.
                         const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE
                                                               ? 16
                                                               : event.deltaMode === WheelEvent.DOM_DELTA_PAGE

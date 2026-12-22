@@ -296,6 +296,37 @@ TEST_CASE("TestTouchDragContinuesWithMomentumAndCancelsOnPress") {
   REQUIRE(drag_item_clicks == clicks + 1);
 }
 
+TEST_CASE("A touch stops gesture inertia without clicking a recycled list item", "[scroll-input]") {
+  const bool platform_momentum = GENERATE(false, true);
+  TestPlatform platform;
+  UiWindow runtime{DragScrollApp, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+  runtime.BuildFrame();
+
+  const Point point{50.0F, 30.0F};
+  runtime.HandleScrollInput({point, 0.0F, 180.0F, {}, ScrollInputKind::Gesture, ScrollPhase::Begin});
+  runtime.BuildFrame();
+  runtime.HandleScrollInput({point, 0.0F, 0.0F, {}, ScrollInputKind::Gesture, ScrollPhase::End,
+                             {0.0F, 700.0F}, platform_momentum});
+  if (platform_momentum) {
+    runtime.HandleScrollInput({point, 0.0F, 10.0F, {}, ScrollInputKind::Momentum, ScrollPhase::Begin});
+  }
+  runtime.BuildFrame();
+  platform.AdvanceTime(0.016);
+  runtime.BuildFrame();
+  const float offset = drag_scroll.Offset();
+  REQUIRE(offset > 180.0F);
+
+  drag_item_clicks = 0;
+  runtime.HandlePointerEvent({PointerEventType::Down, 61, point, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Up, 61, point, PointerDeviceKind::Touch});
+  runtime.HandleScrollInput({point, 0.0F, 8.0F, {}, ScrollInputKind::Momentum});
+  platform.AdvanceTime(0.016);
+  runtime.BuildFrame();
+  REQUIRE(drag_scroll.Offset() == offset);
+  REQUIRE(drag_item_clicks == 0);
+}
+
 TEST_CASE("Stopping momentum leaves touch gestures free to take ownership") {
   static std::vector<std::string> events;
   TestPlatform platform;

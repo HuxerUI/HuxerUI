@@ -95,6 +95,38 @@ inline std::optional<std::string> StrictWideToUtf8(std::wstring_view text) {
   return result;
 }
 
+#if !defined(HUXERUI_WINDOWS_7_COMPAT)
+class Win32ManipulationFrames final {
+public:
+  void Contact(double now) noexcept {
+    // SetContact can succeed before the viewport recognizes a gesture.
+    pending_until_ = now + 0.25;
+  }
+
+  void Activate() noexcept {
+    pending_until_ = 0.0;
+    active_ = true;
+  }
+
+  void Stop() noexcept {
+    pending_until_ = 0.0;
+    active_ = false;
+  }
+
+  bool NeedsFrame(double now) const noexcept {
+    return active_ || now < pending_until_;
+  }
+
+  bool SuppressWheel(INPUT_MESSAGE_DEVICE_TYPE device, bool control) const noexcept {
+    return active_ && device == IMDT_TOUCHPAD && !control;
+  }
+
+private:
+  double pending_until_ = 0.0;
+  bool active_ = false;
+};
+#endif
+
 struct Win32DamageRegion {
   bool full = false;
   std::vector<RECT> rects;

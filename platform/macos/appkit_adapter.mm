@@ -2913,11 +2913,12 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
 
   const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
   const float scale = event.hasPreciseScrollingDeltas ? 1.0F : 12.0F;
-  const huxerui::Point consumed = huxeruiWindow->HandleScrollInput({
-      {
-          static_cast<float>(point.x),
-          static_cast<float>(point.y),
-      },
+  const bool momentum = event.momentumPhase != NSEventPhaseNone;
+  const NSEventPhase phase = momentum ? event.momentumPhase : event.phase;
+  if (phase == NSEventPhaseMayBegin) return;
+
+  huxerui::ScrollInputEvent input{
+      {static_cast<float>(point.x), static_cast<float>(point.y)},
       static_cast<float>(-event.scrollingDeltaX) * scale,
       static_cast<float>(-event.scrollingDeltaY) * scale,
       {
@@ -2926,7 +2927,19 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
           (event.modifierFlags & NSEventModifierFlagOption) != 0,
           (event.modifierFlags & NSEventModifierFlagCommand) != 0,
       },
-  });
+  };
+  if (phase != NSEventPhaseNone) {
+    input.kind = momentum ? huxerui::ScrollInputKind::Momentum : huxerui::ScrollInputKind::Gesture;
+    if (phase & NSEventPhaseCancelled) {
+      input.phase = huxerui::ScrollPhase::Cancel;
+    } else if (phase & NSEventPhaseEnded) {
+      input.phase = huxerui::ScrollPhase::End;
+      input.platform_momentum = !momentum;
+    } else if (phase & NSEventPhaseBegan) {
+      input.phase = huxerui::ScrollPhase::Begin;
+    }
+  }
+  const huxerui::Point consumed = huxeruiWindow->HandleScrollInput(input);
   if (consumed.x == 0.0F && consumed.y == 0.0F) {
     [super scrollWheel:event];
   }
