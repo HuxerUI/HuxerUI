@@ -50,6 +50,7 @@ Use `ViewNode` geometry in custom layouts and `NodeExtension`s (all in logical D
 | --- | --- |
 | `Bounds()` | Node-local rect at `(0, 0)`, including `Padding`. |
 | `ContentBounds()` | `Bounds()` inset by resolved `Padding` (including consumed `SafeAreaPadding`); may have nonzero origin, clamps to zero, excludes `Border`. |
+| `ResolvedCornerRadii()` | Current outer corner radii fitted to `Bounds()`, including size-dependent corners. |
 | `LayoutOffset()` | Parent-local layout origin before presentation transforms. |
 | `PresentationBounds()` | Axis-aligned full-node bounds in window DIPs after transforms (unclipped). |
 | `LocalToWindow(pt)` / `WindowToLocal(pt)` | Transform point; inverse returns empty optional if singular. |

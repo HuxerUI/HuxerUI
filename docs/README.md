@@ -26,4 +26,4 @@
 
 ## Design reference
 
-[Architecture](design/architecture.md) describes the application, window, and host boundaries. [Layout and Virtualization](design/layout.md) defines measurement, placement, and virtual item lifetime. [Design Documents](design/README.md) indexes all owning contracts and drafts.
+[Architecture](design/architecture.md) describes the application, window, and host boundaries. [Layout and Virtualization](design/layout.md) defines measurement, placement, and virtual item lifetime. [Paint Interception](design/paint-interception.md) explains how retained modifiers can inspect and replace drawings across a subtree. [Design Documents](design/README.md) indexes all owning contracts.

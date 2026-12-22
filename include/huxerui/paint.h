@@ -29,6 +29,7 @@ struct BackdropAccess;
 struct CachedParagraphLayout;
 struct FrozenScene;
 struct InternalAccess;
+struct PaintInterception;
 class TextLayoutBackend;
 } // namespace detail
 
@@ -658,6 +659,7 @@ private:
   friend struct detail::BackdropAccess;
   friend struct detail::FrozenScene;
   friend struct detail::InternalAccess;
+  friend struct detail::PaintInterception;
 };
 
 /// Records commands into a Drawing in a caller-provided logical coordinate space.

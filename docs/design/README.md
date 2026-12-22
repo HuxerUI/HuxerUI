@@ -9,6 +9,7 @@ These documents record the current implementation's ownership, invariants, platf
 - [Composable Code Generation](composable-codegen.md): `[[huxerui::composable]]` transformation, lexical checks, and build integration.
 - [Layout and Virtualization](layout.md): constraints, measurement, virtual item lifetime, `TreeView`, `SplitLayout`, and `DockLayout`.
 - [Rendering and Canvas](rendering.md): retained `RenderScene`, incremental invalidation, damage tracking, `Canvas`/`Path`, backdrop filters, and offscreen rendering.
+- [Paint Interception](paint-interception.md) covers on-demand access to original drawings, subtree overrides, and reuse of replacement paint.
 - [UI Testing](ui-testing.md): windowless `UiTestSession`, deterministic frame pumping, structural captures, and smoke carriers.
 
 ## Interaction, motion, and navigation

@@ -323,6 +323,7 @@ export namespace huxerui {
     using huxerui::PagerEvents;
     using huxerui::PaintCommand;
     using huxerui::PaintContext;
+    using huxerui::PaintInterceptContext;
     using huxerui::Path;
     using huxerui::PathFillRule;
     using huxerui::Permission;

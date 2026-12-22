@@ -38,7 +38,7 @@ Create libraries with `--build-system cmake,mcpp` (the library default) so consu
 - UI visual design, `HuxerTheme` vs `MaterialTheme` component sizing specs, screen skeletons, pitfalls: [ui-patterns.md](references/ui-patterns.md)
 - Built-in controls (`Text`, `Button`, `Select`, `ComboBox`, `TreeView`, pickers, `TextField`): [components.md](references/components.md)
 - Layout, coordinates, scrolling, `VirtualList`/`VirtualGrid`, responsive structure: [layout-and-ui.md](references/layout-and-ui.md)
-- Modifiers, `ViewHandle`, `CornerRadius`, retained `NodeExtension`: [modifiers.md](references/modifiers.md)
+- Modifiers, `ViewHandle`, `CornerRadius`, retained `NodeExtension`, paint interception: [modifiers.md](references/modifiers.md)
 - Gestures, pointer/hover/cursor/intercept, drag-and-drop, external file drop: [gestures-and-drag-drop.md](references/gestures-and-drag-drop.md)
 - Themes, system brightness, indication, animation, transitions, overlays: [theme-animation-presentation.md](references/theme-animation-presentation.md)
 - Attributed text, selection, custom fonts/layout, controlled editing, semantics: [text-input-and-semantics.md](references/text-input-and-semantics.md)

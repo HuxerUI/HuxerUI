@@ -12,6 +12,7 @@
 #include <typeindex>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <huxerui/color.h>
 #include <huxerui/event.h>
@@ -38,6 +39,7 @@ struct AnchoredPresentation;
 struct DragSourceCapability;
 struct DropTargetCapability;
 struct FileDropTargetCapability;
+struct PaintInterception;
 struct ViewHandleBinding;
 class GestureRecognizer;
 struct InternalAccess;
@@ -57,6 +59,60 @@ struct FrameInfo {
   bool reduced_motion = false;
 
   bool operator==(const FrameInfo&) const = default;
+};
+
+/// Provides lazy access to one target's original drawings and records their replacements.
+///
+/// The context and all references it returns are borrowed for one NodeExtension::InterceptPaint() call.
+/// UiWindow finishes each replacement automatically. Balance all clips and transforms before returning.
+/// Mixing subtree and phase replacements or replacing after successful reuse throws std::logic_error.
+class PaintInterceptContext {
+public:
+  PaintInterceptContext(const PaintInterceptContext&) = delete;
+  PaintInterceptContext& operator=(const PaintInterceptContext&) = delete;
+
+  /// Returns the node declaring the active interceptor, which can be an ancestor of the target.
+  const ViewNode& Root() const noexcept;
+
+  /// Returns true on first use, when the interceptor changes, or when original paint or local layout is invalidated.
+  /// Movement alone can change window coordinates while leaving the original drawing valid.
+  /// Check library-specific settings separately before reusing derived data in ViewNode::Cache().
+  bool IsSourceDirty() const noexcept;
+
+  /// Returns the original content, including surface decorations and behind-content extensions.
+  const Drawing& OriginalContent();
+
+  /// Returns the original foreground, including above-content extensions and the focus ring.
+  const Drawing& OriginalForeground();
+
+  /// Returns displayed line rectangles in the command's coordinate system before surrounding transforms and clips.
+  /// @param drawing A drawing borrowed from OriginalContent() or OriginalForeground().
+  /// @param command_index Index of a DrawTextCommand in drawing.Commands().
+  /// @throws std::invalid_argument if the drawing or command does not meet these requirements.
+  std::vector<Rect> TextLineBounds(const Drawing& drawing, std::size_t command_index);
+
+  /// Starts or resumes a replacement before the children. An empty recording clears the content.
+  PaintContext& ReplaceContent();
+
+  /// Starts or resumes a replacement after the children. An empty recording clears the foreground.
+  PaintContext& ReplaceForeground();
+
+  /// Replaces both phases and all descendant drawing with one target-local recording, preserving mounted state.
+  PaintContext& ReplaceSubtree();
+
+  /// Tries to reuse the current target node's last committed paint result after interception.
+  /// This preserves the final content and foreground drawings and whether to visit the children.
+  /// Check your own settings and animation state first. Return from InterceptPaint() immediately on success.
+  /// @return false if IsSourceDirty() is true, otherwise true.
+  /// @throws std::logic_error if a replacement has already started.
+  bool TryReuse();
+
+private:
+  explicit PaintInterceptContext(detail::PaintInterception& paint) : paint_(paint) {}
+
+  detail::PaintInterception& paint_;
+
+  friend struct detail::PaintInterception;
 };
 
 /// Adds retained lifecycle, input, semantics, or paint behavior to one mounted View node.
@@ -96,6 +152,16 @@ public:
     Foreground,
     /// Invalidates both retained drawings.
     Both,
+  };
+
+  /// Selects the targets of InterceptPaint(). The last applicable modifier wins independently for each target.
+  enum class PaintScope {
+    /// Leave any inherited or previously selected interceptor in place.
+    None,
+    /// Intercept only the declaring node.
+    Self,
+    /// Intercept the declaring node and each descendant until locally overridden.
+    Subtree,
   };
 
   /// Supplies the current presentation transform and follow-up scheduling from OnFrame().
@@ -245,6 +311,16 @@ public:
     return false;
   }
 
+  /// Returns the interception scope for this extension. Ordinary paint callbacks always remain node-local.
+  virtual PaintScope PaintInterceptScope() const noexcept {
+    return PaintScope::None;
+  }
+
+  /// Inspects or replaces one target's drawings on its owning UI thread after layout.
+  /// Leaving a phase untouched preserves its original drawing. Interceptors never chain.
+  /// Use the target's Cache() for derived geometry and InvalidateInterceptedPaint() for animation updates.
+  virtual void InterceptPaint(ViewNode&, PaintInterceptContext&) const {}
+
   /// Records node-local paint commands after the background and before the border, content, and descendants.
   virtual void PaintBehindContent(const ViewNode&, PaintContext&) const {}
 
@@ -289,6 +365,16 @@ protected:
   void InvalidatePaint(PaintInvalidation invalidation = PaintInvalidation::Foreground) {
     if (invalidation != PaintInvalidation::None && invalidate_paint_) {
       invalidate_paint_(invalidation);
+    }
+  }
+
+  /// Reconsiders output for all targets of this interceptor without invalidating their original paint.
+  /// Call on the owning UI thread when settings or animation change. Outside a frame this also requests a frame.
+  void InvalidateInterceptedPaint() {
+    ++interceptor_revision_;
+    if (invalidate_paint_) {
+      // Request the same frame as an ordinary invalidation without dirtying either original phase.
+      invalidate_paint_(PaintInvalidation::None);
     }
   }
 
@@ -345,12 +431,19 @@ private:
 
   // The owner outlives its extensions; reconciliation replaces the map's contents, not the map itself.
   const detail::EventBindings* event_bindings_ = nullptr;
+
+  // Assigned on first use so cached targets can distinguish replacement extensions even at the same address.
+  std::uint64_t interceptor_id_ = 0;
+  // Advances independently of the target's original drawing revisions.
+  std::uint64_t interceptor_revision_ = 0;
+
   std::function<void(PaintInvalidation)> invalidate_paint_;
   std::function<void()> invalidate_semantics_;
   std::function<void(bool)> request_keyboard_;
 
   friend class UiWindow;
   friend struct detail::InternalAccess;
+  friend struct detail::PaintInterception;
 };
 
 namespace detail {
