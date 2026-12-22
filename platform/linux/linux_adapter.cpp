@@ -74,7 +74,6 @@ namespace huxerui::detail {
 namespace {
 
 constexpr char application_drag_format[] = "application/x-huxerui-window-drag";
-constexpr char application_drag_data[] = "huxerui-window-drag";
 
 std::shared_ptr<WindowDrag> LocalApplicationDrag(GdkDrop* drop) {
   GdkDrag* source = gdk_drop_get_drag(drop);
@@ -741,7 +740,8 @@ IoResult<LinuxClipboardFiles> ParseLinuxClipboardFiles(std::string_view text, bo
         const auto code = stat.Error().code;
         return ClipboardFailure<LinuxClipboardFiles>(code == IoErrorCode::NotFound ? IoErrorCode::Io : code);
       }
-      auto file = MakeLinuxFileReference(path, stat.Value().type == FileType::Directory, false);
+      if (stat.Value().type == FileType::Other) return ClipboardFailure<LinuxClipboardFiles>(IoErrorCode::Io);
+      auto file = MakeLinuxFileReference(path, stat.Value().type, false);
       if (!file) return ClipboardFailure<LinuxClipboardFiles>(IoErrorCode::Io);
       references.push_back(std::move(*file));
     } catch (const std::invalid_argument&) {
@@ -1411,9 +1411,15 @@ public:
     if (!window_ || !pointer_device_ || platform_drag_ || pressed_buttons_ != PointerButton::Primary) return false;
     GdkSurface* surface = gtk_native_get_surface(GTK_NATIVE(window_));
     if (!surface) return false;
+    auto* files = drag->Files() ? LinuxDragFiles(*drag->Files()) : nullptr;
+    if (drag->Files() && !files && !drag->CanCrossWindows()) return false;
     GBytes* bytes = g_bytes_new_static("", 0);
     GdkContentProvider* content = gdk_content_provider_new_for_bytes(application_drag_format, bytes);
     g_bytes_unref(bytes);
+    if (files) {
+      GdkContentProvider* providers[] = {content, files};
+      content = gdk_content_provider_new_union(providers, 2);
+    }
     platform_drag_ = gdk_drag_begin(surface, pointer_device_, content, GDK_ACTION_COPY, 0.0, 0.0);
     g_object_unref(content);
     if (!platform_drag_) return false;
@@ -1422,9 +1428,10 @@ public:
     g_signal_connect(platform_drag_, "cancel", G_CALLBACK(ApplicationDragCanceled), this);
     g_signal_connect(platform_drag_, "dnd-finished", G_CALLBACK(ApplicationDragFinished), this);
     GtkWidget* icon = gtk_drag_icon_get_for_drag(platform_drag_);
-    GtkWidget* empty = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_widget_set_size_request(empty, 1, 1);
-    gtk_drag_icon_set_child(GTK_DRAG_ICON(icon), empty);
+    GtkWidget* child = files ? gtk_image_new_from_icon_name("text-x-generic") :
+                               gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_size_request(child, files ? 32 : 1, files ? 32 : 1);
+    gtk_drag_icon_set_child(GTK_DRAG_ICON(icon), child);
     drag->SetPlatformCancel([this] { CancelApplicationDrag(); });
     return true;
   }
@@ -2282,11 +2289,13 @@ private:
         g_object_get_data(G_OBJECT(platform_drag), application_drag_data));
     auto drag = retained ? *retained : nullptr;
     g_object_set_data(G_OBJECT(platform_drag), application_drag_data, nullptr);
+    const bool copied = success && gdk_drag_get_selected_action(platform_drag) == GDK_ACTION_COPY;
     gdk_drag_drop_done(platform_drag, success);
     g_object_unref(platform_drag);
     if (drag) {
       try {
-        drag->Finish(canceled);
+        if (copied) drag->FinishCopy();
+        else drag->Finish(canceled);
       } catch (...) {
         static_cast<LinuxRuntime&>(ApplicationRuntime()).ReportFailure(std::current_exception());
       }
@@ -3014,7 +3023,7 @@ ApplicationActivation ParseLinuxApplicationActivation(std::span<const std::strin
       if (!stat.Succeeded() || stat.Value().type != FileType::File) {
         return LaunchActivation{};
       }
-      std::optional<FileReference> reference = MakeLinuxFileReference(*file, false, true);
+      std::optional<FileReference> reference = MakeLinuxFileReference(*file);
       if (!reference.has_value()) {
         return LaunchActivation{};
       }

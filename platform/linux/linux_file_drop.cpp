@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -13,9 +14,84 @@
 #include "io/file_internal.h"
 #include "linux_file_internal.h"
 #include "linux_file_picker_internal.h"
+#include "runtime/gesture_internal.h"
 
 namespace huxerui::detail {
 namespace {
+
+// Advertise only URI metadata until a target actually reads the representation.
+struct HuxerUIFileProvider {
+  GdkContentProvider parent;
+};
+
+using HuxerUIFileProviderClass = GdkContentProviderClass;
+using Writers = std::vector<std::shared_ptr<FilePromiseWriter>>;
+
+G_DEFINE_TYPE(HuxerUIFileProvider, huxerui_file_provider, GDK_TYPE_CONTENT_PROVIDER)
+
+struct UriTransfer {
+  std::shared_ptr<GOutputStream> stream;
+  std::string uris;
+  std::size_t next = 0;
+};
+
+void WriteNextUri(GTask* task) {
+  auto* transfer = static_cast<UriTransfer*>(g_task_get_task_data(task));
+  auto* provider = G_OBJECT(g_task_get_source_object(task));
+  auto& writers = *static_cast<Writers*>(g_object_get_data(provider, "writers"));
+  if (g_task_return_error_if_cancelled(task)) {
+    g_object_unref(task);
+    return;
+  }
+  if (transfer->next < writers.size()) {
+    writers[transfer->next++]->Request([task, transfer](std::optional<File> file) {
+      if (!file) {
+        g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_FAILED, "HuxerUI file export failed");
+        g_object_unref(task);
+        return;
+      }
+      transfer->uris += file->ToUri().ToString() + "\r\n";
+      WriteNextUri(task);
+    });
+    return;
+  }
+  g_output_stream_write_all_async(transfer->stream.get(), transfer->uris.data(), transfer->uris.size(),
+      g_task_get_priority(task), g_task_get_cancellable(task),
+      [](GObject* stream, GAsyncResult* result, gpointer data) {
+        GTask* pending = G_TASK(data);
+        GError* error = nullptr;
+        if (g_output_stream_write_all_finish(G_OUTPUT_STREAM(stream), result, nullptr, &error)) {
+          // The file manager may start opening the paths after the URI transfer completes.
+          g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 300, [](gpointer) -> gboolean { return G_SOURCE_REMOVE; },
+              g_object_ref(g_task_get_source_object(pending)), g_object_unref);
+          g_task_return_boolean(pending, TRUE);
+        } else {
+          g_task_return_error(pending, error);
+        }
+        g_object_unref(pending);
+      }, task);
+}
+
+void huxerui_file_provider_class_init(HuxerUIFileProviderClass* type) {
+  type->ref_formats = [](GdkContentProvider*) {
+    const char* formats[] = {"text/uri-list"};
+    return gdk_content_formats_new(formats, 1);
+  };
+  type->write_mime_type_async = [](GdkContentProvider* provider, const char*, GOutputStream* stream, int priority,
+                                  GCancellable* cancel, GAsyncReadyCallback callback, gpointer data) {
+    auto* task = g_task_new(provider, cancel, callback, data);
+    g_task_set_priority(task, priority);
+    auto* transfer = new UriTransfer;
+    transfer->stream.reset(G_OUTPUT_STREAM(g_object_ref(stream)), g_object_unref);
+    g_task_set_task_data(task, transfer, [](gpointer value) { delete static_cast<UriTransfer*>(value); });
+    WriteNextUri(task);
+  };
+  type->write_mime_type_finish = [](GdkContentProvider*, GAsyncResult* result, GError** error) -> gboolean {
+    return g_task_propagate_boolean(G_TASK(result), error);
+  };
+}
+
+void huxerui_file_provider_init(HuxerUIFileProvider*) {}
 
 class LinuxDropPreparation final : public std::enable_shared_from_this<LinuxDropPreparation> {
 public:
@@ -96,10 +172,10 @@ private:
             if (*canceled) {
               return IoResult<std::vector<FileReference>>(std::move(files));
             }
-            auto reference = MakeLinuxFileReference(path, false, false);
+            auto reference = MakeLinuxFileReference(path, std::nullopt, false);
             if (!reference) {
               return IoResult<std::vector<FileReference>>(
-                  IoError{IoErrorCode::Io, "HuxerUI could not retain every GTK dropped ordinary file"});
+                  IoError{IoErrorCode::Io, "HuxerUI could not retain every GTK dropped entry"});
             }
             files.push_back(std::move(*reference));
           }
@@ -128,6 +204,26 @@ private:
 };
 
 } // namespace
+
+GdkContentProvider* LinuxDragFiles(const DragFiles& files) {
+  if (const auto* promises = files.Promises()) {
+    auto writers = std::make_unique<Writers>();
+    for (const auto& promise : *promises) writers->push_back(std::make_shared<FilePromiseWriter>(promise));
+    auto* provider = GDK_CONTENT_PROVIDER(g_object_new(huxerui_file_provider_get_type(), nullptr));
+    g_object_set_data_full(G_OBJECT(provider), "writers", writers.release(),
+                           [](gpointer value) { delete static_cast<Writers*>(value); });
+    return provider;
+  }
+  const auto paths = files.LocalPaths();
+  if (!paths) return nullptr;
+  std::vector<GFile*> items;
+  for (const auto& file : *paths) items.push_back(g_file_new_for_path(file.Path().c_str()));
+  GdkFileList* list = gdk_file_list_new_from_array(items.data(), items.size());
+  GdkContentProvider* provider = gdk_content_provider_new_typed(GDK_TYPE_FILE_LIST, list);
+  g_boxed_free(GDK_TYPE_FILE_LIST, list);
+  for (auto* item : items) g_object_unref(item);
+  return provider;
+}
 
 struct LinuxFileDrop::Impl {
   Impl(GtkWidget* target, UiWindow& owner, UiThreadDispatcher dispatch)
@@ -166,7 +262,10 @@ struct LinuxFileDrop::Impl {
   static GdkDragAction Entered(GtkDropTargetAsync*, GdkDrop* drop, double x, double y, gpointer data) {
     auto& self = *static_cast<Impl*>(data);
     self.Leave();
-    if (!(gdk_drop_get_actions(drop) & GDK_ACTION_COPY)) {
+    // Leave HuxerUI's own drags to the typed handler even when they also advertise files.
+    GdkDrag* local = gdk_drop_get_drag(drop);
+    if ((local && g_object_get_data(G_OBJECT(local), application_drag_data)) ||
+        !(gdk_drop_get_actions(drop) & GDK_ACTION_COPY)) {
       return static_cast<GdkDragAction>(0);
     }
     self.current = GDK_DROP(g_object_ref(drop));

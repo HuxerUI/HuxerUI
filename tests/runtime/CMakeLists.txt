@@ -37,6 +37,7 @@ huxerui_add_test_suite(huxerui_runtime_tests HuxerUIRuntimeTests
             presentation_semantics.cpp
             semantics.cpp
             profiling.cpp
+            paint_interception.cpp
             render_scene.cpp
             resources.cpp
             scrolling.cpp

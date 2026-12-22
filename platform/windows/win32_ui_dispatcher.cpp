@@ -180,6 +180,10 @@ UiThreadDispatcher Win32UiThreadDispatcher::Bind() const {
   return [dispatcher](std::function<void()> task) { dispatcher->Post(std::move(task)); };
 }
 
+HWND Win32UiThreadDispatcher::Endpoint() const noexcept {
+  return impl_->platform_window;
+}
+
 void Win32UiThreadDispatcher::Start() {
   impl_->Start();
 }

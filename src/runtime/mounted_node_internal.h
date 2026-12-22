@@ -312,6 +312,21 @@ struct AnimatedSurface {
   bool operator==(const AnimatedSurface&) const = default;
 };
 
+// Only intercepted targets retain these inputs and replacement decisions. RenderNode owns the drawings.
+struct PaintInterceptionCache {
+  // A zero ID forces source revalidation without dirtying the original drawings.
+  std::uint64_t interceptor_id = 0;
+  std::uint64_t interceptor_revision = 0;
+
+  Transform2D root_to_window;
+  Transform2D target_to_window;
+  Rect root_bounds;
+
+  bool content_replaced = false;
+  bool foreground_replaced = false;
+  bool subtree_replaced = false;
+};
+
 // MountedNode is the retained counterpart of ViewSpec. UiWindow reads copied component payloads only from matching
 // NodeKind branches, while layout, paint, interaction, and extension state persist across compatible declarations.
 struct MountedNode final : public huxerui::ViewNode {
@@ -371,6 +386,7 @@ struct MountedNode final : public huxerui::ViewNode {
   Point layout_offset;
   NodePresentation presentation;
   std::unique_ptr<FragmentRenderGroup> fragment_render_group;
+  std::unique_ptr<PaintInterceptionCache> paint_interception_cache;
   RenderNode render_node;
   std::uint64_t measure_revision = 0;
   std::uint64_t layout_revision = 0;
@@ -450,6 +466,10 @@ struct MountedNode final : public huxerui::ViewNode {
         std::max(0.0F, bounds.width - resolved_padding.Horizontal()),
         std::max(0.0F, bounds.height - resolved_padding.Vertical()),
     };
+  }
+
+  CornerRadii ResolvedCornerRadii() const noexcept override {
+    return NormalizeCornerRadii(bounds, resolved_surface.corner_radii);
   }
 
   Point LayoutOffset() const noexcept override {

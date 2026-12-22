@@ -858,6 +858,24 @@ TEST_CASE("DestroyingTheRuntimeClosesTheLinuxPortalRequestAndIgnoresALateRespons
   REQUIRE_FALSE(runtime_picker_resumed);
 }
 
+TEST_CASE("LinuxDropRetainsReadOnlyDirectoriesWithoutRelaxingFileSelection") {
+  TemporaryDirectory temporary;
+  const File folder = temporary.Child("project");
+  REQUIRE(folder.CreateDirectory());
+  REQUIRE(folder.Child("note.txt").WriteString("note"));
+  REQUIRE_FALSE(detail::MakeLinuxFileReference(folder));
+  auto dropped = detail::MakeLinuxFileReference(folder, std::nullopt, false);
+  REQUIRE(dropped);
+  REQUIRE(dropped->Type() == FileType::Directory);
+  REQUIRE_FALSE(dropped->CanWrite());
+  auto children = dropped->ListChildren();
+  dropped.reset();
+  REQUIRE(children.Succeeded());
+  REQUIRE(children->size() == 1);
+  REQUIRE_FALSE(children->front().CanWrite());
+  REQUIRE(children->front().ReadString().Value() == "note");
+}
+
 TEST_CASE("LinuxFilePickerUsesThePortalForReferencesSavingAndCancellation") {
   FakePortal portal;
   TemporaryDirectory temporary;

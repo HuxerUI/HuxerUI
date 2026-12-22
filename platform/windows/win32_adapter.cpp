@@ -1274,7 +1274,8 @@ Task<IoResult<std::vector<FileReference>>> RetainPaths(std::vector<std::wstring>
         const auto code = GetLastError() == ERROR_ACCESS_DENIED ? IoErrorCode::PermissionDenied : IoErrorCode::Io;
         return ClipboardFailure<std::vector<FileReference>>(code);
       }
-      auto file = MakeWin32FileReference(path, false, (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
+      const auto type = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ? FileType::Directory : FileType::File;
+      auto file = MakeWin32FileReference(path, type, false);
       if (!file) return ClipboardFailure<std::vector<FileReference>>(IoErrorCode::Io);
       files.push_back(std::move(*file));
     }
@@ -1285,21 +1286,8 @@ Task<IoResult<std::vector<FileReference>>> RetainPaths(std::vector<std::wstring>
 bool AddFiles(ClipboardFormats& formats, const ClipboardFiles& content) {
   const auto files = ClipboardFilePaths(content);
   if (!files) return false;
-  std::wstring paths;
-  for (const auto& file : *files) {
-    auto path = StrictUtf8ToWide(file.Path());
-    if (!path || path->empty()) return false;
-    std::ranges::replace(*path, L'/', L'\\');
-    paths += *path;
-    paths += L'\0';
-  }
-  paths += L'\0';
-  DROPFILES header{};
-  header.pFiles = sizeof(DROPFILES);
-  header.fWide = TRUE;
-  Bytes data(sizeof(header) + paths.size() * sizeof(wchar_t));
-  std::memcpy(data.data(), &header, sizeof(header));
-  std::memcpy(data.data() + sizeof(header), paths.data(), paths.size() * sizeof(wchar_t));
+  const auto data = Win32FileList(*files);
+  if (data.empty()) return false;
   const DWORD effect = DROPEFFECT_COPY;
   return AddFormat(formats, CF_HDROP, data) &&
       AddFormat(formats, RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT), std::as_bytes(std::span(&effect, 1)));
@@ -2996,7 +2984,7 @@ private:
       pointer_down_ = false;
       if (GetCapture() == window) ReleaseCapture();
       try {
-        RunWin32ApplicationDrag(drag, swapped);
+        RunWin32ApplicationDrag(drag, swapped, ui_dispatcher_.Endpoint());
       } catch (...) {
         transport_drag_ = false;
         throw;

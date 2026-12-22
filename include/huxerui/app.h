@@ -1263,7 +1263,7 @@ public:
 protected:
   UiWindow();
 
-  /// Starts platform transport for an accepted typed mouse drag on this window's application thread.
+  /// Starts platform transport for an accepted cross-window or file drag on this window's application thread.
   /// A false result leaves the original pointer sequence in charge. Keep the operation for asynchronous delivery
   /// only after accepting it. Deliver platform callbacks after the handoff returns.
   virtual bool BeginApplicationDrag(std::shared_ptr<detail::WindowDrag>) { return false; }

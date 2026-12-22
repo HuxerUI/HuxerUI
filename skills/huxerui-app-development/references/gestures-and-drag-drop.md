@@ -52,19 +52,26 @@ Bind `ViewEvents::PointerIntercept` (`Event<bool(const PointerEvent&)>`) only fo
 
 ## Typed in-process drag-and-drop
 
-- Attach `DragSource(payload[, preview_factory])` (uses `DragGesture`; preview renders in a non-interactive layer; call `.Scope(DragDropScope::Application)` to allow cross-window mouse drops inside the same app, default `DragDropScope::Window`) and bind `DragSourceEvents::Ended(DragDropResult)` (`accepted`, `released_outside_application`) / `Canceled`.
+- Attach `DragSource(payload[, preview_factory])` (uses `DragGesture`; preview renders in a non-interactive layer; call `.Scope(DragDropScope::Application)` to allow cross-window mouse drops inside the same app, default `DragDropScope::Window`) and bind `DragSourceEvents::Ended(DragDropResult)` (`dropped`, `dropped_externally`, `released_outside_application`) / `Canceled`.
 - Attach `DropTarget::Accepts<T>([predicate])` (exact unqualified `T`; quick side-effect-free predicate; call `.Scope(DragDropScope::Application)` to receive cross-window drags) and bind `DropEvents<T>::Entered`, `Moved`, `Exited`, `Dropped`. Mutate app state in `Dropped` (payload reference is borrowed for the callback only).
-- Compatible targets inside scrollables enable edge auto-scroll. Supports single-window and cross-window in-process mouse transfer (not cross-app or `PlatformView` transfer). Provide keyboard/semantic alternatives for essential actions.
+- Compatible targets inside scrollables enable edge auto-scroll. Typed payloads stay in the app and target HuxerUI nodes. Provide keyboard/semantic alternatives for essential actions.
+
+## Offering files to other apps
+
+- Use `DragSource::FromFiles(files)` to offer copies of existing files or folders. The local target accepts the exact vector type, such as `DropTarget::Accepts<std::vector<FileReference>>()`. Use `DragSource(id).OfferFiles(files)` to keep an independent typed payload. Plain typed drags never publish files.
+- Pass a nonempty vector of one kind, `File`, `FileReference`, or `FilePromise`. For a generated file, provide a single `name`, optional `mime_type`, and `write(File destination) -> Task<IoResult<void>>`. Capture durable input, write asynchronously on demand and close before success. Requests can outlive the source view. Never retain the path.
+- `dropped_externally` reports host acceptance only. Keep the original. Offer a save action when sharing is unavailable, especially on Web and Android 23. Android 24+ requires transferable URI grants for document folders and supports only tree roots. Other hosts need paths for existing entries.
 
 ## External file reception
 
-Use `FileDropTarget` (`<huxerui/file_drop.h>`) for files dragged from other apps—not `DropTarget::Accepts<FileReference>()`:
+Use `FileDropTarget` (`<huxerui/file_drop.h>`) for files and directories dragged from other apps.
 
 - Attach `.With(FileDropTarget::Accepts(options[, predicate]))` and bind `FileDropEvents::{Entered, Moved, Exited, Dropped, Failed}`—every callback receives a trailing `const FileDropEvent&` (`position`, `window_position`):
   - `Entered` / `Moved` / `Exited`: `(const FileDropOffer&, const FileDropEvent&)`
   - `Dropped`: `(const std::vector<FileReference>&, const FileDropEvent&)`
   - `Failed`: `(const IoError&, const FileDropEvent&)`
-- `FileDropOptions` (`extensions`, `content_types`, `allows_multiple`) treats suffixes and MIME types as alternatives (case-insensitive ASCII, compound suffixes, MIME wildcards; empty accepts any ordinary file). Validates the whole batch (rejects directories, empty batches, partial matches, or multi-file when `allows_multiple = false`).
+- `FileDropOptions::entry_type` defaults to `FileType::File`. Use `.entry_type = FileType::Directory` for folders alone or `.entry_type = std::nullopt` for mixed drops. Inspect `FileReference::Type()` and enumerate folders on demand with `ListChildrenAsync()`.
+- The whole batch must match. `allows_multiple = false` permits one top-level entry. `extensions` and `content_types` are alternatives for top-level files only. Omit both on directory-only targets. Descendants need their own application-side filtering.
 - Optional predicate receives `FileDropOffer` (`item_count`, `content_types`; provisional, quick, no I/O or permission calls).
 - Physical drop emits `Exited` before deferred `Dropped` or `Failed`; copy `FileReference`s to retain access. Unmount cancels pending delivery; coordinates reflect the physical drop point.
-- Copy-only, read-only references (see [resources-files-network.md](resources-files-network.md#references-and-local-paths)). `PlatformView` owns its drops. Android requires API 24 and a host lease (`HuxerUIActivity` wires it; custom hosts use `HuxerUIView.setFileDropPermissionRequester`). Provide a `FilePicker` fallback.
+- Copy-only, read-only references (see [resources-files-network.md](resources-files-network.md#references-and-local-paths)). `PlatformView` owns its drops. Android requires API 24 and a host lease (`HuxerUIActivity` wires it; custom hosts use `HuxerUIView.setFileDropPermissionRequester`). Keep a `FilePicker` fallback, especially `OpenDirectoryAsync()` when a source cannot grant continued access to a directory.

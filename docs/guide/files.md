@@ -196,21 +196,67 @@ if (result.saved) {
 co_return result.saved;
 ```
 
-## Receiving dropped files
+## Dragging files out
 
-Attach `FileDropTarget` (`<huxerui/file_drop.h>`) with `.With(...)` and handle `FileDropEvents`:
+Use `DragSource::FromFiles(files)` from `<huxerui/gesture.h>` to offer a nonempty vector of `File`, `FileReference`, or `FilePromise` values for copying. A local `DropTarget` receives that exact vector type, even for one entry. A directory counts as one entry and the SDK never walks or archives its contents.
+
+Use `OfferFiles` to give an existing typed drag a separate system representation. For example, a document can move by ID inside the app and export a text snapshot to a file manager.
 
 ```cpp
-return Text("Drop images here")
-    .With(FileDropTarget::Accepts({.extensions = {"png", "jpg"}, .content_types = {"image/*"}}))
-    .On<FileDropEvents::Dropped>([](const std::vector<FileReference>& files, const FileDropEvent&) {
-      OpenImages(files);
+return Text("Drag draft").With(
+    DragSource(document_id).OfferFiles({FilePromise{
+        .name = "draft.txt",
+        .mime_type = "text/plain",
+        .write = [snapshot](File destination) -> Task<IoResult<void>> {
+          if (co_await destination.WriteStringAsync(snapshot)) co_return IoResult<void>::Success();
+          co_return IoResult<void>::Failure({IoErrorCode::Io, "Could not export the draft"});
+        },
+    }})
+);
+```
+
+A plain `DragSource(file)` stays private to the app. `OfferFiles` replaces any previous system offer and preserves the typed payload, preview and scope. Opt both ends into `DragDropScope::Application` for cross-window mouse transfers. Use [FileDropTarget](#receiving-dropped-files) for incoming files from other apps.
+
+A promise describes one ordinary file. Supply a single filename and an optional concrete MIME type. The system can request data during hover, more than once, or after the source view disappears. Capture a durable snapshot, stream large exports into the supplied `File`, and close the output before reporting success. The task starts on the application thread, so use async I/O or move blocking work to a worker. Never retain or delete the destination. A typed drop alone never invokes the writer.
+
+`DragSourceEvents::Ended` reports `dropped` for both typed and system acceptance. `dropped_externally` identifies a system copy and does not guarantee that the receiver has finished reading. Keep the original even on success. If the host cannot offer the batch, typed dragging remains available.
+
+| Host | System copy |
+| --- | --- |
+| Windows, macOS, Linux | Existing local paths, including folders, and deferred files. References need a local projection. Linux receivers must be able to read the offered URIs. |
+| iOS | A system lift offers file representations to apps that accept the supplied types, including folders where supported. |
+| Android 24+ | Read-only content URIs for ordinary files, promises and transferable documents. Only shareable document tree roots can represent folders. Local folders, subtrees and mixed tree and document grants are unsupported. |
+| Android 23, Web | Typed transfers only. Provide a save or download action for exporting. |
+
+## Receiving dropped files
+
+Attach `FileDropTarget` (`<huxerui/file_drop.h>`) with `.With(...)`. The default accepts ordinary files. Set `entry_type` to `FileType::Directory` to receive folders alone, or to `std::nullopt` to accept both files and folders in the same drop.
+
+```cpp
+return Text("Drop text files or folders here")
+    .With(FileDropTarget::Accepts({
+        .extensions = {"txt", "md"},
+        .content_types = {"text/*"},
+        .entry_type = std::nullopt,
+    }))
+    .On<FileDropEvents::Dropped>([](const std::vector<FileReference>& entries, const FileDropEvent&) {
+      for (const auto& entry : entries) {
+        if (entry.Type() == FileType::Directory) {
+          OpenFolder(entry);
+        } else {
+          OpenTextFile(entry);
+        }
+      }
     });
 ```
 
-The [Files example](../../examples/files/main.cpp) accepts dropped text files and opens a selected file in the editor. Copy the contents of a received read-only `FileReference` to app storage if you need them after the grant expires. `FileDropOptions` takes dotless extensions, MIME patterns (`type/*`, `*/*`), and `allows_multiple` (default `true`); extensions and MIME types are alternatives, matching is ASCII case-insensitive with compound suffixes (`tar.gz`), and directories or mixed valid/invalid batches are rejected atomically. Optional `Accepts(options, predicate)` inspects provisional `FileDropOffer` metadata (keep predicates fast and side-effect-free).
+Every top-level entry must match. `allows_multiple = false` limits the drop to one entry, even when that entry is a folder with many children. For example, use `FileDropTarget::Accepts({.allows_multiple = false, .entry_type = FileType::Directory})` to open one workspace.
 
-`Entered`, `Moved`, and `Exited` drive hover UI on the UI thread; dropping emits `Exited` immediately, followed by `Dropped` or `Failed` (carrying `IoError` and drop-time coordinates) once preparation completes (unmounting cancels pending delivery). Always keep a picker fallback for keyboard, touch, and unsupported hosts. See [External file drop](../design/drag-and-drop.md#native-access).
+Dotless extensions (including compound suffixes such as `tar.gz`) and MIME patterns (`image/*`, `*/*`) are alternatives with ASCII case-insensitive matching. They apply only to top-level files. A directory-only target with either filter, or a target requesting `FileType::Other`, throws `std::invalid_argument` at construction.
+
+Use `Entered`, `Moved`, and `Exited` for hover feedback. The optional predicate in `Accepts(options, predicate)` receives provisional `FileDropOffer` metadata and must stay fast and free of side effects. Release ends hover immediately. After preparation, the UI thread receives either `Dropped` for the whole batch or `Failed` with an `IoError` and the drop coordinates. Unmounting cancels pending delivery.
+
+Copy a read-only `FileReference` to keep it past the callback. The [Files example](../../examples/files/main.cpp) calls `ListChildrenAsync()` when a folder is expanded. Dropping a folder does not import its contents or persist access. Keep a picker action available for keyboard and touch users and for sources unable to grant directory access. See [Native access](../design/drag-and-drop.md#native-access).
 
 ## Copying directory contents
 

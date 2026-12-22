@@ -604,7 +604,7 @@ std::vector<FileReference> ReferencesFromUris(const std::vector<std::string>& ur
     if (!file.has_value()) {
       continue;
     }
-    std::optional<FileReference> reference = MakeLinuxFileReference(*file, directory, writable);
+    auto reference = MakeLinuxFileReference(*file, directory ? FileType::Directory : FileType::File, writable);
     if (reference.has_value()) {
       references.push_back(std::move(*reference));
     }
@@ -1079,11 +1079,12 @@ std::string LinuxPortalParentWindow(unsigned long window) {
   return "x11:" + std::string(buffer.data(), end);
 }
 
-std::optional<FileReference> MakeLinuxFileReference(const File& file, bool directory, bool writable) {
+std::optional<FileReference>
+MakeLinuxFileReference(const File& file, std::optional<FileType> entry_type, bool writable) {
   try {
     auto reference = MakeLocalFileReference(file, writable, ContentType(file));
-    if (reference.Type() != (directory ? FileType::Directory : FileType::File) ||
-        (directory && writable && !reference.CanWrite())) {
+    if ((entry_type && reference.Type() != *entry_type) ||
+        (reference.Type() == FileType::Directory && writable && !reference.CanWrite())) {
       return std::nullopt;
     }
     return reference;

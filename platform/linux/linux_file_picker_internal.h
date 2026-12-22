@@ -12,7 +12,7 @@ namespace huxerui::detail {
 class FilePickerTransport;
 
 std::optional<FileReference>
-MakeLinuxFileReference(const File& file, bool directory = false, bool writable = true);
+MakeLinuxFileReference(const File& file, std::optional<FileType> entry_type = FileType::File, bool writable = true);
 
 std::string LinuxPortalParentWindow(unsigned long window);
 

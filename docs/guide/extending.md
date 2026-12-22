@@ -77,6 +77,10 @@ Do not retain the extension in deferred callbacks; pass `UseEvents()` when an in
 
 `PrepareGeometry(ViewNode&, TextMeasurer&)` runs after layout/presentation geometry settles and before paint recording: compute text metrics or `TextLayout` (use `Layout` instead when text affects measurement), convert local-to-window coordinates for window services like `Popup`, and return the changed `PaintInvalidation` phases (`ViewNode::Bounds()` returns full bounds; `ContentBounds()` excludes resolved `Padding`; paint callbacks always draw in node-local coordinates).
 
+To replace recorded paint, override `PaintInterceptScope()` with `PaintScope::Self` or `PaintScope::Subtree` and implement `InterceptPaint(ViewNode&, PaintInterceptContext&)`. Read only the original drawings you need. Use `ReplaceContent()` or `ReplaceForeground()` for one phase, or `ReplaceSubtree()` to draw a whole branch as one block. The last applicable interceptor wins. Layout, hit testing, focus, and accessibility stay unchanged.
+
+For animation, cache derived geometry on the target with `ViewNode::Cache<T>()` and check `IsSourceDirty()` along with your own settings. Call `InvalidateInterceptedPaint()` when the effect changes. If the current target can keep its last paint result, call `TryReuse()` before starting a replacement and return on success. See the [marked branch example](../design/paint-interception.md#example) and [invalidation rules](../design/paint-interception.md#invalidation-and-reuse).
+
 Self-drawn controls can publish virtual accessibility children in `BuildSemantics(SemanticBuilder&)` with `AddChild(local_id, bounds, semantics, enabled)`, `AddAction`, and `AddCustomAction` (keeping `local_id` stable, matching actual input availability, and calling `InvalidateSemantics()` on changes). Custom editors expose their `TextInputClient` via `GetTextInputClient()` on a focusable node, optionally returning `SoftwareKeyboardPolicy::Manual` and calling protected `ShowKeyboard()`/`HideKeyboard()` from UI-thread input or focus callbacks.
 
 ## Paint commands

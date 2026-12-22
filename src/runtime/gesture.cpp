@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "gesture_internal.h"
+#include "io/file_internal.h"
 #include "mounted_node_internal.h"
 
 namespace huxerui {
@@ -55,6 +56,23 @@ void Validate(const DragGesture& gesture) {
   if (gesture.minimum_press_duration.has_value() && !FiniteNonnegative(*gesture.minimum_press_duration)) {
     throw std::invalid_argument("HuxerUI drag press duration must be finite and nonnegative");
   }
+}
+
+template <class T>
+std::shared_ptr<const detail::DragFiles> MakeDragFiles(std::vector<T> entries) {
+  if (entries.empty()) throw std::invalid_argument("HuxerUI file drag requires at least one entry");
+  if constexpr (std::same_as<T, FilePromise>) {
+    for (const auto& file : entries) {
+      if (!detail::IsValidReferenceChildName(file.name) || file.name.find(':') != std::string::npos || !file.write) {
+        throw std::invalid_argument("HuxerUI file promise requires a single filename and a writer");
+      }
+      if (file.mime_type.find('*') != std::string::npos) {
+        throw std::invalid_argument("HuxerUI promised MIME type cannot contain wildcards");
+      }
+      if (!file.mime_type.empty()) detail::ValidateFileTypeFilter({}, {file.mime_type});
+    }
+  }
+  return std::make_shared<const detail::DragFiles>(detail::DragFiles{std::move(entries)});
 }
 
 class MultiTapExtension;
@@ -772,6 +790,7 @@ private:
     capability_.payload_type = source.payload_type_;
     capability_.payload = source.payload_;
     capability_.preview = source.preview_;
+    capability_.files = source.files_;
     capability_.scope = source.scope_;
   }
 
@@ -838,11 +857,47 @@ DragSource::DragSource(std::type_index payload_type, std::shared_ptr<const void>
   Validate(gesture_);
 }
 
+DragSource::DragSource(std::shared_ptr<const detail::DragFiles> files, DragGesture gesture)
+    : gesture_(std::move(gesture)), files_(std::move(files)) {
+  Validate(gesture_);
+  std::visit([this](const auto& entries) {
+    payload_type_ = typeid(entries);
+    payload_ = std::shared_ptr<const void>(files_, &entries);
+  }, files_->entries);
+}
+
+DragSource DragSource::FromFiles(std::vector<File> files, DragGesture gesture) {
+  return DragSource(MakeDragFiles(std::move(files)), std::move(gesture));
+}
+
+DragSource DragSource::FromFiles(std::vector<FileReference> files, DragGesture gesture) {
+  return DragSource(MakeDragFiles(std::move(files)), std::move(gesture));
+}
+
+DragSource DragSource::FromFiles(std::vector<FilePromise> files, DragGesture gesture) {
+  return DragSource(MakeDragFiles(std::move(files)), std::move(gesture));
+}
+
 DragSource&& DragSource::Scope(DragDropScope scope) && {
   if (scope != DragDropScope::Window && scope != DragDropScope::Application) {
     throw std::invalid_argument("HuxerUI invalid drag-and-drop scope");
   }
   scope_ = scope;
+  return std::move(*this);
+}
+
+DragSource&& DragSource::OfferFiles(std::vector<File> files) && {
+  files_ = MakeDragFiles(std::move(files));
+  return std::move(*this);
+}
+
+DragSource&& DragSource::OfferFiles(std::vector<FileReference> files) && {
+  files_ = MakeDragFiles(std::move(files));
+  return std::move(*this);
+}
+
+DragSource&& DragSource::OfferFiles(std::vector<FilePromise> files) && {
+  files_ = MakeDragFiles(std::move(files));
   return std::move(*this);
 }
 

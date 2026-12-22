@@ -478,7 +478,7 @@ return CardView(card)
     });
 ```
 
-Call `Scope(DragDropScope::Application)` on both `DragSource` and `DropTarget` for primary-button cross-window dragging on Windows, macOS, and Linux (`DragDropResult::released_outside_application` reports confirmed outside releases where supported, such as Windows). For external files from the OS, use [FileDropTarget](files.md#receiving-dropped-files). See [Gestures Design](../design/gestures.md) and [Drag and Drop Design](../design/drag-and-drop.md).
+Call `Scope(DragDropScope::Application)` on both `DragSource` and `DropTarget` for primary-button cross-window dragging on Windows, macOS, and Linux (`DragDropResult::released_outside_application` reports confirmed outside releases where supported, such as Windows). To offer copies to the OS, use [DragSource::FromFiles or OfferFiles](files.md#dragging-files-out). For incoming files, use [FileDropTarget](files.md#receiving-dropped-files). See [Gestures Design](../design/gestures.md) and [Drag and Drop Design](../design/drag-and-drop.md).
 
 ## TextField
 

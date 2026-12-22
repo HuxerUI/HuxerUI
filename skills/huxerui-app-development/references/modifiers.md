@@ -6,7 +6,7 @@
 - Custom reusable modifier bundles can implement `ConfigurableModifier` (`void Configure(ModifierContext&) const`, calling `context.Apply(...)` and `context.GetEnvironment<T>()`) without writing a `NodeExtension`.
 - `.On<Key>(handler)`: typed event binding (`.OnClick`, `.OnChanged`, `.OnSubmitted` are shorthands).
 - `.Key(value)`: reconciliation identity among siblings.
-- `.LayoutValue<Key>(value)`: typed immediate parent-child metadata for custom `Layout`s only.
+- `.LayoutValue<Key>(value)` attaches typed metadata for the parent layout. A [paint interceptor](#paint-interception) can also read a marker directly from the target node.
 - Component-specific fluent methods configure only that component.
 
 ## Built-in modifier catalog
@@ -54,18 +54,53 @@ return Column {
 
 ## Node extensions
 
-Use a retained modifier with `NodeExtension` only when behavior needs mounted lifetime, frame progression, pointer/key/focus input, final presentation geometry, extra paint, or custom semantics. Prefer simpler mechanisms first: `Indication`/animation/theme for visuals, typed events for output, built-in or custom `Layout`/`VirtualLayout` for geometry, `Lifecycle` for mount/unmount, `TaskScope` for async work, `PlatformModule` for native services, `PlatformView` for native controls.
+Use a retained modifier with `NodeExtension` only when behavior needs mounted lifetime, frame progression, pointer/key/focus input, final presentation geometry, extra paint, paint interception, or custom semantics. Prefer simpler mechanisms first: `Indication`/animation/theme for visuals, typed events for output, built-in or custom `Layout`/`VirtualLayout` for geometry, `Lifecycle` for mount/unmount, `TaskScope` for async work, `PlatformModule` for native services, `PlatformView` for native controls.
 
 An app-side modifier spec exposes nested `Extension` with `Extension(ViewNode&, const Spec&)` and `Update(ViewNode&, const Spec&)`:
 
 - `Update`: apply compatible spec changes without resetting unrelated retained state. Make specs equality-comparable so reconciliation skips no-op updates.
-- `OnFrame`: advance animation and return `FrameResult` (`needs_frame`, `wake_after` for timed wakeups, optional `presentation_transform`). Schedule frames only while active; returning `needs_frame` does not invalidate cached paint—call protected `InvalidatePaint()` when visual state changes.
+- In `OnFrame`, advance animation and return `FrameResult` (`needs_frame`, `wake_after` for timed wakeups, optional `presentation_transform`). Schedule frames only while active and [invalidate the affected paint](performance-and-recomposition.md#animation-paint-and-gpu-efficiency) separately.
 - `PrepareGeometry(ViewNode&, TextMeasurer&)`: runs after final transforms and before paint. Borrow `TextMeasurer` synchronously (store metrics, not the measurer) and return exact changed `PaintInvalidation` phases. Text affecting measurement belongs in `Layout`.
 - `PaintBehindContent` / `PaintAboveContent`: emit platform-neutral paint in node-local coordinates. Use [mounted coordinate APIs](layout-and-ui.md#mounted-coordinate-spaces) for window geometry.
 - Input hooks (`OnInteraction`, hit-test, pointer returning `PointerResult::{Ignored, Observe, Handled, Capture, CancelTarget}`, `HoverHitTest`/`OnHover`/`HoverWhenDisabled`, focus, `OnKey`, Back, nested scroll `OnPreScroll`/`OnPostScroll`/`OnPreFling`/`OnPostFling`/`OnScrollActivity`, plus protected `ShowKeyboard()`/`HideKeyboard()`): implement only owned hooks and full cancel/termination paths. Prefer `ViewEvents::Hover` for app hover. `OnKey` runs after `KeyIntercept` and text input, before `KeyDown`/`KeyUp` (return `true` to consume).
 - `BuildSemantics` / `OnSemanticAction`: call `InvalidateSemantics()` when retained semantic state changes; see [SemanticBuilder](text-input-and-semantics.md#semantics) for virtual children.
 - `GetTextInputClient` / `GetTextSelectionClient`: only for genuine custom text editors.
 - Never retain raw `ViewNode*`, child refs, or borrowed native objects past their callback lifetime.
+
+### Paint interception
+
+Use `PaintBehindContent()` and `PaintAboveContent()` to add drawing to the declaring node. Use `InterceptPaint()` to inspect or replace a target's existing drawing after layout. The target is the `ViewNode&` argument. `context.Root()` is the node declaring the interceptor.
+
+- Return `PaintScope::Self` or `PaintScope::Subtree` from `PaintInterceptScope()`. The last applicable interceptor wins for each target. A local `Self` overrides only that node, and `None` leaves the selection unchanged. Interceptors never chain.
+- Borrow `OriginalContent()` and `OriginalForeground()` only as needed during the callback. For a `DrawTextCommand`, `TextLineBounds(drawing, index)` returns displayed line rectangles before surrounding transforms and clips.
+- `ReplaceContent()` draws before children and `ReplaceForeground()` draws after them. Untouched phases keep their originals. Use `ReplaceSubtree()` alone to draw one replacement and skip descendant painting, including nested interceptors. Balance clips and transforms. The SDK finishes the recording.
+- Cache derived geometry in the target's `Cache<T>()`. Rebuild it when `IsSourceDirty()` is true or your geometry settings change. Advance a subtree animation once in the declaring extension's `OnFrame()` and call `InvalidateInterceptedPaint()` when the effect changes.
+- If the effect still looks the same on this target, call `TryReuse()` before starting a replacement. On success, return immediately to keep this node's last committed paint result, including whether to draw its children.
+
+Apply `.With(PreviewBlocks{})` to a container and `.LayoutValue<PreviewBlocks::Block>(true)` to each branch that should appear as a single rounded block.
+
+```cpp
+struct PreviewBlocks {
+  struct Block {
+    using Value = bool;
+  };
+
+  struct Extension final : NodeExtension {
+    Extension(ViewNode&, const PreviewBlocks&) {}
+
+    void Update(ViewNode&, const PreviewBlocks&) {}
+
+    PaintScope PaintInterceptScope() const noexcept override { return PaintScope::Subtree; }
+
+    void InterceptPaint(ViewNode& node, PaintInterceptContext& context) const override {
+      if (!node.LayoutValueOr<Block>(false) || context.TryReuse()) return;
+      context.ReplaceSubtree().DrawRect(node.Bounds(), Color::Rgb(220, 225, 232), node.ResolvedCornerRadii());
+    }
+  };
+};
+```
+
+Replaced nodes keep their layout and mounted state. Handle hit testing, focus, IME, and accessibility separately. Visually hidden controls can still receive input and expose semantic values.
 
 ### Typed output
 

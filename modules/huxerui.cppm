@@ -168,6 +168,7 @@ export namespace huxerui {
     using huxerui::FileOpenMode;
     using huxerui::FilePicker;
     using huxerui::FilePickerFilter;
+    using huxerui::FilePromise;
     using huxerui::FileReference;
     using huxerui::FileType;
     using huxerui::FileWriteMode;
@@ -324,6 +325,7 @@ export namespace huxerui {
     using huxerui::PagerEvents;
     using huxerui::PaintCommand;
     using huxerui::PaintContext;
+    using huxerui::PaintInterceptContext;
     using huxerui::Path;
     using huxerui::PathFillRule;
     using huxerui::Permission;

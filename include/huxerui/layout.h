@@ -234,6 +234,9 @@ public:
   /// or hit testing. It is neither a visible clip nor the union of child bounds, and does not subtract Border width.
   virtual Rect ContentBounds() const noexcept = 0;
 
+  /// Returns the current outer surface radii fitted to Bounds(), including size-dependent corners.
+  virtual CornerRadii ResolvedCornerRadii() const noexcept = 0;
+
   /// Returns the node's layout origin in its parent's local DIPs, before presentation transforms.
   virtual Point LayoutOffset() const noexcept = 0;
 

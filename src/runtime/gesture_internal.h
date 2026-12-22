@@ -117,10 +117,44 @@ public:
   virtual const DragEvent& CurrentEvent() const noexcept = 0;
 };
 
+/// Immutable per declaration. FromFiles aliases the vector as the typed payload without copying it.
+struct DragFiles {
+  std::variant<std::vector<File>, std::vector<FileReference>, std::vector<FilePromise>> entries;
+
+  const std::vector<FilePromise>* Promises() const noexcept {
+    return std::get_if<std::vector<FilePromise>>(&entries);
+  }
+
+  /// Returns paths only if every entry has a local path. Never reads or copies file contents.
+  std::optional<std::vector<File>> LocalPaths() const;
+};
+
+/// Writes one promised file independently of its source view.
+class FilePromiseWriter final : public std::enable_shared_from_this<FilePromiseWriter> {
+public:
+  using Completion = std::function<void(std::optional<File>)>;
+
+  explicit FilePromiseWriter(FilePromise promise);
+  ~FilePromiseWriter();
+
+  /// Safe on provider threads. Requests without a destination share one staging write and cache success or failure.
+  /// Each supplied destination gets a separate write. The receiver owns it and the SDK never removes it.
+  void Request(Completion completion, std::optional<File> destination = {});
+
+private:
+  TaskScope tasks_;
+  FilePromise promise_;
+  std::optional<File> temporary_directory_;
+  std::optional<File> result_;
+  std::vector<Completion> waiting_;
+  bool finished_ = false;
+};
+
 struct DragSourceCapability {
   std::type_index payload_type = typeid(void);
   std::shared_ptr<const void> payload;
   std::function<View()> preview;
+  std::shared_ptr<const DragFiles> files;
   DragDropScope scope = DragDropScope::Window;
 };
 
@@ -242,8 +276,17 @@ class WindowDrag final : public std::enable_shared_from_this<WindowDrag> {
 public:
   ~WindowDrag() = default;
 
+  /// Joins a host-initiated lift to the original pointer recognizer without starting a second drag.
+  static std::shared_ptr<WindowDrag> Lift(UiWindow& window, std::int64_t pointer_id);
+
   /// Reports whether the source is live and the drag can still accept receiver updates.
   bool Active() const noexcept;
+
+  const std::shared_ptr<const DragFiles>& Files() const noexcept { return files_; }
+
+  bool CanCrossWindows() const noexcept { return can_cross_windows_; }
+
+  std::int64_t PointerId() const noexcept { return drag_.pointer_id; }
 
   /// Updates the receiver on pointer enter or motion. Position is in the receiving window's logical coordinates.
   /// Returns true when a compatible target accepts the payload at that position.
@@ -262,12 +305,15 @@ public:
   /// Ended with dropped set to false. Report a release outside the application only when the platform confirms it.
   void Finish(bool canceled, bool released_outside_application = false);
 
+  /// A system copy result can also describe our own typed drop. Never report both.
+  void FinishCopy();
+
   /// Registers a nonthrowing callback to stop platform delivery if HuxerUI cancels the drag before a drop commits.
   void SetPlatformCancel(std::function<void()> cancel);
 
 private:
   WindowDrag(const std::shared_ptr<UiExecutionState>& source, const DragDropSession& drag,
-             std::function<View()> preview, std::shared_ptr<const Environment> environment);
+             const DragSourceCapability& capability, std::shared_ptr<const Environment> environment);
 
   bool UpdateReceiver(UiWindow& window, Point position, bool moved);
 
@@ -288,6 +334,7 @@ private:
   DragEvent drag_;
   std::type_index payload_type_;
   std::shared_ptr<const void> payload_;
+  std::shared_ptr<const DragFiles> files_;
   std::function<View()> preview_;
   std::shared_ptr<const Environment> environment_;
   Point grab_offset_;
@@ -295,8 +342,11 @@ private:
   std::optional<ActiveDropTarget> target_;
   std::optional<LayerId> preview_layer_;
   std::function<void()> cancel_platform_;
+  bool lifted_ = false;
+  bool can_cross_windows_;
   bool active_ = true;
   bool dropped_ = false;
+  bool dropped_externally_ = false;
 
   friend class PointerInteraction;
 };

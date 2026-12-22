@@ -1,10 +1,12 @@
 #include "runtime_test_support.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -22,11 +24,21 @@ public:
   }
 
   bool BeginApplicationDrag(std::shared_ptr<detail::WindowDrag> operation) override {
+    if (!accept_transport) return false;
     drag = std::move(operation);
     return true;
   }
 
+  void StartMouseDrag() {
+    HandlePointerEvent({PointerEventType::Down, 7, {12.0F, 22.0F}, PointerDeviceKind::Mouse,
+                        PointerButton::Primary, PointerButton::Primary});
+    HandlePointerEvent({PointerEventType::Move, 7, {39.0F, 22.0F}, PointerDeviceKind::Mouse,
+                        PointerButton::None, PointerButton::Primary});
+  }
+
   void Detach() { huxerui::UiWindow::Retire(); }
+
+  bool accept_transport = true;
 
   std::shared_ptr<detail::WindowDrag> drag;
 };
@@ -338,6 +350,216 @@ TEST_CASE("Typed drag-and-drop preserves source and target lifecycle order") {
   REQUIRE(drag_drop_completed);
 }
 
+TEST_CASE("File drag rejects empty batches and invalid promises at declaration") {
+  REQUIRE_THROWS_AS(DragSource::FromFiles(std::vector<File>{}), std::invalid_argument);
+  REQUIRE_THROWS_AS(DragSource(1).OfferFiles(std::vector<FileReference>{}), std::invalid_argument);
+  REQUIRE_THROWS_AS(DragSource::FromFiles(std::vector<FilePromise>{}), std::invalid_argument);
+  FilePromise promise{.name = "file.txt", .mime_type = "text/plain", .write = {}};
+  REQUIRE_THROWS_AS(DragSource::FromFiles({promise}), std::invalid_argument);
+  promise.write = [](File) -> Task<IoResult<void>> { co_return IoResult<void>::Success(); };
+  for (const auto& name : {"", ".", "..", "../name", "a/b", "a\\b", "C:other"}) {
+    promise.name = name;
+    REQUIRE_THROWS_AS(DragSource(1).OfferFiles({promise}), std::invalid_argument);
+  }
+  promise.name = "说明.txt";
+  for (const auto& mime : {"unknown", "image/*", "a/b/c"}) {
+    promise.mime_type = mime;
+    REQUIRE_THROWS_AS(DragSource::FromFiles({promise}), std::invalid_argument);
+  }
+}
+
+TEST_CASE("File drag distinguishes typed delivery, external copy, rejection and cancellation") {
+  DragTestPlatform source;
+  DragTestPlatform target;
+  Application application([]() -> View { return {}; }, {.show_debug_overlay = false});
+  RuntimeLifetime lifetime(application, source);
+  std::vector<DragDropResult> results;
+  int writes = 0;
+  int canceled = 0;
+  int received = 0;
+  FilePromise promise{.name = "draft.txt", .mime_type = "text/plain", .write = [&](File) -> Task<IoResult<void>> {
+    ++writes;
+    co_return IoResult<void>::Success();
+  }};
+  target.Attach(source, [] {
+    return Text("target").With(Frame{100.0F, 60.0F}, DropTarget::Accepts<int>().Scope(DragDropScope::Application));
+  });
+  source.Attach(source, [&] {
+    return Text("source").With(Frame{100.0F, 60.0F}, DragSource(42).OfferFiles({promise}), DropTarget::Accepts<int>())
+        .On<DropEvents<int>::Dropped>([&](int value, const auto&) { received = value; })
+        .On<DragSourceEvents::Ended>([&](const auto& result) { results.push_back(result); })
+        .On<DragSourceEvents::Canceled>([&](const auto&) { ++canceled; });
+  });
+  source.StartMouseDrag();
+  REQUIRE(source.drag);
+  REQUIRE(source.drag->Files()->Promises()->front().name == "draft.txt");
+  REQUIRE_FALSE(source.drag->Move(target, {16, 20}));
+  REQUIRE_FALSE(source.drag->Drop(target, {16, 20}));
+  SECTION("same window drop wins over a system copy result") {
+    REQUIRE(source.drag->Drop(source, {16, 20}));
+    source.drag->FinishCopy();
+    REQUIRE(received == 42);
+    REQUIRE(results.size() == 1);
+    REQUIRE(results.front().dropped);
+    REQUIRE_FALSE(results.front().dropped_externally);
+  }
+  SECTION("external acceptance is terminal") {
+    source.drag->FinishCopy();
+    source.drag->Finish(false, true);
+    REQUIRE(results.size() == 1);
+    REQUIRE(results.front().dropped);
+    REQUIRE(results.front().dropped_externally);
+    REQUIRE_FALSE(results.front().released_outside_application);
+    REQUIRE(received == 0);
+  }
+  SECTION("unaccepted release") {
+    source.drag->Finish(false);
+    REQUIRE(results.size() == 1);
+    REQUIRE_FALSE(results.front().dropped);
+    REQUIRE_FALSE(results.front().dropped_externally);
+  }
+  SECTION("explicit cancellation") {
+    source.drag->Finish(true);
+    REQUIRE(canceled == 1);
+    REQUIRE(results.empty());
+  }
+  REQUIRE(writes == 0);
+  target.Detach();
+  source.Detach();
+}
+
+TEST_CASE("File drag factory preserves exact vector type and falls back without host transport") {
+  const bool host = GENERATE(false, true);
+  DragTestPlatform source;
+  source.accept_transport = host;
+  Application application([]() -> View { return {}; }, {.show_debug_overlay = false});
+  RuntimeLifetime lifetime(application, source);
+  const std::vector<File> files{File("folder"), File("file.txt")};
+  std::vector<File> received;
+  source.Attach(source, [&] {
+    return Text("source").With(
+        Frame{100.0F, 60.0F}, DragSource::FromFiles(files), DropTarget::Accepts<std::vector<File>>()
+    )
+        .On<DropEvents<std::vector<File>>::Dropped>([&](const auto& value, const auto&) { received = value; });
+  });
+  source.StartMouseDrag();
+  if (host) {
+    REQUIRE(source.drag);
+    REQUIRE(source.drag->Files()->LocalPaths() == files);
+    REQUIRE(source.drag->Drop(source, {30, 20}));
+    source.drag->FinishCopy();
+  } else {
+    REQUIRE_FALSE(source.drag);
+    source.HandlePointerEvent({PointerEventType::Up, 7, {30, 20}, PointerDeviceKind::Mouse, PointerButton::Primary});
+  }
+  REQUIRE(received == files);
+  source.Detach();
+}
+
+TEST_CASE("File drag lift takes over one pending or recognized touch and survives pointer cancellation") {
+  const bool recognized = GENERATE(false, true);
+  DragTestPlatform source;
+  source.accept_transport = false;
+  Application application([]() -> View { return {}; }, {.show_debug_overlay = false});
+  RuntimeLifetime lifetime(application, source);
+  int starts = 0;
+  int ends = 0;
+  source.Attach(source, [&] {
+    return Text("entry").With(Frame{100.0F, 60.0F}, DragSource::FromFiles({File("draft")}))
+        .On<DragSourceEvents::Started>([&](const auto&) { ++starts; })
+        .On<DragSourceEvents::Ended>([&](const auto&) { ++ends; });
+  });
+  source.HandlePointerEvent({PointerEventType::Down, 9, {20, 20}, PointerDeviceKind::Touch});
+  if (recognized) source.HandlePointerEvent({PointerEventType::Move, 9, {40, 20}, PointerDeviceKind::Touch});
+  auto lifted = detail::WindowDrag::Lift(source, 9);
+  REQUIRE(lifted);
+  REQUIRE_FALSE(detail::WindowDrag::Lift(source, 9));
+  source.HandlePointerEvent({PointerEventType::Cancel, 9, {40, 20}, PointerDeviceKind::Touch});
+  REQUIRE(lifted->Active());
+  lifted->FinishCopy();
+  REQUIRE(starts == 1);
+  REQUIRE(ends == 1);
+  source.Detach();
+}
+
+TEST_CASE("File promise coalesces reads, outlives its source and cleans only its own directory") {
+  struct Platform final : TestPlatform {
+    std::optional<AppDirectories> CreateAppDirectories() override {
+      const File root(std::filesystem::temp_directory_path().u8string());
+      return AppDirectories{std::nullopt, root, root, root};
+    }
+  } platform;
+  Application application([]() -> View { return {}; }, {.show_debug_overlay = false});
+  RuntimeLifetime lifetime(application, platform);
+  int calls = 0;
+  std::vector<std::optional<File>> deliveries;
+  enum class Outcome { Success, Exception, Failure, MissingFile };
+  const auto outcome = GENERATE(Outcome::Success, Outcome::Exception, Outcome::Failure, Outcome::MissingFile);
+  auto writer = std::make_shared<detail::FilePromiseWriter>(FilePromise{
+      .name = "draft.txt",
+      .mime_type = "text/plain",
+      .write = [&](File file) -> Task<IoResult<void>> {
+        ++calls;
+        if (outcome == Outcome::Exception) throw std::runtime_error("export failed");
+        if (outcome == Outcome::MissingFile) co_return IoResult<void>::Success();
+        if (outcome == Outcome::Failure || !file.WriteString("hello")) {
+          co_return IoResult<void>::Failure({IoErrorCode::Io, "write"});
+        }
+        co_return IoResult<void>::Success();
+      },
+  });
+  auto receive = [&](std::optional<File> file) { deliveries.push_back(std::move(file)); };
+  std::thread provider([&] { writer->Request(receive); });
+  provider.join();
+  writer->Request(receive);
+  REQUIRE(calls == 0);
+  platform.RunPlatformModuleTasks();
+  writer->Request(receive);
+  platform.RunPlatformModuleTasks();
+  REQUIRE(calls == 1);
+  REQUIRE(deliveries.size() == 3);
+  REQUIRE(deliveries[0] == deliveries[1]);
+  REQUIRE(deliveries[0] == deliveries[2]);
+  REQUIRE(deliveries.front().has_value() == (outcome == Outcome::Success));
+  if (outcome == Outcome::Success) {
+    const auto file = *deliveries.front();
+    REQUIRE(file.Name() == "draft.txt");
+    REQUIRE(file.ReadString().Value() == "hello");
+    writer.reset();
+    REQUIRE_FALSE(file.Exists());
+  }
+}
+
+TEST_CASE("File promise releases queued and suspended readers when the application retires") {
+  const bool start = GENERATE(false, true);
+  TestPlatform platform;
+  Application application([]() -> View { return {}; }, {.show_debug_overlay = false});
+  int calls = 0;
+  int failures = 0;
+  std::shared_ptr<detail::FilePromiseWriter> writer;
+  auto receive = [&](std::optional<File> result) { if (!result) ++failures; };
+  {
+    RuntimeLifetime lifetime(application, platform);
+    writer = std::make_shared<detail::FilePromiseWriter>(FilePromise{
+        .name = "delayed.txt",
+        .write = [&](File) -> Task<IoResult<void>> {
+          ++calls;
+          co_await Delay(std::chrono::seconds(30));
+          co_return IoResult<void>::Success();
+        },
+    });
+    writer->Request(receive, File("first.txt"));
+    writer->Request(receive, File("second.txt"));
+    if (start) platform.RunPlatformModuleTasks();
+    REQUIRE(calls == (start ? 2 : 0));
+    REQUIRE(failures == 0);
+  }
+  REQUIRE(failures == 2);
+  writer->Request(receive);
+  platform.RunPlatformModuleTasks();
+  REQUIRE(failures == 3);
+}
+
 TEST_CASE("Application-scoped drag routes typed events between live windows") {
   DragTestPlatform source;
   DragTestPlatform target;
@@ -378,10 +600,7 @@ TEST_CASE("Application-scoped drag routes typed events between live windows") {
 
   const auto start_drag = [&] {
     source.drag.reset();
-    source.HandlePointerEvent({PointerEventType::Down, 7, {12.0F, 22.0F}, PointerDeviceKind::Mouse,
-                               PointerButton::Primary, PointerButton::Primary});
-    source.HandlePointerEvent({PointerEventType::Move, 7, {39.0F, 22.0F}, PointerDeviceKind::Mouse,
-                               PointerButton::None, PointerButton::Primary});
+    source.StartMouseDrag();
     REQUIRE(source.drag);
   };
   start_drag();

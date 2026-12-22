@@ -3992,6 +3992,10 @@ bool UiWindow::Reconcile(std::unique_ptr<detail::MountedNode>& mounted, const st
     disabled = previous;
   }
   bool layout_changed = !LayoutInputsEqual(*mounted, compiled);
+  if (layout_changed && mounted->paint_interception_cache) {
+    // Layout metadata can change a library's replacement without changing either original drawing.
+    mounted->paint_interception_cache->interceptor_id = 0;
+  }
   if (!ContentPaintInputsEqual(*mounted, compiled)) {
     mounted->content_paint_dirty = true;
   }

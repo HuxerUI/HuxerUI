@@ -25,6 +25,10 @@ public:
   /// after Shutdown. The Win32 endpoint thread executes delivered callbacks.
   UiThreadDispatcher Bind() const;
 
+  /// Returns a borrowed handle to the dispatcher's message-only window for synchronous OLE requests.
+  /// Use it only on the application thread. Shutdown() invalidates the handle.
+  HWND Endpoint() const noexcept;
+
   /// Opens and wakes queued delivery on the endpoint thread after shared application installation has succeeded.
   void Start();
 

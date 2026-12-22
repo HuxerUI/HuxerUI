@@ -16,6 +16,7 @@
 
 #include "io/file_internal.h"
 #include "macos_file_internal.h"
+#include "runtime/gesture_internal.h"
 
 namespace huxerui::test {
 
@@ -96,6 +97,51 @@ void ResetMacFileReferenceState() {
 }
 
 } // namespace
+
+TEST_CASE("Mac file drags preserve file URLs and write each promised destination on demand") {
+  @autoreleasepool {
+    TemporaryDirectory temporary;
+    const File folder = temporary.Child("folder");
+    const File file = temporary.Child("entry.txt");
+    REQUIRE(folder.CreateDirectory());
+    REQUIRE(file.WriteString("entry"));
+    detail::DragFiles paths{std::vector<File>{file, folder}};
+    auto* items = detail::MacDragItems(&paths, NSZeroPoint);
+    REQUIRE(items.count == 2);
+    REQUIRE([[(NSURL*)items[0].item path] isEqual:temporary.ChildURL(@"entry.txt").path]);
+    REQUIRE([(NSURL*)items[1].item hasDirectoryPath]);
+
+    TestPlatform platform;
+    Application application([]() -> View { return {}; }, {.show_debug_overlay = false});
+    RuntimeLifetime lifetime(application, platform);
+    int writes = 0;
+    detail::DragFiles promised{std::vector<FilePromise>{{
+        .name = "draft.txt",
+        .write = [&](File destination) -> Task<IoResult<void>> {
+          ++writes;
+          if (destination.WriteString("draft")) co_return IoResult<void>::Success();
+          co_return IoResult<void>::Failure({IoErrorCode::Io, "export failed"});
+        },
+    }}};
+    auto* provider = (NSFilePromiseProvider*)detail::MacDragItems(&promised, NSZeroPoint).firstObject.item;
+    REQUIRE([provider isKindOfClass:NSFilePromiseProvider.class]);
+    auto* delegate = provider.delegate;
+    REQUIRE([[delegate filePromiseProvider:provider fileNameForType:provider.fileType] isEqual:@"draft.txt"]);
+    REQUIRE(writes == 0);
+    __block int successes = 0;
+    for (NSString* name in @[@"first.txt", @"second.txt"]) {
+      [delegate filePromiseProvider:provider writePromiseToURL:temporary.ChildURL(name)
+                  completionHandler:^(NSError* error) {
+                    if (!error) ++successes;
+                  }];
+    }
+    platform.RunPlatformModuleTasks();
+    REQUIRE(successes == 2);
+    REQUIRE(writes == 2);
+    REQUIRE(temporary.Child("first.txt").ReadString().Value() == "draft");
+    REQUIRE(temporary.Child("second.txt").ReadString().Value() == "draft");
+  }
+}
 
 TEST_CASE("MacFileReferenceReadsImportsAndReplacesCoordinatedFiles") {
   @autoreleasepool {
@@ -281,9 +327,15 @@ TEST_CASE("MacFileDropRetainsReadOnlyReferencesAfterPasteboardAndPreparationRele
     ResetMacFileReferenceState();
     TemporaryDirectory temporary;
     REQUIRE(temporary.Child("dropped.txt").WriteString("payload"));
+    const auto folder = temporary.Child("project");
+    REQUIRE(folder.CreateDirectory());
+    REQUIRE(folder.Child("empty").CreateDirectory());
+    REQUIRE(folder.Child("子目录").CreateDirectory());
+    REQUIRE(folder.Child("子目录").Child("note.txt").WriteString("nested"));
 
     NSPasteboard* pasteboard = [NSPasteboard pasteboardWithUniqueName];
-    const bool written = [pasteboard writeObjects:@[temporary.ChildURL(@"dropped.txt")]];
+    NSArray* urls = @[temporary.ChildURL(@"dropped.txt"), temporary.ChildURL(@"project")];
+    const bool written = [pasteboard writeObjects:urls];
     auto preparation = detail::CaptureMacFileDrop(pasteboard);
     [pasteboard clearContents];
     [pasteboard releaseGlobally];
@@ -299,10 +351,29 @@ TEST_CASE("MacFileDropRetainsReadOnlyReferencesAfterPasteboardAndPreparationRele
     auto result = ready.get();
     cancel = {};
     REQUIRE(result.Succeeded());
-    REQUIRE(result.Value().size() == 1);
+    REQUIRE(result.Value().size() == 2);
     const FileReference reference = result.Value().front();
     REQUIRE(reference.Name() == "dropped.txt");
     REQUIRE_FALSE(reference.CanWrite());
+    REQUIRE(result->back().Type() == FileType::Directory);
+    REQUIRE_FALSE(result->back().CanWrite());
+    auto children = result->back().ListChildren();
+    result->clear();
+    REQUIRE(children.Succeeded());
+    REQUIRE(children->size() == 2);
+    for (const auto& child : children.Value()) {
+      REQUIRE_FALSE(child.CanWrite());
+      auto entries = child.ListChildren();
+      REQUIRE(entries.Succeeded());
+      if (child.Name() == "empty") {
+        REQUIRE(entries->empty());
+      } else {
+        REQUIRE(child.Name() == "子目录");
+        REQUIRE(entries->size() == 1);
+        REQUIRE_FALSE(entries->front().CanWrite());
+        REQUIRE(entries->front().ReadString().Value() == "nested");
+      }
+    }
 
     TestPlatform platform(DispatchToMainQueue);
     UiWindow runtime(MacFileReferenceApp, platform);

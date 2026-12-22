@@ -6,9 +6,11 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <vector>
 
-#include <huxerui/file.h>
 #include <huxerui/app.h>
+#include <huxerui/data.h>
+#include <huxerui/file.h>
 
 namespace huxerui {
 
@@ -31,7 +33,9 @@ private:
   Target* target_;
 };
 
-void RunWin32ApplicationDrag(const std::shared_ptr<WindowDrag>& drag, bool swapped_buttons);
+Bytes Win32FileList(const std::vector<File>& files);
+
+void RunWin32ApplicationDrag(const std::shared_ptr<WindowDrag>& drag, bool swapped_buttons, HWND dispatcher);
 
 AppDirectories
 ResolveWin32AppDirectories(std::wstring_view executable_path, std::wstring_view local_app_data);
@@ -41,8 +45,9 @@ CreateWin32AppDirectories(std::wstring_view executable_path, std::wstring_view l
 
 AppDirectories CreateWin32AppDirectories();
 
-std::optional<FileReference> MakeWin32FileReference(std::wstring_view platform_path,
-                                                                bool writable = true, bool directory = false);
+std::optional<FileReference> MakeWin32FileReference(
+    std::wstring_view platform_path, std::optional<FileType> entry_type = FileType::File, bool writable = true
+);
 
 std::shared_ptr<FilePickerTransport>
 CreateWin32FilePickerTransport(std::function<HWND()> window_provider, UiThreadDispatcher dispatch_to_ui_thread);
