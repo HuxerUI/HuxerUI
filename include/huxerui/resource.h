@@ -136,7 +136,7 @@ private:
 };
 
 /// A typed key for arbitrary packaged bytes with no implied text or image interpretation.
-/// UseRawResource() resolves it lazily; raw payload selection does not depend on Locale or display density.
+/// UseRawResource() selects a payload by Locale. Display density does not affect raw resources.
 /// Generated keys use resource_namespace::raw::name.
 class RawResource final : public ResourceId {
 public:
@@ -415,11 +415,18 @@ public:
   /// @throws std::logic_error If the resource lifetime, thread, or context is invalid.
   ResourceConfiguration Configuration() const;
 
-  /// Resolves a raw-resource identity without reading its payload.
+  /// Selects a raw resource using this call's effective Locale without reading its payload.
   /// @param resource Installed package raw-resource key.
   /// @return A lazy asset that can later open or read its own stream.
   /// @throws std::logic_error If the key is absent or the resource lifetime/thread is invalid.
   RawAsset GetRawResource(RawResource resource) const;
+
+  /// Selects a raw resource using an explicit configuration without observing composition.
+  /// @param resource Installed package raw-resource key.
+  /// @param configuration Snapshot whose locale selects the payload. Display scale is ignored.
+  /// @return A lazy asset bound to the selected payload even if the effective Locale later changes.
+  /// @throws std::logic_error If the key is absent or the resource lifetime/thread is invalid.
+  RawAsset GetRawResource(RawResource resource, const ResourceConfiguration& configuration) const;
 
   /// Resolves a packaged raster image with this call's effective resource configuration.
   /// @param resource Installed image key whose selected payload is raster data.
@@ -498,7 +505,7 @@ public:
   virtual std::optional<InputStream> OpenRead(std::string_view package_path) = 0;
 };
 
-/// Resolves a packaged raw-resource entry during composition without reading its payload.
+/// Observes the effective Locale during composition and selects a raw resource without reading its payload.
 /// @param resource Generated raw key in the installed package, such as app::raw::config_json.
 /// @return A lazy asset retaining the selected identity and metadata; repeated lookup reuses the lightweight value.
 /// @throws std::logic_error If composition has no resource service or the key is missing.

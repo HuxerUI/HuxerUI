@@ -49,7 +49,14 @@ struct Entry {
   float intrinsic_height = 0.0F;
   std::vector<std::byte> generated_payload{};
   std::string domain{};
+  std::size_t source_line = 0;
 };
+
+using VariantIdentity = std::tuple<EntryKind, std::string, std::string, std::string, float>;
+
+auto Identity(const Entry& entry) {
+  return std::tie(entry.kind, entry.domain, entry.key, entry.locale, entry.scale);
+}
 
 class Reader {
 public:
@@ -486,48 +493,29 @@ void ValidateNamespace(std::string_view value) {
   }
 }
 
-std::string NormalizeLocale(std::string value) {
-  std::replace(value.begin(), value.end(), '_', '-');
-  std::size_t start = 0;
-  std::size_t subtag = 0;
-  while (start < value.size()) {
-    const std::size_t end = value.find('-', start);
-    const std::size_t length = (end == std::string::npos ? value.size() : end) - start;
-    if (length == 0 || length > 8 ||
-        !std::ranges::all_of(std::string_view(value).substr(start, length), [](char character) {
-          return std::isalnum(static_cast<unsigned char>(character));
-        })) {
-      throw std::runtime_error("string catalog filename must be a valid BCP-47 locale or default.properties");
-    }
-    const bool script = subtag > 0 && length == 4 &&
-                        std::ranges::all_of(std::string_view(value).substr(start, length), [](char character) {
-                          return std::isalpha(static_cast<unsigned char>(character));
-                        });
-    const bool region =
-        subtag > 0 &&
-        ((length == 2 && std::ranges::all_of(
-                             std::string_view(value).substr(start, length),
-                             [](char character) { return std::isalpha(static_cast<unsigned char>(character)); }
-                         )) ||
-         (length == 3 && std::ranges::all_of(std::string_view(value).substr(start, length), [](char character) {
-            return std::isdigit(static_cast<unsigned char>(character));
-          })));
-    for (std::size_t index = start; index < start + length; ++index) {
-      value[index] = static_cast<char>(
-          region ? std::toupper(static_cast<unsigned char>(value[index]))
-                 : std::tolower(static_cast<unsigned char>(value[index]))
-      );
-    }
-    if (script) {
-      value[start] = static_cast<char>(std::toupper(static_cast<unsigned char>(value[start])));
-    }
-    ++subtag;
-    if (end == std::string::npos) {
-      break;
-    }
-    start = end + 1;
+void ValidateLocale(const std::string& tag) {
+  // A directory suffix is a single language tag, never a list of resource qualifiers.
+  std::string_view rest = tag;
+  const auto next = [&rest] {
+    const auto separator = rest.find('-');
+    const auto part = rest.substr(0, separator);
+    rest = separator == std::string_view::npos ? std::string_view{} : rest.substr(separator + 1);
+    return part;
+  };
+  const auto lower = [](char c) { return c >= 'a' && c <= 'z'; };
+  const auto upper = [](char c) { return c >= 'A' && c <= 'Z'; };
+  const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+  const auto language = next();
+  auto region = next();
+  if (region.size() == 4 && upper(region.front()) && std::ranges::all_of(region.substr(1), lower)) {
+    region = next();
   }
-  return value;
+  const bool valid_region = region.empty() || (region.size() == 2 && std::ranges::all_of(region, upper)) ||
+                            (region.size() == 3 && std::ranges::all_of(region, digit));
+  if (language.size() < 2 || language.size() > 3 || !std::ranges::all_of(language, lower) || !valid_region ||
+      !rest.empty() || tag.ends_with('-') || tag.find("--") != std::string::npos) {
+    throw std::runtime_error("invalid resource locale '" + tag + "', expected a tag such as zh, zh-Hant or zh-TW");
+  }
 }
 
 std::string Unquote(std::string value) {
@@ -583,6 +571,219 @@ std::vector<std::size_t> PlaceholderIndices(std::string_view value) {
   return result;
 }
 
+void ValidateVariants(std::vector<Entry>& entries) {
+  std::ranges::sort(entries, {}, Identity);
+  for (std::size_t index = 1; index < entries.size(); ++index) {
+    const auto& previous = entries[index - 1];
+    const auto& current = entries[index];
+    if (Identity(previous) == Identity(current)) {
+      const auto location = [](const Entry& entry) {
+        return Utf8PathString(entry.source_path) + (entry.source_line ? ":" + std::to_string(entry.source_line) : "");
+      };
+      throw std::runtime_error("duplicate resource variant: " + current.key + " in " + location(previous) +
+                               " and " + location(current));
+    }
+  }
+}
+
+void ValidateEntries(std::vector<Entry>& entries) {
+  // Both sorted roots and the merge map place the default first, then group densities by locale.
+  const Entry* base = nullptr;
+  const Entry* previous = nullptr;
+  std::map<std::string, std::pair<std::uint64_t, std::string>> payloads;
+  for (Entry& entry : entries) {
+    if (!base || base->kind != entry.kind || base->domain != entry.domain || base->key != entry.key) {
+      if (!entry.locale.empty()) {
+        throw std::runtime_error("localized resource requires a default entry: " + entry.key);
+      }
+      base = &entry;
+      previous = nullptr;
+    }
+    if (!entry.package_path.empty()) {
+      const auto [payload, inserted] = payloads.try_emplace(entry.package_path, entry.content_hash, entry.mime_type);
+      if (!inserted && payload->second != std::pair{entry.content_hash, entry.mime_type}) {
+        throw std::runtime_error("resource variants assign conflicting payloads to: " + entry.package_path);
+      }
+    }
+    if (entry.kind == EntryKind::Image) {
+      const auto is_vector = [](const Entry& image) { return image.mime_type == "application/x-huxerui-vector"; };
+      if (is_vector(*base) != is_vector(entry)) {
+        throw std::runtime_error("raster and vector variants must not share an image resource key: " + entry.key);
+      }
+      if (previous && previous->locale == entry.locale &&
+          (previous->intrinsic_width != entry.intrinsic_width ||
+           previous->intrinsic_height != entry.intrinsic_height)) {
+        throw std::runtime_error("image scale variants must have the same intrinsic logical size: " + entry.key);
+      }
+    } else if (entry.kind == EntryKind::String) {
+      const auto indices = PlaceholderIndices(entry.value);
+      if (entry.locale.empty()) {
+        if (!indices.empty() && indices.back() != indices.size() - 1) {
+          throw std::runtime_error("default localized string arguments must be contiguous from zero: " + entry.key);
+        }
+        entry.argument_count = static_cast<std::uint32_t>(indices.size());
+      } else {
+        if (!indices.empty() && indices.back() >= base->argument_count) {
+          throw std::runtime_error("localized string references an undeclared argument: " + entry.key);
+        }
+        entry.argument_count = base->argument_count;
+      }
+    }
+    previous = &entry;
+  }
+
+  std::map<std::tuple<std::string, EntryKind, std::string>, std::string> generated_identifiers;
+  for (const Entry& entry : entries) {
+    const std::string identifier = Identifier(entry.key.substr(entry.key.find('/') + 1));
+    const auto [found, inserted] =
+        generated_identifiers.try_emplace(std::tuple{entry.domain, entry.kind, identifier}, entry.key);
+    if (!inserted && found->second != entry.key) {
+      throw std::runtime_error(
+          "resource keys generate the same C++ identifier: " + found->second + " and " + entry.key
+      );
+    }
+  }
+}
+
+void CollectStrings(const std::filesystem::path& path, const std::string& domain, const std::string& locale,
+                    std::vector<Entry>& entries) {
+  if (path.extension() == ".txt") {
+    throw std::runtime_error("string catalog must use the .properties extension: " + path.string());
+  }
+  if (path.extension() != ".properties") {
+    return;
+  }
+  std::istringstream stream(ReadText(path));
+  std::string line;
+  std::size_t line_number = 0;
+  while (std::getline(stream, line)) {
+    ++line_number;
+    const std::string trimmed = Trim(line);
+    if (trimmed.empty() || trimmed.starts_with('#')) {
+      continue;
+    }
+    const std::size_t separator = trimmed.find('=');
+    if (separator == std::string::npos) {
+      throw std::runtime_error(path.string() + ':' + std::to_string(line_number) + ": expected key = value");
+    }
+    const std::string key = Trim(std::string_view(trimmed).substr(0, separator));
+    const std::string value = Unquote(Trim(std::string_view(trimmed).substr(separator + 1)));
+    if (key.empty()) {
+      throw std::runtime_error(path.string() + ':' + std::to_string(line_number) + ": key is empty");
+    }
+    const std::string validated_key = GenericPath(std::filesystem::path("strings") / PathFromUtf8(key));
+    if (validated_key != "strings/" + key) {
+      throw std::runtime_error("localized string key must be a normalized resource path: " + key);
+    }
+    PlaceholderIndices(value);
+    entries.push_back({
+        .kind = EntryKind::String,
+        .key = "strings/" + key,
+        .mime_type = "text/plain",
+        .locale = locale,
+        .value = value,
+        .source_path = path,
+        .domain = domain,
+        .source_line = line_number,
+    });
+  }
+}
+
+void CollectImage(std::filesystem::path relative, Entry entry, std::vector<Entry>& entries) {
+  std::string extension = relative.extension().string();
+  std::ranges::transform(extension, extension.begin(), [](unsigned char c) {
+    return static_cast<char>(std::tolower(c));
+  });
+  if (extension != ".png" && extension != ".jpg" && extension != ".jpeg" && extension != ".svg") {
+    return;
+  }
+  auto stem = Utf8PathString(relative.stem());
+  entry.kind = EntryKind::Image;
+  entry.scale = ImageScale(stem);
+  entry.key = "images/" + GenericPath(relative.parent_path() / PathFromUtf8(stem));
+  if (extension == ".svg") {
+    if (stem != Utf8PathString(relative.stem())) {
+      throw std::runtime_error("SVG image resources do not support density suffixes: " + entry.source_path.string());
+    }
+    auto compiled = CompileSvg(entry.source_path);
+    relative.replace_extension(".huxv");
+    entry.mime_type = "application/x-huxerui-vector";
+    entry.intrinsic_width = compiled.intrinsic_width;
+    entry.intrinsic_height = compiled.intrinsic_height;
+    entry.generated_payload = std::move(compiled.payload);
+    entry.content_hash = resource_format::ContentHash(entry.generated_payload);
+  } else {
+    const auto bytes = ReadBytes(entry.source_path);
+    const auto [width, height] = ImageSize(bytes);
+    entry.mime_type = MimeType(entry.source_path);
+    entry.pixel_width = width;
+    entry.pixel_height = height;
+    entry.intrinsic_width = static_cast<float>(width) / entry.scale;
+    entry.intrinsic_height = static_cast<float>(height) / entry.scale;
+    entry.content_hash = resource_format::ContentHash(bytes);
+  }
+  entry.package_path += GenericPath(relative);
+  entries.push_back(std::move(entry));
+}
+
+std::vector<Entry> Discover(const std::filesystem::path& root, const std::string& domain) {
+  if (!std::filesystem::is_directory(root)) {
+    throw std::runtime_error("resource root is not a directory: " + root.string());
+  }
+  ValidateNamespace(domain);
+  std::vector<Entry> entries;
+  for (const auto& directory : std::filesystem::directory_iterator(root)) {
+    if (!directory.is_directory()) {
+      continue;
+    }
+    const auto name = Utf8PathString(directory.path().filename());
+    const auto separator = name.find('-');
+    const auto kind = name.substr(0, separator);
+    if (kind != "images" && kind != "strings" && kind != "raw") {
+      continue;
+    }
+    std::string locale;
+    if (separator != std::string::npos) {
+      locale = name.substr(separator + 1);
+      ValidateLocale(locale);
+    }
+    const auto prefix = "huxerui/" + domain + "/" + name + "/";
+    for (const auto& file : std::filesystem::recursive_directory_iterator(directory.path())) {
+      if (!file.is_regular_file()) {
+        continue;
+      }
+      if (kind == "strings") {
+        CollectStrings(file.path(), domain, locale, entries);
+        continue;
+      }
+
+      const auto relative = std::filesystem::relative(file.path(), directory.path());
+      Entry entry;
+      entry.domain = domain;
+      entry.locale = locale;
+      entry.source_path = file.path();
+      entry.package_path = prefix;
+      if (kind == "images") {
+        CollectImage(relative, std::move(entry), entries);
+      } else {
+        const auto path = GenericPath(relative);
+        entry.kind = EntryKind::Raw;
+        entry.key = "raw/" + path;
+        entry.package_path += path;
+        entry.mime_type = MimeType(file.path());
+        entry.content_hash = resource_format::ContentHash(ReadBytes(file.path()));
+        entries.push_back(std::move(entry));
+      }
+    }
+  }
+  if (entries.empty()) {
+    throw std::runtime_error("resource root does not contain any supported resources: " + root.string());
+  }
+  // Check duplicates before another root can shadow them. A root may contain only overrides.
+  ValidateVariants(entries);
+  return entries;
+}
+
 void AppendU32(std::vector<std::byte>& bytes, std::uint32_t value) {
   for (unsigned shift = 0; shift < 32; shift += 8) {
     bytes.push_back(static_cast<std::byte>((value >> shift) & 0xFFU));
@@ -599,251 +800,6 @@ void AppendString(std::vector<std::byte>& bytes, std::string_view value) {
   for (char character : value) {
     bytes.push_back(static_cast<std::byte>(character));
   }
-}
-
-void CopyPayload(const Entry& entry, const std::filesystem::path& output) {
-  const std::filesystem::path destination = output / "package" / PathFromUtf8(entry.package_path);
-  if (!entry.generated_payload.empty()) {
-    WriteBytesIfChanged(destination, entry.generated_payload);
-    return;
-  }
-  std::filesystem::create_directories(destination.parent_path());
-  std::filesystem::copy_file(entry.source_path, destination, std::filesystem::copy_options::overwrite_existing);
-}
-
-void ValidateEntries(std::vector<Entry>& entries) {
-  std::ranges::sort(entries, {}, [](const Entry& entry) {
-    return std::tuple{entry.domain, entry.key, entry.locale, entry.scale, entry.package_path};
-  });
-  for (std::size_t index = 1; index < entries.size(); ++index) {
-    const Entry& previous = entries[index - 1];
-    const Entry& current = entries[index];
-    if (previous.kind == current.kind && previous.domain == current.domain && previous.key == current.key &&
-        previous.locale == current.locale && previous.scale == current.scale) {
-      throw std::runtime_error("duplicate resource variant: " + current.key);
-    }
-  }
-
-  using ResourceFamily = std::pair<std::string, std::string>;
-  std::map<ResourceFamily, std::pair<float, float>> image_sizes;
-  std::map<ResourceFamily, bool> vector_images;
-  std::map<ResourceFamily, std::vector<std::size_t>> default_string_schemas;
-  std::map<std::string, std::pair<std::uint64_t, std::string>> payloads;
-  for (const Entry& entry : entries) {
-    if (!entry.package_path.empty()) {
-      const auto [payload, inserted] = payloads.try_emplace(entry.package_path, entry.content_hash, entry.mime_type);
-      if (!inserted && payload->second != std::pair{entry.content_hash, entry.mime_type}) {
-        throw std::runtime_error("resource variants assign conflicting payloads to: " + entry.package_path);
-      }
-    }
-    const ResourceFamily family{entry.domain, entry.key};
-    if (entry.kind == EntryKind::Image) {
-      const bool is_vector = entry.mime_type == "application/x-huxerui-vector";
-      const auto [format, inserted_format] = vector_images.try_emplace(family, is_vector);
-      if (!inserted_format && format->second != is_vector) {
-        throw std::runtime_error("raster and vector variants must not share an image resource key: " + entry.key);
-      }
-      const std::pair logical_size{entry.intrinsic_width, entry.intrinsic_height};
-      const auto [found, inserted] = image_sizes.try_emplace(family, logical_size);
-      if (!inserted && found->second != logical_size) {
-        throw std::runtime_error("image scale variants must have the same intrinsic logical size: " + entry.key);
-      }
-    } else if (entry.kind == EntryKind::String && entry.locale.empty()) {
-      const std::vector<std::size_t> schema = PlaceholderIndices(entry.value);
-      for (std::size_t index = 0; index < schema.size(); ++index) {
-        if (schema[index] != index) {
-          throw std::runtime_error("default localized string arguments must be contiguous from zero: " + entry.key);
-        }
-      }
-      default_string_schemas.emplace(family, schema);
-    }
-  }
-  for (Entry& entry : entries) {
-    if (entry.kind != EntryKind::String) {
-      continue;
-    }
-    const auto schema = default_string_schemas.find({entry.domain, entry.key});
-    if (schema == default_string_schemas.end()) {
-      throw std::runtime_error("localized string requires a default catalog entry: " + entry.key);
-    }
-    for (std::size_t index : PlaceholderIndices(entry.value)) {
-      if (!std::ranges::binary_search(schema->second, index)) {
-        throw std::runtime_error("localized string references an undeclared argument: " + entry.key);
-      }
-    }
-    entry.argument_count = static_cast<std::uint32_t>(schema->second.size());
-  }
-
-  std::map<std::tuple<std::string, EntryKind, std::string>, std::string> generated_identifiers;
-  for (const Entry& entry : entries) {
-    const std::string identifier = Identifier(entry.key.substr(entry.key.find('/') + 1));
-    const auto [found, inserted] =
-        generated_identifiers.try_emplace(std::tuple{entry.domain, entry.kind, identifier}, entry.key);
-    if (!inserted && found->second != entry.key) {
-      throw std::runtime_error(
-          "resource keys generate the same C++ identifier: " + found->second + " and " + entry.key
-      );
-    }
-  }
-}
-
-std::vector<Entry> Discover(const CompileOptions& options) {
-  std::vector<Entry> entries;
-  const std::filesystem::path images = options.root / "images";
-  if (std::filesystem::exists(images)) {
-    for (const auto& file : std::filesystem::recursive_directory_iterator(images)) {
-      if (!file.is_regular_file()) {
-        continue;
-      }
-      std::string extension = file.path().extension().string();
-      std::ranges::transform(extension, extension.begin(), [](char value) {
-        return static_cast<char>(std::tolower(static_cast<unsigned char>(value)));
-      });
-      if (extension != ".png" && extension != ".jpg" && extension != ".jpeg" && extension != ".svg") {
-        continue;
-      }
-      std::filesystem::path relative = std::filesystem::relative(file.path(), images);
-      std::string stem = Utf8PathString(relative.stem());
-      if (extension == ".svg") {
-        const std::string unscaled_stem = stem;
-        ImageScale(stem);
-        if (stem != unscaled_stem) {
-          throw std::runtime_error("SVG image resources do not support density suffixes: " + file.path().string());
-        }
-        const CompiledSvg compiled = CompileSvg(file.path());
-        std::filesystem::path logical = relative.parent_path() / PathFromUtf8(stem);
-        std::filesystem::path packaged = relative;
-        packaged.replace_extension(".huxv");
-        const std::string package_path = "huxerui/" + options.resource_namespace + "/images/" + GenericPath(packaged);
-        entries.push_back({
-            EntryKind::Image,
-            "images/" + GenericPath(logical),
-            package_path,
-            "application/x-huxerui-vector",
-            {},
-            {},
-            1.0F,
-            0,
-            0,
-            resource_format::ContentHash(compiled.payload),
-            0,
-            file.path(),
-            compiled.intrinsic_width,
-            compiled.intrinsic_height,
-            compiled.payload,
-            {},
-        });
-        continue;
-      }
-      const float scale = ImageScale(stem);
-      std::filesystem::path logical = relative.parent_path() / PathFromUtf8(stem);
-      const std::string package_path = "huxerui/" + options.resource_namespace + "/images/" + GenericPath(relative);
-      const std::vector<std::byte> bytes = ReadBytes(file.path());
-      const auto [width, height] = ImageSize(bytes);
-      entries.push_back({
-          EntryKind::Image,
-          "images/" + GenericPath(logical),
-          package_path,
-          MimeType(file.path()),
-          {},
-          {},
-          scale,
-          width,
-          height,
-          resource_format::ContentHash(bytes),
-          0,
-          file.path(),
-          static_cast<float>(width) / scale,
-          static_cast<float>(height) / scale,
-          {},
-          {},
-      });
-    }
-  }
-
-  const std::filesystem::path raw = options.root / "raw";
-  if (std::filesystem::exists(raw)) {
-    for (const auto& file : std::filesystem::recursive_directory_iterator(raw)) {
-      if (!file.is_regular_file()) {
-        continue;
-      }
-      const std::filesystem::path relative = std::filesystem::relative(file.path(), raw);
-      const std::string package_path = "huxerui/" + options.resource_namespace + "/raw/" + GenericPath(relative);
-      const std::vector<std::byte> bytes = ReadBytes(file.path());
-      entries.push_back({
-          EntryKind::Raw,
-          "raw/" + GenericPath(relative),
-          package_path,
-          MimeType(file.path()),
-          {},
-          {},
-          1.0F,
-          0,
-          0,
-          resource_format::ContentHash(bytes),
-          0,
-          file.path(),
-          0.0F,
-          0.0F,
-          {},
-          {},
-      });
-    }
-  }
-
-  const std::filesystem::path strings = options.root / "strings";
-  if (std::filesystem::exists(strings)) {
-    for (const auto& file : std::filesystem::directory_iterator(strings)) {
-      if (!file.is_regular_file()) {
-        continue;
-      }
-      if (file.path().extension() == ".txt") {
-        throw std::runtime_error("string catalog must use the .properties extension: " + file.path().string());
-      }
-      if (file.path().extension() != ".properties") {
-        continue;
-      }
-      const std::string locale =
-          file.path().stem() == "default" ? std::string{} : NormalizeLocale(file.path().stem().string());
-      std::istringstream stream(ReadText(file.path()));
-      std::string line;
-      std::size_t line_number = 0;
-      while (std::getline(stream, line)) {
-        ++line_number;
-        const std::string trimmed = Trim(line);
-        if (trimmed.empty() || trimmed.starts_with('#')) {
-          continue;
-        }
-        const std::size_t separator = trimmed.find('=');
-        if (separator == std::string::npos) {
-          throw std::runtime_error(file.path().string() + ':' + std::to_string(line_number) + ": expected key = value");
-        }
-        const std::string key = Trim(std::string_view(trimmed).substr(0, separator));
-        const std::string value = Unquote(Trim(std::string_view(trimmed).substr(separator + 1)));
-        if (key.empty()) {
-          throw std::runtime_error(file.path().string() + ':' + std::to_string(line_number) + ": key is empty");
-        }
-        const std::string validated_key = GenericPath(std::filesystem::path("strings") / PathFromUtf8(key));
-        if (validated_key != "strings/" + key) {
-          throw std::runtime_error("localized string key must be a normalized resource path: " + key);
-        }
-        PlaceholderIndices(value);
-        entries.push_back({
-            .kind = EntryKind::String,
-            .key = "strings/" + key,
-            .mime_type = "text/plain",
-            .locale = locale,
-            .value = value,
-        });
-      }
-    }
-  }
-
-  for (Entry& entry : entries) {
-    entry.domain = options.resource_namespace;
-  }
-  ValidateEntries(entries);
-  return entries;
 }
 
 std::vector<std::byte> EncodeIndex(const std::vector<Entry>& entries) {
@@ -937,10 +893,11 @@ std::vector<Entry> ReadPackage(const std::filesystem::path& package) {
         entry.key.size() == expected_prefix.size()) {
       throw std::runtime_error("resource index contains an invalid key: " + entry.key);
     }
-    if (!entry.locale.empty() && NormalizeLocale(entry.locale) != entry.locale) {
-      throw std::runtime_error("resource index contains a non-normalized locale: " + entry.locale);
+    if (!entry.locale.empty()) {
+      ValidateLocale(entry.locale);
     }
-    if (!std::isfinite(entry.scale) || entry.scale <= 0.0F) {
+    if (!std::isfinite(entry.scale) || entry.scale <= 0.0F ||
+        (entry.kind != EntryKind::Image && entry.scale != 1.0F)) {
       throw std::runtime_error("resource index contains an invalid image scale");
     }
     if (entry.kind == EntryKind::String) {
@@ -961,9 +918,6 @@ std::vector<Entry> ReadPackage(const std::filesystem::path& package) {
         throw std::runtime_error("resource package payload hash does not match the index: " + entry.package_path);
       }
     }
-    if (entry.kind == EntryKind::Raw && !entry.locale.empty()) {
-      throw std::runtime_error("raw resource index entry must not contain a locale");
-    }
     if (entry.kind == EntryKind::Image &&
         (!std::isfinite(entry.intrinsic_width) || !std::isfinite(entry.intrinsic_height) ||
          entry.intrinsic_width <= 0.0F || entry.intrinsic_height <= 0.0F)) {
@@ -974,16 +928,9 @@ std::vector<Entry> ReadPackage(const std::filesystem::path& package) {
   if (!reader.AtEnd()) {
     throw std::runtime_error("resource index contains trailing data: " + index_path.string());
   }
+  ValidateVariants(entries);
   ValidateEntries(entries);
   return entries;
-}
-
-using VariantIdentity = std::tuple<EntryKind, std::string, std::string, std::string, std::uint32_t>;
-
-VariantIdentity Identity(const Entry& entry) {
-  const std::string locale = entry.kind == EntryKind::Raw ? std::string{} : entry.locale;
-  const std::uint32_t scale = entry.kind == EntryKind::Image ? std::bit_cast<std::uint32_t>(entry.scale) : 0;
-  return {entry.kind, entry.domain, entry.key, locale, scale};
 }
 
 bool IsWithin(const std::filesystem::path& child, const std::filesystem::path& parent) {
@@ -996,6 +943,16 @@ bool IsWithin(const std::filesystem::path& child, const std::filesystem::path& p
       normalized_child.end()
   );
   return mismatch.first == normalized_parent.end();
+}
+
+void CopyPayload(const Entry& entry, const std::filesystem::path& output) {
+  const std::filesystem::path destination = output / "package" / PathFromUtf8(entry.package_path);
+  if (!entry.generated_payload.empty()) {
+    WriteBytesIfChanged(destination, entry.generated_payload);
+    return;
+  }
+  std::filesystem::create_directories(destination.parent_path());
+  std::filesystem::copy_file(entry.source_path, destination, std::filesystem::copy_options::overwrite_existing);
 }
 
 void Publish(
@@ -1024,29 +981,23 @@ void Publish(
 } // namespace
 
 void Compile(const CompileOptions& options) {
-  if (!std::filesystem::is_directory(options.root)) {
-    throw std::runtime_error("resource root is not a directory: " + options.root.string());
-  }
   if (options.output.empty()) {
     throw std::runtime_error("resource output path must not be empty");
   }
-  ValidateNamespace(options.resource_namespace);
   if (!options.header_name.empty()) {
     const std::filesystem::path header_name(options.header_name);
     if (header_name != header_name.filename() || header_name.extension() != ".h") {
       throw std::runtime_error("resource header name must be a .h filename without a directory");
     }
   }
-  const std::vector<Entry> entries = Discover(options);
-  if (entries.empty()) {
-    throw std::runtime_error("resource root does not contain any supported resources: " + options.root.string());
-  }
+  auto entries = Discover(options.root, options.resource_namespace);
+  ValidateEntries(entries);
   Publish(options.output, entries, {options.resource_namespace}, options.header_name);
 }
 
 void Merge(const MergeOptions& options) {
   if (options.inputs.empty()) {
-    throw std::runtime_error("resource merge requires at least one input package");
+    throw std::runtime_error("resource merge requires at least one package or root");
   }
   if (options.output.empty()) {
     throw std::runtime_error("resource merge output path must not be empty");
@@ -1055,14 +1006,14 @@ void Merge(const MergeOptions& options) {
   std::set<std::string> resource_namespaces;
 
   std::map<VariantIdentity, Entry> merged;
-  for (const std::filesystem::path& input : options.inputs) {
-    if (!std::filesystem::is_directory(input)) {
-      throw std::runtime_error("resource merge input is not a package directory: " + input.string());
+  for (const auto& input : options.inputs) {
+    const auto* root = std::get_if<ResourceRoot>(&input);
+    const auto& path = root ? root->path : std::get<std::filesystem::path>(input);
+    if (IsWithin(path, output_package)) {
+      throw std::runtime_error("resource merge input must not be inside the output package: " + path.string());
     }
-    if (IsWithin(input, output_package)) {
-      throw std::runtime_error("resource merge input must not be inside the output package: " + input.string());
-    }
-    for (Entry& entry : ReadPackage(input)) {
+    auto entries = root ? Discover(path, root->resource_namespace) : ReadPackage(path);
+    for (Entry& entry : entries) {
       resource_namespaces.insert(entry.domain);
       merged.insert_or_assign(Identity(entry), std::move(entry));
     }

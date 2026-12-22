@@ -112,6 +112,7 @@ public:
   static FontFamily Named(std::string name);
 
   /// Reads and caches a custom family through the current Runtime's Resources service; reads can block.
+  /// Selects each resource in the effective Locale at creation. Later locale changes leave the family unchanged.
   /// Requires the application thread, but no window or composition. Returned snapshots survive Runtime shutdown.
   /// @param resources Nonempty list of font resources.
   /// @throws std::invalid_argument If input is empty or violates FromBytes() validation rules.

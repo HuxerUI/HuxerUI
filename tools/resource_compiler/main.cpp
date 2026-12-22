@@ -1,6 +1,7 @@
 #include "compiler.h"
 
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -10,7 +11,8 @@ namespace {
 
 constexpr std::string_view compile_usage =
     "usage: hrc --root <path> --output <path> --namespace <name> [--header-name <filename>]";
-constexpr std::string_view merge_usage = "usage: hrc merge --input <package> [--input <package> ...] --output <path>";
+constexpr std::string_view merge_usage =
+    "usage: hrc merge (--input <package> | --root <path> --namespace <name>)... --output <path>";
 
 huxerui::resource_compiler::CompileOptions ParseCompileArguments(int argc, char** argv) {
   huxerui::resource_compiler::CompileOptions options;
@@ -51,7 +53,10 @@ huxerui::resource_compiler::MergeOptions ParseMergeArguments(int argc, char** ar
   for (int index = 2; index < argc; ++index) {
     const std::string_view argument = argv[index];
     if (argument == "--input" && index + 1 < argc) {
-      options.inputs.emplace_back(argv[++index]);
+      options.inputs.emplace_back(std::filesystem::path(argv[++index]));
+    } else if (argument == "--root" && index + 3 < argc && std::string_view(argv[index + 2]) == "--namespace") {
+      options.inputs.emplace_back(huxerui::resource_compiler::ResourceRoot{argv[index + 1], argv[index + 3]});
+      index += 3;
     } else if (argument == "--output" && index + 1 < argc) {
       options.output = argv[++index];
     } else {

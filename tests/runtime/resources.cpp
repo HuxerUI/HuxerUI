@@ -556,6 +556,7 @@ TEST_CASE("AppResourcesSelectLocaleBeforeDensityAndReuseAssets") {
   add_image("", 4.0F);
   add_image("zh", 3.0F);
   add_image("zh-Hant", 2.0F);
+  add_image("zh-Hans", 4.0F);
   add_image("", 1.0F);
   add_image("zh-TW", 1.0F);
   add_image("", 2.0F);
@@ -581,7 +582,14 @@ TEST_CASE("AppResourcesSelectLocaleBeforeDensityAndReuseAssets") {
   service.UpdateConfiguration(resources.configuration);
   REQUIRE(service.Resolve(logo, resources.configuration.locale).Scale() == 2.0F);
   REQUIRE(service.Resolve(logo, Locale::FromLanguageTag("zh-Hant")).Scale() == 2.0F);
-  REQUIRE(service.Resolve(logo, Locale::FromLanguageTag("zh-MO")).Scale() == 3.0F);
+  for (const auto tag : {"zh-HK", "zh-MO"}) {
+    REQUIRE(service.Resolve(logo, Locale::FromLanguageTag(tag)).Scale() == 2.0F);
+  }
+  for (const auto tag : {"zh-CN", "zh-SG"}) {
+    REQUIRE(service.Resolve(logo, Locale::FromLanguageTag(tag)).Scale() == 4.0F);
+  }
+  REQUIRE(service.Resolve(logo, Locale::FromLanguageTag("zh-TW")).Scale() == 3.0F);
+  REQUIRE(service.Resolve(logo, Locale::FromLanguageTag("zh")).Scale() == 3.0F);
   REQUIRE(service.Resolve(logo, locale) == original);
   for (const auto& [path, reads] : resources.read_counts) {
     CAPTURE(path);
@@ -595,6 +603,7 @@ TEST_CASE("ImageResourceScopesObserveDisplayScalePrecisely") {
   TestResources resources;
   const RawAsset image = TestPng(20, 10);
   const RawAsset image_2x = TestPng(40, 20);
+  const RawAsset localized = TestPng(32, 12);
   resources.assets.emplace(
       detail::resource_index_path,
       EncodeIndex({
@@ -618,8 +627,19 @@ TEST_CASE("ImageResourceScopesObserveDisplayScalePrecisely") {
            40,
            20,
            Hash(image_2x.ReadBytes())},
+          {detail::ResourceEntryKind::Image,
+           "images/density",
+           "huxerui/test/images-en/density.png",
+           "image/png",
+           "en",
+           {},
+           1.0F,
+           32,
+           12,
+           Hash(localized.ReadBytes())},
       }));
   resources.assets.emplace("huxerui/test/images/density.png", image);
+  resources.assets.emplace("huxerui/test/images-en/density.png", localized);
   resources.assets.emplace("huxerui/test/images/density@2x.png", image_2x);
   TestPlatform platform;
   platform.platform_resources = &resources;
@@ -638,12 +658,14 @@ TEST_CASE("ImageResourceScopesObserveDisplayScalePrecisely") {
   runtime.BuildFrame();
   root = runtime.RootNode();
   REQUIRE(std::get<ImageAsset>(root->children[0]->children[0]->image_properties.source).Scale() == 1.0F);
+  REQUIRE(root->children[0]->children[0]->bounds.height == 10.0F);
   REQUIRE(density_image_compositions == 2);
   REQUIRE(density_unrelated_compositions == 1);
 
   resources.configuration.locale = Locale::FromLanguageTag("en-US");
   runtime.UpdateResourceConfiguration(resources.configuration);
   runtime.BuildFrame();
+  REQUIRE(runtime.RootNode()->children[0]->children[0]->bounds.height == 12.0F);
   REQUIRE(density_image_compositions == 3);
   REQUIRE(density_unrelated_compositions == 1);
 
@@ -1838,6 +1860,73 @@ TEST_CASE("BitmapCodecRoundTripsAndSavesEncodedAssetsWithoutRewriting") {
   }
 }
 #endif
+
+TEST_CASE("RawResourcesObserveLocaleAndKeepTheSelectedPayloadUntilRead") {
+  TestResources resources;
+  const std::string translated_path = "huxerui/test/raw-zh/lazy";
+  resources.assets[std::string(detail::resource_index_path)] = EncodeIndex({
+      {detail::ResourceEntryKind::Raw, "raw/lazy", std::string(lazy_path), "text/plain", {}, {}},
+      {detail::ResourceEntryKind::Raw, "raw/lazy", translated_path, "text/plain", "zh", {}},
+  });
+  resources.assets[std::string(lazy_path)] = RawAsset::FromBytes({std::byte{1}});
+  resources.assets[translated_path] = RawAsset::FromBytes({std::byte{2}});
+  TestPlatform platform(&resources);
+  RawAsset current;
+  RawAsset nested;
+  resource_test_root = [&] {
+    current = UseRawResource(lazy_resource);
+    return ProvideEnvironment(Locale::Default(), Scope([&] {
+      nested = UseRawResource(lazy_resource);
+      REQUIRE(nested == UseService<Resources>()->GetRawResource(lazy_resource));
+      return Text("resources");
+    }));
+  };
+  UiWindow runtime{ResourceTestRoot, platform};
+  runtime.SetWindowMetrics({.viewport = {200.0F, 60.0F}});
+  runtime.BuildFrame();
+  const RawAsset retained = current;
+  REQUIRE(retained != nested);
+  resources.configuration.locale = Locale::Default();
+  runtime.UpdateResourceConfiguration(resources.configuration);
+  runtime.BuildFrame();
+  REQUIRE(current == nested);
+  REQUIRE(resources.read_counts[translated_path] == 0);
+  REQUIRE(resources.read_counts[std::string(lazy_path)] == 0);
+  REQUIRE(retained.ReadBytes(true) == Bytes{std::byte{2}});
+  REQUIRE(current.ReadBytes() == Bytes{std::byte{1}});
+  resources.configuration.locale = Locale::FromLanguageTag("zh-TW");
+  runtime.UpdateResourceConfiguration(resources.configuration);
+  runtime.BuildFrame();
+  REQUIRE(current == retained);
+  REQUIRE(current.ReadBytes() == Bytes{std::byte{2}});
+  REQUIRE(resources.read_counts[translated_path] == 1);
+}
+
+TEST_CASE("CustomFontsCacheTheSelectedLocaleVariant") {
+  TestResources resources;
+  const RawResource font("test", "raw/ui.ttf");
+  const std::string regular = "huxerui/test/raw/ui.ttf";
+  const std::string bold = "huxerui/test/raw-zh/ui.ttf";
+  resources.assets[std::string(detail::resource_index_path)] = EncodeIndex({
+      {detail::ResourceEntryKind::Raw, "raw/ui.ttf", regular, "font/ttf", {}, {}},
+      {detail::ResourceEntryKind::Raw, "raw/ui.ttf", bold, "font/ttf", "zh", {}},
+  });
+  resources.assets[regular] = RawAsset::FromBytes(TestFontBytes());
+  resources.assets[bold] = RawAsset::FromBytes(TestFontBytes(FontWeight::Bold));
+  TestPlatform platform(&resources);
+  resource_test_root = [&] {
+    REQUIRE(Font::FromResource(font) == Font::FromBytes(TestFontBytes(FontWeight::Bold)));
+    return ProvideEnvironment(Locale::Default(), Scope([&] {
+      REQUIRE(Font::FromResource(font) == Font::FromBytes(TestFontBytes()));
+      return Text("fonts");
+    }));
+  };
+  UiWindow runtime{ResourceTestRoot, platform};
+  runtime.SetWindowMetrics({.viewport = {200.0F, 60.0F}});
+  runtime.BuildFrame();
+  REQUIRE(resources.read_counts[regular] == 1);
+  REQUIRE(resources.read_counts[bold] == 1);
+}
 
 TEST_CASE("RawResourceLookupAndRecompositionDoNotOpenThePayload") {
   TestResources resources;

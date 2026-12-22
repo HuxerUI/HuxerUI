@@ -620,17 +620,13 @@ inline void write_framework_record() {
 }
 
 // --------------------------------------------------------------- resources --
-// The shape of cmake/HuxerUIResourceBuild.cmake: compile each root, merge the
-// packages in contract order, and place the one final package where the
-// Runtime looks for it.
-//
-// The framework's builtin package and each library's package are compiled
-// HERE, in the application's build. A consumer is handed a dependency's SOURCE
-// root and never its MCPP_OUT_DIR; `resources/` is source, so it is reachable,
-// and the compiled package is not.
+// Dependencies expose their source roots, not their build directories. Merge the
+// roots in dependency order so an application can override individual locales.
 namespace detail {
 
 inline std::vector<std::string> files_below(const std::string& root) {
+    const auto relative = std::filesystem::path(root).lexically_relative(mcpp::manifest_dir());
+    mcpp::rerun_if_changed_glob((relative.generic_string() + "/**").c_str());
     std::vector<std::string> out;
     std::error_code ec;
     for (auto it = std::filesystem::recursive_directory_iterator(root, ec);
@@ -645,25 +641,55 @@ inline std::vector<std::string> files_below(const std::string& root) {
 // A deployed file has to be a declared output, and a declared output has to be
 // named before hrc runs, so the set is predicted from the root by hrc's own
 // rule: images keep their path, an SVG becomes `.huxv`, raw files keep theirs.
-inline std::vector<std::string> payloads(const std::string& root, const std::string& ns) {
+inline std::vector<std::string> payloads(const std::string& root, const std::string& ns,
+                                         const std::vector<std::string>& files) {
     std::vector<std::string> out;
-    const std::filesystem::path images = std::filesystem::path(root) / "images";
-    for (const std::string& file : files_below(images.string())) {
-        std::filesystem::path relative = std::filesystem::relative(file, images);
-        std::string extension = relative.extension().string();
-        std::ranges::transform(extension, extension.begin(), [](char c) {
-            return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        });
-        if (extension == ".svg") relative.replace_extension(".huxv");
-        else if (extension != ".png" && extension != ".jpg" && extension != ".jpeg") continue;
-        out.push_back("huxerui/" + ns + "/images/" + relative.generic_string());
-    }
-    const std::filesystem::path raw = std::filesystem::path(root) / "raw";
-    for (const std::string& file : files_below(raw.string())) {
-        out.push_back("huxerui/" + ns + "/raw/" +
-                      std::filesystem::relative(file, raw).generic_string());
+    for (const std::string& file : files) {
+        auto relative = std::filesystem::path(file).lexically_relative(root);
+        const std::string directory = relative.begin()->string();
+        const std::string kind = directory.substr(0, directory.find('-'));
+        if (kind == "images") {
+            std::string extension = relative.extension().string();
+            std::ranges::transform(extension, extension.begin(), [](char c) {
+                return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            });
+            if (extension == ".svg") relative.replace_extension(".huxv");
+            else if (extension != ".png" && extension != ".jpg" && extension != ".jpeg") continue;
+        } else if (kind != "raw") {
+            continue;
+        }
+        out.push_back("huxerui/" + ns + "/" + relative.generic_string());
     }
     return out;
+}
+
+// Removing a file leaves no newer input behind. Track the ordered input list as well.
+inline void track_resource_inputs(edge& task, const std::string& directory) {
+    std::string list;
+    for (const auto& path : task.inputs) list += path + '\n';
+    const std::string manifest = directory + "/inputs.txt";
+    write_if_changed(manifest, list);
+    task.inputs.push_back(manifest);
+}
+
+inline edge builtin_resource_edge(const std::string& hrc, const std::string& source,
+                                  const std::string& directory) {
+    const auto files = files_below(source);
+    edge compile{
+        .id          = "hrc:builtin",
+        .role        = "source",
+        .description = "huxerui builtin resources",
+        .command     = { hrc, "--root", source, "--output", directory, "--namespace", "huxerui",
+                         "--header-name", "huxerui_builtin_resources.h" },
+        .inputs      = { hrc },
+        .outputs     = { directory + "/include/huxerui_builtin_resources.h",
+                         directory + "/package/huxerui/resources.bin" },
+    };
+    compile.inputs.insert(compile.inputs.end(), files.begin(), files.end());
+    for (const auto& payload : payloads(source, "huxerui", files))
+        compile.outputs.push_back(directory + "/package/" + payload);
+    track_resource_inputs(compile, directory);
+    return compile;
 }
 
 } // namespace detail
@@ -689,45 +715,47 @@ inline std::vector<edge> plan_resources(const options& opt, const project_graph&
     const std::string odir = std::string(mcpp::out_dir()) + "/hrc";
     const std::string builtin_src = root + "/resources";
 
-    std::vector<std::string> packages;
-    std::vector<std::string> package_files{ "huxerui/resources.bin" };
-    const auto add_root = [&](std::string id, std::string description, const std::string& source,
-                              const std::string& ns, const std::string& directory,
-                              std::string header) {
-        std::vector<std::string> inputs = detail::files_below(source);
-        inputs.insert(inputs.begin(), hrc);
-        edge compile{
-            .id          = std::move(id),
-            .role        = "source",
-            .description = std::move(description),
-            .command     = { hrc, "--root", source, "--output", directory, "--namespace", ns },
-            .inputs      = std::move(inputs),
-            .outputs     = { directory + "/include/" + (header.empty() ? ns + "_resources.h" : header),
-                             directory + "/package/huxerui/resources.bin" },
-        };
-        if (!header.empty()) {
-            compile.command.push_back("--header-name");
-            compile.command.push_back(header);
+    const bool application = graph.is_root && !graph.programs.empty();
+    const std::string directory = odir + (application ? "/final" : "/own");
+    const std::string final_package = directory + "/package";
+    std::vector<std::string> package_files;
+    edge merge{
+        .id          = application ? "hrc:merge" : "hrc:own",
+        .role        = "source",
+        .description = "merge huxerui resources",
+        .command     = { hrc, "merge", "--output", directory },
+        .inputs      = { hrc },
+        .outputs     = {},
+    };
+
+    if (std::filesystem::is_directory(builtin_src)) {
+        const std::string package = odir + "/builtin/package";
+        auto compile = detail::builtin_resource_edge(hrc, builtin_src, odir + "/builtin");
+        if (application) {
+            merge.command.insert(merge.command.end(), { "--input", package });
+            for (const auto& output : compile.outputs) {
+                if (!output.starts_with(package + "/")) continue;
+                merge.inputs.push_back(output);
+                package_files.push_back(output.substr(package.size() + 1));
+            }
         }
-        for (const std::string& payload : detail::payloads(source, ns)) {
-            compile.outputs.push_back(directory + "/package/" + payload);
+        out.push_back(std::move(compile));
+    }
+
+    const auto add_root = [&](const std::string& source, const std::string& ns) {
+        const auto files = detail::files_below(source);
+        merge.command.insert(merge.command.end(), { "--root", source, "--namespace", ns });
+        merge.inputs.insert(merge.inputs.end(), files.begin(), files.end());
+        for (const auto& payload : detail::payloads(source, ns, files)) {
             if (std::ranges::find(package_files, payload) == package_files.end())
                 package_files.push_back(payload);
         }
-        out.push_back(std::move(compile));
-        packages.push_back(directory + "/package");
     };
-
-    if (std::filesystem::exists(builtin_src)) {
-        add_root("hrc:builtin", "huxerui builtin resources", builtin_src, "huxerui",
-                 odir + "/builtin", "huxerui_builtin_resources.h");
-    }
-
-    for (const library& lib : graph.libraries) {
-        if (lib.resources.empty() || !std::filesystem::is_directory(lib.resources)) continue;
-        const std::string ns = library_namespace(lib.identity);
-        add_root("hrc:library:" + ns, "library resources " + lib.identity, lib.resources, ns,
-                 odir + "/library/" + ns, {});
+    if (application) {
+        for (const library& lib : graph.libraries) {
+            if (lib.resources.empty() || !std::filesystem::is_directory(lib.resources)) continue;
+            add_root(lib.resources, library_namespace(lib.identity));
+        }
     }
 
     // This package's own root: an application's is the namespace `app` unless
@@ -743,8 +771,9 @@ inline std::vector<edge> plan_resources(const options& opt, const project_graph&
         // working directory, not the package root.
         const std::string source =
             (std::filesystem::path(mcpp::manifest_dir()) / own_root).string();
-        add_root("hrc:own", "resources " + own_root, source, ns, odir + "/own", {});
-        mcpp::include_dir((odir + "/own/include").c_str());
+        add_root(source, ns);
+        merge.outputs.push_back(directory + "/include/" + ns + "_resources.h");
+        mcpp::include_dir((directory + "/include").c_str());
         if (resource_module) {
             // A package written as module units reaches its resources with
             // `import <namespace>.resources;` and needs no header. The unit
@@ -759,32 +788,14 @@ inline std::vector<edge> plan_resources(const options& opt, const project_graph&
         }
     }
 
-    if (!graph.is_root || graph.programs.empty()) return out;
-
-    std::string final_package = packages.empty() ? std::string{} : packages.front();
-    if (packages.size() > 1) {
-        edge merge{
-            .id          = "hrc:merge",
-            .role        = "source",
-            .description = "merge huxerui resource packages",
-            .command     = { hrc, "merge" },
-            .inputs      = { hrc },
-            .outputs     = {},
-        };
-        for (const std::string& package : packages) {
-            merge.command.push_back("--input");
-            merge.command.push_back(package);
-            merge.inputs.push_back(package + "/huxerui/resources.bin");
-        }
-        merge.command.push_back("--output");
-        merge.command.push_back(odir + "/final");
-        final_package = odir + "/final/package";
-        for (const std::string& file : package_files)
-            merge.outputs.push_back(final_package + "/" + file);
-        out.push_back(std::move(merge));
-    }
-
-    if (final_package.empty()) return out;
+    if (!application && own_root.empty()) return out;
+    detail::track_resource_inputs(merge, directory);
+    if (!application || !std::filesystem::is_directory(builtin_src))
+        package_files.push_back("huxerui/resources.bin");
+    for (const std::string& file : package_files)
+        merge.outputs.push_back(final_package + "/" + file);
+    out.push_back(std::move(merge));
+    if (!application) return out;
 
     if (std::string_view(mcpp::target_os()) == "macos") {
         // Whenever the graph carries test targets (`mcpp test`, `mcpp build --configure-only`,
@@ -1417,9 +1428,6 @@ inline bool configure(options opt = {}) {
     // track content.
     mcpp::rerun_if_changed_glob("src/**/*.cpp");
     mcpp::rerun_if_changed_glob("src/**/*.cppm");
-    if (!opt.resources.empty()) {
-        mcpp::rerun_if_changed_glob((opt.resources + "/**").c_str());
-    }
 
     std::vector<edge> edges;
 
@@ -1502,27 +1510,7 @@ inline bool builtin_resources() {
     const std::string odir = std::string(mcpp::out_dir()) + "/hrc";
     const std::string src  = std::string(mcpp::manifest_dir()) + "/resources";
 
-    mcpp::rerun_if_changed_glob("resources/**");
-
-    std::vector<std::string> inputs{ hrc };
-    std::error_code ec;
-    for (auto it = std::filesystem::recursive_directory_iterator(src, ec);
-         it != std::filesystem::recursive_directory_iterator(); ++it) {
-        if (it->is_regular_file(ec)) inputs.push_back(it->path().string());
-    }
-
-    edge e{
-        .id          = "hrc:builtin",
-        .role        = "source",
-        .description = "huxerui builtin resources",
-        .command     = { hrc, "--root", src,
-                         "--output", odir + "/builtin",
-                         "--namespace", "huxerui",
-                         "--header-name", "huxerui_builtin_resources.h" },
-        .inputs      = inputs,
-        .outputs     = { odir + "/builtin/include/huxerui_builtin_resources.h",
-                         odir + "/builtin/package/huxerui/resources.bin" },
-    };
+    const edge e = detail::builtin_resource_edge(hrc, src, odir + "/builtin");
     mcpp::include_dir((odir + "/builtin/include").c_str());
     return submit(std::span<const edge>(&e, 1));
 }

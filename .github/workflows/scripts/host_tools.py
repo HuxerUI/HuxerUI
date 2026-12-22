@@ -228,7 +228,7 @@ def smoke(directory):
         for folder in ("raw", "strings", "images"):
             (resources / folder).mkdir(parents=True)
         (resources / "raw" / "message.txt").write_text("hello", encoding="utf-8")
-        (resources / "strings" / "default.properties").write_text("greeting=Hello\n", encoding="utf-8")
+        (resources / "strings" / "common.properties").write_text("greeting=Hello\n", encoding="utf-8")
         (resources / "images" / "mark.svg").write_text(
             '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">'
             '<rect width="8" height="8" fill="#ff0000"/></svg>', encoding="utf-8",
@@ -240,7 +240,13 @@ def smoke(directory):
         if any(name not in header for name in ("namespace smoke", "message_txt", "greeting", "mark")):
             raise ValueError("HuxerUI host tools: resource header smoke output is incorrect")
         merged = root / "merged"
-        run(hrc, "merge", "--input", str(compiled / "package"), "--output", str(merged))
+        translations = root / "translations"
+        (translations / "raw-fr").mkdir(parents=True)
+        (translations / "raw-fr/message.txt").write_text("bonjour", encoding="utf-8")
+        run(hrc, "merge", "--input", str(compiled / "package"), "--root", str(translations),
+            "--namespace", "smoke", "--output", str(merged))
+        if (merged / "package/huxerui/smoke/raw-fr/message.txt").read_text(encoding="utf-8") != "bonjour":
+            raise ValueError("HuxerUI host tools: localized resource merge smoke output is incorrect")
         if (merged / "package/huxerui/smoke/raw/message.txt").read_text(encoding="utf-8") != "hello":
             raise ValueError("HuxerUI host tools: resource merge smoke output is incorrect")
         if not (merged / "package/huxerui/resources.bin").read_bytes().startswith(b"HUXRES\0\0"):

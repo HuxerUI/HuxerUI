@@ -10,6 +10,9 @@ set(PROJECT_ROOT "${TEST_ROOT}/source")
 set(BUILD_ROOT "${TEST_ROOT}/build")
 file(MAKE_DIRECTORY
         "${PROJECT_ROOT}/base/raw"
+        "${PROJECT_ROOT}/base/strings"
+        "${PROJECT_ROOT}/translations/strings-fr/nested"
+        "${PROJECT_ROOT}/translations/raw-fr"
         "${PROJECT_ROOT}/framework-override/raw"
         "${PROJECT_ROOT}/leaf/include"
         "${PROJECT_ROOT}/leaf/resources/raw"
@@ -33,6 +36,9 @@ file(WRITE "${PROJECT_ROOT}/legacy_lib/legacy.cpp" "int legacy_lib_value() { ret
 file(WRITE "${PROJECT_ROOT}/legacy_lib/resources/raw/legacy.txt" "via_deprecated_inline_resources")
 file(WRITE "${PROJECT_ROOT}/transitive-override/raw/override.txt" "application")
 file(WRITE "${PROJECT_ROOT}/base/raw/config.txt" "base")
+file(WRITE "${PROJECT_ROOT}/base/strings/common.properties" "title = Hello\n")
+file(WRITE "${PROJECT_ROOT}/translations/strings-fr/nested/menu.properties" "title = Bonjour\n")
+file(WRITE "${PROJECT_ROOT}/translations/raw-fr/config.txt" "translated")
 file(WRITE "${PROJECT_ROOT}/base/raw/kept.txt" "kept")
 file(WRITE "${PROJECT_ROOT}/library/resources/raw/tool.txt" "library")
 file(WRITE "${PROJECT_ROOT}/override/raw/config.txt" "override")
@@ -80,6 +86,7 @@ file(WRITE "${PROJECT_ROOT}/CMakeLists.txt"
         "add_subdirectory(library)\n"
         "huxerui_add_resources(resource_app ROOT base NAMESPACE app)\n"
         "huxerui_add_resources(resource_app ROOT override NAMESPACE app)\n"
+        "huxerui_add_resources(resource_app ROOT translations NAMESPACE app)\n"
         "huxerui_add_resources(resource_app ROOT framework-override NAMESPACE huxerui)\n"
         "huxerui_add_resources(resource_app ROOT transitive-override NAMESPACE leaf)\n"
 )
@@ -133,6 +140,7 @@ endif ()
 set(RESOURCE_OUTPUT "${BUILD_ROOT}/huxerui-resources/resource_app")
 set(BUILTIN_RESOURCE_OUTPUT "${BUILD_ROOT}/huxerui-builtin-resources")
 file(READ "${RESOURCE_OUTPUT}/package/huxerui/app/raw/config.txt" CONFIG_VALUE)
+file(READ "${RESOURCE_OUTPUT}/package/huxerui/app/raw-fr/config.txt" TRANSLATED_VALUE)
 file(READ "${RESOURCE_OUTPUT}/package/huxerui/app/raw/kept.txt" KEPT_VALUE)
 file(READ "${RESOURCE_OUTPUT}/package/huxerui/editor/raw/tool.txt" LIBRARY_VALUE)
 file(READ "${RESOURCE_OUTPUT}/package/huxerui/huxerui/raw/framework.txt" FRAMEWORK_VALUE)
@@ -147,6 +155,7 @@ file(READ "${RESOURCE_OUTPUT}/include/huxerui_resources.h" FRAMEWORK_HEADER)
 file(READ "${BUILTIN_RESOURCE_OUTPUT}/include/huxerui_builtin_resources.h" BUILTIN_HEADER)
 if (NOT CONFIG_VALUE STREQUAL "override"
         OR NOT KEPT_VALUE STREQUAL "kept"
+        OR NOT TRANSLATED_VALUE STREQUAL "translated"
         OR NOT LIBRARY_VALUE STREQUAL "library"
         OR NOT FRAMEWORK_VALUE STREQUAL "application"
         OR NOT FRAMEWORK_KEPT_VALUE STREQUAL "framework-kept"
@@ -176,6 +185,7 @@ endif ()
 # Keep the changed resource plan newer than generated outputs on build tools with one-second timestamp precision.
 execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1)
 file(REMOVE "${PROJECT_ROOT}/base/raw/kept.txt")
+file(REMOVE "${PROJECT_ROOT}/translations/raw-fr/config.txt")
 file(REMOVE "${PROJECT_ROOT}/resources/raw/framework-kept.txt")
 execute_process(
         COMMAND "${CMAKE_COMMAND}" --build "${BUILD_ROOT}"
@@ -194,6 +204,8 @@ file(READ "${RESOURCE_OUTPUT}/include/app_resources.h" UPDATED_APP_HEADER)
 file(READ "${RESOURCE_OUTPUT}/include/huxerui_resources.h" UPDATED_FRAMEWORK_HEADER)
 file(READ "${BUILTIN_RESOURCE_OUTPUT}/include/huxerui_builtin_resources.h" UPDATED_BUILTIN_HEADER)
 if (EXISTS "${RESOURCE_OUTPUT}/package/huxerui/app/raw/kept.txt"
+        OR EXISTS "${RESOURCE_OUTPUT}/package/huxerui/app/raw-fr/config.txt"
+        OR NOT EXISTS "${RESOURCE_OUTPUT}/package/huxerui/app/raw/config.txt"
         OR UPDATED_APP_HEADER MATCHES "kept_txt")
     message(FATAL_ERROR "Resource merge retained a deleted resource")
 endif ()

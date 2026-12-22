@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace huxerui::resource_compiler {
@@ -13,8 +14,15 @@ struct CompileOptions {
   std::string header_name{};
 };
 
+struct ResourceRoot {
+  std::filesystem::path path;
+  std::string resource_namespace;
+};
+
 struct MergeOptions {
-  std::vector<std::filesystem::path> inputs;
+  // Paths name complete packages. Source roots may supply only translations.
+  // Later inputs replace matching variants before the merged defaults are validated.
+  std::vector<std::variant<std::filesystem::path, ResourceRoot>> inputs;
   std::filesystem::path output;
 };
 

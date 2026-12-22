@@ -92,6 +92,16 @@ std::vector<std::string> LocaleFallbacks(const Locale& locale) {
   }
   if (script_index != no_subtag) {
     AppendLocaleFallback(result, std::string(subtags.front()) + '-' + std::string(subtags[script_index]));
+  } else if (subtags.front() == "zh" && region_index != no_subtag) {
+    // Some hosts omit the Chinese script. Prefer an exact regional override before its shared script.
+    const auto region = subtags[region_index];
+    if (region == "TW" || region == "HK" || region == "MO") {
+      AppendLocaleFallback(result, "zh-Hant-" + std::string(region));
+      AppendLocaleFallback(result, "zh-Hant");
+    } else if (region == "CN" || region == "SG") {
+      AppendLocaleFallback(result, "zh-Hans-" + std::string(region));
+      AppendLocaleFallback(result, "zh-Hans");
+    }
   }
   AppendLocaleFallback(result, std::string(subtags.front()));
   AppendLocaleFallback(result, {});
@@ -212,24 +222,6 @@ ResourceConfiguration AppResources::EffectiveConfiguration(bool observe) const {
   return result;
 }
 
-RawAsset AppResources::Resolve(RawResource resource) {
-  HUXERUI_PROFILE_SCOPE(profile_resource, Resource, 0);
-  HUXERUI_PROFILE_COUNT(Resources);
-  const auto entries = FindEntries(ResourceEntryKind::Raw, resource);
-  if (entries.empty()) {
-    throw std::logic_error(MissingResourceMessage(resource));
-  }
-  const auto& entry = entries.front();
-  auto lock = LockCache();
-  const auto cached = raw_cache_.find(entry.package_path);
-  if (cached != raw_cache_.end()) {
-    return cached->second;
-  }
-  RawAsset asset = InternalAccess::PackagedRaw(weak_from_this(), entry.package_path, entry.mime_type);
-  raw_cache_.emplace(entry.package_path, asset);
-  return asset;
-}
-
 std::span<const ResourceIndexEntry> AppResources::FindEntries(ResourceEntryKind kind, const ResourceId& id) const {
   const auto entries = std::ranges::equal_range(entries_, std::tuple{kind, id.Domain(), id.Key()}, {}, ResourceKey);
   return {entries.begin(), entries.end()};
@@ -238,6 +230,10 @@ std::span<const ResourceIndexEntry> AppResources::FindEntries(ResourceEntryKind 
 std::span<const ResourceIndexEntry>
 AppResources::ResolveLocalized(const ResourceId& id, ResourceEntryKind kind, const Locale& locale) const {
   const auto candidates = FindEntries(kind, id);
+  // Unqualified entries sort first. An empty locale on the last entry means no translation needs lookup.
+  if (!candidates.empty() && candidates.back().locale.empty()) {
+    return candidates;
+  }
   const std::vector<std::string> fallbacks = LocaleFallbacks(locale);
   for (const std::string& fallback : fallbacks) {
     const auto entries = std::ranges::equal_range(candidates, fallback, {}, &ResourceIndexEntry::locale);
@@ -246,6 +242,23 @@ AppResources::ResolveLocalized(const ResourceId& id, ResourceEntryKind kind, con
     }
   }
   throw std::logic_error(MissingResourceMessage(id));
+}
+
+RawAsset AppResources::Resolve(const RawResource& resource, const Locale& locale) {
+  HUXERUI_PROFILE_SCOPE(profile_resource, Resource, 0);
+  HUXERUI_PROFILE_COUNT(Resources);
+  return ResolveRaw(ResolveLocalized(resource, ResourceEntryKind::Raw, locale).front());
+}
+
+RawAsset AppResources::ResolveRaw(const ResourceIndexEntry& entry) {
+  auto lock = LockCache();
+  const auto cached = raw_cache_.find(entry.package_path);
+  if (cached != raw_cache_.end()) {
+    return cached->second;
+  }
+  RawAsset asset = InternalAccess::PackagedRaw(weak_from_this(), entry.package_path, entry.mime_type);
+  raw_cache_.emplace(entry.package_path, asset);
+  return asset;
 }
 
 ResolvedImageAsset AppResources::ReadImage(const ResourceIndexEntry& entry) {
@@ -338,7 +351,7 @@ std::shared_ptr<detail::AppResources> CurrentResources() {
 } // namespace
 
 RawAsset UseRawResource(RawResource resource) {
-  return CurrentResources()->Resolve(std::move(resource));
+  return CurrentResources()->Resolve(resource, UseEnvironment<Locale>());
 }
 
 ImageAsset UseImage(ImageResource resource) {
@@ -513,8 +526,12 @@ ResourceConfiguration Resources::Configuration() const {
 }
 
 RawAsset Resources::GetRawResource(RawResource resource) const {
+  return GetRawResource(std::move(resource), Configuration());
+}
+
+RawAsset Resources::GetRawResource(RawResource resource, const ResourceConfiguration& configuration) const {
   RequireLifetime();
-  return resources_->Resolve(std::move(resource));
+  return resources_->Resolve(resource, configuration.locale);
 }
 
 ImageAsset Resources::GetImage(ImageResource resource) const {

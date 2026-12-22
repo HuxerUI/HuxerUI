@@ -37,7 +37,7 @@ flowchart TD
 | `HuxerUICodegen.cmake` | Consumer SDK | `huxerui_enable_codegen()`, `huxerui_resolve_host_tool()` | Locates host `hcg`/`hrc` binaries under `tools/prebuilt` or the installed SDK, pre-filters C++ sources for `[[huxerui::composable]]` or `Use*`, and rewrites matching sources to `hcg`-generated custom-command outputs. |
 | `HuxerUIOptimization.cmake` | Consumer SDK | `_huxerui_configure_optimization()` | Applies `HUXERUI_OPTIMIZATION` (`default`, `size`, `minsize`) and `HUXERUI_ENABLE_LTO` across MSVC, Clang/AppleClang, GCC, Android NDK (`-flto=thin`), and Emscripten. |
 | `HuxerUIRuntimeDependencies.cmake` | Consumer SDK & `cmake -P` | `huxerui_add_runtime_dependencies()`, `_huxerui_install_runtime_dependencies()` | Collects transitive `SHARED`/`MODULE` search paths during configure and runs `_huxerui_deploy_runtime()` during `cmake --install` to inspect PE/Mach-O/ELF headers, copy non-system libraries and MSVC release CRTs, rewrite `RPATH`/`install_name`, sign macOS bundles, and verify ABI closure. |
-| `HuxerUIResourceBuild.cmake` | `cmake -P` worker | Invoked by `HuxerUIResources.cmake` | Compiles each source resource root into a scratch directory with `hrc` and executes one flat `hrc merge` over all ordered packages and roots. |
+| `HuxerUIResourceBuild.cmake` | `cmake -P` worker | Invoked by `HuxerUIResources.cmake` | Passes ordered packages and source roots to one `hrc merge` so translations can inherit defaults from earlier inputs. |
 | `HuxerUIWindowsInstaller.cmake` | Consumer SDK | `huxerui_add_windows_installer()` | Restores SHA-256-verified WiX 5 NuGet packages, builds the HuxerUI Burn bootstrapper executable (`wWinMainCRTStartup` + `mbanative.dll`), and emits `installer.json`. |
 | `HuxerUIGenerateWixPayloads.cmake` | `cmake -P` worker | Invoked by CLI `WindowsDriver` | Scans staged bootstrapper files and writes `installer-payloads.wxs` (`<PayloadGroup>`) for WiX Burn. |
 | `HuxerUILinuxStaticDependencies.cmake.in` | Consumer SDK | Included by `HuxerUIConfig.cmake` on Linux | Resolves `PkgConfig::HUXERUI_*` targets (`gtk4`, `epoxy`, `gio-2.0`, `pangoft2`, `fontconfig`, `libsoup-3.0`) before importing `HuxerUI::huxerui_static`. |
@@ -98,7 +98,7 @@ Generator expressions such as `$<CONFIG>`, `$<TARGET_FILE:...>`, `$<TARGET_BUNDL
 
 ### Phase 5: Build and install workers
 
-- **Build time**: `hcg` transforms composable translation units; `cmake -P HuxerUIResourceBuild.cmake` compiles source roots with `hrc` and merges binary packages with `hrc merge`; on iOS, `libtool -static` merges static archives into `lib<target>_huxerui.a` consumed by Xcode via `@link.rsp`.
+- **Build time**: `hcg` transforms composable translation units; `cmake -P HuxerUIResourceBuild.cmake` merges source roots and binary packages with `hrc merge`; on iOS, `libtool -static` merges static archives into `lib<target>_huxerui.a` consumed by Xcode via `@link.rsp`.
 - **Install / package time**: On desktop (`HUXERUI_PACKAGE=ON`), `cmake --install` runs the generated `huxerui-runtime/<target>/<config>/install.cmake`, which re-includes `HuxerUIRuntimeDependencies.cmake` in script mode and invokes `_huxerui_deploy_runtime()` to bundle and relocate runtime shared libraries.
 
 ## CLI and shell handshake files

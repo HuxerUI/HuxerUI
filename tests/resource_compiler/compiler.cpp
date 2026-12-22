@@ -119,8 +119,8 @@ TEST_CASE("ResourceCompilerGeneratesTypedKeysIndexAndPayloads") {
   const std::filesystem::path root = temporary.Path() / "assets";
   const std::filesystem::path output = temporary.Path() / "output";
   Write(root / "raw" / "config.json", "{\"enabled\":true}\n");
-  Write(root / "strings" / "default.properties", "title = \"Hello {0}\"\n");
-  Write(root / "strings" / "zh.properties", "title = \"你好，{0}\"\n");
+  Write(root / "strings" / "common.properties", "title = \"Hello {0}\"\n");
+  Write(root / "strings-zh" / "common.properties", "title = \"你好，{0}\"\n");
 
   huxerui::resource_compiler::Compile({root, output, "test_app"});
 
@@ -145,8 +145,8 @@ TEST_CASE("IndependentResourcePackagesResolveTheirOwnKeysWithoutARuntime") {
   TemporaryDirectory temporary;
   const auto root = temporary.Path() / "assets";
   const auto output = temporary.Path() / "first";
-  Write(root / "strings" / "default.properties", "title = Hello {0}\n");
-  Write(root / "strings" / "fr.properties", "title = Bonjour {0}\n");
+  Write(root / "strings" / "common.properties", "title = Hello {0}\n");
+  Write(root / "strings-fr" / "common.properties", "title = Bonjour {0}\n");
   Write(root / "images" / "icon.png", test::MakeTestPng(8, 4));
   Write(root / "images" / "icon@2x.png", test::MakeTestPng(16, 8));
   Write(root / "images" / "mark.svg", R"svg(<svg viewBox="0 0 8 4"><path d="M0 0 L8 0 L0 4 Z"/></svg>)svg");
@@ -163,7 +163,7 @@ TEST_CASE("IndependentResourcePackagesResolveTheirOwnKeysWithoutARuntime") {
   REQUIRE(package.GetVectorImage(ImageResource("test_app", "images/mark")).IntrinsicSize() == Size{8.0F, 4.0F});
 
   const auto other_output = temporary.Path() / "second";
-  Write(root / "strings" / "default.properties", "title = Welcome {0}\n");
+  Write(root / "strings" / "common.properties", "title = Welcome {0}\n");
   resource_compiler::Compile({root, other_output, "test_app"});
   const auto other = Resources::OpenPackage(File((other_output / "package").generic_u8string()));
   REQUIRE(other.GetString(title) == "Welcome Ada");
@@ -245,7 +245,7 @@ TEST_CASE("ResourceCompilerRejectsAnEmptyResourceRoot") {
   TemporaryDirectory temporary;
   const std::filesystem::path root = temporary.Path() / "assets";
   const std::filesystem::path output = temporary.Path() / "output";
-  Write(root / "strings" / "default.properties", "");
+  Write(root / "strings" / "common.properties", "");
 
   REQUIRE_THROWS_WITH(
       huxerui::resource_compiler::Compile({root, output, "test_app"}),
@@ -257,7 +257,7 @@ TEST_CASE("ResourceCompilerAcceptsACustomGeneratedHeaderName") {
   TemporaryDirectory temporary;
   const std::filesystem::path root = temporary.Path() / "assets";
   const std::filesystem::path output = temporary.Path() / "output";
-  Write(root / "strings" / "default.properties", "title = Hello\n");
+  Write(root / "strings" / "common.properties", "title = Hello\n");
 
   huxerui::resource_compiler::Compile({root, output, "test_app", "builtin_resources.h"});
 
@@ -270,10 +270,48 @@ TEST_CASE("ResourceCompilerAcceptsACustomGeneratedHeaderName") {
   );
 }
 
+TEST_CASE("ResourceCompilerRejectsInvalidLocalizedRoots") {
+  using namespace huxerui::resource_compiler;
+  TemporaryDirectory temporary;
+  const auto root = temporary.Path() / "assets";
+  const auto output = temporary.Path() / "output";
+  SECTION("Duplicate keys report both source locations before overlays can replace them") {
+    Write(root / "strings-zh/first.properties", "title = First\n");
+    Write(root / "strings-zh/nested/second.properties", "\ntitle = Second\n");
+    REQUIRE_THROWS_WITH(Merge({{ResourceRoot{root, "app"}}, output}),
+                        Catch::Matchers::ContainsSubstring("first.properties:1") &&
+                        Catch::Matchers::ContainsSubstring("second.properties:2"));
+  }
+  SECTION("Locale suffixes cannot contain unrelated qualifiers") {
+    SECTION("Noncanonical") { Write(root / "strings-zh_cn/main.properties", "title = Hello\n"); }
+    SECTION("Appearance") { Write(root / "raw-zh-CN-night/config.txt", "text"); }
+    SECTION("Empty") { Write(root / "images-/icon.png", huxerui::test::MakeTestPng(4, 4)); }
+    REQUIRE_THROWS_WITH(Compile({root, output, "app"}), Catch::Matchers::ContainsSubstring("invalid resource locale"));
+  }
+  SECTION("The unqualified root supplies every default") {
+    SECTION("Strings") { Write(root / "strings-zh/main.properties", "title = Hello\n"); }
+    SECTION("Images") { Write(root / "images-zh/logo.png", huxerui::test::MakeTestPng(8, 4)); }
+    SECTION("Raw files") { Write(root / "raw-zh/config.txt", "text"); }
+    REQUIRE_THROWS_WITH(Compile({root, output, "app"}), Catch::Matchers::ContainsSubstring("requires a default"));
+  }
+  SECTION("Image formats must agree globally and sizes within a locale") {
+    Write(root / "images/icon.png", huxerui::test::MakeTestPng(8, 4));
+    SECTION("Format") {
+      Write(root / "images-zh/icon.svg", R"(<svg viewBox="0 0 8 4"><path d="M0 0L8 4"/></svg>)");
+      REQUIRE_THROWS_WITH(Compile({root, output, "app"}), Catch::Matchers::ContainsSubstring("raster and vector"));
+    }
+    SECTION("Size") {
+      Write(root / "images-zh/icon@2x.png", huxerui::test::MakeTestPng(16, 8));
+      Write(root / "images-zh/icon.png", huxerui::test::MakeTestPng(4, 4));
+      REQUIRE_THROWS_WITH(Compile({root, output, "app"}), Catch::Matchers::ContainsSubstring("logical size"));
+    }
+  }
+}
+
 TEST_CASE("ResourceCompilerRejectsInvalidMessagePlaceholders") {
   TemporaryDirectory temporary;
   const std::filesystem::path root = temporary.Path() / "assets";
-  Write(root / "strings" / "default.properties", "title = \"Hello {name}\"\n");
+  Write(root / "strings" / "common.properties", "title = \"Hello {name}\"\n");
 
   REQUIRE_THROWS_WITH(
       huxerui::resource_compiler::Compile({root, temporary.Path() / "output", "test_app"}),
@@ -324,7 +362,7 @@ TEST_CASE("ResourceCompilerRejectsReservedNamespacesAndInvalidKeys") {
       "resource namespace must be a non-reserved C++ identifier"
   );
 
-  Write(root / "strings" / "default.properties", "bad:key = value\n");
+  Write(root / "strings" / "common.properties", "bad:key = value\n");
   REQUIRE_THROWS_WITH(
       huxerui::resource_compiler::Compile({root, temporary.Path() / "invalid-key", "test_app"}),
       Catch::Matchers::ContainsSubstring("resource path is not package-relative")
@@ -382,13 +420,13 @@ TEST_CASE("ResourceCompilerMergesPackagesInDeclarationOrder") {
 
   Write(base_root / "raw" / "config.txt", "base");
   Write(base_root / "raw" / "kept.txt", "kept");
-  Write(base_root / "strings" / "default.properties", "title = Hello {0}\n");
-  Write(base_root / "strings" / "zh.properties", "title = 你好，{0}\n");
+  Write(base_root / "strings" / "common.properties", "title = Hello {0}\n");
+  Write(base_root / "strings-zh" / "common.properties", "title = 你好，{0}\n");
   Write(base_root / "images" / "icon.png", huxerui::test::MakeTestPng(8, 4));
   Write(base_root / "images" / "mark.svg", R"(<svg viewBox="0 0 8 4"><path d="M0 0L8 4"/></svg>)");
   Write(library_root / "raw" / "tool.txt", "library");
   Write(override_root / "raw" / "config.txt", "override");
-  Write(override_root / "strings" / "default.properties", "title = Welcome {0}\n");
+  Write(override_root / "strings" / "common.properties", "title = Welcome {0}\n");
   Write(override_root / "images" / "icon@2x.png", huxerui::test::MakeTestPng(16, 8));
   Write(override_root / "images" / "mark.png", huxerui::test::MakeTestPng(8, 4));
 
@@ -435,6 +473,59 @@ TEST_CASE("ResourceCompilerMergesPackagesInDeclarationOrder") {
   REQUIRE_FALSE(std::filesystem::exists(reversed_output / "package" / "huxerui" / "app" / "images" / "mark.png"));
 }
 
+TEST_CASE("ResourceCompilerMergesLocaleOverridesPerKeyAndDensity") {
+  using namespace huxerui;
+  using resource_compiler::ResourceRoot;
+  TemporaryDirectory temporary;
+  const auto base = temporary.Path() / "base";
+  const auto translated = temporary.Path() / "translations";
+  const auto output = temporary.Path() / "output";
+  Write(base / "strings/accounts/auth.properties", "title = Hello {0}\n");
+  Write(base / "strings/common.properties", "ok = OK\ncancel = Cancel\n");
+  Write(base / "images/icon@2x.png", test::MakeTestPng(16, 8));
+  Write(base / "images/mark.svg", R"(<svg viewBox="0 0 8 4"><path d="M0 0L8 4"/></svg>)");
+  Write(base / "raw/docs/help.txt", "Help");
+  Write(translated / "strings-fr/login/messages.properties", "title = Bonjour {0}\n");
+  Write(translated / "strings-fr/actions.properties", "cancel = Annuler\n");
+  Write(translated / "images-fr/icon.png", test::MakeTestPng(10, 5));
+  Write(translated / "images-fr/mark.svg", R"(<svg viewBox="1 0 9 6"><path d="M1 0L9 4"/></svg>)");
+  Write(translated / "raw-fr/docs/help.txt", "Aide");
+  Write(translated / "raw-zh-Hant/docs/help.txt", "Traditional");
+  Write(translated / "raw-zh-Hant-TW/docs/help.txt", "Taiwan");
+  Write(translated / "raw-es-419/docs/help.txt", "Ayuda");
+  Write(translated / "strings-fr-CA/common.properties", "title = Salut {0}\n");
+
+  resource_compiler::Merge({{ResourceRoot{base, "app"}, ResourceRoot{translated, "app"}}, output});
+  const auto package = Resources::OpenPackage(File((output / "package").generic_u8string()));
+  const ResourceConfiguration config{Locale::FromLanguageTag("fr-CA"), 2.0F};
+  const auto title = StringVariant::Format(StringResource("app", "strings/title"), "Ada");
+  REQUIRE(package.GetString(title, config) == "Salut Ada");
+  REQUIRE(package.GetString(StringResource("app", "strings/cancel"), config) == "Annuler");
+  REQUIRE(package.GetString(StringResource("app", "strings/ok"), config) == "OK");
+  const RawResource help("app", "raw/docs/help.txt");
+  REQUIRE(package.GetRawResource(help, config).ReadString() == "Aide");
+  REQUIRE(package.GetRawResource(help, {Locale::FromLanguageTag("zh-TW")}).ReadString() == "Taiwan");
+  REQUIRE(package.GetRawResource(help, {Locale::FromLanguageTag("zh-HK")}).ReadString() == "Traditional");
+  REQUIRE(package.GetRawResource(help, {Locale::FromLanguageTag("es-419")}).ReadString() == "Ayuda");
+  REQUIRE(package.GetRawResource(help).ReadString() == "Help");
+  const ImageResource icon("app", "images/icon");
+  REQUIRE(package.GetImage(icon, config).PixelWidth() == 10);
+  REQUIRE(package.GetImage(icon).PixelWidth() == 16);
+  REQUIRE(package.GetVectorImage(ImageResource("app", "images/mark"), config).ViewBox().x == 1.0F);
+  REQUIRE(std::filesystem::exists(output / "package/huxerui/app/images-fr/mark.huxv"));
+
+  const auto overlay = temporary.Path() / "overlay";
+  Write(overlay / "raw-fr/docs/help.txt", "Assistance");
+  Write(overlay / "images-fr/icon@2x.png", test::MakeTestPng(20, 10));
+  const auto merged = temporary.Path() / "merged";
+  resource_compiler::Merge({{output / "package", ResourceRoot{overlay, "app"}}, merged});
+  const auto updated = Resources::OpenPackage(File((merged / "package").generic_u8string()));
+  REQUIRE(updated.GetRawResource(help, config).ReadString() == "Assistance");
+  REQUIRE(updated.GetRawResource(help).ReadString() == "Help");
+  REQUIRE(updated.GetImage(icon, config).PixelWidth() == 20);
+  REQUIRE(updated.GetImage(icon, {config.locale, 1.0F}).PixelWidth() == 10);
+}
+
 TEST_CASE("ResourceCompilerValidatesMergedResourceFamilies") {
   TemporaryDirectory temporary;
   const std::filesystem::path first_root = temporary.Path() / "first";
@@ -443,9 +534,9 @@ TEST_CASE("ResourceCompilerValidatesMergedResourceFamilies") {
   const std::filesystem::path second_output = temporary.Path() / "second-output";
   Write(first_root / "images" / "logo.png", huxerui::test::MakeTestPng(8, 4));
   Write(second_root / "images" / "logo@2x.png", huxerui::test::MakeTestPng(18, 8));
-  Write(first_root / "strings" / "default.properties", "title = {0} {1}\n");
-  Write(first_root / "strings" / "zh.properties", "title = {1}\n");
-  Write(second_root / "strings" / "default.properties", "title = {0}\n");
+  Write(first_root / "strings" / "common.properties", "title = {0} {1}\n");
+  Write(first_root / "strings-zh" / "common.properties", "title = {1}\n");
+  Write(second_root / "strings" / "common.properties", "title = {0}\n");
   huxerui::resource_compiler::Compile({first_root, first_output, "app"});
   huxerui::resource_compiler::Compile({second_root, second_output, "app"});
 
@@ -501,13 +592,13 @@ TEST_CASE("ResourceCompilerMergeRejectsUnsupportedIndexVersions") {
 TEST_CASE("ResourceCompilerRejectsUnsafeGeneratedStringLiteralsAndTruncatedImages") {
   TemporaryDirectory temporary;
   const std::filesystem::path root = temporary.Path() / "assets";
-  Write(root / "strings" / "default.properties", "bad\"key = value\n");
+  Write(root / "strings" / "common.properties", "bad\"key = value\n");
   REQUIRE_THROWS_WITH(
       huxerui::resource_compiler::Compile({root, temporary.Path() / "unsafe", "test_app"}),
       Catch::Matchers::ContainsSubstring("resource path is not package-relative")
   );
 
-  REQUIRE(std::filesystem::remove(root / "strings" / "default.properties"));
+  REQUIRE(std::filesystem::remove(root / "strings" / "common.properties"));
   std::vector<std::byte> truncated = huxerui::test::MakeTestPng(2, 2);
   truncated.resize(24);
   Write(root / "images" / "broken.png", truncated);
@@ -524,7 +615,7 @@ TEST_CASE("GeneratedPackagesRoundTripThroughRuntimeResolution") {
   Write(root / "raw" / "config.txt", "enabled");
   const std::string unicode_name = "\xE9\x85\x8D\xE7\xBD\xAE.txt";
   Write(root / "raw" / PathFromUtf8(unicode_name), "unicode");
-  Write(root / "strings" / "default.properties", "title = Hello {0}\n");
+  Write(root / "strings" / "common.properties", "title = Hello {0}\n");
   const std::vector<std::byte> image = huxerui::test::MakeTestPng(8, 4);
   Write(root / "images" / "logo.png", image);
 

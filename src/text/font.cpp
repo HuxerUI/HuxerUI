@@ -308,18 +308,22 @@ std::shared_ptr<const FontFaceData> ResolveFontFace(const Font& font) {
 
 FontFamily AppResources::ResolveFontFamily(std::vector<RawResource> resources) {
   std::ranges::sort(resources, {}, [](const auto& resource) { return resource.ToString(); });
+  const auto locale = EffectiveConfiguration(false).locale;
+  std::vector<const ResourceIndexEntry*> entries;
+  entries.reserve(resources.size());
   std::string key;
-  // Length prefixes keep resource sets distinct even when identifiers contain separators.
+  // Different locales can share a fallback font. Cache the selected files by their length-prefixed paths.
   for (const auto& resource : resources) {
-    const auto id = resource.ToString();
-    key += std::to_string(id.size()) + ':' + id;
+    const auto& entry = ResolveLocalized(resource, ResourceEntryKind::Raw, locale).front();
+    entries.push_back(&entry);
+    key += std::to_string(entry.package_path.size()) + ':' + entry.package_path;
   }
   if (const auto cached = font_cache_.find(key); cached != font_cache_.end())
     return cached->second;
   std::vector<Bytes> files;
-  files.reserve(resources.size());
-  for (auto& resource : resources)
-    files.push_back(Resolve(std::move(resource)).ReadBytes(true));
+  files.reserve(entries.size());
+  for (const auto* entry : entries)
+    files.push_back(ResolveRaw(*entry).ReadBytes(true));
   auto family = FontFamily::FromBytes(std::move(files));
   font_cache_.emplace(std::move(key), family);
   return family;

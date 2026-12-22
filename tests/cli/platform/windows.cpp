@@ -17,11 +17,9 @@ TEST_CASE("HuxerUICliCreatesWindowsPlatformShell") {
   REQUIRE(std::filesystem::is_regular_file(project / "platform/windows/package/Package.wxs.in"));
   REQUIRE(std::filesystem::is_regular_file(project / "platform/windows/package/src/app.cpp"));
   REQUIRE(std::filesystem::is_regular_file(project / "platform/windows/package/src/main.cpp"));
-  const std::filesystem::path installer_strings = project / "platform/windows/package/resources/strings";
-  for (const char* catalog : {"default.properties", "zh.properties", "zh-TW.properties", "zh-HK.properties",
-                              "ja.properties", "ko.properties", "de.properties", "fr.properties",
-                              "es.properties", "pt-BR.properties"}) {
-    REQUIRE(std::filesystem::is_regular_file(installer_strings / catalog));
+  const auto installer_resources = project / "platform/windows/package/resources";
+  for (const std::string locale : {"zh", "zh-Hant", "zh-HK", "ja", "ko", "de", "fr", "es", "pt-BR"}) {
+    REQUIRE(std::filesystem::is_regular_file(installer_resources / ("strings-" + locale) / "common.properties"));
   }
   const std::string installer_app = Read(project / "platform/windows/package/src/app.cpp");
   REQUIRE(installer_app.find("status.default_destination") != std::string::npos);
@@ -37,7 +35,7 @@ TEST_CASE("HuxerUICliCreatesWindowsPlatformShell") {
   REQUIRE(installer_app.find("InstallerPromptChoice::TryAgain") != std::string::npos);
   REQUIRE(installer_app.find("\"Ready to install\"") == std::string::npos);
   REQUIRE(installer_app.find("TextFieldVariant::Outlined") != std::string::npos);
-  const std::string default_installer_strings = Read(installer_strings / "default.properties");
+  const std::string default_installer_strings = Read(installer_resources / "strings/common.properties");
   REQUIRE(default_installer_strings.find("ready_to_install = Ready to install") != std::string::npos);
   REQUIRE(default_installer_strings.find("application_setup = APPLICATION SETUP") != std::string::npos);
   REQUIRE(default_installer_strings.find("files_in_use = Close applications") != std::string::npos);

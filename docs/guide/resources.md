@@ -10,11 +10,19 @@ resources/
     logo.png
     logo@2x.png
     mark.svg
+  images-zh/
+    logo.png
   raw/
     about.txt
+  raw-zh-Hant/
+    about.txt
   strings/
-    default.properties
-    zh.properties
+    common.properties
+    account/settings.properties
+  strings-zh/
+    common.properties
+  strings-zh-TW/
+    menu.properties
 ```
 
 Include the generated `<app_resources.h>` for typed keys in `app::images`, `app::raw`, and `app::strings`. `Image(app::images::logo)` and `Text(app::strings::welcome)` resolve under the mounted `Environment`, while Apple asset catalogs, Android manifests, and other shell assets stay in their platform projects.
@@ -34,11 +42,17 @@ huxerui_add_resources(my_app
 
 `NAMESPACE` names both the resource domain and generated C++ namespace. Later roots override matching variants while keeping others, roots on the same target must not overlap, and library resources flow into the application package automatically through `huxerui_use_library` or `target_link_libraries`.
 
-PNG, JPEG, and SVG files under `images/` generate image keys. Name density variants with `@2x` or `@3x` using the same logical size at each declared scale; SVGs provide one scale-independent variant (see the [compiled SVG subset](../design/resources.md#rawresource-raster-and-vector-assets)).
+## Localize resources
+
+Append a language tag to `strings`, `images`, or `raw`. Use a lowercase language code, optional title-case script, and optional uppercase or numeric region, as in `strings-zh`, `raw-zh-Hant`, `images-zh-Hant-TW`, `strings-pt-BR`, and `strings-es-419`. Keep the default in the unsuffixed directory. An extra root can provide only translations if the merged package has a default for every key.
+
+Lookup falls back per key. For example, `zh-TW` tries `zh-TW`, `zh-Hant-TW`, `zh-Hant`, `zh`, then the default. A missing menu translation has no effect on the other keys. Locale folders do not appear in C++ names or logical paths.
+
+Use the same relative path for each localized raw file and the same relative stem for each localized image. For PNG and JPEG images, HuxerUI selects the locale first and then the density. A Chinese `images-zh/logo.png` wins over `images/logo@2x.png` on a 2x display. Densities within one locale must agree on logical size. Sizes may vary by locale. Keep each key either raster or [SVG](../design/resources.md#rawresource-raster-and-vector-assets), with one scale-independent SVG per locale.
 
 ## Localized strings
 
-Define keys and positional placeholders in `strings/default.properties`, and add language or regional overrides such as `strings/zh.properties` or `strings/zh-TW.properties`:
+Split UTF-8 `.properties` files by feature in any subdirectory. Only the key determines the generated name. Each key must be unique within a root and locale, and translations can group keys differently. Define the default messages and their positional placeholders in files such as `strings/common.properties`.
 
 ```properties
 welcome = Hello, {0}
@@ -51,9 +65,9 @@ Override a subtree's locale with `ProvideEnvironment(Locale::FromLanguageTag("zh
 
 ## Read raw assets and independent packages
 
-`UseRawResource()` returns a lightweight handle without reading bytes. `ReadBytes(cache)` and `ReadString(cache)` return owned contents (`ReadString()` preserves BOMs and embedded nulls); pass `true` to cache the payload across copies (existing caches stay usable when passing `false`). For incremental reads without populating the whole-asset cache, call `OpenRead()` or `OpenReadAsync()`. Construct in-memory assets with `RawAsset::FromBytes()` (owned), `CopyBytes()` (borrowed), or `FromSharedBytes()` (shared immutable buffer).
+`UseRawResource()` observes the current locale and returns a lightweight handle without reading bytes. Previously returned handles keep their selected payload when the locale changes. `ReadBytes(cache)` and `ReadString(cache)` return owned contents (`ReadString()` preserves BOMs and embedded nulls); pass `true` to cache the payload across copies (existing caches stay usable when passing `false`). For incremental reads without populating the whole-asset cache, call `OpenRead()` or `OpenReadAsync()`. Construct in-memory assets with `RawAsset::FromBytes()` (owned), `CopyBytes()` (borrowed), or `FromSharedBytes()` (shared immutable buffer).
 
-`Resources::OpenPackage(File("path/to/package"))` opens an `hrc` output directory containing `huxerui/resources.bin` for thread-safe use outside `Runtime` (English and 1x by default; pass `ResourceConfiguration` to override). Keep the resolver alive during uncached raw reads and keep its directory intact; opened streams retain their own sources.
+`Resources::OpenPackage(File("path/to/package"))` opens an `hrc` output directory containing `huxerui/resources.bin` for thread-safe use outside `Runtime` (English and 1x by default). Pass a `ResourceConfiguration` to override lookup, for example `package.GetRawResource(app::raw::about_txt, config)`. Keep the resolver alive during uncached raw reads and keep its directory intact; opened streams retain their own sources.
 
 ## Display and draw images
 

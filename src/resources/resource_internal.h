@@ -84,7 +84,7 @@ public:
   /// @return An owned effective configuration; ordinary Resources Get methods pass false.
   ResourceConfiguration EffectiveConfiguration(bool observe) const;
 
-  RawAsset Resolve(RawResource resource);
+  RawAsset Resolve(const RawResource& resource, const Locale& locale = Locale::Default());
 
   FontFamily ResolveFontFamily(std::vector<RawResource> resources);
 
@@ -107,6 +107,8 @@ private:
 
   std::span<const ResourceIndexEntry>
   ResolveLocalized(const ResourceId& id, ResourceEntryKind kind, const Locale& locale) const;
+
+  RawAsset ResolveRaw(const ResourceIndexEntry& entry);
 
   ResolvedImageAsset ReadImage(const ResourceIndexEntry& entry);
 

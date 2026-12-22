@@ -464,7 +464,7 @@ TEST_CASE("HuxerUICliCreatesSelectedPlatformShells") {
   REQUIRE(std::filesystem::is_regular_file(project / "src/app.cpp"));
   REQUIRE(std::filesystem::is_directory(project / "resources/images"));
   REQUIRE(std::filesystem::is_directory(project / "resources/raw"));
-  REQUIRE(std::filesystem::is_regular_file(project / "resources/strings/default.properties"));
+  REQUIRE(std::filesystem::is_regular_file(project / "resources/strings/common.properties"));
   REQUIRE(std::filesystem::is_regular_file(
       project / ".agents/skills/huxerui-app-development/SKILL.md"
   ));
