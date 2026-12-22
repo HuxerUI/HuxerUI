@@ -15,6 +15,7 @@
 
 #include "uikit_view.h"
 #include "macros_internal.h"
+#include "runtime/gesture_internal.h"
 
 namespace huxerui::detail {
 namespace {
@@ -141,10 +142,74 @@ FileDropPreparation CaptureIosFileDrop(id<UIDropSession> session) {
   }};
 }
 
+NSArray<UIDragItem*>* IosDragItems(std::shared_ptr<const DragFiles> files) {
+  NSMutableArray<UIDragItem*>* items = [NSMutableArray array];
+  if (const auto* promises = files->Promises()) {
+    for (const auto& promise : *promises) {
+      auto writer = std::make_shared<FilePromiseWriter>(promise);
+      NSItemProvider* provider = [[NSItemProvider alloc] init];
+      provider.suggestedName = [NSString stringWithUTF8String:promise.name.c_str()];
+      UTType* type = promise.mime_type.empty() ? nil :
+          [UTType typeWithMIMEType:[NSString stringWithUTF8String:promise.mime_type.c_str()]];
+      if (!type) type = [UTType typeWithFilenameExtension:provider.suggestedName.pathExtension];
+      if (![type conformsToType:UTTypeData]) type = UTTypeData;
+      [provider registerFileRepresentationForTypeIdentifier:type.identifier fileOptions:0
+          visibility:NSItemProviderRepresentationVisibilityAll
+          loadHandler:^NSProgress*(void (^complete)(NSURL*, BOOL, NSError*)) {
+            writer->Request([complete](std::optional<File> file) {
+              if (file) {
+                complete([NSURL fileURLWithPath:[NSString stringWithUTF8String:file->Path().c_str()]], NO, nil);
+              } else {
+                NSError* error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil];
+                complete(nil, NO, error);
+              }
+            });
+            return nil;
+          }];
+      [items addObject:[[UIDragItem alloc] initWithItemProvider:provider]];
+    }
+  } else {
+    auto paths = files->LocalPaths();
+    if (!paths) return @[];
+    for (const auto& file : *paths) {
+      NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:file.Path().c_str()]];
+      NSItemProvider* provider = [[NSItemProvider alloc] init];
+      provider.suggestedName = url.lastPathComponent;
+      UTType* type = url.hasDirectoryPath ? UTTypeFolder : [UTType typeWithFilenameExtension:url.pathExtension];
+      if (!type) type = UTTypeData;
+      [provider registerFileRepresentationForTypeIdentifier:type.identifier
+          fileOptions:NSItemProviderFileOptionOpenInPlace
+          visibility:NSItemProviderRepresentationVisibilityAll
+          loadHandler:^NSProgress*(void (^complete)(NSURL*, BOOL, NSError*)) {
+            // Keep scoped access and any imported temporary file alive through the provider callback.
+            HUXERUI_UNUSED(files);
+            complete(url, NO, nil);
+            return nil;
+          }];
+      [items addObject:[[UIDragItem alloc] initWithItemProvider:provider]];
+    }
+  }
+  return items;
+}
+
 } // namespace
 } // namespace huxerui::detail
 
-@interface HuxerUIFileDropDelegate : NSObject <UIDropInteractionDelegate>
+@interface HuxerUILocalDrag : NSObject {
+@public
+  std::shared_ptr<huxerui::detail::WindowDrag> drag;
+}
+@end
+
+@implementation HuxerUILocalDrag
+@end
+
+static std::shared_ptr<huxerui::detail::WindowDrag> LocalDrag(id<UIDragSession> session) {
+  HuxerUILocalDrag* local = session.localContext;
+  return [local isKindOfClass:HuxerUILocalDrag.class] ? local->drag : nullptr;
+}
+
+@interface HuxerUIFileDropDelegate : NSObject <UIDropInteractionDelegate, UIDragInteractionDelegate>
 - (instancetype)initWithView:(HuxerUIView*)view;
 @end
 
@@ -162,7 +227,58 @@ FileDropPreparation CaptureIosFileDrop(id<UIDropSession> session) {
   return self;
 }
 
+- (NSArray<UIDragItem*>*)dragInteraction:(UIDragInteraction*)interaction
+               itemsForBeginningSession:(id<UIDragSession>)session {
+  HuxerUIView* view = _view;
+  if (!view || !view->huxeruiWindow || view->huxeruiTouches.count != 1) return @[];
+  UITouch* touch = view->huxeruiTouches.anyObject;
+  auto pointer = static_cast<std::int64_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)touch));
+  HuxerUILocalDrag* local = [[HuxerUILocalDrag alloc] init];
+  try {
+    local->drag = huxerui::detail::WindowDrag::Lift(*view->huxeruiWindow, pointer);
+    if (!local->drag) return @[];
+    NSArray<UIDragItem*>* items = huxerui::detail::IosDragItems(local->drag->Files());
+    if (items.count) {
+      session.localContext = local;
+      return items;
+    }
+  } catch (...) {}
+  if (local->drag) {
+    try { local->drag->Finish(true); } catch (...) {}
+  }
+  return @[];
+}
+
+- (UITargetedDragPreview*)dragInteraction:(UIDragInteraction*)interaction
+                   previewForLiftingItem:(UIDragItem*)item session:(id<UIDragSession>)session {
+  // UIKit's default preview would lift the entire HuxerUI window.
+  UIView* view = interaction.view;
+  if (!view.window) return nil;
+  UIImageView* icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"doc"]];
+  icon.frame = CGRectMake(0, 0, 36, 36);
+  icon.contentMode = UIViewContentModeScaleAspectFit;
+  CGPoint point = [session locationInView:view];
+  UIDragPreviewTarget* target = [[UIDragPreviewTarget alloc] initWithContainer:view center:point];
+  return [[UITargetedDragPreview alloc] initWithView:icon parameters:[[UIDragPreviewParameters alloc] init]
+                                              target:target];
+}
+
+- (BOOL)dragInteraction:(UIDragInteraction*)interaction sessionAllowsMoveOperation:(id<UIDragSession>)session {
+  return NO;
+}
+
+- (void)dragInteraction:(UIDragInteraction*)interaction session:(id<UIDragSession>)session
+    didEndWithOperation:(UIDropOperation)operation {
+  if (auto drag = LocalDrag(session)) {
+    try {
+      if (operation == UIDropOperationCopy) drag->FinishCopy();
+      else drag->Finish(operation == UIDropOperationCancel);
+    } catch (...) {}
+  }
+}
+
 - (BOOL)dropInteraction:(UIDropInteraction*)interaction canHandleSession:(id<UIDropSession>)session {
+  if (LocalDrag(session.localDragSession)) return YES;
   if (session.items.count == 0) {
     return NO;
   }
@@ -183,6 +299,7 @@ FileDropPreparation CaptureIosFileDrop(id<UIDropSession> session) {
     return;
   }
   _hover = session;
+  if (LocalDrag(session.localDragSession)) return;
   ++_session;
   const CGPoint point = [session locationInView:view];
   try {
@@ -200,9 +317,12 @@ FileDropPreparation CaptureIosFileDrop(id<UIDropSession> session) {
   if (view != nil && view->huxeruiWindow != nullptr && _hover == session) {
     const CGPoint point = [session locationInView:view];
     try {
-      accepted = view->huxeruiWindow->HandleFileDragMoved(
-          _session, huxerui::detail::IosDropOffer(session), {static_cast<float>(point.x), static_cast<float>(point.y)}
-      );
+      const huxerui::Point position{static_cast<float>(point.x), static_cast<float>(point.y)};
+      if (auto drag = LocalDrag(session.localDragSession)) {
+        accepted = drag->Move(*view->huxeruiWindow, position);
+      } else {
+        accepted = view->huxeruiWindow->HandleFileDragMoved(_session, huxerui::detail::IosDropOffer(session), position);
+      }
     } catch (...) {
       [self dropInteraction:interaction sessionDidExit:session];
     }
@@ -218,7 +338,8 @@ FileDropPreparation CaptureIosFileDrop(id<UIDropSession> session) {
   _hover = nil;
   if (view != nil && view->huxeruiWindow != nullptr) {
     try {
-      view->huxeruiWindow->HandleFileDragExited(_session);
+      if (auto drag = LocalDrag(session.localDragSession)) drag->Leave(*view->huxeruiWindow);
+      else view->huxeruiWindow->HandleFileDragExited(_session);
     } catch (...) {
     }
   }
@@ -229,10 +350,14 @@ FileDropPreparation CaptureIosFileDrop(id<UIDropSession> session) {
   if (view != nil && view->huxeruiWindow != nullptr && _hover == session) {
     const CGPoint point = [session locationInView:view];
     try {
-      HUXERUI_DISCARD(view->huxeruiWindow->HandleFileDrop(
-          _session, huxerui::detail::IosDropOffer(session), {static_cast<float>(point.x), static_cast<float>(point.y)},
-          huxerui::detail::CaptureIosFileDrop(session)
-      ));
+      const huxerui::Point position{static_cast<float>(point.x), static_cast<float>(point.y)};
+      if (auto drag = LocalDrag(session.localDragSession)) {
+        drag->Drop(*view->huxeruiWindow, position);
+      } else {
+        HUXERUI_DISCARD(view->huxeruiWindow->HandleFileDrop(
+            _session, huxerui::detail::IosDropOffer(session), position, huxerui::detail::CaptureIosFileDrop(session)
+        ));
+      }
     } catch (...) {
     }
   }
@@ -250,6 +375,9 @@ namespace huxerui::detail {
 void InstallIosFileDrop(HuxerUIView* view) {
   view->huxeruiFileDropDelegate = [[HuxerUIFileDropDelegate alloc] initWithView:view];
   [view addInteraction:[[UIDropInteraction alloc] initWithDelegate:view->huxeruiFileDropDelegate]];
+  UIDragInteraction* source = [[UIDragInteraction alloc] initWithDelegate:view->huxeruiFileDropDelegate];
+  source.enabled = YES;
+  [view addInteraction:source];
 }
 
 } // namespace huxerui::detail

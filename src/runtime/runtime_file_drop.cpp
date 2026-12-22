@@ -5,15 +5,103 @@
 #include <atomic>
 #include <cmath>
 #include <exception>
+#include <filesystem>
+#include <random>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
 
 #include <huxerui/file_drop.h>
 
+#include "gesture_internal.h"
 #include "io/file_internal.h"
 
 namespace huxerui::detail {
+
+namespace {
+
+// A discarded Post or canceled application Task must still unblock the system receiver.
+struct PendingExport {
+  FilePromiseWriter::Completion complete;
+
+  ~PendingExport() {
+    if (complete) complete(std::nullopt);
+  }
+};
+
+File CreateExportDirectory(const File& root) {
+  std::random_device random;
+  auto directory = root.Child("huxerui-drag-" + std::to_string(random()) + "-" + std::to_string(random()));
+  // Never reuse a pre-existing directory, even if another process won a race in the temporary root.
+  const auto path = directory.Path();
+  if (!std::filesystem::create_directory(std::u8string(path.begin(), path.end()))) {
+    throw std::runtime_error("HuxerUI could not reserve the file drag directory");
+  }
+  return directory;
+}
+
+} // namespace
+
+std::optional<std::vector<File>> DragFiles::LocalPaths() const {
+  if (const auto* paths = std::get_if<std::vector<File>>(&entries)) return *paths;
+  const auto* references = std::get_if<std::vector<FileReference>>(&entries);
+  if (!references) return std::nullopt;
+  std::vector<File> paths;
+  for (const auto& reference : *references) {
+    auto path = reference.AsFile();
+    if (!path || reference.Type() == FileType::Other) return std::nullopt;
+    paths.push_back(std::move(*path));
+  }
+  return paths;
+}
+
+FilePromiseWriter::FilePromiseWriter(FilePromise promise)
+    : tasks_(UseApplicationTaskScope()), promise_(std::move(promise)) {}
+
+FilePromiseWriter::~FilePromiseWriter() {
+  if (temporary_directory_) temporary_directory_->DeleteRecursively();
+}
+
+void FilePromiseWriter::Request(Completion completion, std::optional<File> destination) {
+  auto pending = std::make_shared<PendingExport>();
+  pending->complete = std::move(completion);
+  auto start = [self = shared_from_this(), pending, destination = std::move(destination)]() mutable {
+    // Only SDK-owned staging files can be reused. AppKit can supply a different URL for each request.
+    if (!destination) {
+      if (self->finished_) {
+        std::exchange(pending->complete, {})(self->result_);
+        return;
+      }
+      self->waiting_.push_back(std::exchange(pending->complete, {}));
+      if (self->waiting_.size() > 1) return;
+      pending->complete = [self](std::optional<File> file) {
+        self->finished_ = true;
+        self->result_ = std::move(file);
+        for (auto& notify : std::exchange(self->waiting_, {})) notify(self->result_);
+      };
+    }
+    self->tasks_.Launch([self, pending, destination = std::move(destination)]() mutable -> Task<void> {
+      try {
+        if (!destination) {
+          const auto& directories = CurrentApplicationRuntime()->application_service->Directories();
+          self->temporary_directory_ = CreateExportDirectory(directories.temporary_directory);
+          destination = self->temporary_directory_->Child(self->promise_.name);
+        }
+        const auto written = co_await self->promise_.write(*destination);
+        if (written.Succeeded() && destination->IsFile()) {
+          std::exchange(pending->complete, {})(std::move(destination));
+        }
+      } catch (...) {
+        // Completion on destruction also covers provider failure and cancellation.
+      }
+    });
+  };
+  try {
+    tasks_.Post(std::move(start));
+  } catch (...) {
+    // PendingExport owns the failure reply, including when the dispatcher cannot enqueue the request.
+  }
+}
 
 struct FileDropTargetCapability {
   FileDropOptions options;

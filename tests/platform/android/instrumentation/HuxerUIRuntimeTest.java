@@ -2,6 +2,10 @@ package org.huxerui;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.Context;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
 import android.graphics.Bitmap;
@@ -46,6 +50,7 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
         Bundle result = new Bundle();
         try {
             verifyHostFocusHighlight();
+            verifyFileDragClip();
             verifyGradientBrushes();
             verifyShadowAlignment();
             verifyBackdropSlices();
@@ -86,6 +91,29 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
         });
         if (failure[0] != null) {
             throw new AssertionError("HuxerUI host focus regression failed", failure[0]);
+        }
+    }
+
+    private void verifyFileDragClip() throws Exception {
+        Context context = getTargetContext();
+        Uri[] uris = new Uri[3];
+        try {
+            uris[0] = HuxerUIApplication.ExternalFileProvider.publishDrag(context, 1, 0, null, "a.txt", "text/plain");
+            uris[1] = HuxerUIApplication.ExternalFileProvider.publishDrag(context, 1, 1, null, "b.png", "image/png");
+            uris[2] = HuxerUIApplication.ExternalFileProvider.publishDrag(context, 1, 2, null, "c.txt", "text/plain");
+            ClipData clip = HuxerUIFileDrop.Source.createClip(context.getContentResolver(), uris);
+            check(clip.getItemCount() == uris.length, "A drag must include every file");
+            for (int i = 0; i < uris.length; ++i) {
+                check(uris[i].equals(clip.getItemAt(i).getUri()), "File drag order must match the source");
+            }
+            ClipDescription description = clip.getDescription();
+            check(description.hasMimeType("image/png"), "Later files must contribute MIME types on API 24 and 25");
+            String[] textTypes = description.filterMimeTypes("text/plain");
+            check(textTypes != null && textTypes.length == 1, "Repeated MIME types must appear once");
+        } finally {
+            for (Uri uri : uris) {
+                if (uri != null) HuxerUIApplication.ExternalFileProvider.releaseDrag(uri);
+            }
         }
     }
 

@@ -842,6 +842,17 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
             private final long size;
             private final Map<String, byte[]> streams;
             private ParcelFileDescriptor file;
+            private long promise;
+            private int index;
+
+            Entry(long promise, int index, String name, String mime) {
+                this.promise = promise;
+                this.index = index;
+                this.name = name;
+                type = mime.isEmpty() ? "application/octet-stream" : mime;
+                streams = Collections.emptyMap();
+                size = -1;
+            }
 
             Entry(Map<String, byte[]> streams) {
                 this.streams = Collections.unmodifiableMap(streams);
@@ -870,7 +881,18 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
                 }
             }
 
-            synchronized ParcelFileDescriptor open() throws FileNotFoundException {
+            ParcelFileDescriptor open() throws FileNotFoundException {
+                if (promise != 0) {
+                    // The application thread drives the export Task. Only Binder callers may wait for it.
+                    if (Looper.myLooper() == Looper.getMainLooper()) throw new FileNotFoundException("UI thread");
+                    int fd = HuxerUIFileDrop.nativeOpenPromise(promise, index);
+                    if (fd < 0) throw new FileNotFoundException("HuxerUI file export failed");
+                    return ParcelFileDescriptor.adoptFd(fd);
+                }
+                return duplicate();
+            }
+
+            private synchronized ParcelFileDescriptor duplicate() throws FileNotFoundException {
                 if (file == null) throw new FileNotFoundException("HuxerUI clipboard entry expired");
                 // Each reader gets an independent file offset while the publication pins the original file.
                 return ParcelFileDescriptor.open(new File("/proc/self/fd/" + file.getFd()),
@@ -970,6 +992,8 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
     public static final class ExternalFileProvider extends ContentProvider {
         private static final int MAX_ENTRIES = 16;
         private static final LinkedHashMap<Uri, ClipboardProvider.Entry> entries = new LinkedHashMap<>();
+        // Keep each live drag separate from the bounded history of ACTION_VIEW publications.
+        private static final Map<Uri, ClipboardProvider.Entry> dragged = new HashMap<>();
 
         private static synchronized Uri publish(String authority, File source) throws ErrnoException, IOException {
             ClipboardProvider.Entry entry = new ClipboardProvider.Entry(source);
@@ -988,8 +1012,24 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
             return uri;
         }
 
+        static synchronized Uri publishDrag(Context context, long id, int index, String path, String name, String type)
+                throws ErrnoException, IOException {
+            ClipboardProvider.Entry entry = path == null ? new ClipboardProvider.Entry(id, index, name, type)
+                    : new ClipboardProvider.Entry(new File(path));
+            Uri uri = new Uri.Builder().scheme(ContentResolver.SCHEME_CONTENT)
+                    .authority(context.getPackageName() + ".huxerui.files")
+                    .appendPath(UUID.randomUUID().toString()).appendPath(entry.name).build();
+            dragged.put(uri, entry);
+            return uri;
+        }
+
+        static synchronized void releaseDrag(Uri uri) {
+            ClipboardProvider.Entry entry = dragged.remove(uri);
+            if (entry != null) entry.close();
+        }
+
         private static synchronized ClipboardProvider.Entry lookup(Uri uri) {
-            return entries.get(uri);
+            return dragged.containsKey(uri) ? dragged.get(uri) : entries.get(uri);
         }
 
         @Override public boolean onCreate() { return true; }
@@ -1008,7 +1048,7 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
                 Object[] row = new Object[columns.length];
                 for (int index = 0; index < columns.length; ++index) {
                     if (OpenableColumns.DISPLAY_NAME.equals(columns[index])) row[index] = entry.name;
-                    if (OpenableColumns.SIZE.equals(columns[index])) row[index] = entry.size;
+                    if (OpenableColumns.SIZE.equals(columns[index]) && entry.size >= 0) row[index] = entry.size;
                 }
                 cursor.addRow(row);
             }

@@ -168,6 +168,7 @@ export namespace huxerui {
     using huxerui::FileOpenMode;
     using huxerui::FilePicker;
     using huxerui::FilePickerFilter;
+    using huxerui::FilePromise;
     using huxerui::FileReference;
     using huxerui::FileType;
     using huxerui::FileWriteMode;

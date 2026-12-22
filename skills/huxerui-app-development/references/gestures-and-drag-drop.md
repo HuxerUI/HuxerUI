@@ -51,9 +51,15 @@ Bind `ViewEvents::PointerIntercept` (`Event<bool(const PointerEvent&)>`) only fo
 
 ## Typed in-process drag-and-drop
 
-- Attach `DragSource(payload[, preview_factory])` (uses `DragGesture`; preview renders in a non-interactive layer; call `.Scope(DragDropScope::Application)` to allow cross-window mouse drops inside the same app, default `DragDropScope::Window`) and bind `DragSourceEvents::Ended(DragDropResult)` (`accepted`, `released_outside_application`) / `Canceled`.
+- Attach `DragSource(payload[, preview_factory])` (uses `DragGesture`; preview renders in a non-interactive layer; call `.Scope(DragDropScope::Application)` to allow cross-window mouse drops inside the same app, default `DragDropScope::Window`) and bind `DragSourceEvents::Ended(DragDropResult)` (`dropped`, `dropped_externally`, `released_outside_application`) / `Canceled`.
 - Attach `DropTarget::Accepts<T>([predicate])` (exact unqualified `T`; quick side-effect-free predicate; call `.Scope(DragDropScope::Application)` to receive cross-window drags) and bind `DropEvents<T>::Entered`, `Moved`, `Exited`, `Dropped`. Mutate app state in `Dropped` (payload reference is borrowed for the callback only).
-- Compatible targets inside scrollables enable edge auto-scroll. Supports single-window and cross-window in-process mouse transfer (not cross-app or `PlatformView` transfer). Provide keyboard/semantic alternatives for essential actions.
+- Compatible targets inside scrollables enable edge auto-scroll. Typed payloads stay in the app and target HuxerUI nodes. Provide keyboard/semantic alternatives for essential actions.
+
+## Offering files to other apps
+
+- Use `DragSource::FromFiles(files)` to offer copies of existing files or folders. The local target accepts the exact vector type, such as `DropTarget::Accepts<std::vector<FileReference>>()`. Use `DragSource(id).OfferFiles(files)` to keep an independent typed payload. Plain typed drags never publish files.
+- Pass a nonempty vector of one kind, `File`, `FileReference`, or `FilePromise`. For a generated file, provide a single `name`, optional `mime_type`, and `write(File destination) -> Task<IoResult<void>>`. Capture durable input, write asynchronously on demand and close before success. Requests can outlive the source view. Never retain the path.
+- `dropped_externally` reports host acceptance only. Keep the original. Offer a save action when sharing is unavailable, especially on Web and Android 23. Android 24+ requires transferable URI grants for document folders and supports only tree roots. Other hosts need paths for existing entries.
 
 ## External file reception
 

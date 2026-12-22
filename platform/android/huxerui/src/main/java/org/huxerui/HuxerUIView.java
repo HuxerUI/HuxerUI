@@ -243,6 +243,7 @@ public final class HuxerUIView extends ViewGroup {
     private HuxerUIActivityResultLauncher activityResults = new HuxerUIActivityResultLauncher(null);
     private boolean activityResultResumed;
     private FileDropPermissionRequester fileDropPermissionRequester;
+    private HuxerUIFileDrop.Source fileDragSource;
     private long fileDropSession;
     private boolean fileDropStarted;
     private boolean fileDropHover;
@@ -296,7 +297,7 @@ public final class HuxerUIView extends ViewGroup {
         systemBarsController = controller;
     }
 
-    /** Installs the Activity-owned external file drop permission hook; null disables new external file drags. */
+    /** Sets the Activity-owned permission hook. Passing null disables incoming file drops only. */
     public void setFileDropPermissionRequester(FileDropPermissionRequester requester) {
         endFileDropHover();
         fileDropStarted = false;
@@ -325,12 +326,49 @@ public final class HuxerUIView extends ViewGroup {
                 event.getX() / density, event.getY() / density, fileDropTypes, null);
     }
 
+    private boolean beginFileDrag(long id, String[] values) {
+        if (Build.VERSION.SDK_INT < 24 || fileDragSource != null) return false;
+        fileDragSource = new HuxerUIFileDrop.Source(id);
+        if (fileDragSource.begin(this, values)) return true;
+        fileDragSource.finish(false);
+        fileDragSource = null;
+        return false;
+    }
+
+    private void cancelFileDrag() {
+        if (Build.VERSION.SDK_INT < 24 || fileDragSource == null) return;
+        HuxerUIFileDrop.Source source = fileDragSource;
+        fileDragSource = null;
+        source.finish(false);
+        if (isAttachedToWindow()) cancelDragAndDrop();
+    }
+
+    private void endFileDrag(boolean copied) {
+        HuxerUIFileDrop.Source source = fileDragSource;
+        if (source == null) return;
+        fileDragSource = null;
+        source.finish(copied && !source.droppedLocally);
+        if (nativeHandle != 0L) nativeLocalDrag(nativeHandle, source.id, DragEvent.ACTION_DRAG_ENDED, 0, 0, copied);
+    }
+
     @Override
     public boolean onDragEvent(DragEvent event) {
-        if (Build.VERSION.SDK_INT < 24 || nativeHandle == 0L || fileDropPermissionRequester == null) {
-            return false;
-        }
+        if (Build.VERSION.SDK_INT < 24 || nativeHandle == 0L) return false;
         try {
+            if (event.getLocalState() instanceof HuxerUIFileDrop.Source) {
+                if (event.getLocalState() != fileDragSource) return false;
+                if (event.getAction() == DragEvent.ACTION_DRAG_STARTED) return true;
+                if (event.getAction() == DragEvent.ACTION_DRAG_ENDED) {
+                    endFileDrag(event.getResult());
+                    return true;
+                }
+                HuxerUIFileDrop.Source source = fileDragSource;
+                boolean accepted = nativeLocalDrag(nativeHandle, source.id, event.getAction(),
+                        event.getX() / density, event.getY() / density, false);
+                if (event.getAction() == DragEvent.ACTION_DROP) source.droppedLocally = accepted;
+                return accepted;
+            }
+            if (fileDropPermissionRequester == null) return false;
             switch (event.getAction()) {
                 case DragEvent.ACTION_DRAG_STARTED:
                     endFileDropHover();
@@ -594,6 +632,7 @@ public final class HuxerUIView extends ViewGroup {
 
     @Override
     protected void onDetachedFromWindow() {
+        endFileDrag(false);
         endFileDropHover();
         fileDropStarted = false;
         ViewTreeObserver observer = getViewTreeObserver();
@@ -2814,6 +2853,7 @@ public final class HuxerUIView extends ViewGroup {
      * Cancels scheduled frames and retires the original native UiWindow on the main thread.
      */
     void releaseWindow() {
+        endFileDrag(false);
         if (backdropLayer != null) backdropLayer.deactivate();
         backdropBootstrap = null;
         backdropRenderer = null;
@@ -2880,6 +2920,8 @@ public final class HuxerUIView extends ViewGroup {
     private static native void nativeSynchronizePlatformViewFocus(long handle, long identity, boolean focusVisible);
 
     private static native boolean nativeMoveFocusFromPlatformView(long handle, long identity, boolean reverse);
+
+    private static native boolean nativeLocalDrag(long handle, long id, int action, float x, float y, boolean copied);
 
     private static native boolean nativeFileDrag(long handle, long session, int phase, float x, float y,
             String[] contentTypes, HuxerUIFileDrop.Operation operation);

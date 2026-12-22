@@ -607,9 +607,50 @@ void detail::PointerInteraction::CancelPointerTarget(PointerSession& session, co
 }
 
 detail::WindowDrag::WindowDrag(const std::shared_ptr<UiExecutionState>& source, const DragDropSession& drag,
-                              std::function<View()> preview, std::shared_ptr<const Environment> environment)
+                              const DragSourceCapability& capability, std::shared_ptr<const Environment> environment)
     : source_(source), drag_(drag.drag), payload_type_(drag.payload_type), payload_(drag.payload),
-      preview_(std::move(preview)), environment_(std::move(environment)), grab_offset_(drag.preview_grab_offset) {}
+      files_(capability.files), preview_(capability.preview), environment_(std::move(environment)),
+      grab_offset_(drag.preview_grab_offset),
+      can_cross_windows_(capability.scope == DragDropScope::Application &&
+                         drag_.device_kind == PointerDeviceKind::Mouse) {}
+
+std::shared_ptr<detail::WindowDrag> detail::WindowDrag::Lift(UiWindow& window, std::int64_t pointer_id) {
+  if (!window.IsInitialized()) return {};
+  auto& state = *window.state_;
+  ExecutionGuard guard(state.execution_);
+  auto& pointer = *state.pointer_;
+  auto found = pointer.pointer_sessions_.find(pointer_id);
+  if (found == pointer.pointer_sessions_.end() || found->second.quarantined) return {};
+  auto& session = found->second;
+  if (!session.owner) {
+    // A system long press may precede the movement threshold. Respect an outstanding explicit delay.
+    for (std::size_t i = 0; i < session.recognitions.size(); ++i) {
+      auto& item = session.recognitions[i];
+      auto* source = std::get_if<DragSourceRecognitionState>(&item.state);
+      if (!item.active || !source) continue;
+      if (!source->source.files || !source->recognizer ||
+          source->recognizer->Deadline().value_or(0) > window.Now()) return {};
+      const PointerEvent event{PointerEventType::Move, pointer_id, session.last_position, session.device_kind};
+      if (!pointer.AcceptPointerRecognition(session, i, event)) return {};
+      break;
+    }
+  }
+  const auto owner = RecognitionOwnerIndex(session);
+  if (!owner || !session.drag_drop || session.drag_drop->window_drag) return {};
+  const auto& source = std::get<DragSourceRecognitionState>(session.recognitions[*owner].state);
+  if (!source.source.files) return {};
+  auto& drag = *session.drag_drop;
+  auto transport = std::shared_ptr<WindowDrag>(
+      new WindowDrag(state.execution_->ui.lock(), drag, source.source, source.environment));
+  transport->lifted_ = true;
+  transport->receiver_ = transport->source_;
+  transport->position_ = drag.drag.window_position;
+  transport->target_ = std::exchange(drag.target, {});
+  transport->preview_layer_ = std::exchange(drag.preview_layer, {});
+  pointer.incoming_drag_ = transport;
+  drag.window_drag = transport;
+  return transport;
+}
 
 bool detail::WindowDrag::Active() const noexcept {
   const auto source = source_.lock();
@@ -676,6 +717,14 @@ void detail::WindowDrag::Finish(bool canceled, bool released_outside_application
   }
 }
 
+void detail::WindowDrag::FinishCopy() {
+  if (Active() && files_) {
+    dropped_externally_ = true;
+    dropped_ = true;
+  }
+  Finish(false);
+}
+
 void detail::WindowDrag::SetPlatformCancel(std::function<void()> cancel) {
   cancel_platform_ = std::move(cancel);
 }
@@ -684,7 +733,9 @@ bool detail::WindowDrag::UpdateReceiver(UiWindow& window, Point position, bool m
   if (!Active() || !window.IsInitialized() || !std::isfinite(position.x) || !std::isfinite(position.y)) return false;
   const auto source = source_.lock();
   auto& state = *window.state_;
-  if (source->ui_window->state_->application_ != state.application_) return false;
+  // A system offer may have started transport even for a window-local source.
+  if ((!can_cross_windows_ && source->ui_window != &window) ||
+      source->ui_window->state_->application_ != state.application_) return false;
   ExecutionGuard guard(state.execution_);
   const auto receiver = state.execution_->ui.lock();
   if (receiver_.lock() != receiver) {
@@ -848,14 +899,16 @@ void detail::PointerInteraction::BeginDragDrop(PointerSession& session, DragSour
         DragPreviewPlacement(drag.window_position, drag_drop.preview_grab_offset)
     );
   }
-  const bool can_cross = recognition.source.scope == DragDropScope::Application &&
-                         drag.device_kind == PointerDeviceKind::Mouse && session.initiating_button == PointerButton::Primary &&
-                         session.pressed_buttons == PointerButton::Primary;
-  if (!can_cross) {
+  const bool cross_window = recognition.source.scope == DragDropScope::Application &&
+                            drag.device_kind == PointerDeviceKind::Mouse;
+  const bool use_host = (cross_window || recognition.source.files) &&
+                        session.initiating_button == PointerButton::Primary &&
+                        session.pressed_buttons == PointerButton::Primary;
+  if (!use_host) {
     drag_drop.target = ResolveDropTarget(drag_drop.payload_type, drag_drop.payload.get(), drag.window_position);
   }
-  const auto transport = can_cross ? std::shared_ptr<WindowDrag>(
-      new WindowDrag(runtime_state_.execution_->ui.lock(), drag_drop, recognition.source.preview,
+  const auto transport = use_host ? std::shared_ptr<WindowDrag>(
+      new WindowDrag(runtime_state_.execution_->ui.lock(), drag_drop, recognition.source,
                      std::move(preview_environment))) : nullptr;
 
   if (detail::MountedNode* source = FindNode(*runtime_state_.mounted_root_, recognition.extension.node_identity)) {
@@ -1135,7 +1188,9 @@ void detail::PointerInteraction::CancelDragDrop(PointerSession& session, const D
       if (auto* source = runtime_state_.mounted_root_ ?
               FindNode(*runtime_state_.mounted_root_, canceled.source.node_identity) : nullptr;
           source && FindExtension(*runtime_state_.mounted_root_, canceled.source)) {
-        EmitEvent<DragSourceEvents::Ended>(source->event_bindings, DragDropResult{canceled.drag, true});
+        EmitEvent<DragSourceEvents::Ended>(source->event_bindings, DragDropResult{
+            canceled.drag, true, false, canceled.window_drag->dropped_externally_,
+        });
       }
       return;
     }
@@ -1174,7 +1229,7 @@ void detail::PointerInteraction::CompleteWindowDrag(const WindowDrag& drag, bool
       EmitEvent<DragSourceEvents::Canceled>(node->event_bindings, drag.drag_);
     } else {
       EmitEvent<DragSourceEvents::Ended>(node->event_bindings, DragDropResult{
-        drag.drag_, drag.dropped_, released_outside_application && !drag.dropped_,
+        drag.drag_, drag.dropped_, released_outside_application && !drag.dropped_, drag.dropped_externally_,
       });
     }
   }
@@ -1805,7 +1860,8 @@ void detail::PointerInteraction::HandlePointerEvent(const PointerEvent& input_ev
   const PointerEvent event = NormalizePointerEvent(input_event);
   if (const auto active = pointer_sessions_.find(event.pointer_id);
       active != pointer_sessions_.end() && active->second.drag_drop && active->second.drag_drop->window_drag &&
-      event.type != PointerEventType::Cancel) {
+      (event.type != PointerEventType::Cancel || active->second.drag_drop->window_drag->lifted_)) {
+    // A system lift cancels the underlying touch. The drag delegate now owns terminal delivery.
     return;
   }
   auto interaction_origin = InteractionOriginScope(runtime_state_.current_interaction_origin_, event.position, true);

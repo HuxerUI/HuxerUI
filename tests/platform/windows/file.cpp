@@ -1,9 +1,13 @@
 #include <catch2/catch_amalgamated.hpp>
 
+#include <windows.h>
+#include <shlobj.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -49,6 +53,17 @@ private:
 };
 
 } // namespace
+
+TEST_CASE("Win32 file offers encode ordered paths in a double-terminated Unicode drop list") {
+  const auto bytes = detail::Win32FileList({File("C:/folder"), File("C:/folder/文档.txt")});
+  constexpr wchar_t paths[] = L"C:\\folder\0C:\\folder\\文档.txt\0";
+  REQUIRE(bytes.size() == sizeof(DROPFILES) + sizeof(paths));
+  DROPFILES header{};
+  std::memcpy(&header, bytes.data(), sizeof(header));
+  REQUIRE(header.fWide);
+  REQUIRE(header.pFiles == sizeof(DROPFILES));
+  REQUIRE(std::memcmp(bytes.data() + header.pFiles, paths, sizeof(paths)) == 0);
+}
 
 TEST_CASE("Win32AppDirectoriesResolveFromTheExecutableIdentity") {
   const fs::path executable = LR"(C:\Program Files\示例\sample.exe)";

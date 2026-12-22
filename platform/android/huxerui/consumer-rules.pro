@@ -2,6 +2,8 @@
 -keep class org.huxerui.HuxerUIApplication$* { *; }
 -keep class org.huxerui.HuxerUISystemTasks { *; }
 -keep class org.huxerui.HuxerUIHttpRequest { *; }
+-keep class org.huxerui.HuxerUIFileDrop { *; }
+-keep class org.huxerui.HuxerUIFileDrop$* { *; }
 -keep class org.huxerui.HuxerUIFilePicker { *; }
 -keep class org.huxerui.HuxerUIFilePicker$* { *; }
 -keep class org.huxerui.HuxerUIFileReference { *; }
@@ -26,6 +28,9 @@
     private android.graphics.Bitmap prepareOffscreenBitmap(int, int, float);
     org.huxerui.HuxerUIFilePicker filePicker();
     private void requestTextInputKeyboard(long, boolean);
+    private boolean beginFileDrag(long, java.lang.String[]);
+    private void cancelFileDrag();
+    private static native boolean nativeLocalDrag(long, long, int, float, float, boolean);
     private java.lang.Object createTextLayout(byte[], float, float, int, byte[], int, int, int, int, int, int, byte[],
         byte[]);
     private void drawPreparedText(android.graphics.Canvas, java.lang.Object, float, float, float, float, float, float,

@@ -5,6 +5,7 @@
 #include <android/asset_manager_jni.h>
 #include <android/keycodes.h>
 #include <android/log.h>
+#include <fcntl.h>
 #include <jni.h>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -23,6 +25,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -31,6 +34,7 @@
 
 #include "internal_access.h"
 #include "application/window_internal.h"
+#include "runtime/gesture_internal.h"
 #include "android_accessibility.h"
 #include "android_application_internal.h"
 #include "android_file_internal.h"
@@ -927,6 +931,20 @@ std::shared_ptr<AndroidRuntime> ApplicationHost(jlong identity) {
   return active_application && active_application->identity == static_cast<std::uint64_t>(identity)
       ? active_application : nullptr;
 }
+
+// A receiver may open its URI on a Binder thread after the source View has gone away.
+using AndroidFilePromises = std::vector<std::shared_ptr<FilePromiseWriter>>;
+static std::mutex file_promise_mutex;
+static std::unordered_map<jlong, AndroidFilePromises> file_promises;
+static jlong next_file_drag = 1;
+
+static void ReleaseFilePromises(jlong identity) {
+  // Declare retired before the lock so writer destruction and staging cleanup run after unlocking.
+  AndroidFilePromises retired;
+  std::lock_guard lock(file_promise_mutex);
+  if (auto entry = file_promises.extract(identity)) retired = std::move(entry.mapped());
+}
+
 /// Owns one HuxerUIView attachment and its native input/rendering state under the application Runtime.
 class AndroidUiWindow final : public UiWindow, public PlatformTextInput {
 public:
@@ -966,13 +984,16 @@ public:
     set_system_bars_content_brightness_ =
         environment->GetMethodID(view_class, "setSystemBarsContentBrightness", "(II)V");
     set_pointer_cursor_ = environment->GetMethodID(view_class, "setHuxerUIPointerCursor", "(I)V");
+    begin_file_drag_ = environment->GetMethodID(view_class, "beginFileDrag", "(J[Ljava/lang/String;)Z");
+    cancel_file_drag_ = environment->GetMethodID(view_class, "cancelFileDrag", "()V");
 
     if (get_context == nullptr || schedule_frame_ == nullptr || invalidate_full_frame_ == nullptr ||
         font_metrics_ == nullptr || measure_text_ == nullptr || measure_text_run_ == nullptr ||
         create_text_layout_ == nullptr || start_text_input_ == nullptr || update_text_input_ == nullptr ||
         restart_text_input_ == nullptr || stop_text_input_ == nullptr || request_text_input_keyboard_ == nullptr ||
         resource_locale_ == nullptr || resource_scale_ == nullptr || system_dark_theme_ == nullptr ||
-        set_system_bars_content_brightness_ == nullptr || set_pointer_cursor_ == nullptr) {
+        set_system_bars_content_brightness_ == nullptr || set_pointer_cursor_ == nullptr ||
+        !begin_file_drag_ || !cancel_file_drag_) {
       if (environment->ExceptionCheck()) {
         environment->ExceptionClear();
       }
@@ -1143,6 +1164,8 @@ public:
 
   void Pointer(PointerEventType type, PointerDeviceKind device_kind, std::int64_t pointer_id, float x, float y,
       PointerButton changed_button, PointerButton pressed_buttons, KeyModifiers modifiers) {
+    // Android cancels touch delivery when the OS takes over the sequence.
+    if (outgoing_drag_ && outgoing_drag_->PointerId() == pointer_id && type == PointerEventType::Cancel) return;
     UiWindow::HandlePointerEvent({
         type,
         pointer_id,
@@ -1157,6 +1180,87 @@ public:
   bool Scroll(float x, float y, float delta_x, float delta_y, KeyModifiers modifiers) {
     const Point consumed = UiWindow::HandleScrollInput({{x, y}, delta_x, delta_y, modifiers});
     return consumed.x != 0.0F || consumed.y != 0.0F;
+  }
+
+  bool BeginApplicationDrag(std::shared_ptr<WindowDrag> drag) override {
+    auto* env = Environment();
+    if (!env || outgoing_drag_ || !drag->Files()) return false;
+    const auto& offer = *drag->Files();
+    const auto count = std::visit([](const auto& items) { return items.size(); }, offer.entries);
+    if (count > INT_MAX / 3) return false;
+    android::LocalRef<jclass> strings(env, env->FindClass("java/lang/String"));
+    if (!strings) return false;
+    // Per entry: local path or document URI, suggested promise name or directory marker, MIME type.
+    android::LocalRef<jobjectArray> values(env,
+        env->NewObjectArray(static_cast<jsize>(count * 3), strings.Get(), nullptr));
+    if (!values) return false;
+    auto put = [&](std::size_t index, const std::string& text) {
+      const auto value = android::Utf8ToJavaString(env, text);
+      if (!value) return false;
+      env->SetObjectArrayElement(values.Get(), static_cast<jsize>(index), value.Get());
+      return !env->ExceptionCheck();
+    };
+    AndroidFilePromises writers;
+    if (const auto* promises = offer.Promises()) {
+      for (std::size_t i = 0; i < count; ++i) {
+        const auto& promise = (*promises)[i];
+        if (!put(3 * i + 1, promise.name) || !put(3 * i + 2, promise.mime_type)) return false;
+        writers.push_back(std::make_shared<FilePromiseWriter>(promise));
+      }
+    } else if (auto* paths = std::get_if<std::vector<File>>(&offer.entries)) {
+      for (std::size_t i = 0; i < count; ++i) {
+        if (!put(3 * i, (*paths)[i].Path())) return false;
+      }
+    } else {
+      const auto& references = std::get<std::vector<FileReference>>(offer.entries);
+      for (std::size_t i = 0; i < count; ++i) {
+        const auto& reference = references[i];
+        if (reference.Type() == FileType::Other) return false;
+        try {
+          auto file = reference.AsFile();
+          if (!put(3 * i, file ? file->Path() : ProjectAndroidFileReference(reference).uri)) return false;
+          if (reference.Type() == FileType::Directory && !put(3 * i + 1, "directory")) return false;
+        } catch (const std::invalid_argument&) {
+          return false;
+        }
+      }
+    }
+    outgoing_id_ = next_file_drag++;
+    if (!writers.empty()) {
+      std::lock_guard lock(file_promise_mutex);
+      file_promises.emplace(outgoing_id_, std::move(writers));
+    }
+    if (env->CallBooleanMethod(view_, begin_file_drag_, outgoing_id_, values.Get()) != JNI_TRUE ||
+        env->ExceptionCheck()) {
+      ReleaseFilePromises(outgoing_id_);
+      return false;
+    }
+    drag->SetPlatformCancel([this] {
+      outgoing_drag_.reset();
+      if (auto* env = Environment(); env && !env->ExceptionCheck()) env->CallVoidMethod(view_, cancel_file_drag_);
+    });
+    outgoing_drag_ = std::move(drag);
+    return true;
+  }
+
+  bool LocalDrag(jlong identity, int action, Point position, bool copied) {
+    auto drag = outgoing_drag_;
+    if (!drag || identity != outgoing_id_) return false;
+    switch (action) {
+    case 2: // DragEvent.ACTION_DRAG_LOCATION
+      return drag->Move(*this, position);
+    case 3: // DragEvent.ACTION_DROP
+      return drag->Drop(*this, position);
+    case 4: // DragEvent.ACTION_DRAG_ENDED
+      outgoing_drag_.reset();
+      if (copied) drag->FinishCopy();
+      else drag->Finish(false);
+      break;
+    case 6: // DragEvent.ACTION_DRAG_EXITED
+      drag->Leave(*this);
+      break;
+    }
+    return true;
   }
 
   bool FileDrag(std::uint64_t session, int phase, Point position, FileDropOffer offer, FileDropPreparation source) {
@@ -1857,6 +1961,10 @@ private:
   jmethodID system_dark_theme_ = nullptr;
   jmethodID set_system_bars_content_brightness_ = nullptr;
   jmethodID set_pointer_cursor_ = nullptr;
+  jmethodID begin_file_drag_ = nullptr;
+  jmethodID cancel_file_drag_ = nullptr;
+  std::shared_ptr<WindowDrag> outgoing_drag_;
+  jlong outgoing_id_ = 0;
   FrameCoordinator frame_coordinator_;
   std::optional<std::uint64_t> last_semantic_revision_;
 };
@@ -2301,6 +2409,44 @@ extern "C" JNIEXPORT void JNICALL Java_org_huxerui_HuxerUIView_nativePointer(JNI
     }
   } catch (const std::exception& exception) {
     huxerui::detail::ThrowJavaException(environment, exception.what());
+  }
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_org_huxerui_HuxerUIFileDrop_nativeOpenPromise(
+    JNIEnv*, jclass, jlong identity, jint index) {
+  using namespace huxerui::detail;
+  try {
+    std::shared_ptr<FilePromiseWriter> writer;
+    {
+      std::lock_guard lock(file_promise_mutex);
+      auto entry = file_promises.find(identity);
+      if (entry == file_promises.end() || index < 0 || static_cast<std::size_t>(index) >= entry->second.size()) {
+        return -1;
+      }
+      writer = entry->second[index];
+    }
+    auto result = std::make_shared<std::promise<std::optional<huxerui::File>>>();
+    auto ready = result->get_future();
+    writer->Request([result](auto file) { result->set_value(std::move(file)); });
+    if (ready.wait_for(std::chrono::minutes(5)) != std::future_status::ready) return -1;
+    if (auto file = ready.get()) return open(file->Path().c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  } catch (...) {}
+  return -1;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_huxerui_HuxerUIFileDrop_nativeReleasePromises(
+    JNIEnv*, jclass, jlong identity) {
+  huxerui::detail::ReleaseFilePromises(identity);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_org_huxerui_HuxerUIView_nativeLocalDrag(
+    JNIEnv* environment, jclass, jlong handle, jlong identity, jint action, jfloat x, jfloat y, jboolean copied) {
+  try {
+    auto* window = huxerui::detail::Session(handle);
+    return window && window->LocalDrag(identity, action, {x, y}, copied == JNI_TRUE);
+  } catch (const std::exception& exception) {
+    huxerui::detail::ThrowJavaException(environment, exception.what());
+    return JNI_FALSE;
   }
 }
 

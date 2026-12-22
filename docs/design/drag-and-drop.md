@@ -1,6 +1,6 @@
 # Drag and Drop
 
-HuxerUI provides two distinct drag-and-drop subsystems: in-process typed value transfers owned by `PointerSession`, and host-owned external file drops delivering `FileReference` values. They share only committed hit-route traversal and edge auto-scrolling. For underlying pointer arbitration, see [Gesture Recognition and Arbitration](gestures.md); for scroll transactions, see [Scrolling](scrolling.md); for Layer policies, see [Windowing](windowing.md); for file capabilities, see [Files](files.md).
+`PointerSession` owns typed transfers and can offer a separate file representation to the host. Incoming files from other apps follow the host drop lifecycle and deliver `FileReference` values. For underlying pointer arbitration, see [Gesture Recognition and Arbitration](gestures.md); for scroll transactions, see [Scrolling](scrolling.md); for Layer policies, see [Windowing](windowing.md); for file capabilities, see [Files](files.md).
 
 ## Typed in-process drag-and-drop
 
@@ -58,6 +58,16 @@ Nested auto-scroll activates only when a compatible target exists along the rele
 `PlatformView` arbitration is unchanged at `Down`, and `PlatformView` is not a `DropTarget`. Drag-and-drop modifiers synthesize no accessibility actions; applications must provide semantic actions or keyboard alternatives for essential operations. An escaping predicate or handler exception quarantines the `PointerSession`, closes the preview, runs single-pass cancellation without masking the original exception, and rethrows.
 
 Implementation lives across [gesture.h](../../include/huxerui/gesture.h), `src/runtime/gesture.cpp`, `src/runtime/gesture_internal.h`, and `src/runtime/runtime_pointer_interaction.cpp`, discovered through private `NodeExtension` capabilities with no concrete component branches in `UiWindow`.
+
+## Outgoing file offers
+
+[Dragging files out](../guide/files.md#dragging-files-out) uses the existing source recognizer and `WindowDrag` transport. `FromFiles` aliases the immutable entry vector as the typed payload. `OfferFiles` retains a separate batch. No host receives the typed payload. Local sessions use their original typed route, including the source and target scope checks. A committed local drop wins over the host's subsequent copy notification.
+
+The source freezes entries at recognition. UIKit can lift a pending or recognized touch into the same session. Once the host takes ownership, its terminal event completes the drag even if touch delivery was canceled. Failure to start transport leaves the local route available.
+
+`FilePromiseWriter` posts requests to the application task scope so a view can unmount during an export. AppKit supplies each destination directly. Other hosts share one lazy staging file per item across concurrent reads, including a cached failure. Cancellation or failure releases waiting readers. Only SDK-created staging directories are removed by the writer.
+
+Windows advertises paths through `CF_HDROP` or descriptors and indexed file streams through OLE. A synchronous stream request pumps only application task messages while waiting. Linux publishes a GDK file list or generates a URI list on demand. UIKit retains item providers. Android publishes read-only URIs and permits waiting for a writer only off the UI thread. Windows and Android bound synchronous waits to five minutes. Linux retains staged URIs for five minutes after delivery and Android retains accepted publications for five minutes after the drag ends to allow delayed opens.
 
 ## External file drop
 

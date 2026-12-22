@@ -57,7 +57,10 @@ View FileTree(State<Browser> browser, State<std::string> status) {
           .Tint(folder ? colors.primary : colors.on_surface_variant).With(Frame{18.0F, 18.0F}),
       Text(node->Label()).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
       node->loading ? ProgressCircle().With(Frame{16.0F, 16.0F}) : View{},
-    }.With(Spacing(8), CrossAlign(CrossAxisAlignment::Center)).Key(node->id);
+    }.With(
+        Spacing(8), CrossAlign(CrossAxisAlignment::Center),
+        DragSource::FromFiles({node->file}, DragGesture{.minimum_press_duration = 0.25s})
+    ).Key(node->id);
   }, [selected](const Node& node) {
     return TreeItemInfo{
         .label = node->Label(),
@@ -231,7 +234,26 @@ View FilesContent() {
           Button("Open as text").OnClick([=] { open_text(selected->file); }).With(Enabled(!busy)) : View{},
       Text(status).With(Foreground(theme.colors.primary)),
       Divider(),
-      Text("Local draft", TextRole::Title),
+      Row {
+        Text("Local draft", TextRole::Title).With(Grow()),
+        Text("Drag example.txt").With(
+            Padding(8), Foreground(theme.colors.primary),
+            DragSource::FromFiles({FilePromise{
+                .name = "example.txt",
+                .mime_type = "text/plain",
+                .write = [text = content->text](File destination) -> Task<IoResult<void>> {
+                  if (co_await destination.WriteStringAsync(text)) co_return IoResult<void>::Success();
+                  co_return IoResult<void>::Failure({IoErrorCode::Io, "Could not export the draft"});
+                },
+            }})
+        ),
+      }.With(CrossAlign(CrossAxisAlignment::Center)),
+      Text("Drop a text file from the tree here to edit it. Drag the draft out to export a copy.")
+          .With(Padding(8), DropTarget::Accepts<std::vector<FileReference>>([busy](const auto& files) {
+            return !busy && files.size() == 1 && files.front().Type() == FileType::File;
+          }))
+          .On<DropEvents<std::vector<FileReference>>::Dropped>(
+              [open_text](const auto& files, const DropEvent&) { open_text(files.front()); }),
       TextField(content).Label("example.txt").LineLimits(TextFieldLineLimits::MultiLine(3, 6))
           .OnChanged([=](const TextEditingValue& value) { content = value; }).With(Enabled(!busy)),
       Flow {

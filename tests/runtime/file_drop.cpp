@@ -10,6 +10,7 @@
 #include <huxerui/file_drop.h>
 
 #include "io/file_internal.h"
+#include "runtime/gesture_internal.h"
 
 namespace huxerui::test {
 namespace {
@@ -147,6 +148,16 @@ void MountDropApp(UiWindow& runtime) {
 constexpr Point drop_point{75.0F, 40.0F};
 
 } // namespace
+
+TEST_CASE("File drags retain pathless references and never read them to obtain local paths") {
+  auto access = std::make_shared<DroppedFileBackend>();
+  const auto folder = DroppedFile("project", {}, FileType::Directory, access);
+  const auto file = DroppedFile("draft.txt", "text/plain", FileType::File, access);
+  REQUIRE_NOTHROW(DragSource::FromFiles({folder, file}));
+  const detail::DragFiles files{std::vector<FileReference>{folder, file}};
+  REQUIRE_FALSE(files.LocalPaths());
+  REQUIRE(access->reads == 0);
+}
 
 TEST_CASE("File drop validates entry types and file filters before mounting") {
   for (const auto& extension : std::vector<std::string>{"", ".png", "*.png", "a/b", "a\\b", "a;b", "a?b",

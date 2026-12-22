@@ -4,6 +4,7 @@
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/CADisplayLink.h>
 #import <UserNotifications/UserNotifications.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <dispatch/dispatch.h>
 #import <mach-o/dyld.h>
 #import <mach/mach.h>
@@ -121,6 +122,40 @@ NSCursor* MacPointerCursor(huxerui::PointerCursorKind kind) {
 }
 
 } // namespace
+
+@interface HuxerUIFilePromise : NSObject <NSFilePromiseProviderDelegate> {
+@public
+  NSString* name;
+  std::shared_ptr<huxerui::detail::FilePromiseWriter> writer;
+}
+@end
+
+@implementation HuxerUIFilePromise
+
+- (NSString*)filePromiseProvider:(NSFilePromiseProvider*)provider fileNameForType:(NSString*)type {
+  HUXERUI_UNUSED(provider);
+  HUXERUI_UNUSED(type);
+  return name;
+}
+
+- (void)filePromiseProvider:(NSFilePromiseProvider*)provider writePromiseToURL:(NSURL*)url
+          completionHandler:(void (^)(NSError*))completion {
+  HUXERUI_UNUSED(provider);
+  NSError* failure = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil];
+  try {
+    if (!url.isFileURL || !url.path.UTF8String) {
+      completion(failure);
+      return;
+    }
+    writer->Request([completion, failure](std::optional<huxerui::File> file) {
+      completion(file ? nil : failure);
+    }, huxerui::File(url.path.UTF8String));
+  } catch (...) {
+    completion(failure);
+  }
+}
+
+@end
 
 @interface HuxerUIWindow : NSWindow
 @end
@@ -609,6 +644,44 @@ std::vector<DisplayInfo> QueryMacDisplays() {
 
 } // namespace
 
+NSArray<NSDraggingItem*>* MacDragItems(const DragFiles* files, NSPoint point) {
+  NSMutableArray<NSDraggingItem*>* items = [NSMutableArray array];
+  auto append = [&](id<NSPasteboardWriting> writer, NSImage* image) {
+    NSDraggingItem* item = [[NSDraggingItem alloc] initWithPasteboardWriter:writer];
+    const CGFloat size = files ? 32 : 1;
+    [item setDraggingFrame:NSMakeRect(point.x, point.y - size, size, size) contents:image];
+    [items addObject:item];
+  };
+  if (!files) {
+    NSPasteboardItem* marker = [[NSPasteboardItem alloc] init];
+    if (![marker setData:NSData.data forType:application_drag_type]) return nil;
+    append(marker, [[NSImage alloc] initWithSize:NSMakeSize(1, 1)]);
+  } else if (const auto* promises = files->Promises()) {
+    for (const auto& promise : *promises) {
+      HuxerUIFilePromise* delegate = [[HuxerUIFilePromise alloc] init];
+      delegate->name = MacClipboardString(promise.name);
+      delegate->writer = std::make_shared<FilePromiseWriter>(promise);
+      UTType* type = promise.mime_type.empty() ? nil : [UTType typeWithMIMEType:MacClipboardString(promise.mime_type)];
+      if (!type) type = [UTType typeWithFilenameExtension:delegate->name.pathExtension];
+      if (![type conformsToType:UTTypeData]) type = UTTypeData;
+      NSFilePromiseProvider* provider = [[NSFilePromiseProvider alloc] initWithFileType:type.identifier
+                                                                              delegate:delegate];
+      // AppKit keeps only a weak delegate and may request the file after the drag ends.
+      provider.userInfo = delegate;
+      append(provider, [NSWorkspace.sharedWorkspace iconForContentType:type]);
+    }
+  } else {
+    const auto paths = files->LocalPaths();
+    if (!paths) return nil;
+    for (const auto& file : *paths) {
+      NSString* path = MacClipboardString(file.Path());
+      if (!path) return nil;
+      append([NSURL fileURLWithPath:path], [NSWorkspace.sharedWorkspace iconForFile:path]);
+    }
+  }
+  return items;
+}
+
 GestureSettings MacGestureDefaults() noexcept {
   GestureSettings settings;
   const double double_click_interval = [NSEvent doubleClickInterval];
@@ -1078,7 +1151,8 @@ public:
       InitializeWindow(application_runtime, std::move(content), options, configuration);
       delegate_->huxeruiWindow = this;
       view_->huxeruiWindow = this;
-      [view_ registerForDraggedTypes:@[NSPasteboardTypeFileURL, application_drag_type]];
+      [view_ registerForDraggedTypes:[NSFilePromiseReceiver.readableDraggedTypes
+          arrayByAddingObjectsFromArray:@[NSPasteboardTypeFileURL, application_drag_type]]];
       [NSNotificationCenter.defaultCenter addObserver:view_
                                              selector:@selector(resourceConfigurationDidChange:)
                                                  name:NSCurrentLocaleDidChangeNotification
@@ -1139,14 +1213,11 @@ public:
   bool BeginApplicationDrag(std::shared_ptr<WindowDrag> drag) override {
     if (view_ == nil || view_->huxeruiOutgoingDrag || !view_->huxeruiDragPress ||
         !(NSEvent.pressedMouseButtons & 1U)) return false;
-    NSPasteboardItem* marker = [[NSPasteboardItem alloc] init];
-    if (![marker setData:NSData.data forType:application_drag_type]) return false;
-    NSDraggingItem* item = [[NSDraggingItem alloc] initWithPasteboardWriter:marker];
     const NSPoint point = [view_ convertPoint:view_->huxeruiDragPress.locationInWindow fromView:nil];
-    NSImage* image = [[NSImage alloc] initWithSize:NSMakeSize(1, 1)];
-    [item setDraggingFrame:NSMakeRect(point.x, point.y, 1, 1) contents:image];
+    NSArray<NSDraggingItem*>* items = MacDragItems(drag->Files().get(), point);
+    if (!items.count) return false;
     view_->huxeruiOutgoingDrag = std::move(drag);
-    NSDraggingSession* session = [view_ beginDraggingSessionWithItems:@[item] event:view_->huxeruiDragPress source:view_];
+    NSDraggingSession* session = [view_ beginDraggingSessionWithItems:items event:view_->huxeruiDragPress source:view_];
     if (session == nil) {
       view_->huxeruiOutgoingDrag.reset();
       return false;
@@ -2225,19 +2296,22 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
 - (NSDragOperation)draggingSession:(NSDraggingSession*)session
     sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
   HUXERUI_UNUSED(session);
-  return context == NSDraggingContextWithinApplication && huxeruiOutgoingDrag && huxeruiOutgoingDrag->Active()
+  return huxeruiOutgoingDrag && huxeruiOutgoingDrag->Active() &&
+         (context == NSDraggingContextWithinApplication || huxeruiOutgoingDrag->Files())
              ? NSDragOperationCopy : NSDragOperationNone;
 }
 
 - (void)draggingSession:(NSDraggingSession*)session endedAtPoint:(NSPoint)point operation:(NSDragOperation)operation {
   HUXERUI_UNUSED(session);
   HUXERUI_UNUSED(point);
-  HUXERUI_UNUSED(operation);
   auto drag = std::exchange(huxeruiOutgoingDrag, {});
   if (drag) {
     huxerui::detail::ExecutionGuard guard(huxeruiWindow == nullptr ? nullptr :
         huxerui::detail::InternalAccess::WindowExecution(*huxeruiWindow));
-    try { drag->Finish(false); } catch (...) {}
+    try {
+      if (operation == NSDragOperationCopy) drag->FinishCopy();
+      else drag->Finish(false);
+    } catch (...) {}
   }
 }
 

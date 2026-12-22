@@ -16,7 +16,7 @@ These documents record the current implementation's ownership, invariants, platf
 
 - [Interaction and Indication](interaction-indication.md): `InteractionState`, press/release/cancel ownership, fills, indication layers, and paint order.
 - [Gesture Recognition and Arbitration](gestures.md): `PointerSession`, gesture competition, `PointerIntercept`, hover, cursors, and cancellation.
-- [Drag-and-Drop and File Drop](drag-and-drop.md): in-process typed `DragSource`/`DropTarget`, application-scoped drags, and external `FileDropTarget`.
+- [Drag-and-Drop and File Drop](drag-and-drop.md): in-process typed `DragSource`/`DropTarget`, application-scoped drags, outgoing file offers, and external `FileDropTarget`.
 - [Scrolling and RefreshBox](scrolling.md): offset ownership, nested scroll transactions, direct drag/fling, overscroll, and `RefreshBox` handoff.
 - [Animation and Scene Transitions](animation.md): timing curves, controllers, `Transition`, frozen scenes, and [shared transitions](animation.md#shared-transitions).
 - [Navigation and Paging](navigation.md): `NavigationStack`, typed routes, Back dispatch, bars/drawers, `IndexedPages`, and `Pager`.

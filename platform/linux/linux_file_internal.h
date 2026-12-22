@@ -10,12 +10,18 @@
 #include <huxerui/app.h>
 
 typedef struct _GtkWidget GtkWidget;
+typedef struct _GdkContentProvider GdkContentProvider;
 
 namespace huxerui {
 
 class UiWindow;
 
 namespace detail {
+
+struct DragFiles;
+inline constexpr char application_drag_data[] = "huxerui-window-drag";
+
+GdkContentProvider* LinuxDragFiles(const DragFiles& files);
 
 class LinuxFileDrop final {
 public:

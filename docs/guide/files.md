@@ -196,6 +196,38 @@ if (result.saved) {
 co_return result.saved;
 ```
 
+## Dragging files out
+
+Use `DragSource::FromFiles(files)` from `<huxerui/gesture.h>` to offer a nonempty vector of `File`, `FileReference`, or `FilePromise` values for copying. A local `DropTarget` receives that exact vector type, even for one entry. A directory counts as one entry and the SDK never walks or archives its contents.
+
+Use `OfferFiles` to give an existing typed drag a separate system representation. For example, a document can move by ID inside the app and export a text snapshot to a file manager.
+
+```cpp
+return Text("Drag draft").With(
+    DragSource(document_id).OfferFiles({FilePromise{
+        .name = "draft.txt",
+        .mime_type = "text/plain",
+        .write = [snapshot](File destination) -> Task<IoResult<void>> {
+          if (co_await destination.WriteStringAsync(snapshot)) co_return IoResult<void>::Success();
+          co_return IoResult<void>::Failure({IoErrorCode::Io, "Could not export the draft"});
+        },
+    }})
+);
+```
+
+A plain `DragSource(file)` stays private to the app. `OfferFiles` replaces any previous system offer and preserves the typed payload, preview and scope. Opt both ends into `DragDropScope::Application` for cross-window mouse transfers. Use [FileDropTarget](#receiving-dropped-files) for incoming files from other apps.
+
+A promise describes one ordinary file. Supply a single filename and an optional concrete MIME type. The system can request data during hover, more than once, or after the source view disappears. Capture a durable snapshot, stream large exports into the supplied `File`, and close the output before reporting success. The task starts on the application thread, so use async I/O or move blocking work to a worker. Never retain or delete the destination. A typed drop alone never invokes the writer.
+
+`DragSourceEvents::Ended` reports `dropped` for both typed and system acceptance. `dropped_externally` identifies a system copy and does not guarantee that the receiver has finished reading. Keep the original even on success. If the host cannot offer the batch, typed dragging remains available.
+
+| Host | System copy |
+| --- | --- |
+| Windows, macOS, Linux | Existing local paths, including folders, and deferred files. References need a local projection. Linux receivers must be able to read the offered URIs. |
+| iOS | A system lift offers file representations to apps that accept the supplied types, including folders where supported. |
+| Android 24+ | Read-only content URIs for ordinary files, promises and transferable documents. Only shareable document tree roots can represent folders. Local folders, subtrees and mixed tree and document grants are unsupported. |
+| Android 23, Web | Typed transfers only. Provide a save or download action for exporting. |
+
 ## Receiving dropped files
 
 Attach `FileDropTarget` (`<huxerui/file_drop.h>`) with `.With(...)`. The default accepts ordinary files. Set `entry_type` to `FileType::Directory` to receive folders alone, or to `std::nullopt` to accept both files and folders in the same drop.
