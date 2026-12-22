@@ -80,6 +80,8 @@ The CLI delegates host checks, shell generation, build, launch, artifact discove
 
 Linux CMake packaging checks that desktop libraries and their dependencies come from system directories. AppImage collection starts at the executable and registered runtime binaries and stops at system and desktop libraries. Staging verification applies the same boundary to every ELF binary in the AppDir, so a dependency shared with GTK must still resolve inside the package when a bundled library needs it. DEB and RPM install under `usr/lib/<project-id>` and leave the full desktop dependency tree to the distribution. RPM also filters private ELF capabilities from its exports.
 
+The Windows shell template applies `HuxerTheme` at the installer root. Secondary actions override only the button surface so they inherit the theme's sizing, typography, and interaction feedback.
+
 The Windows installer uses WiX Burn and MSI for installation transactions and restarts, paired with an out-of-process HuxerUI bootstrapper UI (`platform/windows/package`, linked to `HuxerUI::huxerui_static` and staged separately with `mbanative.dll`). One root-owned session backs `InstallerHandle`: detection compares `WixBundleVersion` (`NewerVersion` blocks downgrades even when absent), Burn supplies `InstallFolder` and `CreateDesktopShortcut` (modeled as a separate MSI Feature to persist across major upgrades), commands enter Burn on the UI thread while callbacks marshal through the Windows UI dispatcher (hidden top-level HWND for quiet/embedded runs), stale synchronous prompts are ignored, and closing during apply requests cancellation and lets rollback finish.
 
 ## Libraries and platform integration

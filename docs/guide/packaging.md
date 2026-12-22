@@ -263,6 +263,8 @@ Test the same AppImage on a second distribution with only the required desktop r
 
 Windows shells include an editable HuxerUI installer under `platform/windows/package/` (`Bundle.wxs.in`, `Package.wxs.in`, `resources/strings/common.properties`, `src/app.cpp`, `src/main.cpp`). Customize `src/app.cpp` and locale `.properties` catalogs with ordinary HuxerUI components (the native folder picker uses Windows localization and Burn owns engine messages), and edit the WiX templates for MSI/bundle metadata while keeping installation, elevation, rollback, repair, and uninstall in Burn. The default UI lets users pick an install path and opt into a desktop shortcut; the Start menu shortcut is always installed, and taskbar pinning belongs in your running app's UI.
 
+The generated installer uses [Huxer Design](themes-and-presentation.md) by default. To change its theme independently of your app, edit `InstallerPage()` in `platform/windows/package/src/app.cpp`.
+
 The Windows-only `<huxerui/windows/installer.h>` header exposes one root-owned installer session (use it only in the installer target, never in the main app executable):
 
 ```cpp
