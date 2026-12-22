@@ -24,6 +24,8 @@ TEST_CASE("HuxerUICliCreatesWindowsPlatformShell") {
     REQUIRE(std::filesystem::is_regular_file(installer_strings / catalog));
   }
   const std::string installer_app = Read(project / "platform/windows/package/src/app.cpp");
+  REQUIRE(installer_app.find("HuxerTheme") != std::string::npos);
+  REQUIRE(installer_app.find("MaterialTheme") == std::string::npos);
   REQUIRE(installer_app.find("status.default_destination") != std::string::npos);
   REQUIRE(installer_app.find("status.default_create_desktop_shortcut") != std::string::npos);
   REQUIRE(installer_app.find("UseTaskScope()") != std::string::npos);

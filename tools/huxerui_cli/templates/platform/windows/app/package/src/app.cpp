@@ -89,24 +89,11 @@ View CompletionMark(const ThemeSpec& theme) {
 }
 
 View SecondaryAction(View action, const ThemeSpec& theme) {
-  Color disabled_background = theme.colors.on_surface;
-  disabled_background.alpha = 0.08F;
-  Color disabled_label = theme.colors.on_surface;
-  disabled_label.alpha = 0.38F;
-  ThemeDefinition definition;
-  definition.Set(ButtonStyle{
-      .background = theme.colors.surface_container_highest,
-      .label_style =
-          TextStyle{Font::System(theme.typography.label_large).WithWeight(FontWeight::Medium), theme.colors.on_surface},
-      .disabled_background = disabled_background,
-      .disabled_label = disabled_label,
-      .padding = EdgeInsets::Symmetric(20.0F, 8.0F),
-      .minimum_width = 72.0F,
-      .minimum_height = 40.0F,
-      .corner_radii = CornerRadii{theme.shapes.full},
-      .indication = theme.interactions.indication,
+  return std::move(action).With(SurfaceStyle{
+      .background = theme.colors.secondary_container,
+      .foreground = theme.colors.on_secondary_container,
+      .shadow = Shadow{Color::Transparent()},
   });
-  return Theme {std::move(definition), std::move(action)};
 }
 
 std::vector<View> PromptActions(const InstallerHandle& installer, const InstallerPrompt& prompt,
@@ -266,16 +253,17 @@ View InstallerContent() {
           }),
           theme
       ),
-    }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Center)));
-    Color option_border = theme.colors.outline;
-    option_border.alpha = 0.18F;
+    }.With(
+        Spacing(12.0F),
+        CrossAlign(destination_path ? CrossAxisAlignment::End : CrossAxisAlignment::Center)
+    ));
     details.push_back(
         Checkbox(installer_strings::create_desktop_shortcut, create_desktop_shortcut)
             .OnChanged([desktop_shortcut](bool enabled) { desktop_shortcut = enabled; })
             .With(
                 Padding(EdgeInsets::Symmetric(14.0F, 10.0F)),
                 Background(theme.colors.surface_container_low),
-                Border{.color = option_border},
+                Border{.color = theme.colors.outline},
                 CornerRadius(theme.shapes.medium)
             )
     );
@@ -411,7 +399,9 @@ View InstallerContent() {
 }
 
 View InstallerPage() {
-  return MaterialTheme {InstallerContent()};
+  return HuxerTheme {
+    InstallerContent(),
+  };
 }
 
 const Application application{
