@@ -43,11 +43,11 @@ endif ()
 set(HUXERUI_SDK_WINDOWS_7_COMPAT OFF)
 set(HUXERUI_SDK_STATIC_CRT OFF)
 set(HUXERUI_SDK_WIN7_THUNKS_INSTALLED OFF)
+if (WIN32 AND MSVC AND CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "^MultiThreaded(Debug)?(\\$<.*)?$")
+    set(HUXERUI_SDK_STATIC_CRT ON)
+endif ()
 if (WIN32 AND HUXERUI_WINDOWS_7_COMPAT)
     set(HUXERUI_SDK_WINDOWS_7_COMPAT ON)
-    if (MSVC AND CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "^MultiThreaded(Debug)?(\\$<.*)?$")
-        set(HUXERUI_SDK_STATIC_CRT ON)
-    endif ()
     # Variant marker lets install.ps1 and `huxerui doctor` distinguish windows-win7 from the default Windows 10+ SDK.
     set(HUXERUI_SDK_VARIANT_FILE "${CMAKE_CURRENT_BINARY_DIR}/sdk-variant.txt")
     file(WRITE "${HUXERUI_SDK_VARIANT_FILE}" "windows-win7-${HUXERUI_SDK_HOST_ARCHITECTURE}\n")
@@ -143,6 +143,12 @@ if (TARGET ${HUXERUI_STATIC_LIB_NAME}
             DESTINATION "${HUXERUI_INSTALL_CMAKE_DIR}"
             COMPONENT HuxerUILibraries
     )
+    if (WIN32 AND HUXERUI_INTERNAL_WINDOWS_MT_LIBRARY)
+        get_filename_component(mt_library "${HUXERUI_INTERNAL_WINDOWS_MT_LIBRARY}" ABSOLUTE)
+        install(FILES "${mt_library}"
+                DESTINATION "${CMAKE_INSTALL_LIBDIR}/mt"
+                CONFIGURATIONS Release COMPONENT HuxerUILibraries)
+    endif ()
 endif ()
 install(FILES
         "${CMAKE_CURRENT_BINARY_DIR}/HuxerUIConfig.cmake"

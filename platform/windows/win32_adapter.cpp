@@ -1700,6 +1700,28 @@ public:
     if (!IsValidResourcePackagePath(package_path)) {
       throw std::logic_error("HuxerUI Windows resource path is invalid");
     }
+    const std::wstring wide_package_path = Utf8ToWide(package_path);
+    if (wide_package_path.empty()) {
+      throw std::logic_error("HuxerUI Windows resource path is not valid UTF-8");
+    }
+    // The index selects one complete package. Never mix embedded assets with a stale sidecar.
+    static const bool embedded = FindResourceW(nullptr, Utf8ToWide(resource_index_path).c_str(), L"HUXERUI") != nullptr;
+    if (embedded) {
+      const HRSRC entry = FindResourceW(nullptr, wide_package_path.c_str(), L"HUXERUI");
+      if (!entry) {
+        if (FindResourceW(nullptr, wide_package_path.c_str(), L"HUXERUI_EMPTY")) {
+          return RawAsset::FromBytes({}).OpenRead();
+        }
+        return std::nullopt;
+      }
+      const DWORD size = SizeofResource(nullptr, entry);
+      const HGLOBAL loaded = LoadResource(nullptr, entry);
+      const auto* bytes = loaded ? static_cast<const std::byte*>(LockResource(loaded)) : nullptr;
+      if (!bytes) throw std::runtime_error("HuxerUI could not load an embedded Windows resource");
+      // The executable stays mapped for the process lifetime, including after Runtime shutdown.
+      static const std::shared_ptr<const void> owner(GetModuleHandleW(nullptr), [](const void*) {});
+      return RawAsset::FromSharedBytes(owner, bytes, size).OpenRead();
+    }
     std::wstring executable_path(32768, L'\0');
     const DWORD length =
         GetModuleFileNameW(nullptr, executable_path.data(), static_cast<DWORD>(executable_path.size()));
@@ -1709,10 +1731,6 @@ public:
     executable_path.resize(length);
     std::filesystem::path resource_root(executable_path);
     resource_root.replace_extension(L".resources");
-    const std::wstring wide_package_path = Utf8ToWide(package_path);
-    if (wide_package_path.empty()) {
-      throw std::logic_error("HuxerUI Windows resource path is not valid UTF-8");
-    }
     const std::filesystem::path path = resource_root / std::filesystem::path(wide_package_path);
     return OpenPackageFile(path);
   }

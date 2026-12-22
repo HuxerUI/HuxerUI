@@ -66,7 +66,7 @@ constexpr std::string_view build_options =
     "[--java-home <path>] [--team <id>] [--sign-identity <name|sha1>] [--provisioning-profile <name|uuid>] "
     "[--no-shell] [-e|--example <name>]";
 constexpr std::string_view package_format_option =
-    " [-f|--format appimage|deb|rpm|development|ad-hoc|app-store|enterprise|xcarchive|simulator]"
+    " [-f|--format setup|zip|exe|appimage|deb|rpm|development|ad-hoc|app-store|enterprise|xcarchive|simulator]"
     " [--export-options <plist>]";
 constexpr std::string_view watch_option_help = "--watch rebuilds and relaunches the selected application after edits.\n";
 constexpr std::string_view sdk_option_help =
@@ -93,7 +93,9 @@ void PrintBuildOptions(std::ostream& output) {
 }
 
 void PrintPackageOptions(std::ostream& output) {
-  output << "With Linux as the sole packaging platform, -f or --format selects appimage (default), deb, or rpm.\n"
+  output << "With Windows as the sole packaging platform, -f or --format selects setup (default), zip, or exe\n"
+         << "(a single Release executable with embedded resources and no private DLLs).\n"
+         << "With Linux as the sole packaging platform, -f or --format selects appimage (default), deb, or rpm.\n"
          << "With iOS as the sole packaging platform, package archives for physical devices and exports an .ipa by\n"
          << "default; -f or --format selects development (default), ad-hoc, app-store, enterprise, xcarchive, or\n"
          << "simulator, and --export-options <plist> supplies a custom ExportOptions.plist.\n";
@@ -836,11 +838,25 @@ struct EnvironmentOptions {
   std::vector<BuildSystem> declared;
 };
 
+bool IsWindowsPackageFormat(std::string_view format) noexcept {
+  return format == "setup" || format == "zip" || format == "exe";
+}
+
 bool IsLinuxPackageFormat(std::string_view format) noexcept {
   return format == "appimage" || format == "deb" || format == "rpm";
 }
 
+bool IsPackageFormat(std::string_view format) noexcept {
+  return IsWindowsPackageFormat(format) || IsLinuxPackageFormat(format) || IsIosPackageFormat(format);
+}
+
 void ValidatePackageFormatPlatform(std::string_view format, std::span<const PlatformDriver* const> platforms) {
+  if (IsWindowsPackageFormat(format)) {
+    if (platforms.size() != 1 || platforms.front()->Id() != "windows") {
+      throw UsageError("--format " + std::string(format) + " requires Windows as the sole packaging platform");
+    }
+    return;
+  }
   if (IsLinuxPackageFormat(format)) {
     if (platforms.size() != 1 || platforms.front()->Id() != "linux") {
       throw UsageError("--format requires Linux as the sole packaging platform");
@@ -895,7 +911,7 @@ EnvironmentOptions ParseEnvironmentOptions(std::span<const std::string_view> arg
       options.request.device = value();
     } else if ((option == "--format" || option == "-f") && options.request.package_format.empty()) {
       options.request.package_format = value();
-      if (!IsLinuxPackageFormat(options.request.package_format) && !IsIosPackageFormat(options.request.package_format)) {
+      if (!IsPackageFormat(options.request.package_format)) {
         throw UsageError("unknown package format: " + options.request.package_format);
       }
     } else if (option == "--abi" && options.abis.empty()) {
@@ -1828,9 +1844,8 @@ BuildOptions ParseBuildOptions(std::span<const std::string_view> arguments, std:
         throw UsageError("--format may be specified only once");
       }
       const auto format = read_value();
-      if (!IsLinuxPackageFormat(format) && !IsIosPackageFormat(format)) {
-        throw UsageError("package format must be appimage, deb, or rpm on Linux, or development, ad-hoc, app-store, "
-                         "enterprise, xcarchive, or simulator on iOS");
+      if (!IsPackageFormat(format)) {
+        throw UsageError("unknown package format: " + std::string(format));
       }
       options.package_format = format;
     } else if (command == "package" && option == "--export-options") {
@@ -1920,6 +1935,9 @@ BuildOptions ParseBuildOptions(std::span<const std::string_view> arguments, std:
   }
   if (options.package_format && options.platforms && *options.platforms != "all") {
     ValidatePackageFormatPlatform(*options.package_format, ResolvePlatforms(*options.platforms));
+  }
+  if (options.package_format == "exe" && options.profile_explicit && options.profile != "release") {
+    throw UsageError("--format exe requires --config release");
   }
   if (options.ios_signing.export_options_plist && options.package_format &&
       (*options.package_format == "simulator" || *options.package_format == "xcarchive")) {
@@ -2135,6 +2153,8 @@ PlatformCommandContext MakeCommandContext(const Project& project, const Platform
     build_profile += "-profiling";
   }
   if (options.watch) build_profile += "-watch";
+  // Keep /MT objects and CMake settings separate from the default /MD build.
+  if (options.package_format == "exe") build_profile += "-mt";
   const std::filesystem::path build_directory =
       project.root / ".huxerui/build" / BuildHomeKey(huxerui_home) / build_variant / build_profile;
   EnvironmentRequest request;
@@ -2641,9 +2661,8 @@ void PublishPackageArtifacts(std::span<const PackageArtifact> artifacts, const s
 void PackagePlatform(const PlatformDriver& platform, std::span<const PlatformCommandContext> contexts,
                      const BuildOptions& options, std::ostream& output);
 
-/// Packages each platform: through its standard shell where it has one, and otherwise, or with `--no-shell`, with
-/// `mcpp pack` in the format the platform's distributable uses. Either way the artifacts are published below
-/// `dist/<platform>` through the same validated publication as the CMake path.
+/// Packages through the standard platform shell or `mcpp pack` and publishes the final artifacts
+/// under `dist/<platform>` using the same validation as the CMake path.
 int RunMcppPackage(const Project& project, BuildOptions& options, const std::filesystem::path& working_directory,
                    std::ostream& output, std::ostream& error) {
   auto [platforms, mcpp_options] = PrepareMcppBuild(project, options, {}, working_directory, error);
@@ -2668,6 +2687,12 @@ int RunMcppPackage(const Project& project, BuildOptions& options, const std::fil
     }
     std::vector<PackageArtifact> artifacts;
     for (const mcpp::PackedArtifact& packed : mcpp::ParsePackArtifacts(result.output)) {
+      if (format == "exe") {
+        const auto manifest = detail::ReadFile(packed.path / "mcpp-package.json");
+        artifacts.push_back(detail::PackageWindowsExecutable(packed.path, detail::JsonString(manifest, "program"),
+                                                              project.root / ".huxerui/package/windows/release"));
+        continue;
+      }
       if (format != "web") {
         artifacts.push_back({packed.path, packed.path.filename()});
         continue;

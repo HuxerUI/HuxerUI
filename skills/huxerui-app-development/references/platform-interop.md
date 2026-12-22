@@ -86,5 +86,6 @@ Include `<huxerui/<platform>/external_texture.h>` for platform frame types and a
 
 For custom Burn bootstrapper UIs under `platform/windows/package` (never link into the main app executable):
 
+- In mcpp projects, `huxerui package windows` uses `platform/windows/package/mcpp.toml.in` to enable `windows-installer` for the installer alone. Module consumers can `import huxerui.windows.installer;`. Projects without the template use the standard WiX UI.
 - Run the installer entry with `windows::RunInstallerApplication()` and install the session via `windows::InstallInstallerSession(WindowContext&)`.
 - Acquire `windows::InstallerHandle` during composition via `windows::UseInstaller()` to observe `Status()` (`InstallerStatus`: `InstallerPhase`, `InstallerProductState`, `InstallerAction`, `InstallerRestart`, optional `InstallerPrompt` / `InstallerFailure`) and drive `Install(InstallerInstallOptions)`, `Repair()`, `Uninstall()`, `Cancel()`, `Respond(InstallerPromptChoice)`, and `ChooseDestinationAsync()` (from a `TaskScope`).

@@ -77,25 +77,25 @@ ProcessCommand LaunchCommand(const CommandOptions& options, std::string_view run
 /// @throws std::runtime_error when the output carries no launch envelope.
 std::filesystem::path ParseLaunchProgram(std::string_view output);
 
-/// The mcpp package format a platform's distributable is written in.
+/// Resolves the CLI output format for an mcpp project.
 /// @param platform HuxerUI platform identifier.
 /// @param requested The `--format` the caller selected, or empty for the platform's default.
-/// @return The format: `appimage`, `deb`, or `rpm` on Linux, `setup` on Windows, `dmg` on macOS, `web` on the Web,
-///         `apk` on Android, and `app` on iOS.
+/// @return The requested format or the platform default.
 /// @throws std::runtime_error for a platform mcpp has no package format for.
 std::string PackageFormat(std::string_view platform, std::string_view requested);
 
 /// Commands that prepare separate programs required by a package before the final pack.
 std::vector<ProcessCommand> PreparePackCommands(const CommandOptions& options, std::string_view format);
 
-/// The `mcpp pack` command that writes a platform's distributable and reports it as JSON on standard output.
+/// Plans an `mcpp pack` command that reports its output as JSON.
+/// For Windows `exe`, the CLI embeds resources after mcpp stages a static build with `--pkg-format dir`.
 ProcessCommand PackCommand(const CommandOptions& options, std::string_view format);
 
-/// One distributable `mcpp pack` reported.
+/// A file or staging directory reported by `mcpp pack`.
 struct PackedArtifact {
   /// Absolute path of the file or directory.
   std::filesystem::path path;
-  /// `file` or `dir`.
+  /// Artifact type reported by mcpp, such as `file` or `directory`.
   std::string type;
 };
 

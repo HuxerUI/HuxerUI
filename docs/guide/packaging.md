@@ -12,14 +12,26 @@ huxerui package linux
 
 | Target | Published output |
 | --- | --- |
-| Windows | Burn setup executable wrapping the application MSI and HuxerUI installer UI |
+| Windows | Burn setup executable (default), portable ZIP, or standalone EXE |
 | macOS | DMG containing the application bundle and Applications link |
 | Linux | AppImage, DEB, or RPM |
 | Android | APK |
 | iOS | Signed physical-device `.ipa` (or `.xcarchive` / Simulator `.app` via `--format`) |
 | Web | Deployment files |
 
-Verify host prerequisites with `huxerui doctor <platform> --operation package`. Windows packaging builds an x64 installer using WiX v5 (restored automatically, requiring `Microsoft.NETCore.App` 6.0+ on the build host). macOS packaging uses the system `otool`, `install_name_tool`, `lipo`, `codesign`, and `hdiutil` tools.
+Verify host prerequisites with `huxerui doctor <platform> --operation package`. Windows setup uses WiX v5 (restored automatically, requiring `Microsoft.NETCore.App` 6.0+ on the build host). macOS packaging uses the system `otool`, `install_name_tool`, `lipo`, `codesign`, and `hdiutil` tools.
+
+## Windows formats
+
+When Windows is the sole target, CMake and mcpp projects accept the same `--format` / `-f` options.
+
+| Command | Distribution |
+| --- | --- |
+| `huxerui package windows` | `setup` builds a WiX Burn installer with installation, upgrade, repair, and uninstall support. |
+| `huxerui package windows -f zip` | Extract the entire archive and run the application beside its resources, runtime DLLs, and other staged files. |
+| `huxerui package windows -f exe` | Copy the single Release executable anywhere. It reads its embedded HuxerUI resources directly without extracting files. |
+
+Single-file builds link the static HuxerUI library and the static MSVC runtime (`/MT`). Use matching Release libraries throughout the application. Sign the final EXE after packaging. The CLI rejects signed inputs, private DLL imports (including delay loads), and extra application files. Choose ZIP or setup for plugins or files opened by path, including DLLs loaded dynamically that the import table cannot identify.
 
 ## mcpp projects
 
@@ -28,7 +40,7 @@ For mcpp projects, `huxerui package <platform>` invokes `mcpp pack` via the offi
 | Platform | Default | Other formats (`mcpp pack --pkg-format`) |
 | --- | --- | --- |
 | Linux | AppImage (`--format deb` / `--format rpm`) | `deb`, `rpm` |
-| Windows | Burn setup executable with the [HuxerUI installer](#custom-windows-installer-interface) for new projects | `msi` |
+| Windows | Burn setup executable with the [HuxerUI installer](#custom-windows-installer-interface) for new projects | `msi`, `zip` |
 | macOS | DMG containing the app bundle | `app` |
 | Web | HTML entry, JS module, WebAssembly, preloaded resources | |
 | Android | Debug-signed APK | `aab` |
@@ -253,7 +265,7 @@ Replace the generated HuxerUI placeholder icon in place for each platform shell 
 
 ## Desktop system requirements
 
-- **Windows**: The default SDK targets Windows 10 1607+ and bundles matching Release VC++ runtime DLLs beside the app and installer UI (missing files, older versions, or Debug CRT fail packaging; set `MSVC_REDIST_DIR` if your toolchain stores redistributables outside the default Visual Studio layout). For Windows 7 SP1 + Platform Update deployment, use the official [Windows 7 compatibility SDK](installation.md#windows-7-compatibility-sdk) with static `/MT` and bundled YY-Thunks: `huxerui package windows` builds a self-contained WiX Burn setup with a Windows 7 system DLL allowlist and rejects dynamic VC++ or UCRT runtime dependencies (dynamic-CRT Windows 7 builds remain rejected by `package`). System DLLs stay system-owned via an explicit system library list. Publishers own updates to bundled runtimes. WiX and .NET are build-host tools only.
+- **Windows**: The default SDK targets Windows 10 1607+. Setup and ZIP normally bundle matching Release VC++ runtime DLLs beside the application. CMake rejects missing, older, or Debug runtimes. Set `MSVC_REDIST_DIR` if redistributables are outside the Visual Studio layout. For Windows 7 SP1 + Platform Update, use the [Windows 7 compatibility SDK](installation.md#windows-7-compatibility-sdk) with static `/MT` and bundled YY-Thunks. Its CMake staging rules restrict system DLLs to Windows 7 and reject dynamic VC++ or UCRT dependencies. Publishers own updates to bundled runtimes.
 - **macOS**: System frameworks and `/usr/lib` (including the dyld shared cache) stay system-owned. Non-system dylibs/frameworks are copied into the bundle with bundle-relative load paths, checked for architecture and minimum macOS version, and ad-hoc signed outward. Run Developer ID signing and notarization in your release pipeline after dependency deployment.
 - **Linux**: The distribution provides glibc, the ELF loader, the system C++ runtime, graphics drivers, and the desktop stack (GTK 4.14+, libepoxy, Pango, Cairo, GIO, and libsoup 3). CMake rejects custom desktop runtimes outside system directories. AppImages bundle other libraries required by the application or its plug-ins, even when the build host's desktop stack also uses them. DEB and RPM leave the desktop stack's transitive dependencies to the distribution. Bundled ELF libraries use `$ORIGIN`-relative `RUNPATH` entries. Build on your minimum supported environment and check the reported `GLIBC`, `GLIBCXX`, and `CXXABI` requirements. Your application may require a newer glibc than the SDK's 2.38 minimum.
 

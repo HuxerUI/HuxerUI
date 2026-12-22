@@ -16,6 +16,8 @@ Each standalone compile or final merge requires an unqualified default per key. 
 
 HUXRES version 1 stores typed entries, normalized UTF-8 package paths, content hashes, and image metadata. The final staging tree contains `huxerui/resources.bin` and reachable payloads, with generated headers grouped by registered namespace. Builds track root-list and file-list changes and prune stale staged files. Windows and Linux stage a sidecar beside the executable, macOS and iOS stage into the app bundle, Android syncs the package into APK assets through Gradle, and Web preloads it into the virtual filesystem before `Runtime` starts.
 
+Windows single-file packages embed the final index and payloads as named PE resources under their existing package paths. The embedded index selects the entire package, so an adjacent resource directory cannot override or complete it. The executable mapping backs these reads for the lifetime of the process. Empty files use a separate marker because Windows resource updates require a nonempty payload.
+
 ## Runtime resource ownership
 
 `Runtime` installs one `AppResources` resolver for its final index. A `UiWindow` may override application defaults with a window resource configuration, an inherited `Locale` overrides locale for a subtree, and captured layer environments preserve their originating resources and locale.

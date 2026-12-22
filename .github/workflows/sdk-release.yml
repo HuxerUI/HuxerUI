@@ -324,6 +324,14 @@ jobs:
       - name: Build Windows host tools
         shell: pwsh
         run: .\scripts\build_tools.ps1 -Platform windows -Architecture x86_64
+      - name: Configure the static CRT archive for single-file applications
+        run: >-
+          cmake -S . -B build-mt -G Ninja
+          -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          -DHUXERUI_BUILD_SHARED=OFF -DHUXERUI_BUILD_TESTS=OFF
+          -DHUXERUI_BUILD_EXAMPLES=OFF -DHUXERUI_BUILD_CLI=OFF
+      - name: Build the static CRT archive
+        run: cmake --build build-mt --target huxerui_static --parallel 4
       - name: Configure
         run: >-
           cmake
@@ -336,6 +344,7 @@ jobs:
           -DHUXERUI_BUILD_EXAMPLES=OFF
           -DHUXERUI_BUILD_TESTS=ON
           -DHUXERUI_INTERNAL_PACKAGE_WINDOWS_DEBUG=ON
+          "-DHUXERUI_INTERNAL_WINDOWS_MT_LIBRARY=${{ github.workspace }}/build-mt/lib/huxerui_static.lib"
           -DHUXERUI_ENABLE_PROFILING=OFF
           -DHUXERUI_OPTIMIZATION=default
           -DHUXERUI_ENABLE_LTO=OFF
@@ -386,6 +395,9 @@ jobs:
               $versionOutput = & $cli --version
               if ($LASTEXITCODE -ne 0 -or $versionOutput -notmatch '^huxerui [0-9]+\.[0-9]+\.[0-9]+$') {
                   throw "Installed Windows SDK CLI did not run"
+              }
+              if (-not (Test-Path -LiteralPath "$env:SDK_PREFIX\lib\mt\huxerui_static.lib" -PathType Leaf)) {
+                  throw "Windows SDK is missing the Release /MT library"
               }
               & pwsh -NoProfile -File $installer -Uninstall -Prefix $env:SDK_PREFIX -Yes
               if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $env:SDK_PREFIX)) {

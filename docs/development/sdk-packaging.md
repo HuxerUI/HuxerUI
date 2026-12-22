@@ -26,6 +26,8 @@ Write output into a build directory, never into the source tree.
 .\scripts\package_sdk.ps1 -BuildDirectory .\build\sdk -OutputDirectory .\build\sdk\packages
 ```
 
+The standard Windows SDK keeps its default CRT configuration and includes a separate Release `/MT` build of `huxerui_static` under `lib/mt` for single-file applications. The Windows 7 SDK already uses the static runtime.
+
 ```bash
 # macOS and Linux
 sh scripts/package_sdk.sh

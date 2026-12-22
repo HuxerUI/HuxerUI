@@ -1,5 +1,11 @@
 #include "support.h"
 
+#if defined(_WIN32) && !defined(_DLL)
+#include <memory>
+#include <type_traits>
+#include <windows.h>
+#endif
+
 using namespace huxerui::cli::test;
 
 TEST_CASE("HuxerUICliCreatesWindowsPlatformShell") {
@@ -132,7 +138,8 @@ TEST_CASE("HuxerUICliCreatesStableWindowsBuildCommands") {
       std::vector<std::string>{
           "-G", "Ninja", "-S", context.project_root.string(), "-B", context.build_directory.string(),
           "-DCMAKE_BUILD_TYPE=Release", "-DHUXERUI_HOME=" + context.huxerui_home.string(),
-          "-DHUXERUI_PACKAGE=ON", "-DCMAKE_CXX_COMPILER=cl", "-DHUXERUI_WIX_ROOT=" + wix_root.string(),
+          "-DHUXERUI_PACKAGE=ON", "-DCMAKE_CXX_COMPILER=cl", "-DHUXERUI_PACKAGE_FORMAT=setup",
+          "-DHUXERUI_WIX_ROOT=" + wix_root.string(),
       }
   );
 
@@ -182,6 +189,81 @@ TEST_CASE("HuxerUICliCreatesStableWindowsBuildCommands") {
                                    "sample-Setup-1.2.3.exe",
                                }});
 }
+
+TEST_CASE("HuxerUICliStagesPortableWindowsPackagesWithoutWix") {
+  TemporaryDirectory temporary;
+  const auto* windows = huxerui::cli::FindPlatformDriver("windows");
+  REQUIRE(windows != nullptr);
+  huxerui::cli::PlatformCommandContext context{
+      temporary.Path(), temporary.Path() / "sdk", temporary.Path() / "build", "Ninja", "release", {}, true};
+  const auto root = context.build_directory / "huxerui-package/windows/Release";
+  std::filesystem::create_directories(root);
+  std::ofstream(root / "package.json")
+      << R"({"target":"sample","version":"1.2.3","installComponent":"App"})";
+  // Setup and ZIP share a build directory. The installer may have left a second application plan there.
+  for (const auto* target : {"sample", "sample_installer"}) {
+    const auto directory = context.build_directory / "huxerui-integration" / target / "Release";
+    std::filesystem::create_directories(directory);
+    std::ofstream(directory / "app.json") << "{}";
+  }
+
+  context.package_format = "zip";
+  const auto zip_build = windows->BuildCommands(context);
+  REQUIRE(zip_build.front().arguments.back() == "-DHUXERUI_PACKAGE_FORMAT=zip");
+  const auto zip = windows->PackageCommands(context);
+  REQUIRE(zip.size() == 4);
+  REQUIRE(zip[2].arguments[5] == "App");
+  REQUIRE(zip.back().arguments[4] == "--format=zip");
+  REQUIRE(zip.back().working_directory == context.project_root / ".huxerui/package/windows/release/staging");
+  REQUIRE(windows->PackageArtifacts(context).front().destination == "sample-1.2.3.zip");
+
+  context.package_format = "exe";
+  const auto exe_build = windows->BuildCommands(context);
+  REQUIRE(exe_build.front().arguments.back() == "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded");
+  const auto exe = windows->PackageCommands(context);
+  REQUIRE(exe.size() == 3);
+  REQUIRE(exe.back().arguments == zip[2].arguments);
+}
+
+#if defined(_WIN32) && !defined(_DLL)
+TEST_CASE("HuxerUICliEmbedsStagedWindowsResourcesWithoutModifyingTheInput") {
+  using huxerui::cli::detail::PackageWindowsExecutable;
+  TemporaryDirectory temporary;
+  const auto stage = temporary.Path() / "stage";
+  const auto resources = stage / "sample.resources/huxerui";
+  const auto output = temporary.Path() / "output";
+  std::filesystem::create_directories(resources / "app/raw");
+  std::ofstream(resources / "resources.bin") << "index";
+  std::ofstream(resources / "app/raw/file.txt") << "content";
+  std::ofstream(resources / "app/raw/empty.txt");
+
+  // This test executable already uses the same static CRT as a single-file application.
+  std::wstring self(32768, L'\0');
+  const auto length = GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size()));
+  REQUIRE(length > 0);
+  self.resize(length);
+  std::filesystem::copy_file(self, stage / "sample.exe");
+  std::ofstream(stage / "private.dll") << "extra dependency";
+  REQUIRE_THROWS_WITH(PackageWindowsExecutable(stage, "sample.exe", output),
+                      Catch::Matchers::ContainsSubstring("--format zip"));
+  REQUIRE_FALSE(std::filesystem::exists(output / "sample.exe"));
+  std::filesystem::remove(stage / "private.dll");
+
+  const auto packaged = PackageWindowsExecutable(stage, "sample.exe", output);
+  REQUIRE(std::filesystem::file_size(stage / "sample.exe") == std::filesystem::file_size(self));
+  REQUIRE(packaged.source == output / "sample.exe");
+  const std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)> module(
+      LoadLibraryExW(packaged.source.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE), FreeLibrary);
+  REQUIRE(module != nullptr);
+  REQUIRE(FindResourceW(module.get(), L"huxerui/resources.bin", L"HUXERUI"));
+  REQUIRE(FindResourceW(module.get(), L"huxerui/app/raw/empty.txt", L"HUXERUI_EMPTY"));
+  const auto file = FindResourceW(module.get(), L"huxerui/app/raw/file.txt", L"HUXERUI");
+  REQUIRE(file);
+  const auto* bytes = static_cast<const char*>(LockResource(LoadResource(module.get(), file)));
+  REQUIRE(bytes);
+  REQUIRE(std::string_view(bytes, SizeofResource(module.get(), file)) == "content");
+}
+#endif
 
 TEST_CASE("HuxerUICliRejectsDeviceSelectionForDesktopRunsBeforeBuilding") {
   TemporaryDirectory temporary;

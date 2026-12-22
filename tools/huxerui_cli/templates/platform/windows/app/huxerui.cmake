@@ -40,9 +40,20 @@ function(huxerui_configure_platform_app target_name install_component)
     if (HUXERUI_WINDOWS_APP_RESOURCES
             AND NOT HUXERUI_WINDOWS_APP_RESOURCES MATCHES "-NOTFOUND$")
         install(DIRECTORY "${HUXERUI_WINDOWS_APP_RESOURCES}/"
-                DESTINATION "${target_name}.resources"
+                DESTINATION "$<TARGET_FILE_BASE_NAME:${target_name}>.resources"
                 COMPONENT "${install_component}"
         )
+    endif ()
+
+    set(HUXERUI_WINDOWS_PACKAGE_DIRECTORY
+            "${CMAKE_CURRENT_BINARY_DIR}/huxerui-package/windows"
+    )
+    if (HUXERUI_PACKAGE_FORMAT STREQUAL "zip" OR HUXERUI_PACKAGE_FORMAT STREQUAL "exe")
+        file(GENERATE
+                OUTPUT "${HUXERUI_WINDOWS_PACKAGE_DIRECTORY}/$<CONFIG>/package.json"
+                CONTENT "{\n  \"schema\": 1,\n  \"target\": \"$<TARGET_FILE_BASE_NAME:${target_name}>\",\n  \"version\": \"${PROJECT_VERSION}\",\n  \"installComponent\": \"${install_component}\"\n}\n"
+        )
+        return()
     endif ()
 
     string(UUID HUXERUI_WINDOWS_MSI_UPGRADE_CODE
@@ -56,9 +67,6 @@ function(huxerui_configure_platform_app target_name install_component)
             NAME "@PROJECT_ID@.bundle"
             TYPE SHA1
             UPPER
-    )
-    set(HUXERUI_WINDOWS_PACKAGE_DIRECTORY
-            "${CMAKE_CURRENT_BINARY_DIR}/huxerui-package/windows"
     )
     set(HUXERUI_WINDOWS_PROJECT_VERSION "${PROJECT_VERSION}")
     file(MAKE_DIRECTORY "${HUXERUI_WINDOWS_PACKAGE_DIRECTORY}")

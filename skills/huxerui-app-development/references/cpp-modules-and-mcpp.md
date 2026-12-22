@@ -10,7 +10,7 @@ huxerui run linux
 huxerui package linux
 ```
 
-`huxerui package <platform>` delegates to `mcpp:plugins` (Android, iOS, and macOS packages require `id` in `[package.metadata.huxerui]`). Underlying `mcpp build`, `mcpp run`, `mcpp test`, and `mcpp pack --pkg-format <format>` also work directly.
+`huxerui package <platform>` delegates to `mcpp:plugins` (Android, iOS, and macOS packages require `id` in `[package.metadata.huxerui]`). Use the [Windows packaging commands](project-workflow.md#packaging) for the custom installer or single-file EXE. Direct `mcpp pack` skips those final steps.
 
 ## Project structure
 
@@ -62,6 +62,10 @@ View Counter() {
 - mcpp projects use C++23 (`huxerui.rules` / `mcpp:plugins` requirement); CMake stays on C++20.
 - Place `[[huxerui::composable]]` definitions in units processed by `huxerui.rules`; leave the app root unannotated. Keep `platform/<id>/main.cpp` limited to entry setup, startup platform registration, and `RunApplication()`.
 - Macros do not cross module boundaries. Prefer `[[huxerui::composable]]`; for manual scopes use the exported `Scope` and `View` APIs, not `HUXERUI_SCOPE`.
+
+## UI tests
+
+With an mcpp source dependency, use `import std;` and `import huxerui.testing;` in [windowless UI tests](project-workflow.md#ui-testing). Run `mcpp test --features huxerui/testing`, using the dependency key from `mcpp.toml` before `/testing`.
 
 ## Add C++ modules to an existing headers library
 

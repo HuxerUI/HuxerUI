@@ -251,8 +251,20 @@ $hostConfigureArguments = @(
     "-DHUXERUI_INTERNAL_SDK_ARTIFACT_ROOT=$platformArtifactRoot"
 )
 if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+    $mtBuildDirectory = Join-Path $buildDirectory "host-mt"
+    Reset-OwnedDirectory $mtBuildDirectory $buildDirectory
+    Invoke-Checked $cmake @(
+        "-S", $sourceDirectory, "-B", $mtBuildDirectory, "-G", "Ninja",
+        "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+        "-DHUXERUI_BUILD_SHARED=OFF", "-DHUXERUI_BUILD_TESTS=OFF",
+        "-DHUXERUI_BUILD_EXAMPLES=OFF", "-DHUXERUI_BUILD_CLI=OFF"
+    ) $sourceDirectory
+    Invoke-Checked $cmake @(
+        "--build", $mtBuildDirectory, "--target", "huxerui_static", "--parallel", $Jobs
+    ) $sourceDirectory
     $hostConfigureArguments += @(
         "-G", "Ninja Multi-Config",
+        "-DHUXERUI_INTERNAL_WINDOWS_MT_LIBRARY=$mtBuildDirectory/lib/huxerui_static.lib",
         "-DHUXERUI_INTERNAL_PACKAGE_WINDOWS_DEBUG=ON"
     )
 } else {

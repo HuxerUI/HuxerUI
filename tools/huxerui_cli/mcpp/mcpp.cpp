@@ -232,7 +232,7 @@ std::string PackageFormat(std::string_view platform, std::string_view requested)
     return requested.empty() ? "appimage" : std::string(requested);
   }
   if (platform == "windows") {
-    return "setup";
+    return requested.empty() ? "setup" : std::string(requested);
   }
   if (platform == "macos") {
     return "dmg";
@@ -270,9 +270,15 @@ std::vector<ProcessCommand> PreparePackCommands(const CommandOptions& options, s
 }
 
 ProcessCommand PackCommand(const CommandOptions& options, std::string_view format) {
-  std::vector<std::string> arguments{"pack", "--pkg-format", std::string(format), "--message-format", "json"};
+  const bool executable = format == "exe";
+  std::vector<std::string> arguments{"pack", "--pkg-format", executable ? "dir" : std::string(format),
+                                     "--message-format", "json"};
   const std::vector<std::string> targets = TargetArguments(options);
   arguments.insert(arguments.end(), targets.begin(), targets.end());
+  if (executable) {
+    // An implicit static target selects musl. Pin the Windows ABI and stage the actual program.
+    arguments.insert(arguments.end(), {"--target", "x86_64-windows-msvc", "--mode", "static"});
+  }
   // mcpp packs the release profile by default, which is the contract's default for package.
   if (options.profile == "debug") {
     arguments.emplace_back("--dev");

@@ -69,6 +69,8 @@ TEST_CASE("HuxerUICliCreatesMcppPackCommands") {
   REQUIRE(PackageFormat("linux", "") == "appimage");
   REQUIRE(PackageFormat("linux", "rpm") == "rpm");
   REQUIRE(PackageFormat("windows", "") == "setup");
+  REQUIRE(PackageFormat("windows", "zip") == "zip");
+  REQUIRE(PackageFormat("windows", "exe") == "exe");
   REQUIRE(PackageFormat("macos", "") == "dmg");
   REQUIRE(PackageFormat("web", "") == "web");
   REQUIRE(PackageFormat("android", "") == "apk");
@@ -81,6 +83,9 @@ TEST_CASE("HuxerUICliCreatesMcppPackCommands") {
   const auto debug = huxerui::cli::mcpp::PackCommand({"/project", "linux", "debug"}, "deb");
   REQUIRE(debug.arguments == std::vector<std::string>{"pack", "--pkg-format", "deb", "--message-format", "json",
                                                       "--dev"});
+  const auto exe = huxerui::cli::mcpp::PackCommand({"/project", "windows", "release"}, "exe");
+  REQUIRE(exe.arguments == std::vector<std::string>{"pack", "--pkg-format", "dir", "--message-format", "json",
+                                                    "--target", "x86_64-windows-msvc", "--mode", "static"});
 }
 
 TEST_CASE("HuxerUICliStagesMcppInstallerOnlyForSetupWithAnInstallerTemplate") {
@@ -92,6 +97,8 @@ TEST_CASE("HuxerUICliStagesMcppInstallerOnlyForSetupWithAnInstallerTemplate") {
   std::filesystem::create_directories(package);
   std::ofstream(package / "mcpp.toml.in") << "[package]\n";
   REQUIRE(PreparePackCommands(options, "msi").empty());
+  REQUIRE(PreparePackCommands(options, "zip").empty());
+  REQUIRE(PreparePackCommands(options, "exe").empty());
   const auto commands = PreparePackCommands(options, "setup");
   REQUIRE(commands.size() == 2);
   REQUIRE(commands.front().arguments.back() == "--configure-only");
@@ -391,11 +398,14 @@ TEST_CASE("HuxerUICliRejectsInvalidOptimizationOverrides") {
   REQUIRE(Invoke(temporary.Path(), {"build", "android", "--lto", "off", "--lto", "on"}).result == 2);
 }
 
-TEST_CASE("HuxerUICliRestrictsPackageFormatToLinuxAndIosPackaging") {
+TEST_CASE("HuxerUICliValidatesPackageFormatForTheSelectedPlatform") {
   TemporaryDirectory temporary;
   const auto help = Invoke(temporary.Path(), {"package", "--help"});
-  REQUIRE(help.output.find("[-f|--format appimage|deb|rpm|development|ad-hoc|app-store|enterprise|xcarchive|simulator]") !=
-          std::string::npos);
+  REQUIRE(help.output.find("[-f|--format setup|zip|exe|appimage|deb|rpm|development|ad-hoc|app-store|"
+                           "enterprise|xcarchive|simulator]") != std::string::npos);
+  REQUIRE(Invoke(temporary.Path(), {"package", "windows", "-f", "exe", "--config", "debug"}).result == 2);
+  REQUIRE(Invoke(temporary.Path(), {"package", "windows,linux", "-f", "exe"}).result == 2);
+  REQUIRE(Invoke(temporary.Path(), {"package", "windows", "-f", "msi"}).result == 2);
   REQUIRE(Invoke(temporary.Path(), {"package", "linux", "-f"}).result == 2);
   REQUIRE(Invoke(temporary.Path(), {"package", "linux", "--format", "zip"}).result == 2);
   REQUIRE(Invoke(temporary.Path(), {"package", "linux", "--format", "simulator"}).result == 2);

@@ -191,20 +191,21 @@ function(_huxerui_generate_runtime_installs)
         set(CMAKE_INSTALL_DEBUG_LIBRARIES_ONLY FALSE)
         set(CMAKE_INSTALL_UCRT_LIBRARIES FALSE)
         set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
-        set(redist_was_configured FALSE)
         if (DEFINED MSVC_REDIST_DIR AND NOT "${MSVC_REDIST_DIR}" MATCHES "-NOTFOUND$")
-            set(redist_was_configured TRUE)
-            set(configured_redist_directory "${MSVC_REDIST_DIR}")
+            set(redist_directory "${MSVC_REDIST_DIR}")
+        else ()
+            # Prefer the active compiler's redistributables when multiple Visual Studio versions coexist.
+            string(TOLOWER "${MSVC_CXX_ARCHITECTURE_ID}" redist_architecture)
+            _huxerui_runtime_find_msvc_redist(redist_directory
+                    "${CMAKE_CXX_COMPILER}" "${MSVC_TOOLSET_VERSION}" "${redist_architecture}")
+            if (redist_directory)
+                set(MSVC_REDIST_DIR "${redist_directory}")
+            endif ()
         endif ()
         include(InstallRequiredSystemLibraries)
         set(redist_files ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS})
-        if (redist_was_configured)
-            set(redist_directory "${configured_redist_directory}")
-        elseif (MSVC_REDIST_DIR AND IS_DIRECTORY "${MSVC_REDIST_DIR}")
+        if (NOT redist_directory AND MSVC_REDIST_DIR AND IS_DIRECTORY "${MSVC_REDIST_DIR}")
             set(redist_directory "${MSVC_REDIST_DIR}")
-        else ()
-            _huxerui_runtime_find_msvc_redist(redist_directory
-                    "${CMAKE_CXX_COMPILER}" "${MSVC_TOOLSET_VERSION}" "${CMAKE_MSVC_ARCH}")
         endif ()
         if (redist_directory AND CMAKE_MSVC_ARCH)
             file(GLOB additional_redist_files "${redist_directory}/${CMAKE_MSVC_ARCH}/Microsoft.*/*.dll")
@@ -699,6 +700,19 @@ function(_huxerui_runtime_collect source_executable extra_files output_dependenc
     set(${output_system} "${system_dependencies}" PARENT_SCOPE)
 endfunction()
 
+# The CLI also checks these imports when packaging staged CMake and mcpp executables.
+function(_huxerui_windows_system_libraries output)
+    set(${output}
+            advapi32 avrt bcrypt bcryptprimitives cabinet cfgmgr32 clbcatq combase comctl32 comdlg32
+            crypt32 cryptbase cryptsp d2d1 d3d9 d3d11 d3d12 dcomp dhcpcsvc dnsapi dsound dwmapi dwrite dxgi
+            faultrep gdi32 gdi32full hid imm32 iphlpapi kernel32 kernelbase mf mfplat mfreadwrite mfuuid
+            mpr msacm32 msimg32 msvcrt mswsock ncrypt netapi32 ntdll normaliz ole32 oleacc oleaut32
+            opengl32 powrprof propsys psapi rasapi32 rpcrt4 secur32 setupapi shcore shell32 shlwapi
+            sspicli user32 userenv usp10 uxtheme uiautomationcore ucrtbase version wer win32u windowsapp
+            windowscodecs winhttp wininet winmm winspool wintrust wldap32 ws2_32 wsock32 wtsapi32
+            PARENT_SCOPE)
+endfunction()
+
 function(_huxerui_deploy_runtime source_executable content_directory executable)
     set(CMAKE_GET_RUNTIME_DEPENDENCIES_PLATFORM "${runtime_platform}")
     set(CMAKE_GET_RUNTIME_DEPENDENCIES_TOOL "${runtime_tool_name}")
@@ -728,14 +742,7 @@ function(_huxerui_deploy_runtime source_executable content_directory executable)
             string(JOIN "|" windows_system_names ${windows_system_libraries})
             set(system_excludes "^(${windows_system_names})\\.dll$")
         else ()
-            set(windows_system_libraries
-                    advapi32 avrt bcrypt bcryptprimitives cabinet cfgmgr32 clbcatq combase comctl32 comdlg32
-                    crypt32 cryptbase cryptsp d2d1 d3d9 d3d11 d3d12 dcomp dhcpcsvc dnsapi dsound dwmapi dwrite dxgi
-                    faultrep gdi32 gdi32full hid imm32 iphlpapi kernel32 kernelbase mf mfplat mfreadwrite mfuuid
-                    mpr msacm32 msimg32 msvcrt mswsock ncrypt netapi32 ntdll normaliz ole32 oleacc oleaut32
-                    opengl32 powrprof propsys psapi rasapi32 rpcrt4 secur32 setupapi shcore shell32 shlwapi
-                    sspicli user32 userenv usp10 uxtheme uiautomationcore ucrtbase version wer win32u windowsapp
-                    windowscodecs winhttp wininet winmm winspool wintrust wldap32 ws2_32 wsock32 wtsapi32)
+            _huxerui_windows_system_libraries(windows_system_libraries)
             string(JOIN "|" windows_system_names ${windows_system_libraries})
             set(system_excludes "^(api-ms-|ext-ms-)" "^(${windows_system_names})\\.dll$")
         endif ()

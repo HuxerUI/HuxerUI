@@ -176,7 +176,7 @@ struct PlatformCommandContext {
   std::optional<bool> lto;
   /// Canonical target ABI names, or an empty list to preserve the native build defaults.
   std::vector<std::string> abis = {};
-  /// Explicit Linux or iOS package format override.
+  /// Explicit platform package format override.
   std::optional<std::string> package_format = std::nullopt;
   /// Whether to compile profiling support into the selected HuxerUI source build.
   bool profiling = false;
@@ -301,11 +301,11 @@ public:
 
   /// Plans platform-native packaging commands after a successful build.
   /// @param context Active package context.
-  /// @return Commands that produce the files returned by `PackageArtifacts()`.
+  /// @return Commands that stage or build the package before `PackageArtifacts()` runs.
   virtual std::vector<ProcessCommand> PackageCommands(const PlatformCommandContext& context) const;
 
-  /// Resolves files emitted by a successful platform build.
-  /// @param context Active build context.
+  /// Finalizes any remaining packaging work and collects the files to publish.
+  /// @param context Active package context after the packaging commands have completed.
   /// @return Source files and their package-relative destinations.
   virtual std::vector<PackageArtifact> PackageArtifacts(const PlatformCommandContext& context) const = 0;
 
@@ -388,6 +388,10 @@ std::vector<ProcessCommand> DesktopBuildCommands(const PlatformCommandContext& c
 /// Plans the shared CMake install staging commands used by desktop packages.
 std::vector<ProcessCommand> DesktopPackageStageCommands(
     const PlatformCommandContext& context, const std::filesystem::path& staging, std::string_view install_component);
+
+/// Validates a staged application and embeds its resources into a separate unsigned executable.
+PackageArtifact PackageWindowsExecutable(const std::filesystem::path& stage, const std::filesystem::path& program,
+                                         const std::filesystem::path& output);
 
 /// Plans the CMake configure command that emits the app-side library graph.
 std::vector<ProcessCommand> LibraryGraphConfigureCommands(const PlatformCommandContext& context);

@@ -58,6 +58,13 @@ add_library(huxerui_cli_core STATIC
         watch.cpp
 )
 target_compile_features(huxerui_cli_core PUBLIC cxx_std_20)
+if (WIN32)
+    include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/HuxerUIRuntimeDependencies.cmake")
+    _huxerui_windows_system_libraries(windows_libraries)
+    string(JOIN ".dll," windows_libraries ${windows_libraries})
+    set_property(SOURCE platform/windows.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+            "HUXERUI_WINDOWS_SYSTEM_LIBRARIES=\",${windows_libraries}.dll,\"")
+endif ()
 target_compile_definitions(huxerui_cli_core PRIVATE
         HUXERUI_CLI_VERSION="${PROJECT_VERSION}"
 )
