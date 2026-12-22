@@ -928,7 +928,7 @@ bool HandleSpinBoxScroll(const std::shared_ptr<SpinBoxSession>& session, const S
   if (!session || !session->enabled || !session->config.wheel_step || !session->focused) {
     return false;
   }
-  if (event.delta_y == 0.0F) {
+  if (event.kind != ScrollInputKind::Wheel || event.delta_y == 0.0F) {
     return false;
   }
   // Negative delta_y scrolls upward, matching standard desktop wheel-up = increment semantics.

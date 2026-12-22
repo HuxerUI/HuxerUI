@@ -554,8 +554,13 @@ TEST_CASE("SpinBoxWheelStepIsOptInAndRequiresFocus") {
   wheel_runtime.BuildCommit();
   REQUIRE(spin_box_value.Get() == 10.0);
 
-  // Focused SpinBox steps up on negative delta_y and down on positive delta_y.
   FocusSpinBoxField(wheel_runtime);
+  wheel_runtime.HandleScrollInput({unfocused_center, 0.0F, -24.0F, {}, ScrollInputKind::Gesture, ScrollPhase::Begin});
+  wheel_runtime.HandleScrollInput({unfocused_center, 0.0F, 0.0F, {}, ScrollInputKind::Gesture, ScrollPhase::End});
+  wheel_runtime.BuildCommit();
+  REQUIRE(spin_box_value.Get() == 10.0);
+
+  // Focused SpinBox steps up on negative delta_y and down on positive delta_y.
   wheel_runtime.HandleScrollInput({unfocused_center, 0.0F, -24.0F});
   wheel_runtime.BuildCommit();
   REQUIRE(spin_box_value.Get() == 11.0);

@@ -164,7 +164,7 @@ bool NeedsDefaultShapingLocale(const ViewSpec& spec) {
 } // namespace
 
 ViewSpec CompileViewSpec(const ViewSpec& declaration, const std::shared_ptr<const Environment>& environment,
-                         AppResources& resources) {
+                         AppResources& resources, const ResolvedScrollPhysics& scroll_defaults) {
   HUXERUI_PROFILE_SCOPE(profile_compile, Compile, 0);
   HUXERUI_PROFILE_COUNT(Compiles);
   std::optional<Locale> locale;
@@ -227,6 +227,12 @@ ViewSpec CompileViewSpec(const ViewSpec& declaration, const std::shared_ptr<cons
     compiler.Apply(modifier);
   }
   compiler.Finish();
+
+  // Different modifiers may set the two velocity limits. Validate them together when replacing
+  // the accumulated ScrollPhysics overrides with ResolvedScrollPhysics for the mounted node.
+  if (auto it = compiled.layout_values.find(typeid(ScrollPhysics)); it != compiled.layout_values.end()) {
+    it->second = MakeErasedLayoutValue(scroll_defaults.With(std::any_cast<const ScrollPhysics&>(it->second.value)));
+  }
 
   if (compiled.properties.background.has_value()) {
     compiled.properties.background = compile_fill(*compiled.properties.background);

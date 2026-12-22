@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <source_location>
 #include <typeindex>
 
@@ -14,6 +15,7 @@ namespace detail {
 struct ModifierDescriptor;
 class ScrollConnection;
 class ScrollControllerState;
+class ScrollMotion;
 } // namespace detail
 
 /// Defines how an item is positioned when a virtual layout scrolls to it.
@@ -30,11 +32,13 @@ enum class ScrollAlignment {
 enum class ScrollSource {
   /// Direct pointer dragging of scrollable content.
   Drag,
-  /// A platform-recognized wheel or trackpad update.
+  /// A standalone wheel update without a gesture lifecycle.
   Wheel,
-  /// Retained motion after direct input ends.
+  /// A continuous scrolling gesture while the user controls the motion.
+  Gesture,
+  /// Platform or framework inertia after direct input ends.
   Momentum,
-  /// Retained overscroll settlement after direct input ends.
+  /// Overscroll settling after a drag ends or a fling reaches a boundary.
   Overscroll,
   /// Direct manipulation of a visible scrollbar.
   Scrollbar,
@@ -48,11 +52,11 @@ enum class ScrollSource {
   DragDrop,
 };
 
-/// Identifies the lifecycle phase of transient scroll activity.
+/// Identifies the phase of a scroll input event or mounted scroll activity.
 enum class ScrollPhase {
   /// Begins an activity with an explicit lifecycle.
   Begin,
-  /// Reports an actual offset or overscroll displacement change.
+  /// Reports requested movement for input, or actual offset or overscroll changes for mounted activity.
   Update,
   /// Completes the activity normally.
   End,
@@ -89,41 +93,73 @@ struct ScrollActivity {
   Axis axis = Axis::Vertical;
   /// Actual signed content-offset or logical overscroll change in logical pixels.
   float delta = 0.0F;
+  /// Signed speed along this axis at Drag or Gesture end, in logical pixels per second. Zero if unavailable.
+  /// Drag reports the speed before nested fling consumption. Gesture reports it only to the last container to move.
+  float release_velocity = 0.0F;
   /// Metrics after applying the change.
   ScrollMetrics metrics;
 
   bool operator==(const ScrollActivity&) const = default;
 };
 
-/// Configures momentum and overscroll for one scroll container.
-///
-/// An explicit modifier replaces the platform adapter's default physics for that container.
+/// Describes how a framework-driven fling loses speed after release.
+class ScrollDecay {
+public:
+  /// Exponential velocity decay with a finite positive rate per second. Larger rates stop sooner.
+  static ScrollDecay Exponential(float rate = 3.0F);
+
+  /// Velocity-dependent spline modeled on AOSP's `OverScroller`.
+  /// Friction must be finite and positive. Higher friction shortens the fling.
+  static ScrollDecay Spline(float friction = 0.015F);
+
+  bool operator==(const ScrollDecay&) const = default;
+
+private:
+  friend class detail::ScrollMotion;
+
+  enum class Model { Exponential, Spline };
+
+  ScrollDecay(Model model, float parameter);
+
+  Model model_;
+  float parameter_;
+};
+
+/// Controls displacement beyond a scroll boundary without changing the logical offset.
+enum class OverscrollMode {
+  /// Stop at the content boundary.
+  Disabled,
+  /// Allow touch drags past the edge and ease back on release. Flings may pass to ancestors but never bounce here.
+  DragOnly,
+  /// Apply increasing drag resistance and spring back on release or unconsumed fling impact.
+  Bounce,
+};
+
+/// Overrides platform scroll physics for one container. Omitted fields retain the platform default
+/// or a value supplied by an earlier modifier. System momentum keeps its own timing curve.
 /// @code
-/// ScrollView(content).With(ScrollPhysics{
-///     .deceleration_rate = 4.0F,
-///     .overscroll_enabled = true,
-/// });
+/// ScrollView(content).With(ScrollPhysics{.overscroll = OverscrollMode::Disabled});
 /// @endcode
 struct ScrollPhysics {
   /// Returns the modifier descriptor used by View::With().
   static const detail::ModifierDescriptor& Descriptor();
 
-  /// Whether release velocity may continue scrolling after direct input ends.
-  bool fling_enabled = true;
-  /// Exponential velocity decay rate per second; larger values stop sooner.
-  float deceleration_rate = 3.0F;
-  /// Smallest release velocity that starts a fling, in logical pixels per second.
-  float minimum_fling_velocity = 40.0F;
-  /// Largest release velocity accepted by the fling simulation, in logical pixels per second.
-  float maximum_fling_velocity = 6000.0F;
-  /// Whether direct touch dragging may retain terminal overscroll displacement.
-  bool overscroll_enabled = true;
-  /// Fraction of unconsumed direct drag applied near a resting boundary.
-  float overscroll_resistance = 0.45F;
-  /// Largest retained overscroll displacement in logical pixels.
-  float maximum_overscroll = 96.0F;
-  /// Exponential return rate per second after direct input ends.
-  float overscroll_settle_rate = 18.0F;
+  /// Whether momentum may continue scrolling after direct input ends.
+  std::optional<bool> fling_enabled{};
+  /// Decay applied to framework-driven momentum.
+  std::optional<ScrollDecay> decay{};
+  /// Positive minimum release speed in logical pixels per second.
+  std::optional<float> minimum_fling_velocity{};
+  /// Maximum speed in logical pixels per second, at least the resolved minimum.
+  std::optional<float> maximum_fling_velocity{};
+  /// Boundary behavior for touch drags and framework-driven momentum.
+  std::optional<OverscrollMode> overscroll{};
+  /// Fraction of unconsumed drag applied near a resting boundary, in (0, 1].
+  std::optional<float> overscroll_resistance{};
+  /// Positive limit on visual displacement in logical pixels.
+  std::optional<float> maximum_overscroll{};
+  /// Positive return rate per second. Larger values settle faster.
+  std::optional<float> overscroll_settle_rate{};
 
   bool operator==(const ScrollPhysics&) const = default;
 };

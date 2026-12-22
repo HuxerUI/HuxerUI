@@ -150,6 +150,16 @@ View ShortScrollBarApp() {
       .With(huxerui::ScrollBar{});
 }
 
+void ReleaseScrollGesture(UiWindow& runtime, float velocity) {
+  ScrollInputEvent event{{50.0F, 70.0F}, 0.0F, 1.0F, {}, ScrollInputKind::Gesture, ScrollPhase::Begin};
+  REQUIRE(runtime.HandleScrollInput(event).y == 1.0F);
+  event.delta_y = 0.0F;
+  event.phase = ScrollPhase::End;
+  event.release_velocity.y = velocity;
+  runtime.HandleScrollInput(event);
+  runtime.BuildFrame();
+}
+
 void Fling(UiWindow& runtime, TestPlatform& platform, Point from, Point to) {
   const Point middle{(from.x + to.x) * 0.5F, (from.y + to.y) * 0.5F};
   runtime.HandlePointerEvent({PointerEventType::Down, 60, from, PointerDeviceKind::Touch});
@@ -294,6 +304,37 @@ TEST_CASE("TestTouchDragContinuesWithMomentumAndCancelsOnPress") {
   runtime.HandlePointerEvent({PointerEventType::Down, 61, {50, 30}, device});
   runtime.HandlePointerEvent({PointerEventType::Up, 61, {50, 30}, device});
   REQUIRE(drag_item_clicks == clicks + 1);
+}
+
+TEST_CASE("A touch stops gesture inertia without clicking a recycled list item", "[scroll-input]") {
+  const bool platform_momentum = GENERATE(false, true);
+  TestPlatform platform;
+  UiWindow runtime{DragScrollApp, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+  runtime.BuildFrame();
+
+  const Point point{50.0F, 30.0F};
+  runtime.HandleScrollInput({point, 0.0F, 180.0F, {}, ScrollInputKind::Gesture, ScrollPhase::Begin});
+  runtime.BuildFrame();
+  runtime.HandleScrollInput({point, 0.0F, 0.0F, {}, ScrollInputKind::Gesture, ScrollPhase::End,
+                             {0.0F, 700.0F}, platform_momentum});
+  if (platform_momentum) {
+    runtime.HandleScrollInput({point, 0.0F, 10.0F, {}, ScrollInputKind::Momentum, ScrollPhase::Begin});
+  }
+  runtime.BuildFrame();
+  platform.AdvanceTime(0.016);
+  runtime.BuildFrame();
+  const float offset = drag_scroll.Offset();
+  REQUIRE(offset > 180.0F);
+
+  drag_item_clicks = 0;
+  runtime.HandlePointerEvent({PointerEventType::Down, 61, point, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Up, 61, point, PointerDeviceKind::Touch});
+  runtime.HandleScrollInput({point, 0.0F, 8.0F, {}, ScrollInputKind::Momentum});
+  platform.AdvanceTime(0.016);
+  runtime.BuildFrame();
+  REQUIRE(drag_scroll.Offset() == offset);
+  REQUIRE(drag_item_clicks == 0);
 }
 
 TEST_CASE("Stopping momentum leaves touch gestures free to take ownership") {
@@ -764,6 +805,111 @@ TEST_CASE("TestScrollPhysicsConfiguresAndValidatesMomentum") {
   REQUIRE_THROWS_AS(invalid.BuildFrame(), std::invalid_argument);
 }
 
+TEST_CASE("Scroll physics overlays retain platform fields and validate the resolved limits", "[scroll-physics]") {
+  REQUIRE_THROWS_AS(ScrollDecay::Exponential(0.0F), std::invalid_argument);
+  REQUIRE_THROWS_AS(ScrollDecay::Spline(std::numeric_limits<float>::infinity()), std::invalid_argument);
+
+  TestPlatform platform;
+  platform.scroll_defaults = ScrollPhysics{
+      .decay = ScrollDecay::Spline(),
+      .maximum_fling_velocity = 8000.0F,
+      .overscroll = OverscrollMode::Bounce,
+  };
+  configured_scroll_physics = {.fling_enabled = false, .minimum_fling_velocity = 7000.0F};
+  UiWindow runtime{[]() -> View {
+    return ConfiguredDragScrollApp().With(ScrollPhysics{.maximum_overscroll = 54.0F});
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+  runtime.BuildFrame();
+  const auto& physics = detail::ResolveScrollPhysics(*runtime.RootNode());
+  REQUIRE_FALSE(physics.fling_enabled);
+  REQUIRE(physics.decay == ScrollDecay::Spline());
+  REQUIRE(physics.minimum_fling_velocity == 7000.0F);
+  REQUIRE(physics.maximum_fling_velocity == 8000.0F);
+  REQUIRE(physics.overscroll == OverscrollMode::Bounce);
+  REQUIRE(physics.maximum_overscroll == 54.0F);
+}
+
+TEST_CASE("Spline flings preserve Android travel across refresh rates and clamp release speed", "[scroll-physics]") {
+  for (const int hz : {60, 90, 120}) {
+    CAPTURE(hz);
+    TestPlatform platform;
+    platform.scroll_defaults = ScrollPhysics{
+        .decay = ScrollDecay::Spline(),
+        .minimum_fling_velocity = 500.0F,
+        .maximum_fling_velocity = 2000.0F,
+    };
+    configured_scroll_physics = {.overscroll = OverscrollMode::Disabled};
+    UiWindow runtime{ConfiguredDragScrollApp, platform};
+    runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+    runtime.BuildFrame();
+    const auto distance = [&](float velocity) {
+      const float before = configured_drag_scroll.Offset();
+      ReleaseScrollGesture(runtime, velocity);
+      for (int i = 0; i < hz; ++i) {
+        platform.AdvanceTime(1.0 / hz);
+        runtime.BuildFrame();
+      }
+      // Exclude the initial 1 DIP that establishes the gesture recipient.
+      return configured_drag_scroll.Offset() - before - 1.0F;
+    };
+    // Expected travel follows the AOSP OverScroller spline at 0.015 friction after applying the speed limits.
+    REQUIRE(distance(20.0F) == 0.0F);
+    REQUIRE(distance(500.0F) == Catch::Approx(58.32F).margin(0.25F));
+    REQUIRE(distance(4000.0F) == Catch::Approx(647.4F).margin(0.5F));
+    REQUIRE(distance(-1000.0F) == Catch::Approx(-194.31F).margin(0.25F));
+  }
+}
+
+TEST_CASE("Bounce consumes reversed drag before content and settles at a clamped edge", "[scroll-physics]") {
+  TestPlatform platform;
+  platform.scroll_defaults = ScrollPhysics{.decay = ScrollDecay::Exponential(2.002F),
+                                           .overscroll = OverscrollMode::Bounce,
+                                           .maximum_overscroll = 32.0F};
+  configured_scroll_physics = {};
+  UiWindow runtime{ConfiguredDragScrollApp, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+  runtime.BuildFrame();
+  const auto& motion = runtime.RootNode()->scroll_state->Motion(Axis::Vertical);
+
+  SECTION("Splitting and reversing a drag preserves finger travel") {
+    const auto drag = [&](PointerEventType type, float y) {
+      runtime.HandlePointerEvent({type, 41, {50.0F, y}, PointerDeviceKind::Touch});
+    };
+    drag(PointerEventType::Down, 20.0F);
+    drag(PointerEventType::Move, 50.0F);
+    const float first = motion.overscroll_offset;
+    drag(PointerEventType::Move, 80.0F);
+    REQUIRE(first < 0.0F);
+    REQUIRE(motion.overscroll_offset < first);
+    REQUIRE(motion.overscroll_offset > 2.0F * first);
+    drag(PointerEventType::Move, 50.0F);
+    REQUIRE(motion.overscroll_offset == Catch::Approx(first).margin(0.001F));
+    drag(PointerEventType::Move, 10.0F);
+    REQUIRE(motion.overscroll_offset == 0.0F);
+    REQUIRE(configured_drag_scroll.Offset() == Catch::Approx(10.0F).margin(0.001F));
+    drag(PointerEventType::Cancel, 10.0F);
+  }
+
+  SECTION("Momentum can displace only the presentation") {
+    REQUIRE(configured_drag_scroll.ScrollTo(configured_drag_scroll.MaxOffset() - 10.0F));
+    runtime.BuildFrame();
+    ReleaseScrollGesture(runtime, 3000.0F);
+    float peak = 0.0F;
+    for (int i = 0; i < 60; ++i) {
+      platform.AdvanceTime(1.0 / 60.0);
+      runtime.BuildFrame();
+      REQUIRE(configured_drag_scroll.Offset() == configured_drag_scroll.MaxOffset());
+      REQUIRE(motion.overscroll_offset >= 0.0F);
+      if (i == 1) REQUIRE(motion.overscroll_offset > 0.0F);
+      peak = std::max(peak, motion.overscroll_offset);
+    }
+    REQUIRE(peak > 0.0F);
+    REQUIRE(peak <= 32.0F);
+    REQUIRE(motion.overscroll_offset == 0.0F);
+  }
+}
+
 TEST_CASE("TestHorizontalPointerDragUsesDominantAxis") {
   TestPlatform platform;
   UiWindow runtime{HorizontalDragScrollApp, platform};
@@ -925,6 +1071,27 @@ TEST_CASE("TestNestedMomentumPassesRemainingVelocity") {
 
   REQUIRE(nested_inner_scroll.Offset() == nested_inner_scroll.MaxOffset());
   REQUIRE(nested_outer_scroll.Offset() > 0.0F);
+}
+
+TEST_CASE("A spline hands impact velocity to the parent before bouncing", "[scroll-physics]") {
+  TestPlatform platform;
+  platform.scroll_defaults = ScrollPhysics{.decay = ScrollDecay::Spline(), .overscroll = OverscrollMode::Bounce};
+  UiWindow runtime{NestedDragScrollApp, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+  runtime.BuildFrame();
+  REQUIRE(nested_inner_scroll.ScrollTo(99.0F));
+  runtime.BuildFrame();
+  ReleaseScrollGesture(runtime, 1000.0F);
+  const auto& inner = *runtime.RootNode()->children.front()->children[1];
+  REQUIRE(inner.scroll_state);
+  for (int i = 0; i < 10; ++i) {
+    platform.AdvanceTime(0.1);
+    runtime.BuildFrame();
+    REQUIRE(inner.scroll_state->Motion(Axis::Vertical).overscroll_offset == 0.0F);
+  }
+  REQUIRE(nested_inner_scroll.Offset() == nested_inner_scroll.MaxOffset());
+  REQUIRE(nested_outer_scroll.Offset() > 140.0F);
+  REQUIRE(nested_outer_scroll.Offset() < 190.0F);
 }
 
 TEST_CASE("TestScrollBarGeometryRenderingAndDragging") {

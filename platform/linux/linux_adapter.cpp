@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -1440,6 +1441,10 @@ public:
     return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
   }
 
+  ScrollPhysics ScrollDefaults() const noexcept override {
+    return {.decay = ScrollDecay::Exponential(4.0F)};
+  }
+
   void SetPointerCursor(PointerCursorKind kind) override {
     requested_pointer_cursor_ = kind;
     ApplyPointerCursor();
@@ -1609,6 +1614,10 @@ public:
   }
 
 private:
+  struct ScrollSample {
+    double time = 0.0;
+    float scale = 0.0F;
+  };
 
   void CreateWindow(const WindowOptions& options, Size initial_size) {
     custom_chrome_ = options.chrome_mode == WindowChromeMode::Custom;
@@ -1675,9 +1684,14 @@ private:
     g_signal_connect(drop, "drop", G_CALLBACK(ApplicationDragDropped), this);
     gtk_widget_add_controller(input_area_, GTK_EVENT_CONTROLLER(drop));
 
-    // Preserve fractional deltas from touchpads and high-resolution wheels.
-    GtkEventController* scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+    const auto flags = static_cast<GtkEventControllerScrollFlags>(
+        GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES | GTK_EVENT_CONTROLLER_SCROLL_KINETIC
+    );
+    GtkEventController* scroll = gtk_event_controller_scroll_new(flags);
+    g_signal_connect(scroll, "scroll-begin", G_CALLBACK(ScrollBegan), this);
     g_signal_connect(scroll, "scroll", G_CALLBACK(Scrolled), this);
+    // With KINETIC, GTK emits decelerate immediately after scroll-end, including for zero velocity.
+    g_signal_connect(scroll, "decelerate", G_CALLBACK(ScrollDecelerated), this);
     gtk_widget_add_controller(input_area_, scroll);
 
     GtkGesture* zoom = gtk_gesture_zoom_new();
@@ -2448,23 +2462,66 @@ private:
     self.ApplyPointerCursor();
   }
 
+  bool SendScroll(ScrollInputEvent event) {
+    if (!IsInitialized()) return false;
+    try {
+      const Point consumed = UiWindow::HandleScrollInput(event);
+      return consumed.x != 0.0F || consumed.y != 0.0F;
+    } catch (...) {
+      static_cast<LinuxRuntime&>(ApplicationRuntime()).ReportFailure(std::current_exception());
+      return false;
+    }
+  }
+
+  static void ScrollBegan(GtkEventControllerScroll* controller, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    auto* event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
+    auto* device = event ? gdk_event_get_device(event) : nullptr;
+    self.scroll_gesture_ = (device && gdk_device_get_source(device) == GDK_SOURCE_TOUCHPAD) ||
+                           (event && gdk_event_get_event_type(event) == GDK_SCROLL &&
+                            gdk_scroll_event_get_unit(event) == GDK_SCROLL_UNIT_SURFACE);
+    if (!self.scroll_gesture_) return;
+    self.scroll_samples_ = {};
+    self.SendScroll({self.last_pointer_position_, 0.0F, 0.0F, TranslateModifiers(gdk_event_get_modifier_state(event)),
+                     ScrollInputKind::Gesture, ScrollPhase::Begin});
+  }
+
   static gboolean Scrolled(GtkEventControllerScroll* controller, double dx, double dy, gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
-    if (self.IsInitialized()) {
-      GdkEvent* event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
-      const GdkModifierType state = event ? gdk_event_get_modifier_state(event) : GdkModifierType{};
-      const GdkScrollUnit unit = gtk_event_controller_scroll_get_unit(controller);
-      const float scale = unit == GDK_SCROLL_UNIT_WHEEL ? kDipsPerScrollStep : 1.0F;
-      const Point consumed = self.UiWindow::HandleScrollInput({
-          self.last_pointer_position_,
-          static_cast<float>(dx * scale),
-          static_cast<float>(dy * scale),
-          TranslateModifiers(state),
-      });
-      return consumed.x != 0.0F || consumed.y != 0.0F;
+    auto* event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(controller));
+    const auto modifiers = TranslateModifiers(event ? gdk_event_get_modifier_state(event) : GdkModifierType{});
+    const auto unit = gtk_event_controller_scroll_get_unit(controller);
+    const float scale = unit == GDK_SCROLL_UNIT_WHEEL ? kDipsPerScrollStep : 1.0F;
+    const bool gesture = self.scroll_gesture_ && event && gdk_scroll_event_get_direction(event) == GDK_SCROLL_SMOOTH;
+    if (gesture) {
+      // Track each axis separately so continued vertical movement cannot revive a stale horizontal fling.
+      const double now = self.Now();
+      const bool allow_fling = !modifiers.control && !modifiers.alt && !modifiers.meta;
+      if (dx != 0.0) self.scroll_samples_[0] = {now, allow_fling ? scale : 0.0F};
+      if (dy != 0.0) self.scroll_samples_[1] = {now, allow_fling ? scale : 0.0F};
     }
-    return FALSE;
+    return self.SendScroll({self.last_pointer_position_, static_cast<float>(dx * scale), static_cast<float>(dy * scale),
+                            modifiers, gesture ? ScrollInputKind::Gesture : ScrollInputKind::Wheel});
+  }
+
+  static void ScrollDecelerated(GtkEventControllerScroll* controller, double vx, double vy, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    if (!std::exchange(self.scroll_gesture_, false) || !self.drawing_area_) return;
+    gboolean enabled = TRUE;
+    g_object_get(gtk_widget_get_settings(self.drawing_area_), "gtk-enable-animations", &enabled, nullptr);
+    const double now = self.Now();
+    const auto velocity = [&](const ScrollSample& sample, double value) {
+      // GTK's scroll_history_finish already converts the millisecond sample interval to units per second.
+      if (!enabled || now - sample.time > 0.15 || !std::isfinite(value)) return 0.0F;
+      return static_cast<float>(value * sample.scale);
+    };
+    const Point release{velocity(self.scroll_samples_[0], vx), velocity(self.scroll_samples_[1], vy)};
+    const auto state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(controller));
+    self.SendScroll({self.last_pointer_position_, 0.0F, 0.0F, TranslateModifiers(state),
+                     ScrollInputKind::Gesture, ScrollPhase::End, release});
   }
 
   Point GestureCenter(GtkGesture* gesture) const noexcept {
@@ -2765,6 +2822,8 @@ private:
   // Shared pointer routing only republishes changed requests, so retain the cursor hidden by resize feedback.
   PointerCursorKind requested_pointer_cursor_ = PointerCursorKind::Default;
   bool pointer_inside_ = false;
+  std::array<ScrollSample, 2> scroll_samples_{};
+  bool scroll_gesture_ = false;
   bool zoom_active_ = false;
   bool rotate_active_ = false;
   bool transform_consumed_ = false;

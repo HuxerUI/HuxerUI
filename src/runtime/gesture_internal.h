@@ -377,6 +377,17 @@ struct PointerSession {
   bool quarantined = false;
 };
 
+struct ScrollInputSession {
+  // Keep only the path to the deepest handler or container, so recycling an item does not end the gesture.
+  std::vector<std::uint64_t> path;
+  std::uint64_t handler = 0;
+  // Active containers need an End or Cancel for the current phase sequence.
+  std::array<std::vector<std::uint64_t>, 2> active_nodes;
+  // Each axis keeps its last consumer across Gesture End for optional platform momentum.
+  std::array<std::uint64_t, 2> momentum_targets{};
+  ScrollInputEvent last;
+};
+
 struct TransformInputSession {
   NodeExtensionHandle extension;
   PointerDeviceKind device_kind = PointerDeviceKind::Trackpad;

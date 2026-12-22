@@ -612,7 +612,7 @@ struct UiWindow::State {
   std::unique_ptr<detail::PointerInteraction> pointer_;
   std::unique_ptr<detail::SemanticTree> semantics_;
   GestureSettings gesture_settings_;
-  ScrollPhysics default_scroll_physics_;
+  detail::ResolvedScrollPhysics default_scroll_physics_;
   std::unique_ptr<detail::MountedNode> mounted_root_;
   std::vector<std::weak_ptr<detail::RecomposeScope>> lifecycle_commits_;
   std::vector<detail::LifecycleCleanup> retired_lifecycle_cleanups_;

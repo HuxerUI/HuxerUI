@@ -10,9 +10,14 @@ Ordinary `ScrollView` measures its child with an unbounded maximum along enabled
 
 ## Platform scroll input
 
-Platform adapters normalize wheel and trackpad input to a window position and two signed content-offset deltas in DIPs. `UiWindow::HandleScrollInput()` returns the consumed components so hosts can apply default scrolling to unconsumed deltas.
+Platform adapters send [`ScrollInputEvent`](../../include/huxerui/event.h) with a window position, signed content-offset deltas in DIPs, and keyboard modifiers. `UiWindow::HandleScrollInput()` returns the consumed delta on each axis. A hit on a `PlatformView` leaves scrolling to the host. The deepest enabled `ViewEvents::ScrollInput` handler receives each event once. Returning `true` consumes both axes. Returning `false` allows the nested transaction to run.
 
-Dispatch uses the committed hit route: hitting a `PlatformView` leaves the event to the host; otherwise the deepest enabled node with `ViewEvents::ScrollInput` ([event.h](../../include/huxerui/event.h)) receives the complete update once. Returning `true` consumes both axes; returning `false` enters the default nested scroll transaction without contacting another raw handler.
+- `Wheel` targets the current hit route on each `Update`, including on hosts without reliable gesture boundaries.
+- `Gesture` locks the route at `Begin` through `End` or `Cancel`. The session retains node identities through the last handler or scroll container so recycling a list item below it does not interrupt the gesture. Either boundary can carry movement. Cancellation discards movement.
+- At gesture end, the last container to move on each axis receives its release velocity in DIPs per second. Unless `platform_momentum` is set, that velocity can start shared fling physics. Framework inertia emits scroll activity only.
+- With `platform_momentum`, an optional `Momentum` sequence supplies inertial deltas on the original route. Each axis resumes at its last consuming container, subject to its source policy, fling settings, and reduced motion. A new input sequence, deactivation, a focus-trap change, or loss of the target cancels ownership. Late packets cannot start a new gesture.
+
+Windows Direct Manipulation and macOS AppKit supply momentum. GTK kinetic scrolling, UIKit continuous scroll pans, and classified Android two-finger swipes supply release velocity. Web wheel units describe distance only, so pixel, line, and page events remain independent updates.
 
 ## Nested scroll transaction
 
@@ -33,11 +38,15 @@ On a fling-eligible release, pre-fling callbacks offer velocity outer-to-inner b
 
 Primary `Down` stops motion on every axis of each scroll container on the hit route. If a touch interrupts momentum on any axis, its `PointerSession` remains open for competing gestures. When the finger lifts without an owner, the session delivers `Cancel` instead of `Up` before focus, selection, or tap recognition can commit. Stopping overscroll settlement alone does not consume the tap. Mouse and pen releases keep their usual behavior.
 
-`ScrollPhysics` ([scroll.h](../../include/huxerui/scroll.h)) supplies thresholds, decay, resistance, and settlement curves, with a modifier overriding the platform default for that container. Reduced motion stops momentum and clears settling overscroll on the next frame.
+`UiWindow` resolves `ScrollDefaults()` once at initialization. Explicit `ScrollPhysics` modifiers ([scroll.h](../../include/huxerui/scroll.h)) overlay individual fields in declaration order. Compilation validates the final velocity range against inherited values. Containers without overrides share the window defaults.
+
+Framework flings default to exponential decay at 3 per second with drag-only overscroll. Android uses a spline modeled on the AOSP `OverScroller` implementation, with friction and logical speed limits from `ViewConfiguration`. Its normalized distance table also supplies the slope at a boundary for nested velocity handoff. Linux uses exponential decay at 4 per second. iOS uses the normal UIKit deceleration rate and bounce. macOS uses the equivalent exponential rate for framework flings. Platform momentum bypasses decay and never starts a second fling.
+
+Bounce maps cumulative touch travel to a bounded displacement, inverting the same curve on reversal. On release, a critically damped spring starts at the velocity of the resisted displacement. At a fling boundary, the container bounces only if velocity remains after post-fling callbacks and no ancestor accepts it. Reduced motion stops momentum and clears settling overscroll on the next frame.
 
 Overscroll is a separate presentation translation applied to clipped content—including `PlatformView`s—preserving layout, virtual realization range, clamped `ScrollMetrics`, and semantic scroll position. Leading and trailing eligibility track independently; release and cancellation settle the displacement, and disablement, lost layout participation, or unmount clear active motion immediately.
 
-`ScrollActivity` notifies mounted extensions of axis, source, phase, delta, and current metrics, reporting `ScrollSource::Overscroll` during settlement. At a terminal direct notification, a retained behavior can take over the displacement and apply an equivalent descendant transform in the same commit.
+`ScrollActivity` notifies mounted extensions of axis, source, phase, delta, release velocity, and current metrics, reporting `ScrollSource::Overscroll` during settlement. At a terminal direct notification, a retained behavior can take over the displacement and apply an equivalent descendant transform in the same commit.
 
 ## Programmatic and semantic scrolling
 

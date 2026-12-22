@@ -341,6 +341,7 @@ const detail::ModifierDescriptor& RefreshBoxBehavior::Descriptor() {
             typeid(ScrollPhysics),
             detail::MakeErasedLayoutValue(ScrollPhysics{
                 .fling_enabled = false,
+                .overscroll = OverscrollMode::DragOnly,
                 .overscroll_resistance = behavior.style.pull_resistance,
                 .maximum_overscroll = behavior.style.maximum_pull_distance,
             })

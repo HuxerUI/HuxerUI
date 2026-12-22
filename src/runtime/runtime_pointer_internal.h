@@ -16,6 +16,8 @@ public:
 
   void HandlePointerEvent(const PointerEvent& event);
 
+  Point HandleScrollInput(const ScrollInputEvent& event);
+
   bool HandleTransformInput(const TransformInputEvent& event);
 
   bool HasContextMenuHandler(Point position) const;
@@ -30,7 +32,9 @@ public:
 
   void ValidateTargets();
 
-  void DeactivateSubtree(const MountedNode& root);
+  void CancelScrollInput();
+
+  void DeactivateSubtree(MountedNode& root);
 
   void Disconnect() noexcept;
 
@@ -81,7 +85,10 @@ private:
 
   void ApplyDragScroll(const PointerSession& session, ScrollRecognitionState& scroll, Point previous, Point position);
 
-  bool FinishDragScroll(ScrollRecognitionState& scroll, Axis axis, ScrollPhase phase);
+  bool FinishDragScroll(ScrollRecognitionState& scroll, Axis axis, ScrollPhase phase, float velocity = 0.0F);
+
+  void FinishScrollInput(ScrollInputSession& session, const ScrollInputEvent& event,
+                         const std::vector<MountedNode*>& route);
 
   bool TrackHoverPointer(const PointerEvent& event);
 
@@ -118,6 +125,7 @@ private:
   std::optional<PointerHoverState> pointer_hover_;
   PointerCursorKind pointer_cursor_kind_ = PointerCursorKind::Default;
   std::unordered_map<std::int64_t, PointerSession> pointer_sessions_;
+  std::shared_ptr<ScrollInputSession> scroll_input_;
   std::optional<TransformInputSession> transform_input_;
   std::weak_ptr<WindowDrag> incoming_drag_;
 

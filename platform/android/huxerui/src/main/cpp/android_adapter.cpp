@@ -949,7 +949,7 @@ static void ReleaseFilePromises(jlong identity) {
 class AndroidUiWindow final : public UiWindow, public PlatformTextInput {
 public:
   AndroidUiWindow(JNIEnv* environment, jobject view, AndroidRuntime& application, WindowLifecycleState lifecycle,
-                  bool attached = true) {
+                  ScrollPhysics scroll_defaults, bool attached = true) : scroll_defaults_(scroll_defaults) {
     if (environment->GetJavaVM(&virtual_machine_) != JNI_OK) {
       throw std::runtime_error("HuxerUI could not access the Android Java VM");
     }
@@ -1177,8 +1177,26 @@ public:
     });
   }
 
-  bool Scroll(float x, float y, float delta_x, float delta_y, KeyModifiers modifiers) {
-    const Point consumed = UiWindow::HandleScrollInput({{x, y}, delta_x, delta_y, modifiers});
+  bool Scroll(int action, ScrollInputEvent event) {
+    if (action != AMOTION_EVENT_ACTION_SCROLL) {
+      event.kind = ScrollInputKind::Gesture;
+      switch (action) {
+      case AMOTION_EVENT_ACTION_DOWN:
+        event.phase = ScrollPhase::Begin;
+        break;
+      case AMOTION_EVENT_ACTION_MOVE:
+        break;
+      case AMOTION_EVENT_ACTION_UP:
+        event.phase = ScrollPhase::End;
+        break;
+      case AMOTION_EVENT_ACTION_CANCEL:
+        event.phase = ScrollPhase::Cancel;
+        break;
+      default:
+        return false;
+      }
+    }
+    const Point consumed = UiWindow::HandleScrollInput(event);
     return consumed.x != 0.0F || consumed.y != 0.0F;
   }
 
@@ -1528,6 +1546,10 @@ public:
   double Now() const noexcept override {
     using Clock = std::chrono::steady_clock;
     return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+  }
+
+  ScrollPhysics ScrollDefaults() const noexcept override {
+    return scroll_defaults_;
   }
 
   void SetSystemBarsContentBrightness(
@@ -1940,6 +1962,7 @@ private:
     return environment;
   }
 
+  ScrollPhysics scroll_defaults_;
   AndroidRenderer renderer_;
   std::unique_ptr<AndroidPlatformViews> platform_views_;
   JavaVM* virtual_machine_ = nullptr;
@@ -2002,7 +2025,8 @@ std::unique_ptr<OffscreenRenderer> OffscreenRenderer::Create() {
     throw std::runtime_error("HuxerUI could not create its Android drawing host");
   }
   return std::make_unique<OffscreenRendererImpl<AndroidUiWindow>>(
-      environment, view.Get(), static_cast<AndroidRuntime&>(runtime), WindowLifecycleState::Background, false);
+      environment, view.Get(), static_cast<AndroidRuntime&>(runtime), WindowLifecycleState::Background,
+      ScrollPhysics{.decay = ScrollDecay::Spline()}, false);
 }
 
 } // namespace huxerui::detail
@@ -2147,12 +2171,16 @@ extern "C" JNIEXPORT void JNICALL Java_org_huxerui_HuxerUIApplication_nativeHand
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_org_huxerui_HuxerUIView_nativeCreate(
-    JNIEnv* environment, jclass, jobject view, jint lifecycle) {
+    JNIEnv* environment, jclass, jobject view, jint lifecycle, jfloat friction, jfloat minimum_velocity,
+    jfloat maximum_velocity) {
   try {
     auto application = huxerui::detail::active_application;
     if (!application) throw std::logic_error("HuxerUI Android application has not been initialized");
     auto session = std::make_unique<huxerui::detail::AndroidUiWindow>(
-        environment, view, *application, static_cast<huxerui::WindowLifecycleState>(lifecycle));
+        environment, view, *application, static_cast<huxerui::WindowLifecycleState>(lifecycle),
+        huxerui::ScrollPhysics{.decay = huxerui::ScrollDecay::Spline(friction),
+                               .minimum_fling_velocity = minimum_velocity,
+                               .maximum_fling_velocity = maximum_velocity});
     return static_cast<jlong>(reinterpret_cast<std::uintptr_t>(session.release()));
   } catch (const std::exception& exception) {
     huxerui::detail::ThrowJavaException(environment, exception.what());
@@ -2479,13 +2507,14 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_huxerui_HuxerUIView_nativeFileDra
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_org_huxerui_HuxerUIView_nativeScroll(
-    JNIEnv* environment, jclass, jlong handle, jfloat x, jfloat y, jfloat delta_x, jfloat delta_y, jboolean shift,
-    jboolean control, jboolean alt, jboolean meta
-) {
+    JNIEnv* environment, jclass, jlong handle, jint action, jfloat x, jfloat y, jfloat delta_x, jfloat delta_y,
+    jfloat velocity_x, jfloat velocity_y, jboolean shift, jboolean control, jboolean alt, jboolean meta) {
   try {
     if (auto* session = huxerui::detail::Session(handle)) {
-      return session->Scroll(x, y, delta_x, delta_y, {shift != JNI_FALSE, control != JNI_FALSE, alt != JNI_FALSE,
-                                                       meta != JNI_FALSE});
+      huxerui::ScrollInputEvent event{{x, y}, delta_x, delta_y,
+                                     {shift != JNI_FALSE, control != JNI_FALSE, alt != JNI_FALSE, meta != JNI_FALSE}};
+      event.release_velocity = {velocity_x, velocity_y};
+      return session->Scroll(action, event);
     }
   } catch (const std::exception& exception) {
     huxerui::detail::ThrowJavaException(environment, exception.what());

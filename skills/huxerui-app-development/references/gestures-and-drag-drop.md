@@ -16,7 +16,8 @@ Coordinates are logical pixels; local coordinates use the transform captured at 
 `PointerEvent` fields: `type` (`Down`, `Move`, `Up`, `Cancel`), `pointer_id`, window-logical `position`, `device_kind` (`Mouse`, `Touch`, `Pen`, `Trackpad`), `changed_button`, `pressed_buttons`, `modifiers` (`KeyModifiers`), plus `IsButtonPressed(mask)`. `PointerButton` flags (`Primary`, `Secondary`, `Middle`, `Back`, `Forward`) follow system roles, not physical left/right. Raw events carry no click count (use `MultiTapGesture`).
 
 - `ViewEvents::Pointer`: void notification on the deepest eligible raw target; no capture, bubbling, or ownership. Receives `Cancel` if another recognizer accepts after `Down`. Built-in Click/selection/gestures/scroll recognize only unchorded `Primary`; `Middle`/`Back`/`Forward` stay available to raw `Pointer` and `PointerIntercept`.
-- `ViewEvents::ScrollInput` (`Event<bool(const ScrollInputEvent&)>`): intercepts wheel/trackpad scroll deltas on a View (return `true` if consumed); `ViewEvents::BackRequested` (`Event<void()>`) handles platform Back requests on focused subtrees.
+- `ViewEvents::ScrollInput` receives a `const ScrollInputEvent&` before nested scrolling. Return `true` to consume both axes. `Wheel` updates hit-test independently. `Gesture` and any following system `Momentum` retain their initial target across phases. Use `event.kind` and `event.phase` instead of guessing the device from delta size.
+- `ViewEvents::BackRequested` (`Event<void()>`) handles platform Back requests on focused subtrees.
 - `ViewEvents::ContextMenuRequested(Point)`: invoked on unchorded `Secondary` release (window-logical position) or Context Menu key / Shift+F10 (nearest enabled binding on focused route, View center). Binding presence claims the request. `PlatformView` keeps native context menus; Web keeps the browser menu outside bound HuxerUI content.
 
 ```cpp

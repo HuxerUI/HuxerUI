@@ -2165,7 +2165,8 @@ public:
   /// Applies an additional direction inversion after the natural layout direction is resolved.
   Pager Reverse(bool reverse = true) &&;
 
-  /// Enables or disables direct pointer paging without affecting controlled selection or accessibility actions.
+  /// Enables pointer drags and continuous scroll gestures for paging. Wheel updates never turn pages.
+  /// Disabling gestures preserves controlled selection and accessibility actions.
   Pager DragEnabled(bool enabled) &&;
 
   /// Handles a requested controlled selected-index change.

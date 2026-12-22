@@ -1294,7 +1294,7 @@ void InternalAccess::InvalidateTextMetrics(UiWindow& ui_window) {
 }
 #endif
 
-const ScrollPhysics& InternalAccess::DefaultScrollPhysics(const UiWindow& ui_window) noexcept {
+const ResolvedScrollPhysics& InternalAccess::DefaultScrollPhysics(const UiWindow& ui_window) noexcept {
   return ui_window.state_->default_scroll_physics_;
 }
 
@@ -1794,8 +1794,7 @@ void UiWindow::InitializeWindow(Runtime& application_runtime, ViewFactory conten
   ValidateViewportBreakpoints(application.options.viewport_breakpoints);
   const GestureSettings gesture_settings = GestureDefaults();
   detail::ValidateGestureSettings(gesture_settings);
-  const ScrollPhysics scroll_physics = ScrollDefaults();
-  detail::ValidateScrollPhysics(scroll_physics);
+  const auto scroll_physics = ResolvedScrollPhysics{}.With(ScrollDefaults());
   ValidateWindowOptions(window_options);
   if (!content) throw std::invalid_argument("HuxerUI window content must not be empty");
   ++application_state->window_installations;
@@ -2035,13 +2034,6 @@ void UiWindow::EndInteraction(detail::MountedNode& node, InteractionEvent::Type 
   InteractionState interaction = node.interaction;
   interaction.pressed = node.active_press_count != 0;
   UpdateInteraction(node, interaction, InteractionEvent{type, source, press_id, position});
-}
-
-void UiWindow::HandlePointerEvent(const PointerEvent& event) {
-  ExecutionGuard execution_guard(state_->execution_);
-  detail::TextInteraction::KeyboardDispatch keyboard_dispatch(*state_->text_);
-  state_->pointer_->HandlePointerEvent(event);
-  keyboard_dispatch.Finish();
 }
 
 void UiWindow::RequestKeyboard(bool show) {
@@ -2813,6 +2805,7 @@ void UiWindow::UpdateWindowLifecycleState(WindowLifecycleState lifecycle_state) 
   state_->application_->RequireThread();
   if (state_->retired_) return;
   ExecutionGuard guard(state_->execution_);
+  if (lifecycle_state != WindowLifecycleState::Active) state_->pointer_->CancelScrollInput();
   state_->window_service_->UpdateLifecycleState(lifecycle_state);
 }
 
@@ -2834,6 +2827,7 @@ void UiWindow::UpdateWindowMinimized(bool minimized) {
   if (!IsInitialized()) return;
   state_->application_->RequireThread();
   ExecutionGuard guard(state_->execution_);
+  if (minimized) state_->pointer_->CancelScrollInput();
   state_->window_service_->UpdateMinimized(minimized);
 }
 
@@ -2903,6 +2897,7 @@ void UiWindow::RefreshInteractionTree() {
   const std::optional<std::uint64_t> previous_focus_identity =
       state_->focus_trap_stack_.empty() ? std::nullopt : std::optional{state_->focus_trap_stack_.back().identity};
   if (previous_focus_identity != focus_identity) {
+    state_->pointer_->CancelScrollInput();
     // Nested traps retain the focus that each one displaced so removing the topmost trap restores in stack order.
     const auto existing = focus_identity.has_value()
                               ? std::ranges::find(state_->focus_trap_stack_, *focus_identity, &FocusTrapFrame::identity)
@@ -3342,46 +3337,16 @@ void UiWindow::BindExtensions(detail::MountedNode& node) {
   }
 }
 
+void UiWindow::HandlePointerEvent(const PointerEvent& event) {
+  ExecutionGuard execution_guard(state_->execution_);
+  detail::TextInteraction::KeyboardDispatch keyboard_dispatch(*state_->text_);
+  state_->pointer_->HandlePointerEvent(event);
+  keyboard_dispatch.Finish();
+}
+
 Point UiWindow::HandleScrollInput(const ScrollInputEvent& event) {
   ExecutionGuard execution_guard(state_->execution_);
-  if (!state_->mounted_root_) {
-    return {};
-  }
-  if (!std::isfinite(event.position.x) || !std::isfinite(event.position.y) || !std::isfinite(event.delta_x) ||
-      !std::isfinite(event.delta_y)) {
-    throw std::invalid_argument("HuxerUI scroll input values must be finite");
-  }
-
-  std::vector<detail::MountedNode*> route;
-  if (!BuildPointerRoute(*state_->mounted_root_, event.position, route) || route.empty() ||
-      route.back()->kind == detail::NodeKind::PlatformView) {
-    return {};
-  }
-  detail::InteractionOriginScope interaction_origin(state_->current_interaction_origin_, event.position, true);
-  for (auto target = route.rbegin(); target != route.rend(); ++target) {
-    if ((*target)->interaction.enabled && HasEventBinding<ViewEvents::ScrollInput>((*target)->event_bindings)) {
-      if (EmitEvent<ViewEvents::ScrollInput>((*target)->event_bindings, event).value_or(false)) {
-        return {event.delta_x, event.delta_y};
-      }
-      break;
-    }
-  }
-
-  Point consumed;
-  const auto apply_axis = [&](Axis axis, float delta) {
-    if (delta == 0.0F) {
-      return 0.0F;
-    }
-    for (detail::MountedNode* node : route) {
-      if (node->interaction.enabled && IsScrollContainer(*node) && node->scroll_state->Supports(axis)) {
-        StopScrollNodeMotion(*node, axis);
-      }
-    }
-    return ApplyScrollTransaction(route, axis, delta, ScrollSource::Wheel);
-  };
-  consumed.x = apply_axis(Axis::Horizontal, event.delta_x);
-  consumed.y = apply_axis(Axis::Vertical, event.delta_y);
-  return consumed;
+  return state_->pointer_->HandleScrollInput(event);
 }
 
 bool UiWindow::HandleTransformInput(const TransformInputEvent& event) {
@@ -4013,7 +3978,8 @@ bool UiWindow::Reconcile(std::unique_ptr<detail::MountedNode>& mounted, const st
     environment_transaction.emplace(*mounted->owned_environment, *incoming->local_environment, environment);
     mounted_environment = mounted->owned_environment;
   }
-  ViewSpec compiled = CompileViewSpec(*incoming, mounted_environment, *state_->app_resources_);
+  ViewSpec compiled = CompileViewSpec(*incoming, mounted_environment, *state_->app_resources_,
+                                      state_->default_scroll_physics_);
   if (environment_transaction.has_value()) {
     environment_transaction->Commit();
     environment_transaction.reset();
@@ -4100,7 +4066,8 @@ UiWindow::Mount(const std::shared_ptr<ViewSpec>& incoming, const std::shared_ptr
     owned_environment->parent_ = environment;
     mounted_environment = owned_environment;
   }
-  ViewSpec compiled = CompileViewSpec(*incoming, mounted_environment, *state_->app_resources_);
+  ViewSpec compiled = CompileViewSpec(*incoming, mounted_environment, *state_->app_resources_,
+                                      state_->default_scroll_physics_);
   auto mounted = std::make_unique<detail::MountedNode>();
   mounted->ui_window = this;
   mounted->identity = state_->next_node_identity_++;

@@ -172,15 +172,19 @@ return ScrollView(content)
     .Controller(Axis::Vertical, vertical)
     .With(
         ScrollBar(),
-        ScrollPhysics{.fling_enabled = true, .overscroll_enabled = true}
+        ScrollPhysics{.overscroll = OverscrollMode::Disabled}
     );
 ```
+
+Only specified fields change. The example disables overscroll while keeping platform fling behavior. Multiple `ScrollPhysics` modifiers apply in order. Use `.decay = ScrollDecay::Spline()` for velocity-dependent travel or `.decay = ScrollDecay::Exponential(4.0F)` for a fixed decay rate. System-supplied momentum keeps its own curve.
+
+`OverscrollMode::DragOnly` lets a touch pull past the edge and eases back on release. `Bounce` adds progressive resistance and a spring return, including when a fling reaches the end of a nested scroll chain. Neither changes `ScrollController::Offset()` beyond its valid range.
 
 For nested scrolling, give the inner scroll view a bounded viewport, such as `.With(Frame{.height = 220.0F})`. When it reaches an edge, the outer scroll view can consume the remaining movement on that axis. Give each view its own controller to observe their offsets independently.
 
 A tap that stops inertial scrolling does not activate an item or move the text cursor. The same touch can still start a drag, long press, or pinch. In custom controls, defer tap actions until `Up` and clear pending work on `Cancel`.
 
-Handle `ViewEvents::ScrollInput` when a view (such as a zoomable canvas) needs wheel/trackpad deltas before default scrolling, returning `true` to consume them. See [Scrolling](../design/scrolling.md).
+Handle `ViewEvents::ScrollInput` to inspect input before default scrolling. Return `true` to consume both axes or `false` to let the scroll containers handle them. `ScrollInputKind::Wheel` delivers standalone updates. A recognized `Gesture` retains its initial target through release and any system-supplied `Momentum`. Check `event.phase` for `Begin`, `Update`, `End`, or `Cancel`. Touch dragging uses pointer events. See [Scrolling](../design/scrolling.md#platform-scroll-input).
 
 ## RefreshBox
 
@@ -222,7 +226,7 @@ return Pager(
     });
 ```
 
-`Pager` is strictly controlled: `OnChanged(std::size_t)` proposes a new index (not emitted for programmatic changes), while `OnSettled(std::size_t)` fires when a transition or rebound finishes settling (including retargeting, canceled drags returning to the same index, and reduced motion, but not initial mount). Use `DragEnabled(false)` to allow only programmatic/accessibility paging, and `Reverse()` for explicit direction inversion. Wheel and trackpad scrolls do not change pages. To reject a proposed page change, leave the selected index unchanged. The [Gallery photo viewer](../../examples/ui_gallery/library.cpp) disables page dragging while zoomed.
+`Pager` is strictly controlled: `OnChanged(std::size_t)` proposes a new index (not emitted for programmatic changes), while `OnSettled(std::size_t)` fires when a transition or rebound finishes settling (including retargeting, canceled drags returning to the same index, and reduced motion, but not initial mount). Use `DragEnabled(false)` to allow only programmatic/accessibility paging, and `Reverse()` for explicit direction inversion. A continuous scroll gesture along the paging axis can turn one page. Standalone wheel updates and inertia do not turn pages. To reject a proposed page change, leave the selected index unchanged. The [Gallery photo viewer](../../examples/ui_gallery/library.cpp) disables page dragging while zoomed.
 
 ## ScrollController
 

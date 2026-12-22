@@ -13,7 +13,7 @@
 
 namespace huxerui {
 
-namespace {
+namespace detail {
 
 double EvaluateCubicBezier(const CubicBezierCurve& curve, double progress) {
   const auto coordinate = [](double t, double first, double second) {
@@ -52,6 +52,53 @@ double EvaluateCubicBezier(const CubicBezierCurve& curve, double progress) {
   return coordinate(parameter, curve.Y1(), curve.Y2());
 }
 
+std::pair<float, float>
+EvaluateSpring(const SpringSpec& spring, float start, float target, float start_velocity, double elapsed) {
+  const double angular_frequency = std::sqrt(static_cast<double>(spring.stiffness));
+  const double damping_ratio = spring.damping_ratio;
+  const double displacement = static_cast<double>(start - target);
+  const double velocity = start_velocity;
+  double resolved_displacement = displacement;
+  double resolved_velocity = velocity;
+
+  if (damping_ratio < 1.0 - 1.0e-5) {
+    const double damped_frequency = angular_frequency * std::sqrt(1.0 - damping_ratio * damping_ratio);
+    const double a = displacement;
+    const double b = (velocity + damping_ratio * angular_frequency * displacement) / damped_frequency;
+    const double exponential = std::exp(-damping_ratio * angular_frequency * elapsed);
+    const double cosine = std::cos(damped_frequency * elapsed);
+    const double sine = std::sin(damped_frequency * elapsed);
+    resolved_displacement = exponential * (a * cosine + b * sine);
+    resolved_velocity = exponential * (-damping_ratio * angular_frequency * (a * cosine + b * sine) -
+                                       a * damped_frequency * sine + b * damped_frequency * cosine);
+  } else if (damping_ratio <= 1.0 + 1.0e-5) {
+    const double a = displacement;
+    const double b = velocity + angular_frequency * displacement;
+    const double exponential = std::exp(-angular_frequency * elapsed);
+    resolved_displacement = (a + b * elapsed) * exponential;
+    resolved_velocity = (b - angular_frequency * (a + b * elapsed)) * exponential;
+  } else {
+    const double root = std::sqrt(damping_ratio * damping_ratio - 1.0);
+    const double first_rate = -angular_frequency * (damping_ratio - root);
+    const double second_rate = -angular_frequency * (damping_ratio + root);
+    const double first = (velocity - second_rate * displacement) / (first_rate - second_rate);
+    const double second = displacement - first;
+    const double first_exponential = std::exp(first_rate * elapsed);
+    const double second_exponential = std::exp(second_rate * elapsed);
+    resolved_displacement = first * first_exponential + second * second_exponential;
+    resolved_velocity = first_rate * first * first_exponential + second_rate * second * second_exponential;
+  }
+
+  return {
+      target + static_cast<float>(resolved_displacement),
+      static_cast<float>(resolved_velocity),
+  };
+}
+
+} // namespace detail
+
+namespace {
+
 double EvaluateTimingCurve(const TimingCurve& curve, double progress) {
   progress = std::clamp(progress, 0.0, 1.0);
   if (const auto* easing = std::get_if<Easing>(&curve)) {
@@ -67,7 +114,7 @@ double EvaluateTimingCurve(const TimingCurve& curve, double progress) {
     }
     return progress;
   }
-  return EvaluateCubicBezier(std::get<CubicBezierCurve>(curve), progress);
+  return detail::EvaluateCubicBezier(std::get<CubicBezierCurve>(curve), progress);
 }
 
 void ValidateTimingCurve(const TimingCurve& curve) {
@@ -147,49 +194,6 @@ void ValidateAnimation(const AnimationSpec& animation, const AnimationPlayback& 
   ) {
     throw std::invalid_argument("HuxerUI snap animation does not support repeated playback");
   }
-}
-
-std::pair<float, float>
-EvaluateSpring(const SpringSpec& spring, float start, float target, float start_velocity, double elapsed) {
-  const double angular_frequency = std::sqrt(static_cast<double>(spring.stiffness));
-  const double damping_ratio = spring.damping_ratio;
-  const double displacement = static_cast<double>(start - target);
-  const double velocity = start_velocity;
-  double resolved_displacement = displacement;
-  double resolved_velocity = velocity;
-
-  if (damping_ratio < 1.0 - 1.0e-5) {
-    const double damped_frequency = angular_frequency * std::sqrt(1.0 - damping_ratio * damping_ratio);
-    const double a = displacement;
-    const double b = (velocity + damping_ratio * angular_frequency * displacement) / damped_frequency;
-    const double exponential = std::exp(-damping_ratio * angular_frequency * elapsed);
-    const double cosine = std::cos(damped_frequency * elapsed);
-    const double sine = std::sin(damped_frequency * elapsed);
-    resolved_displacement = exponential * (a * cosine + b * sine);
-    resolved_velocity = exponential * (-damping_ratio * angular_frequency * (a * cosine + b * sine) -
-                                       a * damped_frequency * sine + b * damped_frequency * cosine);
-  } else if (damping_ratio <= 1.0 + 1.0e-5) {
-    const double a = displacement;
-    const double b = velocity + angular_frequency * displacement;
-    const double exponential = std::exp(-angular_frequency * elapsed);
-    resolved_displacement = (a + b * elapsed) * exponential;
-    resolved_velocity = (b - angular_frequency * (a + b * elapsed)) * exponential;
-  } else {
-    const double root = std::sqrt(damping_ratio * damping_ratio - 1.0);
-    const double first_rate = -angular_frequency * (damping_ratio - root);
-    const double second_rate = -angular_frequency * (damping_ratio + root);
-    const double first = (velocity - second_rate * displacement) / (first_rate - second_rate);
-    const double second = displacement - first;
-    const double first_exponential = std::exp(first_rate * elapsed);
-    const double second_exponential = std::exp(second_rate * elapsed);
-    resolved_displacement = first * first_exponential + second * second_exponential;
-    resolved_velocity = first_rate * first * first_exponential + second_rate * second * second_exponential;
-  }
-
-  return {
-      target + static_cast<float>(resolved_displacement),
-      static_cast<float>(resolved_velocity),
-  };
 }
 
 void ValidateOrigin(TransformOrigin origin) {
@@ -546,7 +550,8 @@ MotionAdvanceResult MotionController::Advance(const FrameInfo& frame) noexcept {
 
   const double elapsed = std::max(0.0, frame.timestamp - start_time_);
   if (const auto* spring = std::get_if<SpringSpec>(&animation_)) {
-    const auto [resolved_value, resolved_velocity] = EvaluateSpring(*spring, start_, target_, start_velocity_, elapsed);
+    const auto [resolved_value, resolved_velocity] =
+        detail::EvaluateSpring(*spring, start_, target_, start_velocity_, elapsed);
     value_ = resolved_value;
     velocity_ = resolved_velocity;
     if (std::abs(target_ - value_) < 0.001F && std::abs(velocity_) < 0.001F) {
