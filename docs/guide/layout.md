@@ -172,9 +172,13 @@ return ScrollView(content)
     .Controller(Axis::Vertical, vertical)
     .With(
         ScrollBar(),
-        ScrollPhysics{.fling_enabled = true, .overscroll_enabled = true}
+        ScrollPhysics{.overscroll = OverscrollMode::Disabled}
     );
 ```
+
+Only specified fields change. The example disables overscroll while keeping platform fling behavior. Multiple `ScrollPhysics` modifiers apply in order. Use `.decay = ScrollDecay::Spline()` for velocity-dependent travel or `.decay = ScrollDecay::Exponential(4.0F)` for a fixed decay rate. System-supplied momentum keeps its own curve.
+
+`OverscrollMode::DragOnly` lets a touch pull past the edge and eases back on release. `Bounce` adds progressive resistance and a spring return, including when a fling reaches the end of a nested scroll chain. Neither changes `ScrollController::Offset()` beyond its valid range.
 
 For nested scrolling, give the inner scroll view a bounded viewport, such as `.With(Frame{.height = 220.0F})`. When it reaches an edge, the outer scroll view can consume the remaining movement on that axis. Give each view its own controller to observe their offsets independently.
 

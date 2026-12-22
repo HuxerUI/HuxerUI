@@ -1434,6 +1434,10 @@ public:
     return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
   }
 
+  ScrollPhysics ScrollDefaults() const noexcept override {
+    return {.decay = ScrollDecay::Exponential(4.0F)};
+  }
+
   void SetPointerCursor(PointerCursorKind kind) override {
     requested_pointer_cursor_ = kind;
     ApplyPointerCursor();

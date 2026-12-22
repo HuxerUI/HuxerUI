@@ -317,6 +317,7 @@ export namespace huxerui {
     using huxerui::Opacity;
     using huxerui::OpenPlatformModule;
     using huxerui::OutputStream;
+    using huxerui::OverscrollMode;
     using huxerui::Padding;
     using huxerui::PageTransition;
     using huxerui::Pager;
@@ -413,6 +414,7 @@ export namespace huxerui {
     using huxerui::ScrollBar;
     using huxerui::ScrollBarStyle;
     using huxerui::ScrollController;
+    using huxerui::ScrollDecay;
     using huxerui::ScrollInputEvent;
     using huxerui::ScrollInputKind;
     using huxerui::ScrollMetrics;

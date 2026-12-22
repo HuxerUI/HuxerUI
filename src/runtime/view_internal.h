@@ -24,6 +24,7 @@
 #include <huxerui/modifier.h>
 #include <huxerui/platform_registry.h>
 #include <huxerui/resource.h>
+#include <huxerui/scroll.h>
 #include <huxerui/view.h>
 
 #include "semantics_internal.h"
@@ -45,6 +46,21 @@ struct TextMeasurerService {
 #if defined(__EMSCRIPTEN__) || (defined(__linux__) && !defined(__ANDROID__))
   std::shared_ptr<CompositionDependency> dependency;
 #endif
+};
+
+struct ResolvedScrollPhysics {
+  bool fling_enabled = true;
+  ScrollDecay decay = ScrollDecay::Exponential();
+  float minimum_fling_velocity = 40.0F;
+  float maximum_fling_velocity = 6000.0F;
+  OverscrollMode overscroll = OverscrollMode::DragOnly;
+  float overscroll_resistance = 0.45F;
+  float maximum_overscroll = 96.0F;
+  float overscroll_settle_rate = 18.0F;
+
+  ResolvedScrollPhysics With(const ScrollPhysics& overrides) const;
+
+  bool operator==(const ResolvedScrollPhysics&) const = default;
 };
 
 struct ScrollBarBinding {
@@ -373,7 +389,7 @@ Constraints ResolveFrameConstraints(const Frame& frame, const Constraints& const
 void ApplySurfaceStyle(ViewSpec& spec, const SurfaceStyle& style);
 
 ViewSpec CompileViewSpec(const ViewSpec& declaration, const std::shared_ptr<const Environment>& environment,
-                         AppResources& resources);
+                         AppResources& resources, const ResolvedScrollPhysics& scroll_defaults);
 
 VisualFill ResolveVisualFill(const VisualFill& fill, AppResources& resources, const Locale& locale);
 

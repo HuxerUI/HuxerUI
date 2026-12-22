@@ -1294,7 +1294,7 @@ void InternalAccess::InvalidateTextMetrics(UiWindow& ui_window) {
 }
 #endif
 
-const ScrollPhysics& InternalAccess::DefaultScrollPhysics(const UiWindow& ui_window) noexcept {
+const ResolvedScrollPhysics& InternalAccess::DefaultScrollPhysics(const UiWindow& ui_window) noexcept {
   return ui_window.state_->default_scroll_physics_;
 }
 
@@ -1794,8 +1794,7 @@ void UiWindow::InitializeWindow(Runtime& application_runtime, ViewFactory conten
   ValidateViewportBreakpoints(application.options.viewport_breakpoints);
   const GestureSettings gesture_settings = GestureDefaults();
   detail::ValidateGestureSettings(gesture_settings);
-  const ScrollPhysics scroll_physics = ScrollDefaults();
-  detail::ValidateScrollPhysics(scroll_physics);
+  const auto scroll_physics = ResolvedScrollPhysics{}.With(ScrollDefaults());
   ValidateWindowOptions(window_options);
   if (!content) throw std::invalid_argument("HuxerUI window content must not be empty");
   ++application_state->window_installations;
@@ -3979,7 +3978,8 @@ bool UiWindow::Reconcile(std::unique_ptr<detail::MountedNode>& mounted, const st
     environment_transaction.emplace(*mounted->owned_environment, *incoming->local_environment, environment);
     mounted_environment = mounted->owned_environment;
   }
-  ViewSpec compiled = CompileViewSpec(*incoming, mounted_environment, *state_->app_resources_);
+  ViewSpec compiled = CompileViewSpec(*incoming, mounted_environment, *state_->app_resources_,
+                                      state_->default_scroll_physics_);
   if (environment_transaction.has_value()) {
     environment_transaction->Commit();
     environment_transaction.reset();
@@ -4062,7 +4062,8 @@ UiWindow::Mount(const std::shared_ptr<ViewSpec>& incoming, const std::shared_ptr
     owned_environment->parent_ = environment;
     mounted_environment = owned_environment;
   }
-  ViewSpec compiled = CompileViewSpec(*incoming, mounted_environment, *state_->app_resources_);
+  ViewSpec compiled = CompileViewSpec(*incoming, mounted_environment, *state_->app_resources_,
+                                      state_->default_scroll_physics_);
   auto mounted = std::make_unique<detail::MountedNode>();
   mounted->ui_window = this;
   mounted->identity = state_->next_node_identity_++;

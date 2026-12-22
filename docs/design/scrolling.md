@@ -38,7 +38,11 @@ On a fling-eligible release, pre-fling callbacks offer velocity outer-to-inner b
 
 Primary `Down` stops motion on every axis of each scroll container on the hit route. If a touch interrupts momentum on any axis, its `PointerSession` remains open for competing gestures. When the finger lifts without an owner, the session delivers `Cancel` instead of `Up` before focus, selection, or tap recognition can commit. Stopping overscroll settlement alone does not consume the tap. Mouse and pen releases keep their usual behavior.
 
-`ScrollPhysics` ([scroll.h](../../include/huxerui/scroll.h)) supplies thresholds, decay, resistance, and settlement curves, with a modifier overriding the platform default for that container. Reduced motion stops momentum and clears settling overscroll on the next frame.
+`UiWindow` resolves `ScrollDefaults()` once at initialization. Explicit `ScrollPhysics` modifiers ([scroll.h](../../include/huxerui/scroll.h)) overlay individual fields in declaration order. Compilation validates the final velocity range against inherited values. Containers without overrides share the window defaults.
+
+Framework flings default to exponential decay at 3 per second with drag-only overscroll. Android uses a spline modeled on the AOSP `OverScroller` implementation, with friction and logical speed limits from `ViewConfiguration`. Its normalized distance table also supplies the slope at a boundary for nested velocity handoff. Linux uses exponential decay at 4 per second. iOS uses the normal UIKit deceleration rate and bounce. macOS uses the equivalent exponential rate for framework flings. Platform momentum bypasses decay and never starts a second fling.
+
+Bounce maps cumulative touch travel to a bounded displacement, inverting the same curve on reversal. On release, a critically damped spring starts at the velocity of the resisted displacement. At a fling boundary, the container bounces only if velocity remains after post-fling callbacks and no ancestor accepts it. Reduced motion stops momentum and clears settling overscroll on the next frame.
 
 Overscroll is a separate presentation translation applied to clipped content—including `PlatformView`s—preserving layout, virtual realization range, clamped `ScrollMetrics`, and semantic scroll position. Leading and trailing eligibility track independently; release and cancellation settle the displacement, and disablement, lost layout participation, or unmount clear active motion immediately.
 

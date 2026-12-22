@@ -999,6 +999,12 @@ public:
     return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
   }
 
+  ScrollPhysics ScrollDefaults() const noexcept override {
+    // UIKit's normal rate is the velocity multiplier per millisecond.
+    const float rate = static_cast<float>(-1000.0 * std::log(UIScrollViewDecelerationRateNormal));
+    return {.decay = ScrollDecay::Exponential(rate), .overscroll = OverscrollMode::Bounce};
+  }
+
   void SetSystemBarsContentBrightness(
       SystemBarContentBrightness status_bar, SystemBarContentBrightness
   ) override {

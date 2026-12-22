@@ -604,7 +604,7 @@ TEST_CASE("A two-axis ScrollView keeps moving when one axis reaches its boundary
         .ScrollBothAxes()
         .Controller(Axis::Horizontal, horizontal)
         .Controller(Axis::Vertical, vertical)
-        .With(ScrollBar(), ScrollPhysics{.overscroll_enabled = true});
+        .With(ScrollBar(), ScrollPhysics{.overscroll = OverscrollMode::DragOnly});
   }, platform};
   runtime.SetWindowMetrics({.viewport = {120.0F, 100.0F}});
   runtime.BuildFrame();
@@ -898,13 +898,13 @@ TEST_CASE("Reduced motion clears released overscroll without retained settlement
 TEST_CASE("Platform scroll defaults apply when a container has no explicit physics") {
   TestPlatform platform;
   ScrollPhysics defaults;
-  defaults.overscroll_enabled = false;
+  defaults.overscroll = OverscrollMode::Disabled;
   platform.scroll_defaults = defaults;
   UiWindow runtime{ScrollInputApp, platform};
   runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
   runtime.BuildFrame();
   REQUIRE_FALSE(runtime.RootNode()->layout_values.contains(typeid(ScrollPhysics)));
-  REQUIRE_FALSE(detail::ResolveScrollPhysics(*runtime.RootNode()).overscroll_enabled);
+  REQUIRE(detail::ResolveScrollPhysics(*runtime.RootNode()).overscroll == OverscrollMode::Disabled);
 
   runtime.HandlePointerEvent({PointerEventType::Down, 102, {50.0F, 30.0F}, PointerDeviceKind::Touch});
   runtime.HandlePointerEvent({PointerEventType::Move, 102, {50.0F, 60.0F}, PointerDeviceKind::Touch});

@@ -199,11 +199,12 @@ public:
   // Only interrupted momentum consumes a touch tap. Stopping overscroll settlement does not.
   bool Stop(MountedNode& node, Axis axis, ScrollPhase phase = ScrollPhase::Cancel);
 
-  bool IsGestureMomentum() const noexcept { return mode_ == Mode::Momentum && gesture_momentum_; }
+  // A new gesture must also cancel a fling that has passed to an ancestor or turned into a bounce.
+  bool IsGestureMomentum() const noexcept { return gesture_momentum_; }
 
   bool StartMomentum(MountedNode& node, Axis axis, float velocity, bool gesture);
 
-  bool StartOverscrollSettlement(MountedNode& node, Axis axis);
+  bool StartOverscrollSettlement(MountedNode& node, Axis axis, float velocity, bool gesture = false);
 
   ScrollMotionFrameResult Advance(MountedNode& node, Axis axis, const FrameInfo& frame);
 
@@ -219,6 +220,10 @@ private:
   void Reset() noexcept;
 
   float velocity_ = 0.0F;
+  float decay_rate_ = 0.0F;
+  float spline_duration_ = 0.0F;
+  float spline_distance_ = 0.0F;
+  float spline_elapsed_ = 0.0F;
   bool gesture_momentum_ = false;
   std::optional<double> previous_timestamp_;
   Mode mode_ = Mode::Idle;
@@ -762,9 +767,7 @@ float AlignedScrollOffset(float start, float extent, float viewport_extent, Scro
 
 ScrollMetrics ResolveScrollMetrics(const MountedNode& node, Axis axis) noexcept;
 
-const ScrollPhysics& ResolveScrollPhysics(const MountedNode& node);
-
-void ValidateScrollPhysics(const ScrollPhysics& physics);
+const ResolvedScrollPhysics& ResolveScrollPhysics(const MountedNode& node);
 
 void NotifyScrollNodeActivity(MountedNode& node, Axis axis, ScrollSource source, ScrollPhase phase, float delta,
                               float release_velocity = 0.0F);

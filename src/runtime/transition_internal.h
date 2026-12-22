@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include <huxerui/animation.h>
@@ -14,6 +15,12 @@ class UiWindow;
 }
 
 namespace huxerui::detail {
+
+double EvaluateCubicBezier(const CubicBezierCurve& curve, double progress);
+
+// Returns {position, velocity} after elapsed seconds from the supplied initial state.
+std::pair<float, float>
+EvaluateSpring(const SpringSpec& spring, float start, float target, float start_velocity, double elapsed);
 
 void ValidateTransitionTiming(const AnimationSpec& animation, double delay);
 

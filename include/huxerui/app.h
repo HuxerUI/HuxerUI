@@ -1029,8 +1029,8 @@ public:
   /// @return Device-independent gesture settings used by the shared input state machines.
   virtual GestureSettings GestureDefaults() const noexcept;
 
-  /// Obtains native-feeling defaults for shared scroll motion.
-  /// @return Scroll physics used where the UI tree supplies no explicit override.
+  /// Obtains platform defaults once when the window initializes.
+  /// @return Overrides for the shared scroll defaults. A container may override individual fields.
   virtual ScrollPhysics ScrollDefaults() const noexcept;
 
   /// Requests the cursor represented by the PointerCursorKind argument on this native window.

@@ -600,7 +600,7 @@ TEST_CASE("TestSelectionAreaTouchScrollRestoresMenuAndRetainsOffscreenSelection"
         SelectionArea(VirtualList(source->Count(), [source](std::size_t index) {
           return Text(source->BlockAt(index).text).SelectionBlock(source->IdAt(index)).Key(index);
         }).ItemExtent(20.0F).CacheExtent(0.0F).Controller(scroll)
-            .With(ScrollPhysics{.overscroll_enabled = false})).Source(source));
+            .With(ScrollPhysics{.overscroll = OverscrollMode::Disabled})).Source(source));
   };
   UiWindow runtime{DynamicSelectionApp, platform};
   runtime.SetWindowMetrics({.viewport = {300.0F, 160.0F}});

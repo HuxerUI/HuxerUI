@@ -37,6 +37,7 @@ namespace huxerui::detail {
 
 struct MountedNode;
 struct PathElement;
+struct ResolvedScrollPhysics;
 struct SharedMarkerData;
 class SharedTransitionCoordinator;
 struct VirtualCollectionSemantics;
@@ -97,7 +98,7 @@ struct InternalAccess {
   // Platform backends clear renderer caches before invalidating shared text geometry on the application thread.
   static void InvalidateTextMetrics(UiWindow& ui_window);
 #endif
-  static const ScrollPhysics& DefaultScrollPhysics(const UiWindow& ui_window) noexcept;
+  static const ResolvedScrollPhysics& DefaultScrollPhysics(const UiWindow& ui_window) noexcept;
 
   static void NotifyScrollActivity(UiWindow& ui_window, MountedNode& node, const ScrollActivity& activity);
 

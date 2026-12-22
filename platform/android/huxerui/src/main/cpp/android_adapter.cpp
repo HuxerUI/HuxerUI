@@ -931,7 +931,7 @@ std::shared_ptr<AndroidRuntime> ApplicationHost(jlong identity) {
 class AndroidUiWindow final : public UiWindow, public PlatformTextInput {
 public:
   AndroidUiWindow(JNIEnv* environment, jobject view, AndroidRuntime& application, WindowLifecycleState lifecycle,
-                  bool attached = true) {
+                  ScrollPhysics scroll_defaults, bool attached = true) : scroll_defaults_(scroll_defaults) {
     if (environment->GetJavaVM(&virtual_machine_) != JNI_OK) {
       throw std::runtime_error("HuxerUI could not access the Android Java VM");
     }
@@ -1444,6 +1444,10 @@ public:
     return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
   }
 
+  ScrollPhysics ScrollDefaults() const noexcept override {
+    return scroll_defaults_;
+  }
+
   void SetSystemBarsContentBrightness(
       SystemBarContentBrightness status_bar, SystemBarContentBrightness navigation_bar
   ) override {
@@ -1854,6 +1858,7 @@ private:
     return environment;
   }
 
+  ScrollPhysics scroll_defaults_;
   AndroidRenderer renderer_;
   std::unique_ptr<AndroidPlatformViews> platform_views_;
   JavaVM* virtual_machine_ = nullptr;
@@ -1912,7 +1917,8 @@ std::unique_ptr<OffscreenRenderer> OffscreenRenderer::Create() {
     throw std::runtime_error("HuxerUI could not create its Android drawing host");
   }
   return std::make_unique<OffscreenRendererImpl<AndroidUiWindow>>(
-      environment, view.Get(), static_cast<AndroidRuntime&>(runtime), WindowLifecycleState::Background, false);
+      environment, view.Get(), static_cast<AndroidRuntime&>(runtime), WindowLifecycleState::Background,
+      ScrollPhysics{.decay = ScrollDecay::Spline()}, false);
 }
 
 } // namespace huxerui::detail
@@ -2057,12 +2063,16 @@ extern "C" JNIEXPORT void JNICALL Java_org_huxerui_HuxerUIApplication_nativeHand
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_org_huxerui_HuxerUIView_nativeCreate(
-    JNIEnv* environment, jclass, jobject view, jint lifecycle) {
+    JNIEnv* environment, jclass, jobject view, jint lifecycle, jfloat friction, jfloat minimum_velocity,
+    jfloat maximum_velocity) {
   try {
     auto application = huxerui::detail::active_application;
     if (!application) throw std::logic_error("HuxerUI Android application has not been initialized");
     auto session = std::make_unique<huxerui::detail::AndroidUiWindow>(
-        environment, view, *application, static_cast<huxerui::WindowLifecycleState>(lifecycle));
+        environment, view, *application, static_cast<huxerui::WindowLifecycleState>(lifecycle),
+        huxerui::ScrollPhysics{.decay = huxerui::ScrollDecay::Spline(friction),
+                               .minimum_fling_velocity = minimum_velocity,
+                               .maximum_fling_velocity = maximum_velocity});
     return static_cast<jlong>(reinterpret_cast<std::uintptr_t>(session.release()));
   } catch (const std::exception& exception) {
     huxerui::detail::ThrowJavaException(environment, exception.what());

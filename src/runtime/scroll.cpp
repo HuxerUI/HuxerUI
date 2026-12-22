@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <any>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -17,6 +18,7 @@
 #include "graphics/geometry_internal.h"
 #include "internal_access.h"
 #include "mounted_node_internal.h"
+#include "transition_internal.h"
 #include "macros_internal.h"
 
 namespace huxerui::detail {
@@ -512,96 +514,29 @@ bool ScrollNodeRectIntoView(MountedNode& node, Rect& rect, std::optional<float> 
   return moved;
 }
 
-const ScrollPhysics& ResolveScrollPhysics(const MountedNode& node) {
+const ResolvedScrollPhysics& ResolveScrollPhysics(const MountedNode& node) {
   const auto binding = node.layout_values.find(typeid(ScrollPhysics));
   if (binding == node.layout_values.end()) {
     if (node.ui_window) {
       return InternalAccess::DefaultScrollPhysics(*node.ui_window);
     }
-    static const ScrollPhysics fallback;
+    static const ResolvedScrollPhysics fallback;
     return fallback;
   }
-  const auto* physics = std::any_cast<ScrollPhysics>(&binding->second.value);
+  const auto* physics = std::any_cast<ResolvedScrollPhysics>(&binding->second.value);
   if (!physics) {
     throw std::logic_error("HuxerUI scroll physics binding type mismatch");
   }
   return *physics;
 }
 
-void ValidateScrollPhysics(const ScrollPhysics& physics) {
-  if (!std::isfinite(physics.deceleration_rate) || physics.deceleration_rate <= 0.0F ||
-      !std::isfinite(physics.minimum_fling_velocity) || physics.minimum_fling_velocity <= 0.0F ||
-      !std::isfinite(physics.maximum_fling_velocity) ||
-      physics.maximum_fling_velocity < physics.minimum_fling_velocity ||
-      !std::isfinite(physics.overscroll_resistance) || physics.overscroll_resistance <= 0.0F ||
-      physics.overscroll_resistance > 1.0F || !std::isfinite(physics.maximum_overscroll) ||
-      physics.maximum_overscroll <= 0.0F || !std::isfinite(physics.overscroll_settle_rate) ||
-      physics.overscroll_settle_rate <= 0.0F) {
-    throw std::invalid_argument("HuxerUI scroll physics values must be finite and valid");
-  }
-}
-
 bool CanOverscrollNode(const MountedNode& node, Axis axis, float delta) {
   if (!node.interaction.enabled || !IsScrollContainer(node) || !node.scroll_state->Supports(axis) || delta == 0.0F ||
-      !ResolveScrollPhysics(node).overscroll_enabled) {
+      ResolveScrollPhysics(node).overscroll == OverscrollMode::Disabled) {
     return false;
   }
   return delta < 0.0F ? node.scroll_state->allows_leading_overscroll
                       : node.scroll_state->allows_trailing_overscroll;
-}
-
-void ScrollMotion::Reset() noexcept {
-  velocity_ = 0.0F;
-  previous_timestamp_.reset();
-  mode_ = Mode::Idle;
-}
-
-bool ScrollMotion::Stop(MountedNode& node, Axis axis, ScrollPhase phase) {
-  const Mode mode = mode_;
-  const float overscroll = std::exchange(overscroll_offset, 0.0F);
-  Reset();
-  if (mode == Mode::Momentum) {
-    NotifyScrollNodeActivity(node, axis, ScrollSource::Momentum, phase, 0.0F);
-  }
-  if (overscroll != 0.0F && node.ui_window) {
-    const bool settling = mode == Mode::OverscrollSettlement;
-    const ScrollSource source = settling ? ScrollSource::Overscroll : ScrollSource::Drag;
-    NotifyScrollNodeActivity(node, axis, source, ScrollPhase::Update, -overscroll);
-    if (settling) {
-      NotifyScrollNodeActivity(node, axis, source, phase, 0.0F);
-    }
-    InternalAccess::RequestFrame(*node.ui_window);
-  }
-  return mode == Mode::Momentum;
-}
-
-bool ScrollMotion::StartMomentum(MountedNode& node, Axis axis, float velocity, bool gesture) {
-  const ScrollPhysics& physics = ResolveScrollPhysics(node);
-  if (!physics.fling_enabled || node.reduced_motion || !std::isfinite(velocity) ||
-      std::abs(velocity) < physics.minimum_fling_velocity || !CanScrollNode(node, axis, velocity)) {
-    Reset();
-    return false;
-  }
-  velocity_ = std::clamp(velocity, -physics.maximum_fling_velocity, physics.maximum_fling_velocity);
-  gesture_momentum_ = gesture;
-  previous_timestamp_.reset();
-  mode_ = Mode::Momentum;
-  NotifyScrollNodeActivity(node, axis, ScrollSource::Momentum, ScrollPhase::Begin, 0.0F);
-  return true;
-}
-
-bool ScrollMotion::StartOverscrollSettlement(MountedNode& node, Axis axis) {
-  if (!node.scroll_state || overscroll_offset == 0.0F) {
-    return false;
-  }
-  velocity_ = 0.0F;
-  previous_timestamp_.reset();
-  mode_ = Mode::OverscrollSettlement;
-  NotifyScrollNodeActivity(node, axis, ScrollSource::Overscroll, ScrollPhase::Begin, 0.0F);
-  if (node.ui_window) {
-    InternalAccess::RequestFrame(*node.ui_window);
-  }
-  return true;
 }
 
 namespace {
@@ -634,107 +569,195 @@ float ApplyPostFling(MountedNode& node, Axis axis, float consumed_velocity, floa
   return remaining;
 }
 
+// The AOSP spline is sampled uniformly in time. The same table gives the slope at an
+// interrupted distance, so nested flings transfer impact speed even across long frames.
+constexpr float spline_inflexion = 0.35F;
+constexpr int spline_samples = 100;
+
+const auto& SplinePositions() {
+  static const auto positions = [] {
+    std::array<float, spline_samples + 1> values{};
+    const CubicBezierCurve curve{0.5F * spline_inflexion, 0.5F, spline_inflexion, 1.0F};
+    for (int i = 0; i <= spline_samples; ++i) {
+      values[i] = static_cast<float>(EvaluateCubicBezier(curve, static_cast<double>(i) / spline_samples));
+    }
+    return values;
+  }();
+  return positions;
+}
+
+float SplineDuration(float velocity, float friction) {
+  // Both speed and the physical coefficient scale with density. Work directly in DIPs.
+  constexpr double physical_coefficient = 9.80665 * 39.37 * 160.0 * 0.84;
+  static const double exponent = 1.0 / (std::log(0.78) / std::log(0.9) - 1.0);
+  const double ratio = spline_inflexion * std::abs(velocity) / (friction * physical_coefficient);
+  return static_cast<float>(std::pow(ratio, exponent));
+}
+
 } // namespace
 
+void ScrollMotion::Reset() noexcept {
+  velocity_ = 0.0F;
+  gesture_momentum_ = false;
+  previous_timestamp_.reset();
+  mode_ = Mode::Idle;
+}
+
+bool ScrollMotion::Stop(MountedNode& node, Axis axis, ScrollPhase phase) {
+  const Mode mode = mode_;
+  const float overscroll = std::exchange(overscroll_offset, 0.0F);
+  Reset();
+  if (mode == Mode::Momentum) {
+    NotifyScrollNodeActivity(node, axis, ScrollSource::Momentum, phase, 0.0F);
+  }
+  if ((overscroll != 0.0F || mode == Mode::OverscrollSettlement) && node.ui_window) {
+    const bool settling = mode == Mode::OverscrollSettlement;
+    const ScrollSource source = settling ? ScrollSource::Overscroll : ScrollSource::Drag;
+    if (overscroll != 0.0F) NotifyScrollNodeActivity(node, axis, source, ScrollPhase::Update, -overscroll);
+    if (settling) {
+      NotifyScrollNodeActivity(node, axis, source, phase, 0.0F);
+    }
+    InternalAccess::RequestFrame(*node.ui_window);
+  }
+  return mode == Mode::Momentum;
+}
+
+bool ScrollMotion::StartMomentum(MountedNode& node, Axis axis, float velocity, bool gesture) {
+  const ResolvedScrollPhysics& physics = ResolveScrollPhysics(node);
+  if (!physics.fling_enabled || node.reduced_motion || !std::isfinite(velocity) ||
+      std::abs(velocity) < physics.minimum_fling_velocity || !CanScrollNode(node, axis, velocity)) {
+    Reset();
+    return false;
+  }
+  velocity_ = std::clamp(velocity, -physics.maximum_fling_velocity, physics.maximum_fling_velocity);
+  if (physics.decay.model_ == ScrollDecay::Model::Spline) {
+    spline_duration_ = SplineDuration(velocity_, physics.decay.parameter_);
+    spline_distance_ = spline_inflexion * velocity_ * spline_duration_;
+    spline_elapsed_ = 0.0F;
+  } else {
+    spline_duration_ = 0.0F;
+    decay_rate_ = physics.decay.parameter_;
+  }
+  gesture_momentum_ = gesture;
+  previous_timestamp_.reset();
+  mode_ = Mode::Momentum;
+  NotifyScrollNodeActivity(node, axis, ScrollSource::Momentum, ScrollPhase::Begin, 0.0F);
+  return true;
+}
+
+bool ScrollMotion::StartOverscrollSettlement(MountedNode& node, Axis axis, float velocity, bool gesture) {
+  const auto& physics = ResolveScrollPhysics(node);
+  const bool bounce = physics.overscroll == OverscrollMode::Bounce;
+  if (overscroll_offset == 0.0F && (!bounce || !CanOverscrollNode(node, axis, velocity))) return false;
+
+  velocity_ = 0.0F;
+  if (bounce) {
+    const float speed = std::clamp(velocity, -physics.maximum_fling_velocity, physics.maximum_fling_velocity);
+    // At release, the slope of the drag curve (resistance * remaining^2) converts finger speed
+    // to the current visual speed. A fling already supplies the content speed at impact.
+    const float remaining = std::max(0.0F, 1.0F - std::abs(overscroll_offset) / physics.maximum_overscroll);
+    velocity_ = overscroll_offset == 0.0F ? speed : speed * physics.overscroll_resistance * remaining * remaining;
+  }
+  gesture_momentum_ = gesture;
+  // An impact already occurred in the current frame. Integrate the spring on the very next frame.
+  previous_timestamp_.reset();
+  if (overscroll_offset == 0.0F && node.ui_window) previous_timestamp_ = node.ui_window->Now();
+  mode_ = Mode::OverscrollSettlement;
+  NotifyScrollNodeActivity(node, axis, ScrollSource::Overscroll, ScrollPhase::Begin, 0.0F);
+  return true;
+}
+
 ScrollMotionFrameResult ScrollMotion::Advance(MountedNode& node, Axis axis, const FrameInfo& frame) {
-  if (mode_ == Mode::OverscrollSettlement) {
-    if (!node.interaction.enabled || !IsScrollContainer(node)) {
-      Stop(node, axis);
-      return {};
-    }
-    if (frame.reduced_motion) {
-      const float previous = overscroll_offset;
-      overscroll_offset = 0.0F;
-      Reset();
-      NotifyScrollNodeActivity(node, axis, ScrollSource::Overscroll, ScrollPhase::Update, -previous);
-      NotifyScrollNodeActivity(node, axis, ScrollSource::Overscroll, ScrollPhase::End, 0.0F);
-      return {};
-    }
-    if (!previous_timestamp_.has_value()) {
-      previous_timestamp_ = frame.timestamp;
-      return {.needs_frame = true};
-    }
-    const double elapsed = std::clamp(frame.timestamp - *previous_timestamp_, 0.0, 0.25);
-    previous_timestamp_ = frame.timestamp;
-    if (elapsed <= 0.0) {
-      return {.needs_frame = true};
-    }
-    const ScrollPhysics& physics = ResolveScrollPhysics(node);
+  if (mode_ == Mode::Idle) return {};
+  if (!node.interaction.enabled || !IsScrollContainer(node)) {
+    Stop(node, axis);
+    return {};
+  }
+  const auto& physics = ResolveScrollPhysics(node);
+  const bool settling = mode_ == Mode::OverscrollSettlement;
+  if (frame.reduced_motion || (settling ? physics.overscroll == OverscrollMode::Disabled : !physics.fling_enabled)) {
+    Stop(node, axis, ScrollPhase::End);
+    return {};
+  }
+  const double elapsed = std::clamp(frame.timestamp - previous_timestamp_.value_or(frame.timestamp), 0.0, 0.25);
+  previous_timestamp_ = frame.timestamp;
+  if (elapsed <= 0.0) return {.needs_frame = true};
+
+  if (settling) {
     const float previous = overscroll_offset;
-    const float decay = std::exp(-physics.overscroll_settle_rate * static_cast<float>(elapsed));
-    overscroll_offset = previous * decay;
-    if (std::abs(overscroll_offset) < 0.1F) {
-      overscroll_offset = 0.0F;
-      Reset();
-      NotifyScrollNodeActivity(node, axis, ScrollSource::Overscroll, ScrollPhase::Update, -previous);
-      NotifyScrollNodeActivity(node, axis, ScrollSource::Overscroll, ScrollPhase::End, 0.0F);
+    const float rate = physics.overscroll_settle_rate;
+    if (physics.overscroll == OverscrollMode::Bounce) {
+      const auto [position, speed] = EvaluateSpring({rate * rate, 1.0F}, previous, 0.0F, velocity_, elapsed);
+      overscroll_offset = std::clamp(position, -physics.maximum_overscroll, physics.maximum_overscroll);
+      velocity_ = position == overscroll_offset ? speed : 0.0F;
+      if (previous * overscroll_offset < 0.0F) {
+        overscroll_offset = 0.0F;
+        velocity_ = 0.0F;
+      }
+    } else {
+      overscroll_offset *= std::exp(-rate * static_cast<float>(elapsed));
+      velocity_ = 0.0F;
+    }
+    if (std::abs(overscroll_offset) < 0.1F && std::abs(velocity_) < 1.0F) {
+      overscroll_offset = previous;
+      Stop(node, axis, ScrollPhase::End);
       return {};
     }
     NotifyScrollNodeActivity(node, axis, ScrollSource::Overscroll, ScrollPhase::Update, overscroll_offset - previous);
     return {.needs_frame = true};
   }
-  if (mode_ != Mode::Momentum) {
-    return {};
-  }
-  if (frame.reduced_motion) {
-    Stop(node, axis, ScrollPhase::End);
-    return {};
-  }
-  const ScrollPhysics& physics = ResolveScrollPhysics(node);
-  if (!physics.fling_enabled) {
-    Stop(node, axis, ScrollPhase::End);
-    return {};
-  }
+
   const float stop_velocity = physics.minimum_fling_velocity * 0.3F;
-  if (!node.interaction.enabled || !IsScrollContainer(node)) {
-    Stop(node, axis);
-    return {};
-  }
-  if (!previous_timestamp_.has_value()) {
-    previous_timestamp_ = frame.timestamp;
-    return {
-        .needs_frame = true,
-        .transfer_velocity = std::nullopt,
+  float delta;
+  float next_velocity;
+  bool finished;
+  float start_fraction = 0.0F;
+  if (spline_duration_ > 0.0F) {
+    const auto& positions = SplinePositions();
+    const auto position = [&](float time) {
+      const float sample = time / spline_duration_ * spline_samples;
+      const int index = std::min(static_cast<int>(sample), spline_samples - 1);
+      return std::lerp(positions[index], positions[index + 1], sample - index);
     };
+    start_fraction = position(spline_elapsed_);
+    spline_elapsed_ = std::min(spline_elapsed_ + static_cast<float>(elapsed), spline_duration_);
+    const float end_fraction = position(spline_elapsed_);
+    delta = (end_fraction - start_fraction) * spline_distance_;
+    // The spline reaches rest in finite time. Raising the launch threshold must not truncate its tail.
+    finished = spline_elapsed_ == spline_duration_;
+    next_velocity = delta / static_cast<float>(elapsed);
+  } else {
+    next_velocity = velocity_ * std::exp(-decay_rate_ * static_cast<float>(elapsed));
+    delta = (velocity_ - next_velocity) / decay_rate_;
+    finished = std::abs(next_velocity) < stop_velocity;
   }
 
-  const double elapsed = std::clamp(frame.timestamp - *previous_timestamp_, 0.0, 0.25);
-  previous_timestamp_ = frame.timestamp;
-  if (elapsed <= 0.0) {
-    return {
-        .needs_frame = true,
-        .transfer_velocity = std::nullopt,
-    };
-  }
-
-  const float decay = std::exp(-physics.deceleration_rate * static_cast<float>(elapsed));
-  const float next_velocity = velocity_ * decay;
-  const float delta = (velocity_ - next_velocity) / physics.deceleration_rate;
   const float consumed = ScrollNodeBy(node, axis, delta, ScrollSource::Momentum);
-  if (std::abs(consumed - delta) > scroll_consumption_epsilon) {
-    const float available_velocity = velocity_ - physics.deceleration_rate * consumed;
+  if (std::abs(consumed - delta) > scroll_consumption_epsilon && !CanScrollNode(node, axis, delta)) {
+    float available_velocity;
+    if (spline_duration_ > 0.0F) {
+      const auto& positions = SplinePositions();
+      const float hit = start_fraction + consumed / spline_distance_;
+      const auto upper = std::lower_bound(positions.begin() + 1, positions.end(), hit);
+      const float slope = upper == positions.end() ? 0.0F : (*upper - *(upper - 1)) * spline_samples;
+      available_velocity = slope * spline_distance_ / spline_duration_;
+    } else {
+      available_velocity = velocity_ - decay_rate_ * consumed;
+    }
     const float transfer_velocity = ApplyPostFling(node, axis, velocity_ - available_velocity, available_velocity);
     Reset();
     NotifyScrollNodeActivity(node, axis, ScrollSource::Momentum, ScrollPhase::End, 0.0F);
-    if (std::abs(transfer_velocity) >= stop_velocity) {
-      return {
-          .needs_frame = false,
-          .transfer_velocity = transfer_velocity,
-      };
-    }
+    if (std::abs(transfer_velocity) >= stop_velocity) return {.transfer_velocity = transfer_velocity};
     return {};
   }
-  if (std::abs(next_velocity) < stop_velocity) {
+  if (finished) {
     HUXERUI_DISCARD(ApplyPostFling(node, axis, velocity_, 0.0F));
     Reset();
     NotifyScrollNodeActivity(node, axis, ScrollSource::Momentum, ScrollPhase::End, 0.0F);
     return {};
   }
   velocity_ = next_velocity;
-  return {
-      .needs_frame = true,
-      .transfer_velocity = std::nullopt,
-  };
+  return {.needs_frame = true};
 }
 
 namespace {
@@ -767,14 +790,16 @@ bool AdvanceMountedNodeFrameImpl(MountedNode& node, const FrameInfo& frame,
         continue;
       }
       const float velocity = *result.transfer_velocity;
+      bool transferred = false;
       for (std::size_t index = scroll_ancestors.size(); index > 1; --index) {
         MountedNode& ancestor = *scroll_ancestors[index - 2];
         if (AllowsScrollSource(ancestor, ScrollSource::Momentum) && CanScrollNode(ancestor, axis, velocity) &&
             ancestor.scroll_state->Motion(axis).StartMomentum(ancestor, axis, velocity, gesture)) {
-          needs_frame = true;
+          transferred = true;
           break;
         }
       }
+      if (transferred || motion.StartOverscrollSettlement(node, axis, velocity, gesture)) needs_frame = true;
     }
     scroll_ancestors.pop_back();
   }
@@ -829,44 +854,40 @@ void BeginScrollActivity(MountedNode& node, Axis axis, ScrollSource source,
   NotifyScrollNodeActivity(node, axis, source, ScrollPhase::Begin, 0.0F);
 }
 
-float ConsumeExistingOverscroll(MountedNode& node, Axis axis, float available,
-                                std::vector<std::uint64_t>* activity_nodes) {
-  const float current = node.scroll_state->Motion(axis).overscroll_offset;
-  if (current == 0.0F || available == 0.0F || std::signbit(current) == std::signbit(available)) {
+float ApplyDragOverscroll(MountedNode& node, Axis axis, float available, bool reversing,
+                          std::vector<std::uint64_t>* activity_nodes) {
+  float& offset = node.scroll_state->Motion(axis).overscroll_offset;
+  if (reversing) {
+    if (offset == 0.0F || available == 0.0F || std::signbit(offset) == std::signbit(available)) return 0.0F;
+  } else if (!CanOverscrollNode(node, axis, available)) {
     return 0.0F;
   }
-  const float resistance = ResolveScrollPhysics(node).overscroll_resistance;
-  const float requested_change = available * resistance;
-  const float applied_change = std::abs(requested_change) <= std::abs(current) ? requested_change : -current;
-  const float consumed = applied_change / resistance;
-  BeginScrollActivity(node, axis, ScrollSource::Drag, activity_nodes);
-  node.scroll_state->Motion(axis).overscroll_offset += applied_change;
-  if (std::abs(node.scroll_state->Motion(axis).overscroll_offset) < scroll_consumption_epsilon) {
-    node.scroll_state->Motion(axis).overscroll_offset = 0.0F;
-  }
-  NotifyScrollNodeActivity(node, axis, ScrollSource::Drag, ScrollPhase::Update, applied_change);
-  return consumed;
-}
 
-float ApplyTerminalOverscroll(MountedNode& node, Axis axis, float available,
-                              std::vector<std::uint64_t>* activity_nodes) {
-  const ScrollPhysics& physics = ResolveScrollPhysics(node);
-  if (!CanOverscrollNode(node, axis, available)) {
-    return 0.0F;
+  const auto& physics = ResolveScrollPhysics(node);
+  const float limit = physics.maximum_overscroll;
+  const float resistance = physics.overscroll_resistance;
+  float consumed = available;
+  float next;
+  if (physics.overscroll == OverscrollMode::Bounce) {
+    // Recover finger travel before adding the next delta. Splitting or reversing a drag must
+    // produce the same displacement regardless of the platform's event coalescing.
+    const float distance = offset / (resistance * std::max(1.0F - std::abs(offset) / limit, 1.0e-6F));
+    if (reversing && std::abs(available) >= std::abs(distance)) consumed = -distance;
+    const float pull = (distance + consumed) * resistance;
+    next = pull / (1.0F + std::abs(pull) / limit);
+  } else {
+    const float factor = reversing ? resistance : resistance * std::max(0.15F, 1.0F - std::abs(offset) / limit);
+    next = std::clamp(offset + available * factor, -limit, limit);
+    if (reversing && std::signbit(next) != std::signbit(offset)) next = 0.0F;
+    consumed = (next - offset) / factor;
   }
-  const float current = node.scroll_state->Motion(axis).overscroll_offset;
-  const float extent_fraction = std::clamp(std::abs(current) / physics.maximum_overscroll, 0.0F, 1.0F);
-  const float resistance = physics.overscroll_resistance * std::max(0.15F, 1.0F - extent_fraction);
-  const float requested = available * resistance;
-  const float next = std::clamp(current + requested, -physics.maximum_overscroll, physics.maximum_overscroll);
-  const float applied = next - current;
-  if (applied == 0.0F) {
-    return 0.0F;
-  }
+  if (reversing && std::abs(next) < scroll_consumption_epsilon) next = 0.0F;
+  const float applied = next - offset;
+  if (applied == 0.0F) return 0.0F;
   BeginScrollActivity(node, axis, ScrollSource::Drag, activity_nodes);
-  node.scroll_state->Motion(axis).overscroll_offset = next;
+  offset = next;
   NotifyScrollNodeActivity(node, axis, ScrollSource::Drag, ScrollPhase::Update, applied);
-  return applied / resistance;
+  return consumed;
 }
 
 } // namespace
@@ -884,7 +905,7 @@ float ApplyScrollTransaction(std::span<MountedNode* const> route, Axis axis, flo
 
   if (allow_overscroll) {
     for (MountedNode* candidate : candidates) {
-      const float consumed = ConsumeExistingOverscroll(*candidate, axis, remaining, direct_activity_nodes);
+      const float consumed = ApplyDragOverscroll(*candidate, axis, remaining, true, direct_activity_nodes);
       if (consumed != 0.0F) {
         remaining -= consumed;
       }
@@ -935,7 +956,7 @@ float ApplyScrollTransaction(std::span<MountedNode* const> route, Axis axis, flo
       return CanOverscrollNode(*node, axis, remaining);
     });
     if (terminal != candidates.end()) {
-      remaining -= ApplyTerminalOverscroll(**terminal, axis, remaining, direct_activity_nodes);
+      remaining -= ApplyDragOverscroll(**terminal, axis, remaining, false, direct_activity_nodes);
     }
   }
 
@@ -979,6 +1000,20 @@ void CancelGestureMomentum(MountedNode& root) {
 } // namespace huxerui::detail
 
 namespace huxerui {
+
+ScrollDecay::ScrollDecay(Model model, float parameter) : model_(model), parameter_(parameter) {
+  if (!std::isfinite(parameter) || parameter <= 0.0F) {
+    throw std::invalid_argument("HuxerUI scroll decay rate or friction must be finite and positive");
+  }
+}
+
+ScrollDecay ScrollDecay::Exponential(float rate) {
+  return {Model::Exponential, rate};
+}
+
+ScrollDecay ScrollDecay::Spline(float friction) {
+  return {Model::Spline, friction};
+}
 
 ScrollController::ScrollController(float initial_offset) {
   if (!std::isfinite(initial_offset) || initial_offset < 0.0F) {

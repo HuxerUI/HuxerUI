@@ -579,7 +579,9 @@ public final class HuxerUIView extends ViewGroup {
             application = HuxerUIApplication.initialize(getContext(), startupApplicationActivation, true);
             application.attach(this);
             updateWindowLifecycle();
-            nativeHandle = nativeCreate(this, windowLifecycleState.nativeValue);
+            ViewConfiguration config = ViewConfiguration.get(getContext());
+            nativeHandle = nativeCreate(this, windowLifecycleState.nativeValue, ViewConfiguration.getScrollFriction(),
+                    config.getScaledMinimumFlingVelocity() / density, config.getScaledMaximumFlingVelocity() / density);
             if (applicationAlreadyRunning && startupApplicationActivation != null) {
                 application.dispatchActivation(startupApplicationActivation);
             }
@@ -2894,7 +2896,8 @@ public final class HuxerUIView extends ViewGroup {
         if (application != null) application.dispatchActivation(activation);
     }
 
-    private static native long nativeCreate(HuxerUIView view, int lifecycleState);
+    private static native long nativeCreate(HuxerUIView view, int lifecycleState, float friction,
+            float minimumFlingVelocity, float maximumFlingVelocity);
     /**
      * Publishes native attachment activity without changing the application's aggregate lifecycle.
      * @param handle Original native UiWindow handle.

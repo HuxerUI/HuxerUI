@@ -59,7 +59,7 @@ The current frame's final transform is ready in `NodeExtension::PrepareGeometry`
 
 ## Scrolling
 
-`ScrollView`, `VirtualList`, and `VirtualGrid` need a bounded viewport and scroll vertically by default (use `.ScrollAxis(Axis::Horizontal)` for horizontal). Attach `.With(ScrollBar())` (or `ScrollBar{style}`) for a visible indicator. Avoid accidental same-axis nested scrolling.
+`ScrollView`, `VirtualList`, and `VirtualGrid` need a bounded viewport and scroll vertically by default (use `.ScrollAxis(Axis::Horizontal)` for horizontal). Attach `.With(ScrollBar())` (or `ScrollBar{style}`) for a visible indicator. Avoid accidental same-axis nested scrolling. `ScrollPhysics` overrides only specified fields. For example, `.With(ScrollPhysics{.overscroll = OverscrollMode::Disabled})` preserves platform fling decay.
 
 - `UseScrollController([initial_offset])` creates a retained `ScrollController` attached via `.Controller(...)` (or `.Controller(Axis, controller)` on two-axis `ScrollView` / `VirtualLayout::EnableBothAxes()`). `ScrollTo`, `ScrollBy`, and `ScrollToItem` (with `ScrollAlignment::{Start, Center, End}`) return `bool` (check for disconnected controller or unresolved item). Inspect live state via `IsConnected()`, `Metrics()` (`ScrollMetrics`: `axis`, `offset`, `maximum_offset`, `viewport_extent`, `content_extent`), `Offset()`, `MaxOffset()`, `ViewportExtent()`, and `ContentExtent()`. Observe scroll lifecycle events (`ScrollActivity`: `source`, `phase`, `axis`, `delta`, `metrics`) via scroll event handlers.
 - Dynamic virtual items: attach stable `.Key(...)` to stateful items, pass fixed extents only when actually fixed (otherwise estimated extents), and let the virtual layout own item lifetime.

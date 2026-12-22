@@ -1168,14 +1168,18 @@ public:
     return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
   }
 
+  GestureSettings GestureDefaults() const noexcept override {
+    return MacGestureDefaults();
+  }
+
+  ScrollPhysics ScrollDefaults() const noexcept override {
+    return {.decay = ScrollDecay::Exponential(2.002F)};
+  }
+
   void SetPointerCursor(PointerCursorKind kind) override {
     if (view_ != nil) {
       [view_ setHuxerUIPointerCursor:MacPointerCursor(kind)];
     }
-  }
-
-  GestureSettings GestureDefaults() const noexcept override {
-    return MacGestureDefaults();
   }
 
   bool UsesSystemMenuBar() const noexcept override { return activatable_; }

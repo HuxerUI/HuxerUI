@@ -2,6 +2,7 @@
 #include "internal_access.h"
 
 #include <algorithm>
+#include <any>
 #include <array>
 #include <cmath>
 #include <concepts>
@@ -266,24 +267,7 @@ ScrollBar CompileScrollBar(
   return ScrollBar{style};
 }
 
-void ApplyScrollPhysics(detail::ViewSpec& spec, const ScrollPhysics& physics) {
-  detail::ValidateScrollPhysics(physics);
-  spec.layout_values.insert_or_assign(typeid(ScrollPhysics), detail::MakeErasedLayoutValue(physics));
-}
-
 } // namespace
-
-const detail::ModifierDescriptor& ScrollPhysics::Descriptor() {
-  static const detail::ModifierDescriptor descriptor{
-      [](detail::ViewSpec& spec,
-         detail::ModifierSpec& modifier,
-         const std::shared_ptr<const Environment>&,
-         detail::AppResources&) { ApplyScrollPhysics(spec, *static_cast<const ScrollPhysics*>(modifier.value.get())); },
-      nullptr,
-      nullptr,
-  };
-  return descriptor;
-}
 
 const detail::ModifierDescriptor& ScrollBar::Descriptor() {
   static const detail::ModifierDescriptor descriptor{
@@ -303,6 +287,55 @@ const detail::ModifierDescriptor& ScrollBar::Descriptor() {
       },
       false,
       detail::ErasedEqualsFor<ScrollBar>(),
+  };
+  return descriptor;
+}
+
+namespace {
+
+void ApplyScrollOverrides(auto& result, const ScrollPhysics& fields) {
+  if (fields.fling_enabled) result.fling_enabled = *fields.fling_enabled;
+  if (fields.decay) result.decay = *fields.decay;
+  if (fields.minimum_fling_velocity) result.minimum_fling_velocity = *fields.minimum_fling_velocity;
+  if (fields.maximum_fling_velocity) result.maximum_fling_velocity = *fields.maximum_fling_velocity;
+  if (fields.overscroll) result.overscroll = *fields.overscroll;
+  if (fields.overscroll_resistance) result.overscroll_resistance = *fields.overscroll_resistance;
+  if (fields.maximum_overscroll) result.maximum_overscroll = *fields.maximum_overscroll;
+  if (fields.overscroll_settle_rate) result.overscroll_settle_rate = *fields.overscroll_settle_rate;
+}
+
+void ApplyScrollPhysics(detail::ViewSpec& spec, const ScrollPhysics& physics) {
+  auto [it, inserted] = spec.layout_values.try_emplace(typeid(ScrollPhysics));
+  if (inserted) {
+    it->second = detail::MakeErasedLayoutValue(physics);
+  } else {
+    ApplyScrollOverrides(std::any_cast<ScrollPhysics&>(it->second.value), physics);
+  }
+}
+
+} // namespace
+
+detail::ResolvedScrollPhysics detail::ResolvedScrollPhysics::With(const ScrollPhysics& overrides) const {
+  auto result = *this;
+  ApplyScrollOverrides(result, overrides);
+  const auto positive = [](float value) { return std::isfinite(value) && value > 0.0F; };
+  if (!positive(result.minimum_fling_velocity) || !positive(result.maximum_fling_velocity) ||
+      result.minimum_fling_velocity > result.maximum_fling_velocity || !positive(result.overscroll_resistance) ||
+      result.overscroll_resistance > 1.0F || !positive(result.maximum_overscroll) ||
+      !positive(result.overscroll_settle_rate)) {
+    throw std::invalid_argument("HuxerUI scroll physics values must be finite and valid");
+  }
+  return result;
+}
+
+const detail::ModifierDescriptor& ScrollPhysics::Descriptor() {
+  static const detail::ModifierDescriptor descriptor{
+      [](detail::ViewSpec& spec,
+         detail::ModifierSpec& modifier,
+         const std::shared_ptr<const Environment>&,
+         detail::AppResources&) { ApplyScrollPhysics(spec, *static_cast<const ScrollPhysics*>(modifier.value.get())); },
+      nullptr,
+      nullptr,
   };
   return descriptor;
 }

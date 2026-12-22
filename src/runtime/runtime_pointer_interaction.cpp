@@ -1778,8 +1778,8 @@ bool detail::PointerInteraction::FinishDragScroll(ScrollRecognitionState& scroll
   for (std::uint64_t identity : std::exchange(scroll.active_nodes[ScrollAxisIndex(axis)], {})) {
     if (auto* node = FindNode(*runtime_state_.mounted_root_, identity); node && IsScrollContainer(*node)) {
       NotifyScrollNodeActivity(*node, axis, ScrollSource::Drag, phase, 0.0F, velocity);
-      if (node->scroll_state->Supports(axis)) {
-        settling |= node->scroll_state->Motion(axis).StartOverscrollSettlement(*node, axis);
+      if (node->scroll_state->Supports(axis) && node->scroll_state->Motion(axis).overscroll_offset != 0.0F) {
+        settling |= node->scroll_state->Motion(axis).StartOverscrollSettlement(*node, axis, velocity);
       }
     }
   }
