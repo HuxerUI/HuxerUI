@@ -80,7 +80,7 @@ TEST_CASE("HuxerUICliWebDiagnosisUsesTheSelectedSdkArchiveVersion") {
   const ScopedEnvironmentVariable scoped_home("HOME", user_root.string());
   const ScopedEnvironmentVariable scoped_xdg("XDG_DATA_HOME", user_root.string());
   const ScopedEnvironmentVariable scoped_appdata("LOCALAPPDATA", user_root.string());
-  const ScopedEnvironmentVariable scoped_emsdk("EMSDK", "");
+  const ScopedEnvironmentVariable scoped_emsdk("EMSDK", (temporary.Path() / "no-emsdk").string());
   const ScopedPath scoped_path(bin_directory);
 
   const auto archive = temporary.Path() / "sdk/share/huxerui/platform/web/emscripten-6.0.13/libhuxerui.a";
@@ -91,21 +91,34 @@ TEST_CASE("HuxerUICliWebDiagnosisUsesTheSelectedSdkArchiveVersion") {
   const PlatformDriver* web = FindPlatformDriver("web");
   REQUIRE(web != nullptr);
 
-  WriteStubTool(bin_directory, "emcc", "emcc (Emscripten gcc/clang-like replacement) 7.0.5");
+  WriteStubTool(bin_directory, "emcc", "emcc (Emscripten gcc/clang-like replacement) 6.0.12");
   WriteStubTool(bin_directory, "emcmake", "emcmake");
-  const auto mismatched = web->DiagnoseEnvironment(request);
-  const auto mismatched_compiler = std::ranges::find(mismatched, std::string_view{"emcc"}, &EnvironmentDiagnostic::id);
-  REQUIRE(mismatched_compiler != mismatched.end());
-  REQUIRE(mismatched_compiler->required_version == "6.0.13");
-  REQUIRE(mismatched_compiler->host_toolchain);
-  REQUIRE(mismatched_compiler->status == EnvironmentDiagnosticStatus::Missing);
-  REQUIRE(mismatched_compiler->detail.find("found 7.0.5; this SDK requires 6.0.13") != std::string::npos);
-  REQUIRE_THROWS_WITH(web->ResolveEnvironment(request),
-                      Catch::Matchers::ContainsSubstring("the selected HuxerUI SDK requires Emscripten 6.0.13"));
-  const auto actions = web->PlanSetup(mismatched, request);
+  const auto outdated = web->DiagnoseEnvironment(request);
+  const auto outdated_compiler = std::ranges::find(outdated, std::string_view{"emcc"}, &EnvironmentDiagnostic::id);
+  REQUIRE(outdated_compiler != outdated.end());
+  REQUIRE(outdated_compiler->required_version == "6.0.13");
+  REQUIRE(outdated_compiler->host_toolchain);
+  REQUIRE(outdated_compiler->status == EnvironmentDiagnosticStatus::Missing);
+  REQUIRE(outdated_compiler->detail.find("requires 6.0.13 or later") != std::string::npos);
+  REQUIRE_THROWS_WITH(
+      web->ResolveEnvironment(request),
+      Catch::Matchers::ContainsSubstring("the selected HuxerUI SDK requires Emscripten 6.0.13 or later"));
+  const auto actions = web->PlanSetup(outdated, request);
   const auto install_action = std::ranges::find(actions, std::string_view{"install_emscripten"}, &SetupAction::id);
   REQUIRE(install_action != actions.end());
   REQUIRE(install_action->description == "Install and activate Emscripten 6.0.13");
+
+  WriteStubTool(bin_directory, "emcc", "emcc (Emscripten gcc/clang-like replacement) 7.0.5");
+  const auto newer = web->DiagnoseEnvironment(request);
+  const auto newer_compiler = std::ranges::find(newer, std::string_view{"emcc"}, &EnvironmentDiagnostic::id);
+  REQUIRE(newer_compiler != newer.end());
+  REQUIRE(newer_compiler->required_version == "6.0.13");
+  REQUIRE(newer_compiler->host_toolchain);
+  REQUIRE(newer_compiler->status == EnvironmentDiagnosticStatus::Ready);
+  REQUIRE(newer_compiler->version == "7.0.5");
+  REQUIRE(newer_compiler->detail.find("SDK archive built with 6.0.13") != std::string::npos);
+  REQUIRE(web->PlanSetup(newer, request).empty());
+  REQUIRE_NOTHROW(web->ResolveEnvironment(request));
 
   WriteStubTool(bin_directory, "emcc", "emcc (Emscripten gcc/clang-like replacement) 6.0.13");
   const auto matched = web->DiagnoseEnvironment(request);
@@ -113,6 +126,7 @@ TEST_CASE("HuxerUICliWebDiagnosisUsesTheSelectedSdkArchiveVersion") {
   REQUIRE(matched_compiler != matched.end());
   REQUIRE(matched_compiler->status == EnvironmentDiagnosticStatus::Ready);
   REQUIRE(matched_compiler->version == "6.0.13");
+  REQUIRE(matched_compiler->detail.find("SDK archive built with") == std::string::npos);
   REQUIRE(web->PlanSetup(matched, request).empty());
   REQUIRE_NOTHROW(web->ResolveEnvironment(request));
 }
@@ -127,7 +141,7 @@ TEST_CASE("HuxerUICliWebSourceModeAcceptsMinimumOrNewerEmscripten") {
   const ScopedEnvironmentVariable scoped_home("HOME", user_root.string());
   const ScopedEnvironmentVariable scoped_xdg("XDG_DATA_HOME", user_root.string());
   const ScopedEnvironmentVariable scoped_appdata("LOCALAPPDATA", user_root.string());
-  const ScopedEnvironmentVariable scoped_emsdk("EMSDK", "");
+  const ScopedEnvironmentVariable scoped_emsdk("EMSDK", (temporary.Path() / "no-emsdk").string());
   const ScopedPath scoped_path(bin_directory);
 
   const PlatformDriver* web = FindPlatformDriver("web");
