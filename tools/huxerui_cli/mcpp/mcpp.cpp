@@ -253,6 +253,22 @@ std::string PackageFormat(std::string_view platform, std::string_view requested)
                            "; no other format is produced in its place");
 }
 
+std::vector<ProcessCommand> PreparePackCommands(const CommandOptions& options, std::string_view format) {
+  if (options.platform != "windows" || format != "setup" ||
+      !std::filesystem::is_regular_file(options.project_root / "platform/windows/package/mcpp.toml.in")) {
+    return {};
+  }
+  // Configure first so the installer uses the framework resolved by this application.
+  ProcessCommand configure = BuildCommand(options);
+  configure.arguments.emplace_back("--configure-only");
+  ProcessCommand stage{"mcpp", {"pack", "--pkg-format", "dir", "--output", "installer-stage"},
+                       options.project_root / ".huxerui/installer"};
+  if (options.profile == "debug") {
+    stage.arguments.emplace_back("--dev");
+  }
+  return {std::move(configure), std::move(stage)};
+}
+
 ProcessCommand PackCommand(const CommandOptions& options, std::string_view format) {
   std::vector<std::string> arguments{"pack", "--pkg-format", std::string(format), "--message-format", "json"};
   const std::vector<std::string> targets = TargetArguments(options);

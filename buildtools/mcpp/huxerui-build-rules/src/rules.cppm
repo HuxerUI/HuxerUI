@@ -1103,6 +1103,141 @@ inline std::vector<mcpp::dist::apk::library> android_library_contributions(const
     return out;
 }
 
+// WiX harvests the whole directory. Keep mcpp's package metadata out of the MSI and use
+// the shell's basename for both the shortcut target and its adjacent resource directory.
+inline void stage_windows_application(const std::filesystem::path& source, const std::filesystem::path& destination,
+                                      const std::string& program, const std::string& target) {
+    namespace fs = std::filesystem;
+    auto files = mcpp::dist::wix::staged_files_for(source.string(), program);
+    files.emplace_back((source / (program + ".exe")).string(), target + ".exe");
+    const std::string resources = program + ".resources/";
+    fs::remove_all(destination);
+    for (const auto& [path, name] : files) {
+        if (name == "mcpp-package.json") continue;
+        if (name.starts_with("../"))
+            throw std::runtime_error("HuxerUI Windows package file escapes its stage: " + path);
+        const auto file = destination / (name.starts_with(resources) ? target + name.substr(program.size()) : name);
+        fs::create_directories(file.parent_path());
+        std::error_code error;
+        fs::create_hard_link(path, file, error);
+        if (error) fs::copy_file(path, file);
+    }
+}
+
+inline bool submit_windows_setup(mcpp::dist::wix::options& installer, const std::string& id,
+                                 const std::filesystem::path& shell, const std::filesystem::path& stage) {
+    namespace wix = mcpp::dist::wix;
+    namespace fs = std::filesystem;
+    const auto version = wix::msi_version_from(mcpp::package_version());
+    if (id.empty() || !version.ok) {
+        std::cerr << "HuxerUI Windows setup requires an application id and a numeric version\n";
+        return false;
+    }
+    const fs::path app = mcpp::pack_stage_dir();
+    const fs::path out = installer.out_dir;
+    const fs::path icon = shell.parent_path() / "app.ico";
+    // The installer manifest and both WiX templates receive the same target name at shell creation.
+    detail::json_value package;
+    const auto metadata = detail::read_text(stage / "mcpp-package.json");
+    const auto target = detail::json_reader(metadata).parse(package) ? package.string_at("name") : std::string{};
+    if (target.empty() || fs::path(target).has_parent_path() || app.empty() || out.empty()) {
+        std::cerr << "HuxerUI Windows setup requires a staged installer. Run huxerui package windows.\n";
+        return false;
+    }
+    const auto bootstrapper = target + "-Installer";
+    const auto exe = stage / (bootstrapper + ".exe");
+    // WiX can harvest an empty directory without failing. Require the staged program before binding it.
+    for (const auto& path : {app / (installer.target + ".exe"), icon, exe, stage / "mbanative.dll",
+                             stage / (bootstrapper + ".resources/huxerui/resources.bin")}) {
+        if (!fs::is_regular_file(path)) {
+            std::cerr << "HuxerUI Windows setup is missing " << path << "\n";
+            return false;
+        }
+    }
+    const std::vector<std::pair<std::string, std::string>> tokens{
+        {"HUXERUI_WINDOWS_PROJECT_VERSION", version.text},
+        {"HUXERUI_WINDOWS_MSI_UPGRADE_CODE", installer.upgrade_code},
+        {"HUXERUI_WINDOWS_BUNDLE_UPGRADE_CODE", sources::name_uuid(detail::uuid_namespace, id + ".bundle")},
+    };
+    const auto render = [&](const std::string& name, std::string& output) {
+        const fs::path source = shell / (name + ".in");
+        mcpp::rerun_if_changed(source.string().c_str());
+        output = (out / name).string();
+        std::string error;
+        const auto xml = sources::render_at_tokens(detail::read_text(source), tokens, error);
+        if (xml.empty() || !wix::write_if_different(output, xml)) {
+            std::cerr << "HuxerUI cannot render " << source << ": " << error << "\n";
+            return false;
+        }
+        return true;
+    };
+    if (!render("Package.wxs", installer.wxs) || !render("Bundle.wxs", installer.bundle_wxs)) return false;
+
+    // Burn references the same payload group as the CMake shell. Its inputs live outside the MSI.
+    const auto payloads = out / "installer-payloads.wxs";
+    std::string xml = "<Wix xmlns=\"http://wixtoolset.org/schemas/v4/wxs\"><Fragment>\n"
+                      "<PayloadGroup Id=\"HuxerUIInstallerPayloads\">\n";
+    installer.inputs = {icon.string(), (app / (installer.target + ".exe")).string()};
+    installer.bundle_inputs = {exe.string(), icon.string(), payloads.string()};
+    for (auto [source, name] : wix::staged_files_for(stage.string(), bootstrapper)) {
+        if (name == "mcpp-package.json") continue;
+        std::ranges::replace(name, '/', '\\');
+        xml += "<Payload SourceFile=\"" + wix::xml_escape(source) + "\" Name=\"" + wix::xml_escape(name) + "\" />\n";
+        installer.bundle_inputs.push_back(source);
+    }
+    if (!wix::write_if_different(payloads.string(), xml + "</PayloadGroup></Fragment></Wix>\n")) {
+        std::cerr << "HuxerUI cannot write " << payloads << "\n";
+        return false;
+    }
+
+    installer.output = (out / (target + ".msi")).string();
+    auto plan = wix::plan_for(installer);
+    if (!plan) return true;
+    const auto application = out / "wix-application";
+    stage_windows_application(app, application, installer.target, target);
+    const auto project = "Project=" + shell.parent_path().string();
+    plan.argv.insert(plan.argv.end(), {"-bindpath", project, "-bindpath", "Application=" + application.string()});
+    plan.bundle_argv.insert(plan.bundle_argv.end(), {payloads.string(), "-bindpath", project,
+        "-bindpath", "Installer=" + stage.string(), "-bindpath", "Package=" + out.string()});
+    return wix::submit(plan);
+}
+
+inline bool plan_windows_installer(mcpp::dist::wix::options& installer, const std::string& id) {
+    namespace fs = std::filesystem;
+    const std::string_view format = mcpp::pack_format();
+
+    const fs::path root = mcpp::manifest_dir();
+    const fs::path shell = root / "platform/windows/package";
+    const fs::path manifest = shell / "mcpp.toml.in";
+    mcpp::rerun_if_changed_glob("platform/windows/package/mcpp.toml.in");
+    if (!fs::is_regular_file(manifest) || (!format.empty() && format != "setup"))
+        return mcpp::dist::wix::generate(installer);
+
+    const fs::path project = root / ".huxerui/installer";
+    if (format == "setup") {
+        mcpp::provides_pack_format("setup");
+        return submit_windows_setup(installer, id, shell, project / "target/dist/installer-stage");
+    }
+
+    // Resolve the installer's SDK from the application graph, including registry and local path dependencies.
+    const fs::path build = shell / "build.mcpp";
+    mcpp::rerun_if_changed(manifest.string().c_str());
+    mcpp::rerun_if_changed(build.string().c_str());
+    std::string error;
+    const auto dependency = detail::json_escape(fs::weakly_canonical(sdk_root()).generic_string());
+    const auto package = sources::render_at_tokens(detail::read_text(manifest),
+        {{"HUXERUI_HOME", dependency}, {"HUXERUI_WINDOWS_PROJECT_VERSION", mcpp::package_version()}}, error);
+    if (!error.empty() || package.empty() || !fs::is_regular_file(build)) {
+        std::cerr << "HuxerUI cannot configure the Windows installer in " << shell << ": " << error << "\n";
+        return false;
+    }
+    detail::write_if_changed(project / "mcpp.toml", package);
+    detail::write_if_changed(project / "build.mcpp", detail::read_text(build));
+    mcpp::rerun_if_changed((project / "mcpp.toml").string().c_str());
+    mcpp::rerun_if_changed((project / "build.mcpp").string().c_str());
+    return mcpp::dist::wix::generate(installer);
+}
+
 inline bool plan_packages(const options& opt, const std::string& program, const project_graph& graph) {
     const std::string_view os = mcpp::target_os();
     const bool android = std::string_view(mcpp::target_env()) == "android";
@@ -1146,7 +1281,7 @@ inline bool plan_packages(const options& opt, const std::string& program, const 
         installer.product_name = app.name;
         installer.manufacturer = maker;
         installer.upgrade_code = upgrade_code;
-        ok = mcpp::dist::wix::generate(installer) && ok;
+        ok = plan_windows_installer(installer, app.id) && ok;
     } else if (os == "macos" || os == "ios") {
         mcpp::dist::apple::options bundle;
         bundle.target    = program;

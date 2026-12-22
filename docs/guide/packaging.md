@@ -28,7 +28,7 @@ For mcpp projects, `huxerui package <platform>` invokes `mcpp pack` via the offi
 | Platform | Default | Other formats (`mcpp pack --pkg-format`) |
 | --- | --- | --- |
 | Linux | AppImage (`--format deb` / `--format rpm`) | `deb`, `rpm` |
-| Windows | Burn setup executable chaining the MSI | `msi` |
+| Windows | Burn setup executable with the [HuxerUI installer](#custom-windows-installer-interface) for new projects | `msi` |
 | macOS | DMG containing the app bundle | `app` |
 | Web | HTML entry, JS module, WebAssembly, preloaded resources | |
 | Android | Debug-signed APK | `aab` |
@@ -42,7 +42,7 @@ name = "My App"
 id   = "com.example.myapp"
 ```
 
-Compared to CMake packages, mcpp packages use WiX's standard bootstrapper UI on Windows, install DEB/RPM payloads under `/opt/<name>` with xlings-resolved GTK libraries by default, and build Android APKs/AABs without a Gradle project by generating the Application and Activity classes directly.
+mcpp installs DEB/RPM payloads under `/opt/<name>` with xlings-resolved GTK libraries by default and builds Android APKs/AABs without a Gradle project by generating the Application and Activity classes directly.
 
 ### Linux system packages with mcpp
 
@@ -264,6 +264,8 @@ Test the same AppImage on a second distribution with only the required desktop r
 Windows shells include an editable HuxerUI installer under `platform/windows/package/` (`Bundle.wxs.in`, `Package.wxs.in`, `resources/strings/common.properties`, `src/app.cpp`, `src/main.cpp`). Customize `src/app.cpp` and locale `.properties` catalogs with ordinary HuxerUI components (the native folder picker uses Windows localization and Burn owns engine messages), and edit the WiX templates for MSI/bundle metadata while keeping installation, elevation, rollback, repair, and uninstall in Burn. The default UI lets users pick an install path and opt into a desktop shortcut; the Start menu shortcut is always installed, and taskbar pinning belongs in your running app's UI.
 
 The generated installer uses [Huxer Design](themes-and-presentation.md) by default. To change its theme independently of your app, edit `InstallerPage()` in `platform/windows/package/src/app.cpp`.
+
+For mcpp, `huxerui package windows` builds the installer from `platform/windows/package/mcpp.toml.in` using the application's resolved HuxerUI dependency. Projects without that template keep the standard WiX interface. Use `mcpp pack --pkg-format msi` to build only the application MSI.
 
 The Windows-only `<huxerui/windows/installer.h>` header exposes one root-owned installer session (use it only in the installer target, never in the main app executable):
 

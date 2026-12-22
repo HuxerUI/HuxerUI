@@ -1,0 +1,18 @@
+# The application build resolves the framework and writes this package under .huxerui/installer.
+[package]
+name = "@TARGET_NAME@"
+version = "@HUXERUI_WINDOWS_PROJECT_VERSION@"
+standard = "c++23"
+
+[dependencies]
+huxerui = { path = "@HUXERUI_HOME@", features = ["windows-installer"] }
+
+[targets.@TARGET_NAME@-Installer]
+kind = "bin"
+main = "../../platform/windows/package/src/main.cpp"
+windows_subsystem = "windows"
+windows_entry = "wWinMain"
+
+[build]
+sources = []
+defines = ["UNICODE", "_UNICODE", "NOMINMAX", "WIN32_LEAN_AND_MEAN"]

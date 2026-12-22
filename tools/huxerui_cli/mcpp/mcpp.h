@@ -85,6 +85,9 @@ std::filesystem::path ParseLaunchProgram(std::string_view output);
 /// @throws std::runtime_error for a platform mcpp has no package format for.
 std::string PackageFormat(std::string_view platform, std::string_view requested);
 
+/// Commands that prepare separate programs required by a package before the final pack.
+std::vector<ProcessCommand> PreparePackCommands(const CommandOptions& options, std::string_view format);
+
 /// The `mcpp pack` command that writes a platform's distributable and reports it as JSON on standard output.
 ProcessCommand PackCommand(const CommandOptions& options, std::string_view format);
 

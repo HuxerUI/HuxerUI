@@ -172,6 +172,10 @@ jobs:
         working-directory: buildtools/mcpp/huxerui-tests
         run: mcpp test
 
+      - name: Test the optional UI testing module from a consumer
+        working-directory: buildtools/mcpp/testing-consumer
+        run: mcpp test --features huxerui/testing
+
       - name: Pack the library and check its shape
         shell: bash
         run: |

@@ -4,6 +4,8 @@
 
 ## Link and create a fixture
 
+With an mcpp source dependency named `huxerui`, use `import std;` and `import huxerui.testing;` in the test and run `mcpp test --features huxerui/testing`. Use the dependency key from your manifest before `/testing`. The [counter test](../../buildtools/mcpp/testing-consumer/tests/counter.cpp) exercises a complete click and state update.
+
 Include `<huxerui/testing/ui_test.h>` (not included by `<huxerui/huxerui.h>`). From source, set `HUXERUI_BUILD_TESTING_LIBRARY=ON` and link `HuxerUI::testing`; from an installed SDK containing the testing component:
 
 ```cmake

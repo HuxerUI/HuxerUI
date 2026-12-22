@@ -15,12 +15,13 @@ HuxerUI supports [mcpp](https://github.com/mcpp-community/mcpp) alongside CMake 
 ```text
 mcpp.toml                        framework package manifest
 build.mcpp                       framework build program
-modules/huxerui.cppm             generated, committed C++20 module interface
+modules/                         generated core and optional module interfaces
 buildtools/mcpp/
   huxerui-build-rules/           `import huxerui.rules;` (not a workspace member; compiles only in build programs)
   huxerui-source-select/         shared source/header scanner
   huxerui-tools/                 `huxerui-build-check` and `huxerui-module-gen`
   huxerui-tests/                 unit test suite built against mcpp framework
+  testing-consumer/              downstream windowless UI test
   examples/                      mcpp example applications
 templates/                       `mcpp new --template` packages (app, navigation, library)
 tools/codegen/mcpp.toml          `hcg` host tool package
@@ -45,6 +46,8 @@ Rules watch the manifest, headers, and `modules/` directory. Authors expose sele
 ## Module surface and macros
 
 `modules/huxerui.cppm` includes the public headers in its global module fragment and re-exports their names so `import huxerui;` and `#include <huxerui/huxerui.h>` refer to the same entities with identical linkage. `huxerui-module-gen` generates it and `huxerui-module-gen --check` enforces freshness in CI; `huxerui-build-check` verifies source, define, and platform-library parity between CMake and mcpp.
+
+The `testing` and `windows-installer` features add their implementation sources and generated interfaces only to builds that request them. Both interfaces re-export `huxerui`. The parity check compares the testing sources against `HuxerUI::testing` in CMake.
 
 Module units calling `UseState()`, `View`, or `Layout` must write `import std;` because those templates instantiate `typeid` in the caller, global module fragment includes do not propagate to importers, and `-include` cannot precede `module;`. Every HuxerUI mcpp package sets `standard = "c++23"` because `huxerui.rules` imports `mcpp:plugins` (C++23) and mcpp's clang-on-Windows path requires C++23 for `import std;` ([mcpp#603](https://github.com/mcpp-community/mcpp/issues/603); `[toolchain] windows = "msvc@system"` is blocked by [mcpp#604](https://github.com/mcpp-community/mcpp/issues/604)). CMake keeps its C++20 floor.
 
@@ -79,6 +82,8 @@ On **macOS**, `platform/macos/*.mm` is listed in the manifest (not in default gl
 | iOS | `app` | Name, identifier |
 | Web | `web` | Rendered `platform/web/index.html.in` and icons |
 | Android | `apk`, `aab` | Identifier (required), label, generated `Application` and `org.huxerui.HuxerUIActivity` shell |
+
+For a Windows shell with `platform/windows/package/mcpp.toml.in`, the CLI configures the app first to resolve the SDK, then stages the separate `windows-installer` package under `.huxerui/installer` with `mcpp pack --pkg-format dir --output installer-stage`. The mcpp rules supply the bind paths and installer payload group expected by the shared WiX templates. They stage the application executable and its resources under the shell's target name so the installed shortcuts resolve. Burn carries the installer separately from the application MSI. Shells without the manifest template use the standard WiX interface.
 
 For distribution-linked Linux packages, run `mcpp pack --sysroot path:/ --mode system --pkg-format deb` (or `rpm`) with runtime packages in `.package.depends` so host GTK is linked and omitted from `/opt/<name>/lib/`.
 

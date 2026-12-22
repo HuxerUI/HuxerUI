@@ -777,15 +777,22 @@ def resource_digests(root: Path) -> set[str]:
 
 
 def bundled_msi(setup: Path, project: Path, work: Path, timeout: float) -> Path:
-    """The MSI a WiX setup executable carries, extracted with the WiX on the path or the one the package used."""
+    """Check the generated shell's installer UI and return the application MSI from the same bundle."""
     wix = shutil.which("wix") or next((str(path) for path in sorted((project / ".huxerui").rglob("wix.exe"))
                                        if path.is_file()), None)
     if wix is None:
-        raise Unavailable("the setup executable publishes no MSI beside it, and no WiX is available to extract it")
+        wix = next((str(root / "wix.exe") for module in ADAPTERS.values()
+                    for root in getattr(module, "tool_search_roots", lambda: [])() if (root / "wix.exe").is_file()), None)
+    if wix is None:
+        raise Unavailable("no WiX is available to extract the setup executable")
     extracted = work / "setup-payloads"
+    ui = extracted / "ui"
     shutil.rmtree(extracted, ignore_errors=True)
-    subprocess.run([wix, "burn", "extract", str(setup), "-o", str(extracted)], capture_output=True, timeout=timeout,
-                   check=True)
+    subprocess.run([wix, "burn", "extract", str(setup), "-o", str(extracted), "-oba", str(ui)],
+                   capture_output=True, timeout=timeout, check=True)
+    if not (ui / "mbanative.dll").is_file() or not any(
+            (exe.with_suffix(".resources") / "huxerui/resources.bin").is_file() for exe in ui.glob("*.exe")):
+        raise RuntimeError(f"the setup executable lacks the HuxerUI installer or its resources: {setup}")
     # Burn names extracted payloads by their identifiers; a payload is an MSI when it is a compound document.
     for path in sorted(extracted.rglob("*")):
         if not path.is_file():
@@ -849,10 +856,11 @@ def packaged_resources(kind: str, dist: Path, project: Path, work: Path, timeout
         subprocess.run(["dpkg-deb", "-x", str(artifact), str(unpacked)], capture_output=True, timeout=timeout, check=True)
     elif kind in ("msi", "setup"):
         if kind == "setup":
-            published = next(iter(sorted(dist.glob("*.msi"))), None)
-            artifact = published or bundled_msi(artifact, project, work, timeout)
+            artifact = bundled_msi(artifact, project, work, timeout)
         subprocess.run(["msiexec", "/a", str(artifact), "/qn", f"TARGETDIR={unpacked}"], capture_output=True,
                        timeout=timeout, check=True)
+        if any(unpacked.rglob("mbanative.dll")):
+            raise RuntimeError(f"the application MSI contains the installer runtime: {artifact}")
     elif kind == "dmg":
         mount = work / "mount"
         mount.mkdir(exist_ok=True)

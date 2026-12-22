@@ -25,7 +25,8 @@ On native Linux builds, `--sysroot path:/` and `--sysroot glibc@system` select t
 | --- | --- |
 | `huxerui-build-rules/` | `huxerui.rules`, the module a consumer's `build.mcpp` imports. |
 | `huxerui-source-select/` | Pure helper logic (globbing, composable pre-filtering, header scanning) split out for `mcpp test`. |
-| `huxerui-tools/` | `huxerui-build-check` (CMake/mcpp parity checker) and `huxerui-module-gen` (generates `modules/huxerui.cppm`). |
+| `huxerui-tools/` | `huxerui-build-check` (CMake/mcpp parity checker) and `huxerui-module-gen` (generates the interfaces in `modules/`). |
+| `testing-consumer/` | Windowless UI test using `import huxerui.testing;` and `mcpp test --features huxerui/testing`. |
 
 Outside this directory, `../../modules/huxerui.cppm` is the generated C++20 module interface, `../../tools/{codegen,resource_compiler}/mcpp.toml` expose `hcg` and `hrc` as mcpp packages, and root `mcpp.toml` and `build.mcpp` define the framework package, Linux dependencies, and built-in resource header generation.
 

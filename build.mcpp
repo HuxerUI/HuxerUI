@@ -1,11 +1,7 @@
 // HuxerUI's own build program.
 //
-// Two jobs, and deliberately no third:
-//
-//   1. Linux platform dependencies, resolved from xlings payloads by default
-//      or from the host's pkg-config when building against the host sysroot.
-//   2. The builtin resource header, which 11 of this project's translation
-//      units #include and which therefore cannot be deferred to a consumer.
+// Resolves platform dependencies and generates the builtin resource header
+// needed by the framework's own translation units.
 //
 // There is NO composable codegen here: `grep -r '[[huxerui::composable]]' src/
 // platform/` finds nothing. huxerui_enable_codegen() is called only from
@@ -177,10 +173,34 @@ bool probe(std::string_view module_spec, const std::string& libdir,
     return true;
 }
 
+bool configure_windows_installer() {
+    if (std::string_view(mcpp::target_os()) != "windows" || std::string_view(mcpp::target_arch()) != "x86_64" ||
+        std::string_view(mcpp::target_env()) != "msvc") {
+        std::cerr << "HuxerUI windows-installer requires Windows x64 with the MSVC ABI\n";
+        return false;
+    }
+    const std::filesystem::path wix = mcpp::xpkg_request("xim", "wix");
+    if (mcpp::xpkg_pending()) return true;
+    if (wix.empty()) {
+        std::cerr << "HuxerUI windows-installer requires the xim:wix SDK\n";
+        return false;
+    }
+    for (const auto& sdk : {wix / "bootstrapper/build/native", wix / "dutil/build/native"}) {
+        mcpp::include_dir((sdk / "include").string().c_str());
+        mcpp::link_search((sdk / "v14/x64").string().c_str());
+    }
+    for (const char* lib : {"balutil", "dutil", "version", "msi", "shlwapi", "wininet", "rpcrt4",
+                            "comctl32", "wintrust"})
+        mcpp::link_lib(lib);
+    mcpp::deploy((wix / "bootstrapper/runtimes/win-x64/native/mbanative.dll").string().c_str(), ".");
+    return true;
+}
+
 } // namespace
 
 int main() {
     if (!huxerui::rules::builtin_resources()) return 1;
+    if (mcpp::has_feature("windows-installer") && !configure_windows_installer()) return 1;
 
     if (std::string_view(mcpp::target_os()) == "emscripten") {
         // The link interface of cmake/platform/Web.cmake for an application.

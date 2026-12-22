@@ -2656,6 +2656,7 @@ int RunMcppPackage(const Project& project, BuildOptions& options, const std::fil
     }
     const std::string format = mcpp::PackageFormat(platform->Id(), options.package_format.value_or(""));
     mcpp_options.platform = platform->Id();
+    ExecuteCommands(mcpp::PreparePackCommands(mcpp_options, format), output, {});
     const ProcessCommand command = mcpp::PackCommand(mcpp_options, format);
     console.Step(output, "Packaging " + std::string(platform->Id()) + " (" + options.profile + ", " + format +
                              ") with mcpp");

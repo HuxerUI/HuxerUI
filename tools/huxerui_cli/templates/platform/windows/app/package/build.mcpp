@@ -1,0 +1,10 @@
+import mcpp;
+import huxerui.rules;
+
+int main() {
+    return huxerui::rules::configure({
+        .sources = {"../../platform/windows/package/src/app.cpp"},
+        .resources = "../../platform/windows/package/resources",
+        .resource_namespace = "installer",
+    }) ? 0 : 1;
+}

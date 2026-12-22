@@ -29,8 +29,9 @@ def add_arguments(group) -> None:
 
 
 def tool_search_roots() -> list[Path]:
-    """Toolchain packages mcpp installed, such as the Android NDK, which carry an ELF reader."""
-    return sorted((Path.home() / ".mcpp" / "registry" / "data" / "xpkgs").glob("xim-x-android-ndk/*"))
+    """Directories containing the Android NDK and WiX tools installed by mcpp."""
+    packages = Path.home() / ".mcpp" / "registry" / "data" / "xpkgs"
+    return sorted(packages.glob("xim-x-android-ndk/*")) + sorted(packages.glob("xim-x-wix/*/tool/tools/*/any"))
 
 
 def run_build(command: list[str], project: Path) -> dict:

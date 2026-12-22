@@ -83,6 +83,25 @@ TEST_CASE("HuxerUICliCreatesMcppPackCommands") {
                                                       "--dev"});
 }
 
+TEST_CASE("HuxerUICliStagesMcppInstallerOnlyForSetupWithAnInstallerTemplate") {
+  using namespace huxerui::cli::mcpp;
+  TemporaryDirectory temporary;
+  CommandOptions options{temporary.Path(), "windows", "release", "release-size", {"huxerui/profiling"}};
+  REQUIRE(PreparePackCommands(options, "setup").empty());
+  const auto package = temporary.Path() / "platform/windows/package";
+  std::filesystem::create_directories(package);
+  std::ofstream(package / "mcpp.toml.in") << "[package]\n";
+  REQUIRE(PreparePackCommands(options, "msi").empty());
+  const auto commands = PreparePackCommands(options, "setup");
+  REQUIRE(commands.size() == 2);
+  REQUIRE(commands.front().arguments.back() == "--configure-only");
+  REQUIRE(commands.back().working_directory == temporary.Path() / ".huxerui/installer");
+  REQUIRE(commands.back().arguments ==
+          std::vector<std::string>{"pack", "--pkg-format", "dir", "--output", "installer-stage"});
+  options.platform = "linux";
+  REQUIRE(PreparePackCommands(options, "appimage").empty());
+}
+
 TEST_CASE("HuxerUICliReadsMcppPackResults") {
   const std::string envelope = R"({
  "data": {

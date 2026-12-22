@@ -56,6 +56,28 @@ TEST_CASE("HuxerUICliCreatesWindowsPlatformShell") {
   REQUIRE(Read(project / "platform/windows/app.ico").starts_with(std::string("\0\0\1\0", 4)));
 }
 
+TEST_CASE("HuxerUICliAddsTheSameWindowsInstallerToNewAndExistingMcppApps") {
+  for (const bool direct : {true, false}) {
+    TemporaryDirectory temporary;
+    const auto project = temporary.Path() / "Sample-App";
+    REQUIRE(Invoke(temporary.Path(), {"create", "app", "Sample-App", "--build-system", "mcpp", "--platform",
+                                      direct ? "windows" : "linux", "--agent", "none"}).result == 0);
+    if (!direct) {
+      REQUIRE(Invoke(project, {"platform", "add", "windows"}).result == 0);
+    }
+    const auto package = project / "platform/windows/package";
+    REQUIRE(std::filesystem::is_regular_file(package / "build.mcpp"));
+    const auto manifest = Read(package / "mcpp.toml.in");
+    REQUIRE(manifest.find("@HUXERUI_HOME@") != std::string::npos);
+    REQUIRE(manifest.find("[targets.sample_app-Installer]") != std::string::npos);
+    const auto bundle = Read(package / "Bundle.wxs.in");
+    REQUIRE(bundle.find("!(bindpath.Installer)\\sample_app-Installer.exe") != std::string::npos);
+    REQUIRE(Read(package / "Package.wxs.in").find("[INSTALLFOLDER]sample_app.exe") != std::string::npos);
+    REQUIRE(manifest.find("features = [\"windows-installer\"]") != std::string::npos);
+    REQUIRE(Read(project / "mcpp.toml").find("windows-installer") == std::string::npos);
+  }
+}
+
 TEST_CASE("HuxerUICliCreatesStableWindowsBuildCommands") {
   TemporaryDirectory temporary;
   const huxerui::cli::PlatformDriver* windows = huxerui::cli::FindPlatformDriver("windows");
