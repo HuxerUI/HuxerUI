@@ -369,7 +369,7 @@ struct DirectoryCopySummary {
   bool operator==(const DirectoryCopySummary&) const = default;
 };
 
-/// @brief A retained access capability for a file or directory supplied by a picker or platform activation.
+/// @brief A retained access capability for a file or directory supplied by a picker, drop, or platform activation.
 /// Unlike File, this value retains access and does not require a local path. AsFile() explicitly exposes a known
 /// local path when available; document providers and browser handles may have none. Metadata is a creation-time
 /// snapshot; later operations can fail if the entry changes, a provider becomes unavailable, or permission is revoked.

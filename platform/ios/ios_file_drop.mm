@@ -21,7 +21,7 @@ namespace {
 
 NSString* FileRepresentationType(NSItemProvider* provider) {
   if ([provider hasItemConformingToTypeIdentifier:UTTypeFolder.identifier]) {
-    return nil;
+    return UTTypeFolder.identifier;
   }
   for (NSString* identifier in provider.registeredTypeIdentifiers) {
     UTType* type = [UTType typeWithIdentifier:identifier];
@@ -64,7 +64,7 @@ public:
     NSItemProvider* provider = items_[files_.size()].itemProvider;
     NSString* type = FileRepresentationType(provider);
     if (type == nil) {
-      Fail({IoErrorCode::Unsupported, "HuxerUI dropped item has no ordinary file representation"});
+      Fail({IoErrorCode::Unsupported, "HuxerUI dropped item has no file or directory representation"});
       return;
     }
     const std::weak_ptr<IosDropPreparation> weak = shared_from_this();
@@ -76,7 +76,11 @@ public:
       }
       auto result = std::make_shared<IoResult<FileReference>>(
           IoError{IoErrorCode::Io, "HuxerUI could not retain the iOS dropped file"});
-      if (error == nil && url != nil && url.isFileURL) {
+      if (error == nil && !in_place && [type isEqualToString:UTTypeFolder.identifier]) {
+        // Security-scoped access cannot extend the lifetime of a provider's temporary directory.
+        *result = IoResult<FileReference>(
+            IoError{IoErrorCode::Unsupported, "HuxerUI dropped directories require in-place access"});
+      } else if (error == nil && url != nil && url.isFileURL) {
         try {
           // Temporary provider URLs must be secured while this callback still owns their readable lifetime.
           *result =

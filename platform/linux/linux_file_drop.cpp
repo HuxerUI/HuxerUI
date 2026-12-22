@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -96,10 +97,10 @@ private:
             if (*canceled) {
               return IoResult<std::vector<FileReference>>(std::move(files));
             }
-            auto reference = MakeLinuxFileReference(path, false, false);
+            auto reference = MakeLinuxFileReference(path, std::nullopt, false);
             if (!reference) {
               return IoResult<std::vector<FileReference>>(
-                  IoError{IoErrorCode::Io, "HuxerUI could not retain every GTK dropped ordinary file"});
+                  IoError{IoErrorCode::Io, "HuxerUI could not retain every GTK dropped entry"});
             }
             files.push_back(std::move(*reference));
           }

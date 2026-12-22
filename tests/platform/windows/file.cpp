@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -85,6 +86,23 @@ TEST_CASE("Win32AppDirectoriesAreCreatedAndProtected") {
   REQUIRE_FALSE(directories.temporary_directory.DeleteRecursively());
   REQUIRE_FALSE(File(Utf8Path(local_app_data / L"sample")).DeleteRecursively());
   REQUIRE_FALSE(File(Utf8Path(local_app_data / L"SAMPLE")).DeleteRecursively());
+}
+
+TEST_CASE("Win32DropRetainsReadOnlyDirectoriesWithoutRelaxingFileSelection") {
+  TemporaryDirectory temporary;
+  const auto& folder = temporary.Path();
+  REQUIRE(File(Utf8Path(folder / L"note.txt")).WriteString("note"));
+  REQUIRE_FALSE(detail::MakeWin32FileReference(folder.native()));
+  auto dropped = detail::MakeWin32FileReference(folder.native(), std::nullopt, false);
+  REQUIRE(dropped);
+  REQUIRE(dropped->Type() == FileType::Directory);
+  REQUIRE_FALSE(dropped->CanWrite());
+  auto children = dropped->ListChildren();
+  dropped.reset();
+  REQUIRE(children.Succeeded());
+  REQUIRE(children->size() == 1);
+  REQUIRE_FALSE(children->front().CanWrite());
+  REQUIRE(children->front().ReadString().Value() == "note");
 }
 
 TEST_CASE("Win32FilePickerTransportPublishesPlatformCapabilities") {

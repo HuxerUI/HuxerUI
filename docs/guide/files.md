@@ -198,19 +198,33 @@ co_return result.saved;
 
 ## Receiving dropped files
 
-Attach `FileDropTarget` (`<huxerui/file_drop.h>`) with `.With(...)` and handle `FileDropEvents`:
+Attach `FileDropTarget` (`<huxerui/file_drop.h>`) with `.With(...)`. The default accepts ordinary files. Set `entry_type` to `FileType::Directory` to receive folders alone, or to `std::nullopt` to accept both files and folders in the same drop.
 
 ```cpp
-return Text("Drop images here")
-    .With(FileDropTarget::Accepts({.extensions = {"png", "jpg"}, .content_types = {"image/*"}}))
-    .On<FileDropEvents::Dropped>([](const std::vector<FileReference>& files, const FileDropEvent&) {
-      OpenImages(files);
+return Text("Drop text files or folders here")
+    .With(FileDropTarget::Accepts({
+        .extensions = {"txt", "md"},
+        .content_types = {"text/*"},
+        .entry_type = std::nullopt,
+    }))
+    .On<FileDropEvents::Dropped>([](const std::vector<FileReference>& entries, const FileDropEvent&) {
+      for (const auto& entry : entries) {
+        if (entry.Type() == FileType::Directory) {
+          OpenFolder(entry);
+        } else {
+          OpenTextFile(entry);
+        }
+      }
     });
 ```
 
-The [Files example](../../examples/files/main.cpp) accepts dropped text files and opens a selected file in the editor. Copy the contents of a received read-only `FileReference` to app storage if you need them after the grant expires. `FileDropOptions` takes dotless extensions, MIME patterns (`type/*`, `*/*`), and `allows_multiple` (default `true`); extensions and MIME types are alternatives, matching is ASCII case-insensitive with compound suffixes (`tar.gz`), and directories or mixed valid/invalid batches are rejected atomically. Optional `Accepts(options, predicate)` inspects provisional `FileDropOffer` metadata (keep predicates fast and side-effect-free).
+Every top-level entry must match. `allows_multiple = false` limits the drop to one entry, even when that entry is a folder with many children. For example, use `FileDropTarget::Accepts({.allows_multiple = false, .entry_type = FileType::Directory})` to open one workspace.
 
-`Entered`, `Moved`, and `Exited` drive hover UI on the UI thread; dropping emits `Exited` immediately, followed by `Dropped` or `Failed` (carrying `IoError` and drop-time coordinates) once preparation completes (unmounting cancels pending delivery). Always keep a picker fallback for keyboard, touch, and unsupported hosts. See [External file drop](../design/drag-and-drop.md#native-access).
+Dotless extensions (including compound suffixes such as `tar.gz`) and MIME patterns (`image/*`, `*/*`) are alternatives with ASCII case-insensitive matching. They apply only to top-level files. A directory-only target with either filter, or a target requesting `FileType::Other`, throws `std::invalid_argument` at construction.
+
+Use `Entered`, `Moved`, and `Exited` for hover feedback. The optional predicate in `Accepts(options, predicate)` receives provisional `FileDropOffer` metadata and must stay fast and free of side effects. Release ends hover immediately. After preparation, the UI thread receives either `Dropped` for the whole batch or `Failed` with an `IoError` and the drop coordinates. Unmounting cancels pending delivery.
+
+Copy a read-only `FileReference` to keep it past the callback. The [Files example](../../examples/files/main.cpp) calls `ListChildrenAsync()` when a folder is expanded. Dropping a folder does not import its contents or persist access. Keep a picker action available for keyboard and touch users and for sources unable to grant directory access. See [Native access](../design/drag-and-drop.md#native-access).
 
 ## Copying directory contents
 

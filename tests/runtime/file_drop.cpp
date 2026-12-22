@@ -148,7 +148,7 @@ constexpr Point drop_point{75.0F, 40.0F};
 
 } // namespace
 
-TEST_CASE("File drop validates extension and MIME configuration before mounting") {
+TEST_CASE("File drop validates entry types and file filters before mounting") {
   for (const auto& extension : std::vector<std::string>{"", ".png", "*.png", "a/b", "a\\b", "a;b", "a?b",
                                                       std::string("a\0b", 3)}) {
     REQUIRE_THROWS_AS(FileDropTarget::Accepts({.extensions = {extension}}), std::invalid_argument);
@@ -157,6 +157,12 @@ TEST_CASE("File drop validates extension and MIME configuration before mounting"
     REQUIRE_THROWS_AS(FileDropTarget::Accepts({.content_types = {mime}}), std::invalid_argument);
   }
   REQUIRE_NOTHROW(FileDropTarget::Accepts({.extensions = {"tar.gz"}, .content_types = {"IMAGE/*", "*/*"}}));
+  REQUIRE_THROWS_AS(FileDropTarget::Accepts({.entry_type = FileType::Other}), std::invalid_argument);
+  REQUIRE_THROWS_AS(FileDropTarget::Accepts({.extensions = {"md"}, .entry_type = FileType::Directory}),
+                    std::invalid_argument);
+  REQUIRE_THROWS_AS(FileDropTarget::Accepts({.content_types = {"*/*"}, .entry_type = FileType::Directory},
+                                            [](const FileDropOffer&) { return true; }),
+                    std::invalid_argument);
 }
 
 TEST_CASE_METHOD(FileDropFixture, "File drop final filters use suffix or MIME matching and reject whole batches") {
@@ -187,8 +193,31 @@ TEST_CASE_METHOD(FileDropFixture, "File drop final filters use suffix or MIME ma
     files = {DroppedFile("folder", {}, FileType::Directory)};
     error = IoErrorCode::IsDirectory;
   }
-  SECTION("other item kinds are rejected") {
-    options = {};
+  SECTION("a directory counts as one entry") {
+    options = {.allows_multiple = false, .entry_type = FileType::Directory};
+    files = {DroppedFile("项目", {}, FileType::Directory)};
+  }
+  SECTION("directory-only targets reject a mixed batch") {
+    options = {.entry_type = FileType::Directory};
+    files = {DroppedFile("folder", {}, FileType::Directory), DroppedFile()};
+    error = IoErrorCode::NotDirectory;
+  }
+  SECTION("mixed targets apply suffix and MIME filters only to ordinary files") {
+    options.entry_type = std::nullopt;
+    files = {DroppedFile("folder", {}, FileType::Directory), DroppedFile("archive.tar.gz", {}), DroppedFile()};
+  }
+  SECTION("one mismatched file also rejects the directory") {
+    options.entry_type = std::nullopt;
+    files = {DroppedFile("folder", {}, FileType::Directory), DroppedFile("notes.txt", "text/plain")};
+    error = IoErrorCode::Unsupported;
+  }
+  SECTION("single-entry targets reject a file and directory together") {
+    options = {.allows_multiple = false, .entry_type = std::nullopt};
+    files = {DroppedFile(), DroppedFile("folder", {}, FileType::Directory)};
+    error = IoErrorCode::Unsupported;
+  }
+  SECTION("unrestricted entry type still excludes other kinds") {
+    options = {.entry_type = std::nullopt};
     files = {DroppedFile("pipe", {}, FileType::Other)};
     error = IoErrorCode::Unsupported;
   }
@@ -222,6 +251,7 @@ TEST_CASE_METHOD(FileDropFixture, "File drop final filters use suffix or MIME ma
     REQUIRE(received_files.size() == files.size());
     for (std::size_t index = 0; index < files.size(); ++index) {
       REQUIRE(received_files[index].Name() == files[index].Name());
+      REQUIRE(received_files[index].Type() == files[index].Type());
     }
     REQUIRE(file_drop_events.back() == "dropped 0");
   }
@@ -295,7 +325,7 @@ TEST_CASE_METHOD(FileDropFixture, "File drop freezes acceptance and position but
   REQUIRE(runtime.CoreRuntime().HandleFileDragEntered(1, {}, drop_point));
   REQUIRE(runtime.CoreRuntime().HandleFileDrop(1, {}, drop_point, source.Source()));
   file_drop_handler = 1;
-  file_drop_options = FileDropOptions{.extensions = {"txt"}};
+  file_drop_options = FileDropOptions{.entry_type = FileType::Directory};
   file_drop_translation = Point{40.0F, 15.0F};
   file_drop_enabled = false;
   runtime.BuildFrame();

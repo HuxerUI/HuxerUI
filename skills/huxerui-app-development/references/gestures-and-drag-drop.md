@@ -57,13 +57,14 @@ Bind `ViewEvents::PointerIntercept` (`Event<bool(const PointerEvent&)>`) only fo
 
 ## External file reception
 
-Use `FileDropTarget` (`<huxerui/file_drop.h>`) for files dragged from other apps—not `DropTarget::Accepts<FileReference>()`:
+Use `FileDropTarget` (`<huxerui/file_drop.h>`) for files and directories dragged from other apps.
 
 - Attach `.With(FileDropTarget::Accepts(options[, predicate]))` and bind `FileDropEvents::{Entered, Moved, Exited, Dropped, Failed}`—every callback receives a trailing `const FileDropEvent&` (`position`, `window_position`):
   - `Entered` / `Moved` / `Exited`: `(const FileDropOffer&, const FileDropEvent&)`
   - `Dropped`: `(const std::vector<FileReference>&, const FileDropEvent&)`
   - `Failed`: `(const IoError&, const FileDropEvent&)`
-- `FileDropOptions` (`extensions`, `content_types`, `allows_multiple`) treats suffixes and MIME types as alternatives (case-insensitive ASCII, compound suffixes, MIME wildcards; empty accepts any ordinary file). Validates the whole batch (rejects directories, empty batches, partial matches, or multi-file when `allows_multiple = false`).
+- `FileDropOptions::entry_type` defaults to `FileType::File`. Use `.entry_type = FileType::Directory` for folders alone or `.entry_type = std::nullopt` for mixed drops. Inspect `FileReference::Type()` and enumerate folders on demand with `ListChildrenAsync()`.
+- The whole batch must match. `allows_multiple = false` permits one top-level entry. `extensions` and `content_types` are alternatives for top-level files only. Omit both on directory-only targets. Descendants need their own application-side filtering.
 - Optional predicate receives `FileDropOffer` (`item_count`, `content_types`; provisional, quick, no I/O or permission calls).
 - Physical drop emits `Exited` before deferred `Dropped` or `Failed`; copy `FileReference`s to retain access. Unmount cancels pending delivery; coordinates reflect the physical drop point.
-- Copy-only, read-only references (see [resources-files-network.md](resources-files-network.md#references-and-local-paths)). `PlatformView` owns its drops. Android requires API 24 and a host lease (`HuxerUIActivity` wires it; custom hosts use `HuxerUIView.setFileDropPermissionRequester`). Provide a `FilePicker` fallback.
+- Copy-only, read-only references (see [resources-files-network.md](resources-files-network.md#references-and-local-paths)). `PlatformView` owns its drops. Android requires API 24 and a host lease (`HuxerUIActivity` wires it; custom hosts use `HuxerUIView.setFileDropPermissionRequester`). Keep a `FilePicker` fallback, especially `OpenDirectoryAsync()` when a source cannot grant continued access to a directory.

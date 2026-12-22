@@ -84,11 +84,17 @@ bool AcceptsFileDropOffer(const FileDropOptions& options, const FileDropOffer& o
 
 std::optional<IoError> ValidateDroppedFiles(const FileDropOptions& options, const std::vector<FileReference>& files) {
   if (files.empty() || (!options.allows_multiple && files.size() != 1)) {
-    return IoError{IoErrorCode::Unsupported, "HuxerUI file drop contains a disallowed number of files"};
+    return IoError{IoErrorCode::Unsupported, "HuxerUI file drop contains a disallowed number of entries"};
   }
   for (const FileReference& file : files) {
     if (file.Type() == FileType::Directory) {
-      return IoError{IoErrorCode::IsDirectory, "HuxerUI file drop does not accept directories"};
+      if (options.entry_type == FileType::File) {
+        return IoError{IoErrorCode::IsDirectory, "HuxerUI file drop does not accept directories"};
+      }
+      continue;
+    }
+    if (file.Type() == FileType::File && options.entry_type == FileType::Directory) {
+      return IoError{IoErrorCode::NotDirectory, "HuxerUI file drop requires directories"};
     }
     if (file.Type() != FileType::File || !MatchesFile(options, file)) {
       return IoError{IoErrorCode::Unsupported, "HuxerUI file drop does not match the receiving target's filter"};
@@ -149,6 +155,12 @@ const detail::FileDropTargetCapability* NodeExtension::GetFileDropTargetCapabili
 
 FileDropTarget::FileDropTarget(FileDropOptions options, std::function<bool(const FileDropOffer&)> predicate)
     : options_(std::move(options)), predicate_(std::move(predicate)) {
+  if (options_.entry_type && options_.entry_type != FileType::File && options_.entry_type != FileType::Directory) {
+    throw std::invalid_argument("HuxerUI file drop entry type must be File or Directory");
+  }
+  if (options_.entry_type == FileType::Directory && (!options_.extensions.empty() || !options_.content_types.empty())) {
+    throw std::invalid_argument("HuxerUI directory drop cannot filter filename extensions or MIME types");
+  }
   detail::ValidateFileTypeFilter(options_.extensions, options_.content_types);
   if (!predicate_) {
     throw std::invalid_argument("HuxerUI file drop predicate must not be empty");

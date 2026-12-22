@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -196,10 +197,10 @@ FileDropPreparation CaptureFiles(IDataObject* object) {
         if (*canceled) {
           return;
         }
-        auto file = MakeWin32FileReference(path, false);
+        auto file = MakeWin32FileReference(path, std::nullopt, false);
         if (!file) {
           completion(IoResult<std::vector<FileReference>>(
-              IoError{IoErrorCode::Io, "HuxerUI could not retain every dropped ordinary file"}));
+              IoError{IoErrorCode::Io, "HuxerUI could not retain every dropped entry"}));
           return;
         }
         files.push_back(std::move(*file));

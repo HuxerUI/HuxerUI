@@ -1282,7 +1282,8 @@ Task<IoResult<std::vector<FileReference>>> RetainPaths(std::vector<std::wstring>
         const auto code = GetLastError() == ERROR_ACCESS_DENIED ? IoErrorCode::PermissionDenied : IoErrorCode::Io;
         return ClipboardFailure<std::vector<FileReference>>(code);
       }
-      auto file = MakeWin32FileReference(path, false, (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
+      const auto type = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ? FileType::Directory : FileType::File;
+      auto file = MakeWin32FileReference(path, type, false);
       if (!file) return ClipboardFailure<std::vector<FileReference>>(IoErrorCode::Io);
       files.push_back(std::move(*file));
     }

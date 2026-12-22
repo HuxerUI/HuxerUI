@@ -191,24 +191,6 @@ struct PlatformDialogFilter {
   bool configured = false;
 };
 
-std::optional<FileReference> MakeWin32FileReferenceInternal(std::wstring_view platform_path, bool directory = false,
-                                                            bool writable = true) {
-  try {
-    auto file = FileFromPlatformPath(platform_path);
-    if (!file) {
-      return std::nullopt;
-    }
-    auto reference = MakeLocalFileReference(*file, writable, ContentTypeForExtension(file->Extension()));
-    if (reference.Type() != (directory ? FileType::Directory : FileType::File) ||
-        (directory && writable && !reference.CanWrite())) {
-      return std::nullopt;
-    }
-    return reference;
-  } catch (...) {
-    return std::nullopt;
-  }
-}
-
 void ConfigureDialog(IFileDialog* dialog, const PlatformDialogFilter& filter, FILEOPENDIALOGOPTIONS options) {
   FILEOPENDIALOGOPTIONS current = 0;
   if (FAILED(dialog->GetOptions(&current)) || FAILED(dialog->SetOptions(current | options)) ||
@@ -303,7 +285,7 @@ private:
     EnqueueFileOperation([self, paths = std::move(paths), directory, writable] {
       std::vector<FileReference> references;
       for (const auto& path : paths) {
-        auto reference = MakeWin32FileReferenceInternal(path, directory, writable);
+        auto reference = MakeWin32FileReference(path, directory ? FileType::Directory : FileType::File, writable);
         if (!reference) {
           references.clear();
           break;
@@ -522,8 +504,22 @@ private:
 
 } // namespace
 
-std::optional<FileReference> MakeWin32FileReference(std::wstring_view platform_path, bool writable, bool directory) {
-  return MakeWin32FileReferenceInternal(platform_path, directory, writable);
+std::optional<FileReference>
+MakeWin32FileReference(std::wstring_view platform_path, std::optional<FileType> entry_type, bool writable) {
+  try {
+    auto file = FileFromPlatformPath(platform_path);
+    if (!file) {
+      return std::nullopt;
+    }
+    auto reference = MakeLocalFileReference(*file, writable, ContentTypeForExtension(file->Extension()));
+    if ((entry_type && reference.Type() != *entry_type) ||
+        (reference.Type() == FileType::Directory && writable && !reference.CanWrite())) {
+      return std::nullopt;
+    }
+    return reference;
+  } catch (...) {
+    return std::nullopt;
+  }
 }
 
 std::shared_ptr<FilePickerTransport>

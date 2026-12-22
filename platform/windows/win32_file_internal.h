@@ -41,8 +41,9 @@ CreateWin32AppDirectories(std::wstring_view executable_path, std::wstring_view l
 
 AppDirectories CreateWin32AppDirectories();
 
-std::optional<FileReference> MakeWin32FileReference(std::wstring_view platform_path,
-                                                                bool writable = true, bool directory = false);
+std::optional<FileReference> MakeWin32FileReference(
+    std::wstring_view platform_path, std::optional<FileType> entry_type = FileType::File, bool writable = true
+);
 
 std::shared_ptr<FilePickerTransport>
 CreateWin32FilePickerTransport(std::function<HWND()> window_provider, UiThreadDispatcher dispatch_to_ui_thread);

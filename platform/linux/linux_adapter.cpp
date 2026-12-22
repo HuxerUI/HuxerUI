@@ -740,7 +740,8 @@ IoResult<LinuxClipboardFiles> ParseLinuxClipboardFiles(std::string_view text, bo
         const auto code = stat.Error().code;
         return ClipboardFailure<LinuxClipboardFiles>(code == IoErrorCode::NotFound ? IoErrorCode::Io : code);
       }
-      auto file = MakeLinuxFileReference(path, stat.Value().type == FileType::Directory, false);
+      if (stat.Value().type == FileType::Other) return ClipboardFailure<LinuxClipboardFiles>(IoErrorCode::Io);
+      auto file = MakeLinuxFileReference(path, stat.Value().type, false);
       if (!file) return ClipboardFailure<LinuxClipboardFiles>(IoErrorCode::Io);
       references.push_back(std::move(*file));
     } catch (const std::invalid_argument&) {
@@ -2955,7 +2956,7 @@ ApplicationActivation ParseLinuxApplicationActivation(std::span<const std::strin
       if (!stat.Succeeded() || stat.Value().type != FileType::File) {
         return LaunchActivation{};
       }
-      std::optional<FileReference> reference = MakeLinuxFileReference(*file, false, true);
+      std::optional<FileReference> reference = MakeLinuxFileReference(*file);
       if (!reference.has_value()) {
         return LaunchActivation{};
       }

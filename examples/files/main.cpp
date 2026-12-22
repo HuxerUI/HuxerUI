@@ -208,14 +208,18 @@ View FilesContent() {
         }),
       }.With(Spacing(8)),
       Column {
-        Text(hovering ? "Release to browse" : "Drop text files here", TextRole::Label),
+        Text(hovering ? "Release to browse" : "Drop text files or folders here", TextRole::Label),
         // Replacing the root selection unmounts the tree and cancels any pending child listings.
         browser->roots.empty() ? View{} : FileTree(browser, status).Key(browser->roots.front()->id),
       }.With(
           Padding(12), Spacing(8), CrossAlign(CrossAxisAlignment::Stretch), Enabled(!busy),
           Background(theme.colors.surface_container_low), CornerRadius(12),
           Border{hovering ? theme.colors.primary : theme.colors.outline, 1},
-          FileDropTarget::Accepts({.extensions = filter.extensions, .content_types = filter.content_types})
+          FileDropTarget::Accepts({
+              .extensions = filter.extensions,
+              .content_types = filter.content_types,
+              .entry_type = std::nullopt,
+          })
       ).On<FileDropEvents::Entered>([=](const auto&, const auto&) { hovering = true; })
           .On<FileDropEvents::Exited>([=](const auto&, const auto&) { hovering = false; })
           .On<FileDropEvents::Dropped>([=](const auto& files, const auto&) { receive(files); })

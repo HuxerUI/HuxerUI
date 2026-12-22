@@ -281,9 +281,15 @@ TEST_CASE("MacFileDropRetainsReadOnlyReferencesAfterPasteboardAndPreparationRele
     ResetMacFileReferenceState();
     TemporaryDirectory temporary;
     REQUIRE(temporary.Child("dropped.txt").WriteString("payload"));
+    const auto folder = temporary.Child("project");
+    REQUIRE(folder.CreateDirectory());
+    REQUIRE(folder.Child("empty").CreateDirectory());
+    REQUIRE(folder.Child("子目录").CreateDirectory());
+    REQUIRE(folder.Child("子目录").Child("note.txt").WriteString("nested"));
 
     NSPasteboard* pasteboard = [NSPasteboard pasteboardWithUniqueName];
-    const bool written = [pasteboard writeObjects:@[temporary.ChildURL(@"dropped.txt")]];
+    NSArray* urls = @[temporary.ChildURL(@"dropped.txt"), temporary.ChildURL(@"project")];
+    const bool written = [pasteboard writeObjects:urls];
     auto preparation = detail::CaptureMacFileDrop(pasteboard);
     [pasteboard clearContents];
     [pasteboard releaseGlobally];
@@ -299,10 +305,29 @@ TEST_CASE("MacFileDropRetainsReadOnlyReferencesAfterPasteboardAndPreparationRele
     auto result = ready.get();
     cancel = {};
     REQUIRE(result.Succeeded());
-    REQUIRE(result.Value().size() == 1);
+    REQUIRE(result.Value().size() == 2);
     const FileReference reference = result.Value().front();
     REQUIRE(reference.Name() == "dropped.txt");
     REQUIRE_FALSE(reference.CanWrite());
+    REQUIRE(result->back().Type() == FileType::Directory);
+    REQUIRE_FALSE(result->back().CanWrite());
+    auto children = result->back().ListChildren();
+    result->clear();
+    REQUIRE(children.Succeeded());
+    REQUIRE(children->size() == 2);
+    for (const auto& child : children.Value()) {
+      REQUIRE_FALSE(child.CanWrite());
+      auto entries = child.ListChildren();
+      REQUIRE(entries.Succeeded());
+      if (child.Name() == "empty") {
+        REQUIRE(entries->empty());
+      } else {
+        REQUIRE(child.Name() == "子目录");
+        REQUIRE(entries->size() == 1);
+        REQUIRE_FALSE(entries->front().CanWrite());
+        REQUIRE(entries->front().ReadString().Value() == "nested");
+      }
+    }
 
     TestPlatform platform(DispatchToMainQueue);
     UiWindow runtime(MacFileReferenceApp, platform);
