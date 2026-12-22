@@ -3,13 +3,32 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>HuxerUI</title>
+  <link rel="modulepreload" href="./@HUXERUI_WEB_MODULE_FILE@">
+  <title>@HUXERUI_WEB_TITLE@</title>
   <style>
+    :root {
+      color-scheme: light dark;
+      --huxerui-splash-bg: #f8fafc;
+      --huxerui-splash-track: rgba(15, 23, 42, 0.08);
+      --huxerui-splash-error: #ef4444;
+      --huxerui-splash-shadow: drop-shadow(0 10px 22px rgba(15, 23, 42, 0.12));
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --huxerui-splash-bg: #0f141b;
+        --huxerui-splash-track: rgba(248, 250, 252, 0.11);
+        --huxerui-splash-error: #f87171;
+        --huxerui-splash-shadow: drop-shadow(0 12px 26px rgba(0, 0, 0, 0.48));
+      }
+    }
+
     html, body {
       width: 100%;
       height: 100%;
       margin: 0;
       overflow: hidden;
+      background: var(--huxerui-splash-bg);
     }
 
     #huxerui-root {
@@ -17,20 +36,189 @@
       width: 100%;
       height: 100%;
     }
+
+    #huxerui-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--huxerui-splash-bg);
+      transition: opacity 140ms ease-out;
+    }
+
+    #huxerui-splash[data-state="ready"] {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .huxerui-splash-content {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+      opacity: 0;
+      transform: translateY(4px);
+      animation: huxerui-splash-in 180ms ease-out 150ms forwards;
+    }
+
+    #huxerui-splash[data-state="ready"] .huxerui-splash-content {
+      animation-play-state: paused;
+    }
+
+    #huxerui-splash[data-state="error"] .huxerui-splash-content {
+      opacity: 1;
+      transform: none;
+      animation: none;
+    }
+
+    .huxerui-splash-icon {
+      width: 64px;
+      height: 64px;
+      user-select: none;
+      filter: var(--huxerui-splash-shadow);
+    }
+
+    .huxerui-splash-bar {
+      position: relative;
+      width: 104px;
+      height: 3px;
+      border-radius: 999px;
+      background: var(--huxerui-splash-track);
+      overflow: hidden;
+    }
+
+    .huxerui-splash-bar::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      width: 44%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, #38bdf8, #2563eb);
+      will-change: transform;
+      animation: huxerui-splash-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+
+    #huxerui-splash[data-state="error"] .huxerui-splash-bar::after {
+      width: 100%;
+      background: var(--huxerui-splash-error);
+      animation: none;
+      transform: none;
+    }
+
+    @keyframes huxerui-splash-in {
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @keyframes huxerui-splash-slide {
+      from {
+        transform: translateX(-115%);
+      }
+      to {
+        transform: translateX(240%);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #huxerui-splash {
+        transition: none;
+      }
+
+      .huxerui-splash-content {
+        transform: none;
+        animation-duration: 1ms;
+      }
+
+      .huxerui-splash-bar::after {
+        width: 100%;
+        opacity: 0.45;
+        animation: none;
+        transform: none;
+      }
+    }
   </style>
 </head>
 <body>
   <div id="huxerui-root"></div>
+  <div id="huxerui-splash" aria-hidden="true">
+    <div class="huxerui-splash-content">
+      <svg class="huxerui-splash-icon" xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 300 300">
+        <defs>
+          <linearGradient id="hui-bl" gradientUnits="userSpaceOnUse" x1="28" y1="21" x2="88" y2="141">
+            <stop offset="0" stop-color="#38bdf8"/>
+            <stop offset="1" stop-color="#2563eb"/>
+          </linearGradient>
+          <linearGradient id="hui-br" gradientUnits="userSpaceOnUse" x1="152" y1="219" x2="212" y2="99">
+            <stop offset="0" stop-color="#38bdf8"/>
+            <stop offset="1" stop-color="#2563eb"/>
+          </linearGradient>
+          <linearGradient id="hui-al" x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0" stop-color="#34d399"/>
+            <stop offset=".52" stop-color="#22d3ee"/>
+            <stop offset="1" stop-color="#38bdf8"/>
+          </linearGradient>
+          <linearGradient id="hui-ar" x1="1" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#34d399"/>
+            <stop offset=".52" stop-color="#22d3ee"/>
+            <stop offset="1" stop-color="#0ea5e9"/>
+          </linearGradient>
+          <linearGradient id="hui-sl" x1="1" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#0ea5e9"/>
+            <stop offset="1" stop-color="#7dd3fc"/>
+          </linearGradient>
+          <linearGradient id="hui-sr" x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0" stop-color="#0ea5e9"/>
+            <stop offset="1" stop-color="#7dd3fc"/>
+          </linearGradient>
+        </defs>
+        <path fill="#fff" d="M92 0H208C240 0 256 0 271 9C279 13.8 286.2 21 291 29C300 44 300 60 300 92V208C300 240 300 256 291 271C286.2 279 279 286.2 271 291C256 300 240 300 208 300H92C60 300 44 300 29 291C21 286.2 13.8 279 9 271C0 256 0 240 0 208V92C0 60 0 44 9 29C13.8 21 21 13.8 29 9C44 0 60 0 92 0Z"/>
+        <g transform="translate(30 30)">
+          <path fill="url(#hui-bl)" d="M28 81 88 21V81L28 141Z"/>
+          <path fill="url(#hui-br)" d="M212 159 152 219V159L212 99Z"/>
+          <path fill="#1d4ed8" fill-opacity=".22" d="M28 81l30 30-30 30ZM212 159l-30-30 30-30Z"/>
+          <path fill="url(#hui-al)" d="M28 155 88 95h50L28 205Z"/>
+          <path fill="url(#hui-ar)" d="M212 85 152 145h-50L212 35Z"/>
+          <path fill="#fff" fill-opacity=".26" d="M28 155l25 25-25 25ZM212 85l-25-25 25-25Z"/>
+          <path fill="#fff" fill-opacity=".22" d="M88 95h50l-50 50Z"/>
+          <path fill="#0369a1" fill-opacity=".14" d="M152 145h-50l50-50Z"/>
+          <path fill="url(#hui-sl)" d="M28 219 88 159V219Z"/>
+          <path fill="url(#hui-sr)" d="M212 21 152 81V21Z"/>
+          <path fill="#0284c7" fill-opacity=".16" d="M88 159v60l-30-30ZM152 81V21l30 30Z"/>
+        </g>
+      </svg>
+      <div class="huxerui-splash-bar"></div>
+    </div>
+  </div>
   <script type="module">
-    import createHuxerUIApp from "./@HUXERUI_WEB_MODULE_FILE@";
-
-    const module = await createHuxerUIApp({
-      huxeruiStorageKey: "@HUXERUI_WEB_STORAGE_KEY@",
-    });
-    await document.fonts.ready;
-    const session = module.mountHuxerUI("#huxerui-root");
-    if (!session) {
-      throw new Error("HuxerUI Web session could not be mounted");
+    const splash = document.getElementById("huxerui-splash");
+    try {
+      const { default: createHuxerUIApp } = await import("./@HUXERUI_WEB_MODULE_FILE@");
+      const module = await createHuxerUIApp({
+        huxeruiStorageKey: "@HUXERUI_WEB_STORAGE_KEY@",
+      });
+      await document.fonts.ready;
+      const session = module.mountHuxerUI("#huxerui-root");
+      if (!session) {
+        throw new Error("HuxerUI Web session could not be mounted");
+      }
+      if (splash) {
+        splash.style.pointerEvents = "none";
+        requestAnimationFrame(() => {
+          splash.dataset.state = "ready";
+          const remove = () => splash.remove();
+          splash.addEventListener("transitionend", remove, { once: true });
+          setTimeout(remove, 200);
+        });
+      }
+    } catch (error) {
+      if (splash) {
+        splash.dataset.state = "error";
+      }
+      throw error;
     }
   </script>
 </body>

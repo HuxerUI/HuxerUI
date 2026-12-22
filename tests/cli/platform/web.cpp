@@ -204,8 +204,11 @@ TEST_CASE("HuxerUICliCreatesWebPlatformShell") {
   REQUIRE(std::filesystem::is_regular_file(project / "platform/web/apple-touch-icon.png"));
   const std::string web_html = Read(project / "platform/web/index.html.in");
   REQUIRE(web_html.find("<div id=\"huxerui-root\"></div>") != std::string::npos);
+  REQUIRE(web_html.find("id=\"huxerui-splash\"") != std::string::npos);
+  REQUIRE(web_html.find("src=\"./@HUXERUI_WEB_FAVICON_FILE@\"") != std::string::npos);
   REQUIRE(web_html.find("rel=\"icon\"") != std::string::npos);
   REQUIRE(web_html.find("rel=\"apple-touch-icon\"") != std::string::npos);
+  REQUIRE(web_html.find("rel=\"modulepreload\"") != std::string::npos);
   REQUIRE(web_html.find("mountHuxerUI(\"#huxerui-root\")") != std::string::npos);
   REQUIRE(web_html.find("huxerui-canvas") == std::string::npos);
 }

@@ -5,13 +5,32 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <link rel="icon" type="image/svg+xml" href="./@HUXERUI_WEB_FAVICON_FILE@">
   <link rel="apple-touch-icon" href="./@HUXERUI_WEB_APPLE_TOUCH_ICON_FILE@">
+  <link rel="modulepreload" href="./@HUXERUI_WEB_MODULE_FILE@">
   <title>@PROJECT_NAME@</title>
   <style>
+    :root {
+      color-scheme: light dark;
+      --huxerui-splash-bg: #f8fafc;
+      --huxerui-splash-track: rgba(15, 23, 42, 0.08);
+      --huxerui-splash-error: #ef4444;
+      --huxerui-splash-shadow: drop-shadow(0 10px 22px rgba(15, 23, 42, 0.12));
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --huxerui-splash-bg: #0f141b;
+        --huxerui-splash-track: rgba(248, 250, 252, 0.11);
+        --huxerui-splash-error: #f87171;
+        --huxerui-splash-shadow: drop-shadow(0 12px 26px rgba(0, 0, 0, 0.48));
+      }
+    }
+
     html, body {
       width: 100%;
       height: 100%;
       margin: 0;
       overflow: hidden;
+      background: var(--huxerui-splash-bg);
     }
 
     #huxerui-root {
@@ -19,20 +38,148 @@
       width: 100%;
       height: 100%;
     }
+
+    #huxerui-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--huxerui-splash-bg);
+      transition: opacity 140ms ease-out;
+    }
+
+    #huxerui-splash[data-state="ready"] {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .huxerui-splash-content {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 20px;
+      opacity: 0;
+      transform: translateY(4px);
+      animation: huxerui-splash-in 180ms ease-out 150ms forwards;
+    }
+
+    #huxerui-splash[data-state="ready"] .huxerui-splash-content {
+      animation-play-state: paused;
+    }
+
+    #huxerui-splash[data-state="error"] .huxerui-splash-content {
+      opacity: 1;
+      transform: none;
+      animation: none;
+    }
+
+    .huxerui-splash-icon {
+      width: 64px;
+      height: 64px;
+      object-fit: contain;
+      user-select: none;
+      -webkit-user-drag: none;
+      filter: var(--huxerui-splash-shadow);
+    }
+
+    .huxerui-splash-bar {
+      position: relative;
+      width: 104px;
+      height: 3px;
+      border-radius: 999px;
+      background: var(--huxerui-splash-track);
+      overflow: hidden;
+    }
+
+    .huxerui-splash-bar::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      width: 44%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, #38bdf8, #2563eb);
+      will-change: transform;
+      animation: huxerui-splash-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+
+    #huxerui-splash[data-state="error"] .huxerui-splash-bar::after {
+      width: 100%;
+      background: var(--huxerui-splash-error);
+      animation: none;
+      transform: none;
+    }
+
+    @keyframes huxerui-splash-in {
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @keyframes huxerui-splash-slide {
+      from {
+        transform: translateX(-115%);
+      }
+      to {
+        transform: translateX(240%);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #huxerui-splash {
+        transition: none;
+      }
+
+      .huxerui-splash-content {
+        transform: none;
+        animation-duration: 1ms;
+      }
+
+      .huxerui-splash-bar::after {
+        width: 100%;
+        opacity: 0.45;
+        animation: none;
+        transform: none;
+      }
+    }
   </style>
 </head>
 <body>
   <div id="huxerui-root"></div>
+  <div id="huxerui-splash" aria-hidden="true">
+    <div class="huxerui-splash-content">
+      <img class="huxerui-splash-icon" src="./@HUXERUI_WEB_FAVICON_FILE@" alt="" width="64" height="64" decoding="async" draggable="false">
+      <div class="huxerui-splash-bar"></div>
+    </div>
+  </div>
   <script type="module">
-    import createHuxerUIApp from "./@HUXERUI_WEB_MODULE_FILE@";
-
-    const module = await createHuxerUIApp({
-      huxeruiStorageKey: "@HUXERUI_WEB_STORAGE_KEY@",
-    });
-    await document.fonts.ready;
-    const session = module.mountHuxerUI("#huxerui-root");
-    if (!session) {
-      throw new Error("HuxerUI Web session could not be mounted");
+    const splash = document.getElementById("huxerui-splash");
+    try {
+      const { default: createHuxerUIApp } = await import("./@HUXERUI_WEB_MODULE_FILE@");
+      const module = await createHuxerUIApp({
+        huxeruiStorageKey: "@HUXERUI_WEB_STORAGE_KEY@",
+      });
+      await document.fonts.ready;
+      const session = module.mountHuxerUI("#huxerui-root");
+      if (!session) {
+        throw new Error("HuxerUI Web session could not be mounted");
+      }
+      if (splash) {
+        splash.style.pointerEvents = "none";
+        requestAnimationFrame(() => {
+          splash.dataset.state = "ready";
+          const remove = () => splash.remove();
+          splash.addEventListener("transitionend", remove, { once: true });
+          setTimeout(remove, 200);
+        });
+      }
+    } catch (error) {
+      if (splash) {
+        splash.dataset.state = "error";
+      }
+      throw error;
     }
   </script>
 </body>
