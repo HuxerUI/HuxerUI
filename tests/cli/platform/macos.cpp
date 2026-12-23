@@ -92,12 +92,22 @@ TEST_CASE("HuxerUICliCreatesMacOSPackageCommands") {
   const std::vector<huxerui::cli::ProcessCommand> zip_commands = macos->PackageCommands(zip_context);
   REQUIRE(zip_commands.size() == 5);
   REQUIRE(zip_commands[3].executable == "cmake");
-  REQUIRE(zip_commands[3].arguments ==
-          std::vector<std::string>{"-E", "rm", "-f", (root / "sample-1.2.3.zip").string()});
+  REQUIRE(zip_commands[3].arguments.size() == 4);
+  REQUIRE(zip_commands[3].arguments[0] == "-E");
+  REQUIRE(zip_commands[3].arguments[1] == "rm");
+  REQUIRE(zip_commands[3].arguments[2] == "-f");
+  REQUIRE(std::filesystem::path(zip_commands[3].arguments[3]).generic_string() ==
+          (root / "sample-1.2.3.zip").generic_string());
   REQUIRE(zip_commands[4].executable == "ditto");
-  REQUIRE(zip_commands[4].arguments ==
-          std::vector<std::string>{"-c", "-k", "--sequesterRsrc", "--keepParent",
-                                   (root / "staging/Sample App.app").string(), (root / "sample-1.2.3.zip").string()});
+  REQUIRE(zip_commands[4].arguments.size() == 6);
+  REQUIRE(zip_commands[4].arguments[0] == "-c");
+  REQUIRE(zip_commands[4].arguments[1] == "-k");
+  REQUIRE(zip_commands[4].arguments[2] == "--sequesterRsrc");
+  REQUIRE(zip_commands[4].arguments[3] == "--keepParent");
+  REQUIRE(std::filesystem::path(zip_commands[4].arguments[4]).generic_string() ==
+          (root / "staging/Sample App.app").generic_string());
+  REQUIRE(std::filesystem::path(zip_commands[4].arguments[5]).generic_string() ==
+          (root / "sample-1.2.3.zip").generic_string());
   const std::vector<huxerui::cli::PackageArtifact> zip_artifacts = macos->PackageArtifacts(zip_context);
   REQUIRE(zip_artifacts.size() == 1);
   REQUIRE(zip_artifacts.front().source.generic_string() == (root / "sample-1.2.3.zip").generic_string());
