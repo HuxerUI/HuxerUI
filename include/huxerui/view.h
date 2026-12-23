@@ -2329,6 +2329,7 @@ struct TreeItemDeclaration {
   TreeItemInfo info;
   std::size_t parent = static_cast<std::size_t>(-1);
   std::function<void(const EventEmitter&, TreeItemAction, bool)> dispatch;
+  std::function<View(bool)> disclosure;
 };
 
 struct TreeConfiguration {
@@ -2336,8 +2337,15 @@ struct TreeConfiguration {
   std::function<std::vector<TreeItemDeclaration>()> items;
   StringVariant label;
   std::optional<ImageVariant> disclosure_icon;
+  bool has_custom_disclosure = false;
   std::optional<float> item_extent;
+  std::optional<float> item_spacing;
+  std::optional<float> item_inset;
   float cache_extent = 0.0F;
+  std::optional<bool> show_disclosure;
+  std::optional<bool> show_focus_indicator;
+  std::optional<bool> show_indent_guides;
+  bool expand_on_single_click = false;
   std::optional<ScrollController> controller;
   std::shared_ptr<const TreeViewStyle> style;
 };
@@ -2446,12 +2454,63 @@ public:
 
   /// Replaces the right-facing disclosure icon used by expandable items.
   ///
-  /// TreeView rotates the supplied image clockwise by 90 degrees while an item is expanded.
+  /// TreeView rotates the supplied image clockwise by 90 degrees while an item is expanded. Clears any custom
+  /// `Disclosure` View factory previously set on this declaration.
   /// @param icon Image used for the collapsed state.
   /// @throws std::invalid_argument If icon is empty or invalid.
   TreeView DisclosureIcon(ImageVariant icon) && {
     detail::ValidateTreeDisclosureIcon(icon);
+    disclosure_ = {};
+    configuration_.has_custom_disclosure = false;
     configuration_.disclosure_icon = std::move(icon);
+    UpdateConfiguration();
+    return std::move(*this);
+  }
+
+  /// Replaces the leading disclosure indicator View rendered for realized expandable items.
+  ///
+  /// Accepts either `View(bool expanded)` or `View(const Node& item, bool expanded)`. The factory runs lazily only
+  /// for realized visible expandable rows while `show_disclosure` is enabled; `TreeView` still owns the leading
+  /// disclosure slot alignment across expandable and leaf rows, click toggling without changing row selection, and
+  /// `Semantics{.hidden = true}` on the indicator slot. Returning an empty `View` keeps the alignment spacer for that
+  /// row without binding a disclosure click target; use `ShowDisclosure(false)` to remove the leading column across
+  /// the entire tree.
+  /// @tparam Function Callable compatible with `View(bool)` or `View(const Node&, bool)`.
+  /// @param function Lazy disclosure View factory.
+  /// @throws std::invalid_argument If the converted callable is empty.
+  template <class Function>
+    requires (std::invocable<std::decay_t<Function>&, const Node&, bool> &&
+              std::convertible_to<std::invoke_result_t<std::decay_t<Function>&, const Node&, bool>, View>) ||
+             (std::invocable<std::decay_t<Function>&, bool> &&
+              std::convertible_to<std::invoke_result_t<std::decay_t<Function>&, bool>, View>)
+  TreeView Disclosure(Function&& function) && {
+    using Decayed = std::decay_t<Function>;
+    if constexpr (std::invocable<Decayed&, const Node&, bool>) {
+      std::function<View(const Node&, bool)> converted(std::forward<Function>(function));
+      if (!converted) {
+        throw std::invalid_argument("HuxerUI TreeView disclosure factory must not be empty");
+      }
+      disclosure_ = std::move(converted);
+    } else {
+      std::function<View(bool)> converted(std::forward<Function>(function));
+      if (!converted) {
+        throw std::invalid_argument("HuxerUI TreeView disclosure factory must not be empty");
+      }
+      disclosure_ = [fn = std::move(converted)](const Node&, bool expanded) -> View { return fn(expanded); };
+    }
+    configuration_.disclosure_icon.reset();
+    configuration_.has_custom_disclosure = true;
+    UpdateConfiguration();
+    return std::move(*this);
+  }
+
+  /// Shows or hides the leading disclosure indicator column across every row in this tree.
+  ///
+  /// Overrides `TreeViewStyle::show_disclosure`. When false, both expandable and leaf rows omit the leading
+  /// disclosure slot while preserving depth indentation, keyboard expansion, and accessibility actions.
+  /// @param show Whether to reserve and render the leading disclosure column.
+  TreeView ShowDisclosure(bool show) && {
+    configuration_.show_disclosure = show;
     UpdateConfiguration();
     return std::move(*this);
   }
@@ -2466,12 +2525,65 @@ public:
     return std::move(*this);
   }
 
+  /// Overrides the nonnegative vertical gap placed between adjacent rows.
+  /// @param spacing Vertical spacing in logical pixels.
+  /// @throws std::invalid_argument If spacing is nonfinite or negative.
+  TreeView ItemSpacing(float spacing) && {
+    detail::ValidateTreeExtent(spacing, false);
+    configuration_.item_spacing = spacing;
+    UpdateConfiguration();
+    return std::move(*this);
+  }
+
+  /// Overrides the nonnegative horizontal inset applied to both sides of each row highlight box within the viewport.
+  /// @param inset Horizontal inset in logical pixels.
+  /// @throws std::invalid_argument If inset is nonfinite or negative.
+  TreeView ItemInset(float inset) && {
+    detail::ValidateTreeExtent(inset, false);
+    configuration_.item_inset = inset;
+    UpdateConfiguration();
+    return std::move(*this);
+  }
+
   /// Sets the nonnegative offscreen extent retained before and after the viewport.
   /// @param extent Cache extent in logical pixels.
   /// @throws std::invalid_argument If extent is nonfinite or negative.
   TreeView CacheExtent(float extent) && {
     detail::ValidateTreeExtent(extent, false);
     configuration_.cache_extent = extent;
+    UpdateConfiguration();
+    return std::move(*this);
+  }
+
+  /// Shows or hides vertical indentation guide lines aligned beneath ancestor levels.
+  ///
+  /// Overrides `TreeViewStyle::show_indent_guides` for this tree.
+  /// @param show Whether to draw vertical indentation guide lines.
+  TreeView ShowIndentGuides(bool show = true) && {
+    configuration_.show_indent_guides = show;
+    UpdateConfiguration();
+    return std::move(*this);
+  }
+
+  /// Shows or hides the leading vertical focus indicator bar on the active row while the tree holds focus.
+  ///
+  /// Overrides `TreeViewStyle::show_focus_indicator` for this tree while preserving `selected_background`,
+  /// `active_background`, and keyboard navigation.
+  /// @param show Whether to draw the leading focus indicator bar.
+  TreeView ShowFocusIndicator(bool show) && {
+    configuration_.show_focus_indicator = show;
+    UpdateConfiguration();
+    return std::move(*this);
+  }
+
+  /// Toggles expandable rows on a single mouse or pen click in addition to touch taps.
+  ///
+  /// When false (the default), mouse and pen clicks select a row on single click and toggle expandable rows on
+  /// double click, while touch taps toggle expandable rows immediately. Leaf rows continue to select on single
+  /// click and emit `OnActivated` on double click.
+  /// @param enabled Whether single-clicking an expandable row toggles its expansion state.
+  TreeView ExpandOnSingleClick(bool enabled = true) && {
+    configuration_.expand_on_single_click = enabled;
     UpdateConfiguration();
     return std::move(*this);
   }
@@ -2486,8 +2598,9 @@ public:
 
   /// Overrides the inherited TreeViewStyle for this tree.
   /// @param style Style copied into this declaration.
-  /// @throws std::invalid_argument During composition if item_extent is not finite and positive, or indentation,
-  /// indicator_size, or item_padding is not finite and nonnegative.
+  /// @throws std::invalid_argument During composition if item_extent is not finite and positive, indent_guide is
+  /// nonfinite, or item_spacing, item_inset, indentation, indicator_size, or item_padding is not finite and
+  /// nonnegative.
   TreeView Style(const TreeViewStyle& style) && {
     configuration_.style = detail::CopyTreeStyle(style);
     UpdateConfiguration();
@@ -2496,7 +2609,8 @@ public:
 
 private:
   void UpdateConfiguration() {
-    configuration_.items = [roots = roots_, factory = factory_, children = children_, item_info = item_info_]() {
+    configuration_.items = [roots = roots_, factory = factory_, children = children_, item_info = item_info_,
+                            disclosure = disclosure_]() {
       struct Cursor {
         std::shared_ptr<const std::vector<Node>> siblings;
         std::size_t parent;
@@ -2514,8 +2628,15 @@ private:
         const std::size_t index = cursor.next++;
         const Node& node = (*siblings)[index];
         TreeItemInfo current_info = item_info(node);
-        const bool expanded = current_info.expandable && current_info.expanded;
+        const bool expandable = current_info.expandable;
+        const bool expanded = expandable && current_info.expanded;
         const std::size_t parent = result.size();
+        std::function<View(bool)> item_disclosure;
+        if (disclosure && expandable) {
+          item_disclosure = [disclosure, siblings, index](bool is_expanded) {
+            return disclosure((*siblings)[index], is_expanded);
+          };
+        }
         result.push_back({
             factory(node), std::move(current_info), cursor.parent,
             [siblings, index](const EventEmitter& events, detail::TreeItemAction action, bool value) {
@@ -2532,6 +2653,7 @@ private:
                 break;
               }
             },
+            std::move(item_disclosure),
         });
         if (expanded && children) {
           stack.push_back({std::make_shared<const std::vector<Node>>(children(node)), parent});
@@ -2546,6 +2668,7 @@ private:
   std::function<View(const Node&)> factory_;
   std::function<std::vector<Node>(const Node&)> children_;
   std::function<TreeItemInfo(const Node&)> item_info_;
+  std::function<View(const Node&, bool)> disclosure_;
   detail::TreeConfiguration configuration_;
 };
 

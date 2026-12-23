@@ -59,7 +59,7 @@ Constructors accepting `State<T>` only read the current value; bind `.OnChanged(
 - `TreeView<Node>(roots, factory, item_info)` takes a root snapshot (`std::vector<Node>`), `View(const Node&)` factory, and `TreeItemInfo(const Node&)` provider. `TreeItemInfo` fields: `label` (nonempty `StringVariant`), `enabled`, `expandable`, `expanded` (`true` requires `expandable`), and `selected` (`std::optional<bool>`; absent = nonselectable; at most one selected item in the expanded snapshot).
 - Supply synchronous children via `.Children([](const Node&) -> std::vector<Node> { ... })`; handle `.OnExpandedChanged([](const Node&, bool expanded) { ... })`, `.OnSelectionChanged([](const Node&) { ... })`, and `.OnActivated([](const Node&) { ... })` (independent of expand/select).
 - Apply stable `.Key(...)` on row roots when siblings insert/remove/reorder (unique per parent). Run async loading from a `TaskScope` above virtual rows so `.Children(...)` returns promptly.
-- Requires bounded vertical constraints and fixed row height (`.ItemExtent(...)` or `TreeViewStyle`). Optional `.CacheExtent`, `.Controller`, `.Style`, `.DisclosureIcon`.
+- Requires bounded vertical constraints and fixed row height (`.ItemExtent(...)` or `TreeViewStyle`). Optional `.ItemSpacing(...)`, `.ItemInset(...)`, `.CacheExtent`, `.Disclosure(...)` (`View(bool)` or `View(const Node&, bool)`), `.DisclosureIcon(...)`, `.ShowDisclosure(bool)` (or `TreeViewStyle::show_disclosure`), `.ShowIndentGuides(bool = true)` (or `TreeViewStyle::show_indent_guides`), `.ShowFocusIndicator(bool)` (or `TreeViewStyle::show_focus_indicator`), `.ExpandOnSingleClick(bool = true)`, `.Controller`, `.Style`.
 
 ## DatePicker and TimePicker
 

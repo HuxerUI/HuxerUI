@@ -65,6 +65,7 @@ struct TreeSnapshot {
   TreeViewStyle style;
   float extent = 32.0F;
   float cache_extent = 0.0F;
+  bool expand_on_single_click = false;
   std::string label;
 };
 
@@ -126,8 +127,13 @@ std::optional<std::size_t> FindSurvivor(const TreeSnapshot& previous, const Tree
   return std::nullopt;
 }
 
+float RowStride(const TreeSnapshot& snapshot) {
+  return snapshot.extent + snapshot.style.item_spacing;
+}
+
 bool HasSameRowGeometry(const TreeSnapshot& previous, const TreeSnapshot& next) {
-  if (previous.extent != next.extent || previous.rows.size() != next.rows.size()) {
+  if (previous.extent != next.extent || previous.style.item_spacing != next.style.item_spacing ||
+      previous.style.item_inset != next.style.item_inset || previous.rows.size() != next.rows.size()) {
     return false;
   }
   for (std::size_t index = 0; index < previous.rows.size(); ++index) {
@@ -161,11 +167,12 @@ void CollectFocusOwners(const detail::MountedNode& node, std::uint64_t row, Tree
 
 void Reveal(TreeSession& session, std::size_t index) {
   const ScrollMetrics metrics = session.scroll.Metrics();
-  const float start = static_cast<float>(index) * session.snapshot->extent;
+  const float start = static_cast<float>(index) * RowStride(*session.snapshot);
+  const float end = start + session.snapshot->extent;
   if (start < metrics.offset) {
     session.scroll.ScrollTo(start);
-  } else if (start + session.snapshot->extent > metrics.offset + metrics.viewport_extent) {
-    session.scroll.ScrollTo(start + session.snapshot->extent - metrics.viewport_extent);
+  } else if (end > metrics.offset + metrics.viewport_extent) {
+    session.scroll.ScrollTo(end - metrics.viewport_extent);
   }
 }
 
@@ -248,6 +255,10 @@ public:
   TreeRowExtension(ViewNode& node, const TreeRowBehavior& value) { Update(node, value); }
 
   void Update(ViewNode&, const TreeRowBehavior& value) {
+    if (value_.snapshot &&
+        value_.snapshot->expand_on_single_click != value.snapshot->expand_on_single_click) {
+      ResetTapSequence();
+    }
     value_ = value;
     InvalidatePaint(PaintInvalidation::Content);
   }
@@ -267,13 +278,30 @@ public:
     const auto& row = value_.snapshot->rows[value_.index];
     const auto& style = value_.snapshot->style;
     const auto& radii = static_cast<const detail::MountedNode&>(node).resolved_surface.corner_radii;
+    const Rect bounds = node.Bounds();
     if (row.declaration.info.selected.value_or(false)) {
-      context.DrawRect(node.Bounds(), style.selected_background, radii);
+      context.DrawRect(bounds, style.selected_background, radii);
     } else if (active_ && focused_) {
-      context.DrawRect(node.Bounds(), style.active_background, radii);
+      context.DrawRect(bounds, style.active_background, radii);
     }
-    if (active_ && focused_) {
-      const Rect bounds = node.Bounds();
+    if (style.show_indent_guides && style.indent_guide.alpha > 0.0F && row.depth > 0 &&
+        bounds.width > 1.0F && bounds.height > 0.0F && (style.show_disclosure || style.indentation > 0.0F)) {
+      const float anchor_offset = style.show_disclosure ? DisclosureExtent(style) * 0.5F : style.indentation * 0.5F;
+      const bool has_next = value_.index + 1 < value_.snapshot->rows.size();
+      const std::size_t next_depth = has_next ? value_.snapshot->rows[value_.index + 1].depth : 0;
+      for (std::size_t level = 0; level < row.depth; ++level) {
+        const float center_x =
+            bounds.x + style.item_padding + static_cast<float>(level) * style.indentation + anchor_offset;
+        if (center_x - 0.5F < bounds.x || center_x + 0.5F > bounds.x + bounds.width) {
+          break;
+        }
+        // Extend across `item_spacing` into the next descendant row so guides remain continuous without double-alpha
+        // overlap at row boundaries.
+        const float height = bounds.height + (next_depth > level ? style.item_spacing : 0.0F);
+        context.DrawRect({center_x - 0.5F, bounds.y, 1.0F, height}, style.indent_guide);
+      }
+    }
+    if (active_ && focused_ && style.show_focus_indicator && style.focus_indicator.alpha > 0.0F) {
       const float inset = std::min(std::max(radii.top_left, radii.bottom_left), bounds.height * 0.25F);
       context.DrawRect({bounds.x, bounds.y + inset, 2.0F, bounds.height - 2.0F * inset}, style.focus_indicator);
     }
@@ -302,12 +330,16 @@ private:
       return;
     }
     const auto& info = value_.session->snapshot->rows[*current].declaration.info;
-    if (input.event.device_kind == PointerDeviceKind::Touch) {
-      ResetTapSequence();
+    if (input.event.device_kind == PointerDeviceKind::Touch || value_.session->snapshot->expand_on_single_click) {
       if (info.expandable) {
+        ResetTapSequence();
         Request(*value_.session, identity, detail::TreeItemAction::Expansion, !info.expanded);
+        return;
       }
-      return;
+      if (input.event.device_kind == PointerDeviceKind::Touch) {
+        ResetTapSequence();
+        return;
+      }
     }
 
     const bool consecutive =
@@ -357,23 +389,38 @@ View MakeRow(const std::shared_ptr<TreeSession>& session, const std::shared_ptr<
   const auto& row = snapshot->rows[index];
   const auto& style = snapshot->style;
   const std::uint64_t identity = row.identity;
-  View disclosure = row.declaration.info.expandable ? Stack {MakeDisclosureIcon(*snapshot, row)} : Stack {};
-  disclosure = std::move(disclosure).With(Frame{.width = DisclosureExtent(style), .height = snapshot->extent},
-                                          Align{HorizontalAlignment::Center, VerticalAlignment::Center});
-  if (row.declaration.info.expandable) {
-    disclosure = std::move(disclosure).OnClick([session, identity] {
-      if (const auto current = FindRow(*session->snapshot, identity)) {
-        const bool expanded = session->snapshot->rows[*current].declaration.info.expanded;
-        Request(*session, identity, detail::TreeItemAction::Expansion, !expanded);
-      }
-    });
-  }
-  disclosure = std::move(disclosure).With(Semantics{.hidden = true});
   View content = row.declaration.content;
-  return Row {
-    std::move(disclosure),
-    std::move(content).With(Grow{}),
-  }.Key(identity)
+  View row_view;
+  if (style.show_disclosure) {
+    View indicator;
+    if (row.declaration.info.expandable) {
+      indicator = row.declaration.disclosure ? row.declaration.disclosure(row.declaration.info.expanded)
+                                             : MakeDisclosureIcon(*snapshot, row);
+    }
+    const bool interactive_disclosure = row.declaration.info.expandable && static_cast<bool>(indicator);
+    View disclosure = indicator ? Stack {std::move(indicator)} : Stack {};
+    disclosure = std::move(disclosure).With(Frame{.width = DisclosureExtent(style), .height = snapshot->extent},
+                                            Align{HorizontalAlignment::Center, VerticalAlignment::Center});
+    if (interactive_disclosure) {
+      disclosure = std::move(disclosure).OnClick([session, identity] {
+        if (const auto current = FindRow(*session->snapshot, identity)) {
+          const bool expanded = session->snapshot->rows[*current].declaration.info.expanded;
+          Request(*session, identity, detail::TreeItemAction::Expansion, !expanded);
+        }
+      });
+    }
+    disclosure = std::move(disclosure).With(Semantics{.hidden = true});
+    row_view = Row {
+      std::move(disclosure),
+      std::move(content).With(Grow{}),
+    };
+  } else {
+    row_view = Row {
+      std::move(content).With(Grow{}),
+    };
+  }
+  return std::move(row_view)
+      .Key(identity)
       .LayoutValue<TreeRowIdentity>(identity)
       .With(
           Frame{.height = snapshot->extent},
@@ -403,10 +450,14 @@ public:
     const auto snapshot = session->snapshot;
     const std::size_t count = snapshot->rows.size();
     const float extent = snapshot->extent;
+    const float spacing = snapshot->style.item_spacing;
+    const float inset = snapshot->style.item_inset;
+    const float stride = RowStride(*snapshot);
     const float height = constraints.max_height;
     const float width = constraints.HasBoundedWidth() ? constraints.max_width : constraints.min_width;
-    const double total = static_cast<double>(count) * extent;
-    if (total > std::numeric_limits<float>::max()) {
+    const double total =
+        count == 0 ? 0.0 : static_cast<double>(count) * extent + static_cast<double>(count - 1) * spacing;
+    if (!std::isfinite(total) || total > std::numeric_limits<float>::max()) {
       throw std::invalid_argument("HuxerUI TreeView content extent is too large");
     }
     const float content_height = static_cast<float>(total);
@@ -414,15 +465,16 @@ public:
     if (session->laid_out && session->laid_out != snapshot &&
         !HasSameRowGeometry(*session->laid_out, *snapshot) && offset == session->anchor_offset) {
       if (const auto anchor = FindSurvivor(*session->laid_out, *snapshot, session->anchor)) {
-        offset = static_cast<float>(*anchor) * extent + std::min(session->anchor_delta, extent);
+        offset = static_cast<float>(*anchor) * stride + std::min(session->anchor_delta, stride);
       }
     }
     offset = std::clamp(offset, 0.0F, std::max(0.0F, content_height - height));
     const auto first = std::min(
-        count, static_cast<std::size_t>(std::max(0.0F, offset - snapshot->cache_extent) / extent));
-    const auto last = std::min(
-        count, static_cast<std::size_t>(
-                   std::ceil(std::min(content_height, offset + height + snapshot->cache_extent) / extent)));
+        count, static_cast<std::size_t>(std::max(0.0F, offset - snapshot->cache_extent) / stride));
+    const float visible_end = std::min(content_height, offset + height + snapshot->cache_extent);
+    const auto last = count == 0 || visible_end <= 0.0F
+                          ? std::size_t{0}
+                          : std::min(count, static_cast<std::size_t>(std::ceil(visible_end / stride)));
     std::vector<std::size_t> realized;
     for (std::size_t index = first; index < last; ++index) {
       realized.push_back(index);
@@ -437,12 +489,15 @@ public:
     }
     std::ranges::sort(realized);
     VirtualLayoutResult result;
+    const float row_min_width = std::max(0.0F, width - 2.0F * inset);
+    const float row_max_width =
+        constraints.HasBoundedWidth() ? std::max(0.0F, constraints.max_width - 2.0F * inset) : constraints.max_width;
     float measured_width = width;
     for (const std::size_t index : realized) {
       ViewNode& item = context.Item(index);
-      const Size size = context.Measure(item, {width, constraints.max_width, extent, extent});
-      measured_width = std::max(measured_width, size.width);
-      result.Place(item, {0.0F, static_cast<float>(index) * extent});
+      const Size size = context.Measure(item, {row_min_width, row_max_width, extent, extent});
+      measured_width = std::max(measured_width, size.width + 2.0F * inset);
+      result.Place(item, {inset, static_cast<float>(index) * stride});
     }
     return result.SetSize(constraints.Constrain({measured_width, height}))
         .SetContentSize({measured_width, content_height}).SetAxis(Axis::Vertical).SetScrollOffset(offset);
@@ -455,7 +510,7 @@ public:
       return std::nullopt;
     }
     const float extent = session->snapshot->extent;
-    float offset = static_cast<float>(index) * extent;
+    float offset = static_cast<float>(index) * RowStride(*session->snapshot);
     if (alignment == ScrollAlignment::Center) {
       offset -= (viewport_extent - extent) * 0.5F;
     } else if (alignment == ScrollAlignment::End) {
@@ -520,10 +575,11 @@ public:
       ++child_index;
     }
     if (!snapshot->rows.empty()) {
+      const float stride = RowStride(*snapshot);
       const std::size_t index =
-          std::min(snapshot->rows.size() - 1, static_cast<std::size_t>(offset_ / snapshot->extent));
+          std::min(snapshot->rows.size() - 1, static_cast<std::size_t>(offset_ / stride));
       session_->anchor = snapshot->rows[index].identity;
-      session_->anchor_delta = offset_ - static_cast<float>(index) * snapshot->extent;
+      session_->anchor_delta = offset_ - static_cast<float>(index) * stride;
     } else {
       session_->anchor.reset();
       session_->anchor_delta = 0.0F;
@@ -609,6 +665,9 @@ public:
             .column_count = 1,
         },
     });
+    const float stride = RowStride(snapshot);
+    const float inset = snapshot.style.item_inset;
+    const float row_width = std::max(0.0F, bounds_.width - 2.0F * inset);
     for (std::size_t index = 0; index < snapshot.rows.size(); ++index) {
       const auto& row = snapshot.rows[index];
       const auto& info = row.declaration.info;
@@ -616,7 +675,7 @@ public:
           row.declaration.parent == no_parent ? 0 : snapshot.rows[row.declaration.parent].identity;
       builder.AddChild(
           row.identity,
-          {bounds_.x, bounds_.y + static_cast<float>(index) * snapshot.extent - offset_, bounds_.width,
+          {bounds_.x + inset, bounds_.y + static_cast<float>(index) * stride - offset_, row_width,
            snapshot.extent},
           Semantics{
               .role = SemanticRole::TreeItem,
@@ -692,10 +751,28 @@ TreeViewStyle ResolveTreeStyle(const detail::TreeConfiguration& configuration) {
   } else {
     style = detail::DefaultTreeViewStyle(detail::ResolveThemeSpec(detail::CurrentEnvironment()));
   }
+  if (configuration.item_spacing.has_value()) {
+    style.item_spacing = *configuration.item_spacing;
+  }
+  if (configuration.item_inset.has_value()) {
+    style.item_inset = *configuration.item_inset;
+  }
+  if (configuration.show_disclosure.has_value()) {
+    style.show_disclosure = *configuration.show_disclosure;
+  }
+  if (configuration.show_focus_indicator.has_value()) {
+    style.show_focus_indicator = *configuration.show_focus_indicator;
+  }
+  if (configuration.show_indent_guides.has_value()) {
+    style.show_indent_guides = *configuration.show_indent_guides;
+  }
   detail::ValidateTreeExtent(style.item_extent, true);
+  detail::ValidateTreeExtent(style.item_spacing, false);
+  detail::ValidateTreeExtent(style.item_inset, false);
   detail::ValidateTreeExtent(style.indentation, false);
   detail::ValidateTreeExtent(style.indicator_size, false);
   detail::ValidateTreeExtent(style.item_padding, false);
+  detail::ValidateColor(style.indent_guide, "HuxerUI TreeView indent guide color must be finite");
   detail::ValidateCornerRadii(style.item_corner_radii, "HuxerUI TreeView item radii must be finite and non-negative");
   return style;
 }
@@ -703,10 +780,13 @@ TreeViewStyle ResolveTreeStyle(const detail::TreeConfiguration& configuration) {
 std::shared_ptr<const TreeSnapshot> MakeSnapshot(const detail::TreeConfiguration& configuration, TreeSession& session) {
   auto snapshot = std::make_shared<TreeSnapshot>();
   snapshot->style = ResolveTreeStyle(configuration);
-  const ImageVariant disclosure_icon = configuration.disclosure_icon.value_or(ImageVariant{images::tree_disclosure});
-  snapshot->disclosure_icon = detail::UseImageVariant(disclosure_icon);
+  if (snapshot->style.show_disclosure && !configuration.has_custom_disclosure) {
+    const ImageVariant disclosure_icon = configuration.disclosure_icon.value_or(ImageVariant{images::tree_disclosure});
+    snapshot->disclosure_icon = detail::UseImageVariant(disclosure_icon);
+  }
   snapshot->extent = configuration.item_extent.value_or(snapshot->style.item_extent);
   snapshot->cache_extent = configuration.cache_extent;
+  snapshot->expand_on_single_click = configuration.expand_on_single_click;
   snapshot->label = UseString(configuration.label);
   auto items = configuration.items();
   snapshot->rows.reserve(items.size());

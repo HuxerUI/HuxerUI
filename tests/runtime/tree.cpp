@@ -29,8 +29,12 @@ struct TreeFixture {
   State<std::vector<int>> children;
   State<bool> expanded;
   State<bool> enabled;
+  State<bool> single_click_expand;
+  State<std::optional<bool>> show_disclosure;
+  State<std::optional<bool>> show_focus_indicator;
   State<std::optional<int>> selected;
   ScrollController scroll;
+  std::optional<TreeViewStyle> style_override;
   int declarations = 0;
   int compositions = 0;
   int expansions = 0;
@@ -51,9 +55,12 @@ struct TreeFixture {
     children = UseState(std::vector<int>{2, 3});
     expanded = UseState(false);
     enabled = UseState(true);
+    single_click_expand = UseState(false);
+    show_disclosure = UseState(std::optional<bool>{});
+    show_focus_indicator = UseState(std::optional<bool>{});
     selected = UseState(std::optional<int>{});
     editing = UseState(TextEditingValue{"draft"});
-    return TreeView<int>(roots.Get(), [this](int node) {
+    auto tree = TreeView<int>(roots.Get(), [this](int node) {
       ++declarations;
       return Scope([this, node]() -> View {
         ++compositions;
@@ -100,7 +107,20 @@ struct TreeFixture {
     }).OnActivated([this](int node) {
       ++activations;
       requested_item = node;
-    }).Label("Files").ItemExtent(25.0F).CacheExtent(0.0F).Controller(scroll).With(Enabled{enabled.Get()});
+    }).Label("Files").ItemExtent(25.0F).CacheExtent(0.0F).ExpandOnSingleClick(single_click_expand.Get())
+        .Controller(scroll);
+    const std::optional<bool> show_disc = show_disclosure.Get();
+    if (show_disc.has_value()) {
+      tree = std::move(tree).ShowDisclosure(*show_disc);
+    }
+    const std::optional<bool> show_indicator = show_focus_indicator.Get();
+    if (show_indicator.has_value()) {
+      tree = std::move(tree).ShowFocusIndicator(*show_indicator);
+    }
+    if (style_override.has_value()) {
+      tree = std::move(tree).Style(*style_override);
+    }
+    return std::move(tree).With(Enabled{enabled.Get()});
   }
 };
 
@@ -409,9 +429,15 @@ TEST_CASE("TreeView qualifies sibling keys by parent and validates configuration
   const std::function<TreeItemInfo(const int&)> empty_info;
   REQUIRE_THROWS_AS(TreeView<int>({}, factory, empty_info), std::invalid_argument);
   REQUIRE_THROWS_AS(TreeView<int>({}, factory, info).ItemExtent(0.0F), std::invalid_argument);
+  REQUIRE_THROWS_AS(TreeView<int>({}, factory, info).ItemSpacing(-1.0F), std::invalid_argument);
+  REQUIRE_THROWS_AS(TreeView<int>({}, factory, info).ItemInset(-1.0F), std::invalid_argument);
   REQUIRE_THROWS_AS(TreeView<int>({}, factory, info).CacheExtent(-1.0F), std::invalid_argument);
   const ImageVariant empty_icon = ImageAsset{};
   REQUIRE_THROWS_AS(TreeView<int>({}, factory, info).DisclosureIcon(empty_icon), std::invalid_argument);
+  const std::function<View(bool)> empty_bool_disclosure;
+  REQUIRE_THROWS_AS(TreeView<int>({}, factory, info).Disclosure(empty_bool_disclosure), std::invalid_argument);
+  const std::function<View(const int&, bool)> empty_node_disclosure;
+  REQUIRE_THROWS_AS(TreeView<int>({}, factory, info).Disclosure(empty_node_disclosure), std::invalid_argument);
   TestPlatform empty_platform{platform.platform_resources};
   UiWindow empty{[]() -> View {
     return TreeView<int>({}, [](int) { return View{}; }, [](int) { return TreeItemInfo{.label = "row"}; });
@@ -584,6 +610,326 @@ TEST_CASE("TreeView applies pointer-specific row expansion and activation conven
     REQUIRE(fixture.requested_item == 1);
     REQUIRE(fixture.expansions == 0);
   }
+
+  SECTION("ExpandOnSingleClick toggles branches on single click while keeping leaf double click activation") {
+    fixture.single_click_expand = true;
+    runtime.BuildFrame();
+
+    ClickAt(runtime, {80.0F, 12.0F});
+    runtime.BuildFrame();
+    REQUIRE(fixture.selected.Get() == 0);
+    REQUIRE(fixture.expanded.Get());
+    REQUIRE(fixture.selections == 1);
+    REQUIRE(fixture.expansions == 1);
+    REQUIRE(fixture.activations == 0);
+
+    // A second click within the multi-tap interval collapses back without emitting activation.
+    platform.AdvanceTime(0.1);
+    ClickAt(runtime, {80.0F, 12.0F});
+    runtime.BuildFrame();
+    REQUIRE_FALSE(fixture.expanded.Get());
+    REQUIRE(fixture.expansions == 2);
+    REQUIRE(fixture.activations == 0);
+
+    // Clicking the disclosure indicator still toggles expansion once without altering selection.
+    fixture.selected = 1;
+    runtime.BuildFrame();
+    ClickAt(runtime, {30.0F, 12.0F});
+    runtime.BuildFrame();
+    REQUIRE(fixture.expanded.Get());
+    REQUIRE(fixture.expansions == 3);
+    REQUIRE(fixture.selected.Get() == 1);
+
+    // Leaf rows still select on single click and activate on double click.
+    ClickAt(runtime, {80.0F, 87.0F});
+    runtime.BuildFrame();
+    REQUIRE(fixture.selected.Get() == 1);
+    REQUIRE(fixture.activations == 0);
+    platform.AdvanceTime(0.1);
+    ClickAt(runtime, {80.0F, 87.0F});
+    runtime.BuildFrame();
+    REQUIRE(fixture.activations == 1);
+    REQUIRE(fixture.requested_item == 1);
+
+    // Disabling single-click expansion restores double-click toggling on mounted rows.
+    fixture.single_click_expand = false;
+    runtime.BuildFrame();
+    platform.AdvanceTime(1.0);
+    ClickAt(runtime, {80.0F, 12.0F});
+    runtime.BuildFrame();
+    REQUIRE(fixture.expanded.Get());
+    REQUIRE(fixture.expansions == 3);
+    platform.AdvanceTime(0.1);
+    ClickAt(runtime, {80.0F, 12.0F});
+    runtime.BuildFrame();
+    REQUIRE_FALSE(fixture.expanded.Get());
+    REQUIRE(fixture.expansions == 4);
+  }
+}
+
+TEST_CASE("TreeView controls leading focus indicator visibility via TreeViewStyle and ShowFocusIndicator", "[tree]") {
+  const Color indicator_color = Color::Rgb(210, 45, 90);
+  const auto has_indicator_bar = [&](const FlattenedScene& scene) {
+    return std::ranges::any_of(scene.Commands(), [&](const PaintCommand& command) {
+      const auto* rect = std::get_if<DrawRectCommand>(&command);
+      return rect != nullptr && rect->rect.width == Catch::Approx(2.0F) && BrushIsColor(rect->brush, indicator_color);
+    });
+  };
+
+  SECTION("drawn by default when focused and suppressed by ShowFocusIndicator(false)") {
+    TreeFixture fixture;
+    TreeViewStyle style = TreeViewStyle::Default();
+    style.focus_indicator = indicator_color;
+    fixture.style_override = style;
+    TestPlatform platform{BuiltinTestResources()};
+    UiWindow runtime{TreeApp, platform};
+    runtime.SetWindowMetrics({.viewport = {240.0F, 100.0F}});
+    runtime.BuildFrame();
+
+    ClickAt(runtime, {80.0F, 12.0F});
+    REQUIRE(has_indicator_bar(runtime.BuildFrame()));
+
+    fixture.show_focus_indicator = false;
+    const FlattenedScene& hidden = runtime.BuildFrame();
+    REQUIRE_FALSE(has_indicator_bar(hidden));
+    REQUIRE(FindRectWithColor(hidden, style.selected_background) != nullptr);
+  }
+
+  SECTION("TreeViewStyle::show_focus_indicator can hide by default and ShowFocusIndicator(true) overrides it") {
+    TreeFixture fixture;
+    TreeViewStyle style = TreeViewStyle::Default();
+    style.focus_indicator = indicator_color;
+    style.show_focus_indicator = false;
+    fixture.style_override = style;
+    TestPlatform platform{BuiltinTestResources()};
+    UiWindow runtime{TreeApp, platform};
+    runtime.SetWindowMetrics({.viewport = {240.0F, 100.0F}});
+    runtime.BuildFrame();
+
+    ClickAt(runtime, {80.0F, 12.0F});
+    REQUIRE_FALSE(has_indicator_bar(runtime.BuildFrame()));
+
+    fixture.show_focus_indicator = true;
+    REQUIRE(has_indicator_bar(runtime.BuildFrame()));
+  }
+
+  SECTION("transparent focus_indicator skips emitting a 2 DIP bar draw command") {
+    TreeFixture fixture;
+    TreeViewStyle style = TreeViewStyle::Default();
+    style.focus_indicator = Color::Transparent();
+    fixture.style_override = style;
+    TestPlatform platform{BuiltinTestResources()};
+    UiWindow runtime{TreeApp, platform};
+    runtime.SetWindowMetrics({.viewport = {240.0F, 100.0F}});
+    runtime.BuildFrame();
+
+    ClickAt(runtime, {80.0F, 12.0F});
+    const FlattenedScene& scene = runtime.BuildFrame();
+    REQUIRE_FALSE(std::ranges::any_of(scene.Commands(), [](const PaintCommand& command) {
+      const auto* rect = std::get_if<DrawRectCommand>(&command);
+      return rect != nullptr && rect->rect.width == Catch::Approx(2.0F);
+    }));
+  }
+}
+
+TEST_CASE("TreeView supports lazy custom disclosure Views and hiding the leading disclosure column", "[tree]") {
+  SECTION("bool and node-aware Disclosure factories virtualize and toggle expansion without changing selection") {
+    static int disclosure_calls = 0;
+    static State<std::unordered_map<int, bool>> expanded_map;
+    static State<std::optional<int>> selected_node;
+    static State<bool> use_node_signature;
+    disclosure_calls = 0;
+
+    TestPlatform platform;
+    UiWindow runtime{[]() -> View {
+      expanded_map = UseState(std::unordered_map<int, bool>{{0, false}, {1, true}});
+      selected_node = UseState(std::optional<int>{1});
+      use_node_signature = UseState(false);
+      std::vector<int> roots(100);
+      std::iota(roots.begin(), roots.end(), 0);
+      auto tree = TreeView<int>(
+                      std::move(roots),
+                      [](int node) { return Text("row " + std::to_string(node)).Key(node); },
+                      [](int node) {
+                        const auto& map = expanded_map.Get();
+                        const bool is_exp = map.contains(node) && map.at(node);
+                        return TreeItemInfo{
+                            .label = "row " + std::to_string(node),
+                            .expandable = node < 50,
+                            .expanded = is_exp,
+                            .selected = selected_node.Get() == node,
+                        };
+                      })
+                      .Children([](int node) { return node == 0 ? std::vector<int>{1000} : std::vector<int>{}; })
+                      .OnExpandedChanged([](int node, bool value) {
+                        expanded_map.Update([&](auto& map) { map[node] = value; });
+                      })
+                      .OnSelectionChanged([](int node, bool value) {
+                        selected_node = value ? std::optional{node} : std::nullopt;
+                      })
+                      .ItemExtent(25.0F)
+                      .CacheExtent(0.0F);
+      if (use_node_signature.Get()) {
+        return std::move(tree).Disclosure([](const int& node, bool expanded) -> View {
+          ++disclosure_calls;
+          if (node == 2) {
+            return View{};
+          }
+          return Text("N" + std::to_string(node) + (expanded ? "-" : "+"));
+        });
+      }
+      return std::move(tree).Disclosure([](bool expanded) -> View {
+        ++disclosure_calls;
+        return Text(expanded ? "[-]" : "[+]");
+      });
+    }, platform};
+    runtime.SetWindowMetrics({.viewport = {240.0F, 100.0F}});
+
+    const FlattenedScene& initial = runtime.BuildFrame();
+    REQUIRE(disclosure_calls <= 4);
+    REQUIRE(ContainsText(initial, "[+]"));
+    REQUIRE(ContainsText(initial, "[-]"));
+
+    // Clicking row 0's custom disclosure slot toggles expansion without altering selection.
+    ClickAt(runtime, {20.0F, 12.0F});
+    const FlattenedScene& toggled = runtime.BuildFrame();
+    REQUIRE(expanded_map.Get().at(0));
+    REQUIRE(selected_node.Get() == 1);
+    REQUIRE(ContainsText(toggled, "row 1000"));
+
+    // Switching to `(const Node&, bool)` renders node-specific indicators and lets empty View{} fall through to row.
+    use_node_signature = true;
+    const FlattenedScene& node_custom = runtime.BuildFrame();
+    REQUIRE(ContainsText(node_custom, "N0-"));
+    REQUIRE(ContainsText(node_custom, "N1-"));
+    REQUIRE_FALSE(ContainsText(node_custom, "N2+"));
+    // Row 2 is at index 3 (after row 0, child 1000, row 1) -> y in [75, 100). Its empty disclosure falls through to
+    // row selection rather than toggling expansion.
+    ClickAt(runtime, {20.0F, 87.0F});
+    runtime.BuildFrame();
+    REQUIRE(selected_node.Get() == 2);
+    REQUIRE_FALSE(expanded_map.Get().contains(2));
+  }
+
+  SECTION("ShowDisclosure(false) and TreeViewStyle::show_disclosure omit the leading column while preserving state") {
+    TreeFixture fixture;
+    TreeViewStyle style = TreeViewStyle::Default();
+    style.show_disclosure = false;
+    fixture.style_override = style;
+    TestPlatform platform{BuiltinTestResources()};
+    UiWindow runtime{TreeApp, platform};
+    runtime.SetWindowMetrics({.viewport = {240.0F, 100.0F}});
+    runtime.BuildFrame();
+    fixture.single_click_expand = true;
+    fixture.row_states.at(0) = 7;
+    runtime.BuildFrame();
+
+    // With the leading 24 DIP disclosure slot removed, clicking at x = 20 hits the row directly (selecting AND
+    // expanding via ExpandOnSingleClick, rather than hitting a disclosure-only target that leaves selection unset).
+    ClickAt(runtime, {20.0F, 12.0F});
+    const FlattenedScene& expanded_scene = runtime.BuildFrame();
+    REQUIRE(fixture.selected.Get() == 0);
+    REQUIRE(fixture.expanded.Get());
+    REQUIRE(ContainsText(expanded_scene, "item 0:7"));
+
+    // Overriding back to ShowDisclosure(true) restores the independent disclosure target while keeping keyed row state.
+    fixture.show_disclosure = true;
+    fixture.selected = 1;
+    runtime.BuildFrame();
+    ClickAt(runtime, {20.0F, 12.0F});
+    const FlattenedScene& collapsed_scene = runtime.BuildFrame();
+    REQUIRE_FALSE(fixture.expanded.Get());
+    REQUIRE(fixture.selected.Get() == 1);
+    REQUIRE(ContainsText(collapsed_scene, "item 0:7"));
+  }
+}
+
+TEST_CASE("TreeView renders continuous indent guides and applies row spacing and horizontal inset", "[tree]") {
+  static constexpr Color guide_color = Color::Rgb(40, 130, 210, 0.5F);
+  static constexpr Color select_color = Color::Rgb(25, 95, 195, 0.25F);
+  static State<bool> show_guides;
+  static ScrollController scroll;
+
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    show_guides = UseState(true);
+    scroll = UseScrollController();
+    TreeViewStyle style = TreeViewStyle::Default();
+    style.indent_guide = guide_color;
+    style.selected_background = select_color;
+    // Tree structure:
+    //   0 (depth 0, expanded)
+    //     1 (depth 1, expanded)
+    //       2 (depth 2, selected)
+    //     3 (depth 1, leaf)
+    //   4 (depth 0, leaf)
+    return TreeView<int>(
+               {0, 4},
+               [](int node) { return Text("n" + std::to_string(node)).Key(node); },
+               [](int node) {
+                 return TreeItemInfo{
+                     .label = "n" + std::to_string(node),
+                     .expandable = node == 0 || node == 1,
+                     .expanded = node == 0 || node == 1,
+                     .selected = node == 2,
+                 };
+               })
+        .Children([](int node) {
+          if (node == 0) {
+            return std::vector<int>{1, 3};
+          }
+          if (node == 1) {
+            return std::vector<int>{2};
+          }
+          return std::vector<int>{};
+        })
+        .ShowDisclosure(false)
+        .ShowIndentGuides(show_guides.Get())
+        .ItemExtent(20.0F)
+        .ItemSpacing(4.0F)
+        .ItemInset(6.0F)
+        .Controller(scroll)
+        .Style(style);
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {200.0F, 130.0F}});
+
+  const auto commit = runtime.BuildCommit();
+  const auto& frame = commit.semantic_frame;
+  // 5 rows * 20 DIP + 4 gaps * 4 DIP = 116 DIP total content height; each row sits at x = 6, width = 188, stride = 24.
+  REQUIRE(scroll.Metrics().content_extent == Catch::Approx(116.0F));
+  REQUIRE(scroll.Metrics().maximum_offset == Catch::Approx(0.0F));
+  REQUIRE(TreeNode(*frame, "n0").bounds == Rect{6.0F, 0.0F, 188.0F, 20.0F});
+  REQUIRE(TreeNode(*frame, "n1").bounds == Rect{6.0F, 24.0F, 188.0F, 20.0F});
+  REQUIRE(TreeNode(*frame, "n2").bounds == Rect{6.0F, 48.0F, 188.0F, 20.0F});
+  REQUIRE(TreeNode(*frame, "n3").bounds == Rect{6.0F, 72.0F, 188.0F, 20.0F});
+  REQUIRE(TreeNode(*frame, "n4").bounds == Rect{6.0F, 96.0F, 188.0F, 20.0F});
+
+  const FlattenedScene& scene = runtime.BuildFrame();
+  const DrawRectCommand* selected_rect = FindRectWithColor(scene, select_color);
+  REQUIRE(selected_rect != nullptr);
+  REQUIRE(selected_rect->rect.width == Catch::Approx(188.0F));
+  REQUIRE(selected_rect->rect.height == Catch::Approx(20.0F));
+
+  std::vector<Rect> guide_rects;
+  for (const PaintCommand& command : scene.Commands()) {
+    if (const auto* rect = std::get_if<DrawRectCommand>(&command);
+        rect != nullptr && rect->rect.width == Catch::Approx(1.0F) && BrushIsColor(rect->brush, guide_color)) {
+      guide_rects.push_back(rect->rect);
+    }
+  }
+  // Row 1 (depth 1) draws 1 guide (height 24, bridging gap to row 2);
+  // Row 2 (depth 2) draws 2 guides (level 0 height 24 bridging to row 3; level 1 height 20 ending before row 3);
+  // Row 3 (depth 1) draws 1 guide (level 0 height 20 ending before root row 4). Total = 4 segments.
+  REQUIRE(guide_rects.size() == 4);
+  REQUIRE(std::ranges::count_if(guide_rects, [](const Rect& r) { return r.height == Catch::Approx(24.0F); }) == 2);
+  REQUIRE(std::ranges::count_if(guide_rects, [](const Rect& r) { return r.height == Catch::Approx(20.0F); }) == 2);
+
+  show_guides = false;
+  const FlattenedScene& without_guides = runtime.BuildFrame();
+  REQUIRE_FALSE(std::ranges::any_of(without_guides.Commands(), [&](const PaintCommand& command) {
+    const auto* rect = std::get_if<DrawRectCommand>(&command);
+    return rect != nullptr && rect->rect.width == Catch::Approx(1.0F) && BrushIsColor(rect->brush, guide_color);
+  }));
 }
 
 TEST_CASE("TreeView keeps nested button taps out of row activation", "[tree]") {

@@ -294,9 +294,21 @@ struct TreeViewStyle {
   Color selected_background = Color::Rgb(31, 111, 235, 0.14F);
   Color active_background = Color::Rgb(31, 111, 235, 0.08F);
   Color focus_indicator = Color::Rgb(31, 111, 235);
+  /// Draws the leading vertical focus indicator bar on the active row while the tree holds focus.
+  bool show_focus_indicator = true;
+  /// Color of hierarchical vertical indentation guide lines when `show_indent_guides` is enabled.
+  Color indent_guide = Color::Rgb(31, 35, 40, 0.14F);
+  /// Draws vertical indentation guide lines aligned beneath ancestor levels.
+  bool show_indent_guides = false;
   float item_extent = 32.0F;
+  /// Vertical gap in logical pixels placed between adjacent rows.
+  float item_spacing = 0.0F;
+  /// Horizontal inset in logical pixels applied to both sides of each row highlight box within the viewport.
+  float item_inset = 0.0F;
   float indentation = 20.0F;
   float indicator_size = 12.0F;
+  /// Reserves and renders the leading disclosure indicator column across tree rows.
+  bool show_disclosure = true;
   float item_padding = 8.0F;
   /// Corner radii for row highlights and interaction feedback.
   CornerRadii item_corner_radii{};
