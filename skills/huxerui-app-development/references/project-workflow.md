@@ -41,15 +41,23 @@ find_package(HuxerUI CONFIG REQUIRED)
 - macOS SDK ships iOS slices in `share/huxerui/platform/ios/HuxerUI.xcframework`; consume via the CMake target, never by linking the archive directly.
 - Manual targets: call `huxerui_enable_codegen(target)` after adding all marked sources. Never include SDK-private paths or hand-link binaries.
 
-Consume app-side libraries via `huxerui_use_library` (do not add separate `FetchContent` calls):
+Consume app-side libraries via `huxerui_use_library` (do not add separate `FetchContent` calls, and keep declarations active during `HUXERUI_LIBRARY_GRAPH_ONLY` so Android Gradle modules and iOS Swift packages are discovered):
 
 ```cmake
-huxerui_use_library(my_app TARGET CameraKit::CameraKit PATH "${CMAKE_CURRENT_SOURCE_DIR}/libraries/CameraKit")
 huxerui_use_library(my_app TARGET Charts::Charts URL "https://github.com/example/Charts.git" COMMIT "0123456789abcdef0123456789abcdef01234567")
 huxerui_use_library(my_app TARGET Icons::Icons URL "https://github.com/example/Icons.git" TAG "v1.2.0")
+huxerui_use_library(my_app TARGET CameraKit::CameraKit PATH "${CMAKE_CURRENT_SOURCE_DIR}/libraries/CameraKit")
+
+# When a library (or subproject) depends on another HuxerUI library, reuse an already-declared target first
+# to avoid duplicate acquisition or HUXERUI_LIBRARY_ORIGIN conflicts when an outer app overrides the revision/source:
+if (TARGET HuxerUI::SQLite)
+    huxerui_use_library(my_lib TARGET HuxerUI::SQLite)
+else ()
+    huxerui_use_library(my_lib TARGET HuxerUI::SQLite URL "https://github.com/HuxerUI/Lib-SQLite.git" TAG "v0.1.0")
+endif ()
 ```
 
-`PATH` and `URL` are mutually exclusive. `URL` requires exactly one of `COMMIT` (prefer full SHA for reproducibility) or `TAG` (plain tag name, not a branch or `refs/tags/`).
+`PATH` and `URL` are mutually exclusive (`PUBLIC` propagates headers when exposed in your public headers; `PRIVATE` is the default). `URL` requires HTTPS and exactly one of `COMMIT` (full 40-hex SHA, preferred for reproducibility) or `TAG` (plain tag name, not a branch or `refs/tags/`). Reserve `PATH` strictly for in-repository subdirectories (such as `examples/preview` referencing `../..` or vendored `${CMAKE_CURRENT_SOURCE_DIR}/libraries/...`); never hardcode machine-local absolute paths or sibling checkouts (`../Lib-*`) unless the user explicitly asks for a temporary local override. Omit both `PATH` and `URL` (`huxerui_use_library(<consumer> TARGET <Target>)`) only when `<Target>` is already declared; use a single-branch `if (TARGET <Target>)` without `else ()` only for genuinely optional integrations or targets guaranteed by an enclosing workspace.
 
 ## Build, run, and ABIs
 
