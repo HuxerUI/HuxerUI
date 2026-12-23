@@ -87,7 +87,7 @@ const Application application{App, {.window = {.title = "Counter"}}};
 
 Repeat the run command to try the counter.
 
-Explore more components in the [UI Gallery](examples/ui_gallery/) and complete applications in [HuxerUI-Demos](https://github.com/HuxerUI/HuxerUI-Demos).
+Explore more components in the [UI Gallery](examples/ui_gallery/).
 
 ## Platforms
 

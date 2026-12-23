@@ -42,6 +42,7 @@ Every library below lives at `https://github.com/HuxerUI/<Repo>`. Verify exact r
 
 ### Graphics, media, capture, and speech
 
+- **`Lib-AlphaVideo`** (`HuxerUI::AlphaVideo`, `<huxerui/alphavideo.h>`) — Use `AlphaVideo()` for transparent video overlays from split RGB and alpha MP4 files, including VAP and AlphaPlayer assets. The target links `HuxerUI::Media` transitively. Register `huxerui::media::Install` followed by `huxerui::alphavideo::Install` in `AppOptions::application_hooks`.
 - **`Lib-AMap`** (`HuxerUI::AMap`, `<huxerui/amap.h>`) — AMap on Android and iOS. Register `huxerui::amap::Install` in `application_hooks`, supply the API key, and set `MapOptions::privacy` to the user's consent state before mounting `amap::MapView`.
 - **`Lib-AudioCapture`** (`HuxerUI::AudioCapture`, `<huxerui/audiocapture.h>`) — Composition-owned microphone capture providing timestamped PCM (`AudioFrame`) for A/V sync and recording export via `Lib-Media` (links `HuxerUI::Media` publicly).
 - **`Lib-BaiduMap`** (`HuxerUI::BaiduMap`, `<huxerui/baidumap.h>`) — Baidu Maps on Android and iOS. Register `huxerui::baidumap::Install` in `application_hooks`, supply the API key, and set `MapOptions::privacy` to the user's consent state before mounting `baidumap::MapView`.

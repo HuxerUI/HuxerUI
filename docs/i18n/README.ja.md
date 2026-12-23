@@ -87,7 +87,7 @@ const Application application{App, {.window = {.title = "Counter"}}};
 
 再度実行コマンドを走らせるとカウンターを試せます。
 
-その他のコンポーネントは [UI Gallery](../../examples/ui_gallery/)、実用的なアプリケーション例は [HuxerUI-Demos](https://github.com/HuxerUI/HuxerUI-Demos) で確認できます。
+その他のコンポーネントは [UI Gallery](../../examples/ui_gallery/) で確認できます。
 
 ## 対応プラットフォーム
 
@@ -141,6 +141,7 @@ Visual Studio Code、CLion、Android Studio 向けの公式プラグインは [I
 
 | ライブラリ | 用途 |
 |---|---|
+| [Lib-AlphaVideo](https://github.com/HuxerUI/Lib-AlphaVideo) | MP4 内の別領域に格納された RGB とアルファを合成し、透過動画を重ねて再生します。VAP と AlphaPlayer の素材に対応します |
 | [Lib-AudioCapture](https://github.com/HuxerUI/Lib-AudioCapture) | タイムスタンプ付きマイク音声を PCM としてキャプチャし、録音を書き出します |
 | [Lib-Camera](https://github.com/HuxerUI/Lib-Camera) | カメラプレビュー、写真撮影、フレーム処理、動画撮影に対応し、動画にはマイク音声も収録できます |
 | [Lib-GoogleMap](https://github.com/HuxerUI/Lib-GoogleMap) | Android と iOS で Google マップを組み込みます |

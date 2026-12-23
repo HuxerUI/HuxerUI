@@ -87,7 +87,7 @@ const Application application{App, {.window = {.title = "Counter"}}};
 
 실행 명령을 다시 실행하면 카운터를 바로 확인할 수 있습니다.
 
-더 많은 컴포넌트는 [UI Gallery](../../examples/ui_gallery/)에서, 완성된 애플리케이션 예제는 [HuxerUI-Demos](https://github.com/HuxerUI/HuxerUI-Demos)에서 살펴볼 수 있습니다.
+더 많은 컴포넌트는 [UI Gallery](../../examples/ui_gallery/)에서 살펴볼 수 있습니다.
 
 ## 지원 플랫폼
 
@@ -141,6 +141,7 @@ Visual Studio Code, CLion, Android Studio용 공식 플러그인은 [IDE-Plugins
 
 | 라이브러리 | 용도 |
 |---|---|
+| [Lib-AlphaVideo](https://github.com/HuxerUI/Lib-AlphaVideo) | MP4의 서로 다른 영역에 저장된 RGB와 알파 채널을 합성해 투명 동영상을 겹쳐 재생합니다. VAP와 AlphaPlayer 형식을 지원합니다 |
 | [Lib-AudioCapture](https://github.com/HuxerUI/Lib-AudioCapture) | 타임스탬프가 포함된 마이크 오디오를 PCM으로 캡처하고 녹음 파일로 내보냅니다 |
 | [Lib-Camera](https://github.com/HuxerUI/Lib-Camera) | 카메라 미리보기, 사진 촬영, 프레임 처리, 동영상 녹화를 지원하며 녹화 시 마이크 음성을 함께 담을 수 있습니다 |
 | [Lib-GoogleMap](https://github.com/HuxerUI/Lib-GoogleMap) | Android와 iOS에서 Google 지도를 삽입합니다 |

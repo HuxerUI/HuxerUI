@@ -87,7 +87,7 @@ const Application application{App, {.window = {.title = "Counter"}}};
 
 重新執行啟動指令即可體驗計數器。
 
-更多元件請瀏覽 [UI Gallery](../../examples/ui_gallery/)，完整應用程式請參考 [HuxerUI-Demos](https://github.com/HuxerUI/HuxerUI-Demos)。
+更多元件請瀏覽 [UI Gallery](../../examples/ui_gallery/)。
 
 ## 支援平台
 
@@ -141,6 +141,7 @@ Visual Studio Code、CLion 與 Android Studio 的官方外掛維護於 [IDE-Plug
 
 | 函式庫 | 用途 |
 |---|---|
+| [Lib-AlphaVideo](https://github.com/HuxerUI/Lib-AlphaVideo) | 將 MP4 中分區儲存的 RGB 與 Alpha 畫面合成為透明影片並疊加播放，支援 VAP 與 AlphaPlayer 素材 |
 | [Lib-AMap](https://github.com/HuxerUI/Lib-AMap) | 在 Android 與 iOS 上整合高德地圖 |
 | [Lib-AudioCapture](https://github.com/HuxerUI/Lib-AudioCapture) | 擷取附時間戳記的麥克風 PCM 音訊並匯出錄音檔 |
 | [Lib-BaiduMap](https://github.com/HuxerUI/Lib-BaiduMap) | 在 Android 與 iOS 上整合百度地圖 |
