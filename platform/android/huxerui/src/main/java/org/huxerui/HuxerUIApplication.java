@@ -207,7 +207,8 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
 
     /**
      * Requests Runtime shutdown on the main thread; calls after retirement have no effect.
-     * Native retirement releases attached windows before removing process callbacks and the active host.
+     * Native retirement releases attached windows, removes process callbacks and the active host, and finishes
+     * tracked HuxerUIActivity instances.
      */
     public void requestShutdown() {
         requireMainThread();
@@ -339,10 +340,12 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
     }
 
     /**
-     * Releases tracked windows, invalidates presentation, and unregisters lifecycle callbacks on the main thread.
+     * Releases tracked windows, invalidates presentation, unregisters lifecycle callbacks, and finishes tracked
+     * HuxerUIActivity hosts on the main thread when a live Runtime stops.
      * Called by native retirement or failed initialization; an old host cannot clear a replacement active host.
      */
     private void onRuntimeStopped() {
+        ArrayList<Activity> trackedActivities = nativeHandle != 0L ? new ArrayList<>(activities.keySet()) : null;
         for (HuxerUIView view : new ArrayList<>(views.keySet())) view.releaseWindow();
         views.clear();
         nativeHandle = 0L;
@@ -352,6 +355,13 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
         ((Application) context).unregisterComponentCallbacks(this);
         activities.clear();
         if (active == this) active = null;
+        if (trackedActivities != null) {
+            for (Activity activity : trackedActivities) {
+                if (activity instanceof HuxerUIActivity && !activity.isFinishing()) {
+                    activity.finish();
+                }
+            }
+        }
     }
 
     /**
