@@ -11,7 +11,9 @@ mcpp build                                           # build the framework
 cd buildtools/mcpp/examples/01-import && mcpp build  # build an application
 ```
 
-No system packages need to be preinstalled on Linux. By default, mcpp provisions the GTK 4 stack on demand from the xlings payloads declared in root `mcpp.toml`. To build against the distribution's installed GTK 4 development packages instead (for example, when producing lightweight `.deb` or `.rpm` packages), select the host sysroot:
+By default, mcpp provisions GTK 4 and `xim:graphics` on demand on Linux. GPU acceleration depends on the available drivers. Run `GSK_DEBUG=renderer mcpp run` from an application directory to check which renderer GTK selected.
+
+To build against the distribution's installed GTK 4 development packages instead (for example, when producing lightweight `.deb` or `.rpm` packages), select the host sysroot:
 
 ```bash
 mcpp build --sysroot path:/

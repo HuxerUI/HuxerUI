@@ -240,6 +240,8 @@ int main() {
             mcpp::rerun_if_env_changed(var);
         }
     } else {
+        // The graphics metapackage configures driver discovery without contributing pkg-config files.
+        mcpp::xpkg_request("xim", "graphics");
         libdir = pkg_config_libdir(payload_libdirs);
         if (mcpp::xpkg_pending()) return 0;
         if (libdir.empty()) {

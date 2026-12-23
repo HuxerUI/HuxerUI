@@ -103,9 +103,8 @@ sources = ["platform/linux/*.cpp"]
 # `subos/default/lib`, build.mcpp also publishes their shared-library
 # directories via `mcpp::runtime_search_dir()` in default xlings mode.
 #
-# The list is the transitive .pc closure of GTK, epoxy, libsoup and custom-font support, pinned. A
-# missing entry surfaces as `Package <x> was not found in the pkg-config search
-# path`, which names what to add.
+# These packages supply the .pc dependencies of GTK, epoxy, libsoup and
+# custom fonts. The graphics metapackage provides runtime driver discovery.
 #
 # TARGET AXIS, not top-level `[xlings.workspace]`: these are what the produced
 # code is compiled and linked against, which is the form mcpp recommends. The
@@ -121,6 +120,7 @@ sources = ["platform/linux/*.cpp"]
 "xim:gdk-pixbuf" = { version = "2.44.8", provision = "on-request" }
 "xim:glib" = { version = "2.88.3", provision = "on-request" }
 "xim:graphene" = { version = "1.10.8", provision = "on-request" }
+"xim:graphics" = { version = "0.1.7", provision = "on-request" }
 "xim:gtk4" = { version = "4.16.13", provision = "on-request" }
 "xim:harfbuzz" = { version = "14.4.0", provision = "on-request" }
 "xim:libX11" = { version = "1.8.10", provision = "on-request" }
