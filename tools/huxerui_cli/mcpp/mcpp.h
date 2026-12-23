@@ -84,11 +84,15 @@ std::filesystem::path ParseLaunchProgram(std::string_view output);
 /// @throws std::runtime_error for a platform mcpp has no package format for.
 std::string PackageFormat(std::string_view platform, std::string_view requested);
 
+/// Derives `<name>-<version>` from `[package]` in `mcpp.toml`, falling back to `fallback` when `name` is absent.
+std::string PackageArchiveStem(std::string_view manifest, std::string_view fallback);
+
 /// Commands that prepare separate programs required by a package before the final pack.
 std::vector<ProcessCommand> PreparePackCommands(const CommandOptions& options, std::string_view format);
 
 /// Plans an `mcpp pack` command that reports its output as JSON.
 /// For Windows `exe`, the CLI embeds resources after mcpp stages a static build with `--pkg-format dir`.
+/// For macOS `zip`, the CLI archives the bundle produced with `--pkg-format app` via `ditto`.
 ProcessCommand PackCommand(const CommandOptions& options, std::string_view format);
 
 /// A file or staging directory reported by `mcpp pack`.

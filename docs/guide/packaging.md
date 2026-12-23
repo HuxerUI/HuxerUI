@@ -13,13 +13,13 @@ huxerui package linux
 | Target | Published output |
 | --- | --- |
 | Windows | Burn setup executable (default), portable ZIP, or standalone EXE |
-| macOS | DMG containing the application bundle and Applications link |
+| macOS | DMG containing the application bundle and Applications link (default), standalone `.app` bundle, or `ditto` ZIP archive |
 | Linux | AppImage, DEB, or RPM |
 | Android | APK |
 | iOS | Signed physical-device `.ipa` (or `.xcarchive` / Simulator `.app` via `--format`) |
 | Web | Deployment files |
 
-Verify host prerequisites with `huxerui doctor <platform> --operation package`. Windows setup uses WiX v5 (restored automatically, requiring `Microsoft.NETCore.App` 6.0+ on the build host). macOS packaging uses the system `otool`, `install_name_tool`, `lipo`, `codesign`, and `hdiutil` tools.
+Verify host prerequisites with `huxerui doctor <platform> --operation package`. Windows setup uses WiX v5 (restored automatically, requiring `Microsoft.NETCore.App` 6.0+ on the build host). macOS packaging uses the system `otool`, `install_name_tool`, `lipo`, and `codesign` tools, plus `hdiutil` for `dmg` (default) or `ditto` for `zip`.
 
 ## Windows formats
 
@@ -33,6 +33,16 @@ When Windows is the sole target, CMake and mcpp projects accept the same `--form
 
 Single-file builds link the static HuxerUI library and the static MSVC runtime (`/MT`). Use matching Release libraries throughout the application. Sign the final EXE after packaging. The CLI rejects signed inputs, private DLL imports (including delay loads), and extra application files. Choose ZIP or setup for plugins or files opened by path, including DLLs loaded dynamically that the import table cannot identify.
 
+## macOS formats
+
+When macOS is the sole target, CMake and mcpp projects accept `--format` / `-f` to select `dmg` (default), `app`, or `zip`.
+
+| Command | Distribution |
+| --- | --- |
+| `huxerui package macos` | `dmg` builds `<target>-<version>.dmg` containing the relocated, ad-hoc signed `<Bundle>.app` and an `/Applications` link. |
+| `huxerui package macos -f app` | Publishes the standalone `<Bundle>.app` directly to `dist/macos/<Bundle>.app` for local testing, Developer ID re-signing, or custom packaging, preserving framework symlinks and code-signature extended attributes. |
+| `huxerui package macos -f zip` | Archives `<Bundle>.app` (without an `/Applications` link) via `ditto -c -k --sequesterRsrc --keepParent` to `dist/macos/<target>-<version>.zip` for web downloads, `xcrun notarytool` submission, or Sparkle updates. |
+
 ## mcpp projects
 
 For mcpp projects, `huxerui package <platform>` invokes `mcpp pack` via the official `mcpp:plugins` members—installing packaging tools automatically on demand—and publishes to `dist/<platform>`:
@@ -41,7 +51,7 @@ For mcpp projects, `huxerui package <platform>` invokes `mcpp pack` via the offi
 | --- | --- | --- |
 | Linux | AppImage (`--format deb` / `--format rpm`) | `deb`, `rpm` |
 | Windows | Burn setup executable with the [HuxerUI installer](#custom-windows-installer-interface) for new projects | `msi`, `zip` |
-| macOS | DMG containing the app bundle | `app` |
+| macOS | DMG containing the app bundle (`--format app` / `--format zip` via CLI) | `app` |
 | Web | HTML entry, JS module, WebAssembly, preloaded resources | |
 | Android | Debug-signed APK | `aab` |
 | iOS | Signed physical-device `.ipa` (Xcode shell); Simulator `.app` with `--no-shell` | |
@@ -84,7 +94,7 @@ Pass `--abi <abi-list>` (comma-separated) with `build`, `run`, or `package` when
 | Android | `arm64-v8a`, `x86_64` | Single APK containing selected ABIs (Termux supports only `arm64-v8a`) |
 | Windows | `x86_64` | Single app or installer |
 | Linux | `aarch64`, `x86_64` | Separate build and AppImage per ABI (`dist/linux/<abi>` when packaging both); DEB/RPM use host ABI; `run` accepts one ABI |
-| macOS | `arm64`, `x86_64` | Single app bundle and DMG (universal builds require `--sdk` pointing to a source checkout and universal deps) |
+| macOS | `arm64`, `x86_64` | Single `.app` bundle, DMG, or ZIP (universal builds require `--sdk` pointing to a source checkout and universal deps) |
 | iOS | `arm64` (device), `arm64` / `x86_64` (simulator) | Single bundle for the destination (simulators may include both slices) |
 | Web | `wasm32` | Single Web deployment |
 

@@ -13,9 +13,15 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
+
+#if defined(__APPLE__)
+#include <cerrno>
+#include <copyfile.h>
+#endif
 
 #include "ios_signing.h"
 #include "library_package.h"
@@ -66,7 +72,7 @@ constexpr std::string_view build_options =
     "[--java-home <path>] [--team <id>] [--sign-identity <name|sha1>] [--provisioning-profile <name|uuid>] "
     "[--no-shell] [-e|--example <name>]";
 constexpr std::string_view package_format_option =
-    " [-f|--format setup|zip|exe|appimage|deb|rpm|development|ad-hoc|app-store|enterprise|xcarchive|simulator]"
+    " [-f|--format setup|zip|exe|dmg|app|appimage|deb|rpm|development|ad-hoc|app-store|enterprise|xcarchive|simulator]"
     " [--export-options <plist>]";
 constexpr std::string_view watch_option_help = "--watch rebuilds and relaunches the selected application after edits.\n";
 constexpr std::string_view sdk_option_help =
@@ -95,6 +101,7 @@ void PrintBuildOptions(std::ostream& output) {
 void PrintPackageOptions(std::ostream& output) {
   output << "With Windows as the sole packaging platform, -f or --format selects setup (default), zip, or exe\n"
          << "(a single Release executable with embedded resources and no private DLLs).\n"
+         << "With macOS as the sole packaging platform, -f or --format selects dmg (default), app, or zip.\n"
          << "With Linux as the sole packaging platform, -f or --format selects appimage (default), deb, or rpm.\n"
          << "With iOS as the sole packaging platform, package archives for physical devices and exports an .ipa by\n"
          << "default; -f or --format selects development (default), ad-hoc, app-store, enterprise, xcarchive, or\n"
@@ -842,18 +849,35 @@ bool IsWindowsPackageFormat(std::string_view format) noexcept {
   return format == "setup" || format == "zip" || format == "exe";
 }
 
+bool IsMacOSPackageFormat(std::string_view format) noexcept {
+  return format == "dmg" || format == "app" || format == "zip";
+}
+
 bool IsLinuxPackageFormat(std::string_view format) noexcept {
   return format == "appimage" || format == "deb" || format == "rpm";
 }
 
 bool IsPackageFormat(std::string_view format) noexcept {
-  return IsWindowsPackageFormat(format) || IsLinuxPackageFormat(format) || IsIosPackageFormat(format);
+  return IsWindowsPackageFormat(format) || IsMacOSPackageFormat(format) || IsLinuxPackageFormat(format) ||
+         IsIosPackageFormat(format);
 }
 
 void ValidatePackageFormatPlatform(std::string_view format, std::span<const PlatformDriver* const> platforms) {
+  if (format == "zip") {
+    if (platforms.size() != 1 || (platforms.front()->Id() != "windows" && platforms.front()->Id() != "macos")) {
+      throw UsageError("--format zip requires Windows or macOS as the sole packaging platform");
+    }
+    return;
+  }
   if (IsWindowsPackageFormat(format)) {
     if (platforms.size() != 1 || platforms.front()->Id() != "windows") {
       throw UsageError("--format " + std::string(format) + " requires Windows as the sole packaging platform");
+    }
+    return;
+  }
+  if (IsMacOSPackageFormat(format)) {
+    if (platforms.size() != 1 || platforms.front()->Id() != "macos") {
+      throw UsageError("--format " + std::string(format) + " requires macOS as the sole packaging platform");
     }
     return;
   }
@@ -2674,6 +2698,9 @@ int RunMcppPackage(const Project& project, BuildOptions& options, const std::fil
       continue;
     }
     const std::string format = mcpp::PackageFormat(platform->Id(), options.package_format.value_or(""));
+    if (platform->Id() == "macos" && format == "zip" && platform->SupportsCurrentHost() && !FindExecutable("ditto")) {
+      throw std::runtime_error("HuxerUI macOS zip packaging requires ditto on PATH");
+    }
     mcpp_options.platform = platform->Id();
     ExecuteCommands(mcpp::PreparePackCommands(mcpp_options, format), output, {});
     const ProcessCommand command = mcpp::PackCommand(mcpp_options, format);
@@ -2691,6 +2718,23 @@ int RunMcppPackage(const Project& project, BuildOptions& options, const std::fil
         const auto manifest = detail::ReadFile(packed.path / "mcpp-package.json");
         artifacts.push_back(detail::PackageWindowsExecutable(packed.path, detail::JsonString(manifest, "program"),
                                                               project.root / ".huxerui/package/windows/release"));
+        continue;
+      }
+      if (platform->Id() == "macos" && format == "zip") {
+        const std::string manifest = detail::ReadFile(project.root / "mcpp.toml");
+        const std::string archive_name =
+            mcpp::PackageArchiveStem(manifest, packed.path.stem().string()) + ".zip";
+        const std::filesystem::path package_root = project.root / ".huxerui/package/macos" / options.profile;
+        std::filesystem::create_directories(package_root);
+        const std::filesystem::path archive = package_root / archive_name;
+        std::error_code remove_error;
+        std::filesystem::remove(archive, remove_error);
+        ExecuteCommands(
+            std::array{ProcessCommand{
+                "ditto", {"-c", "-k", "--sequesterRsrc", "--keepParent", packed.path.string(), archive.string()},
+                package_root}},
+            output, {});
+        artifacts.push_back({archive, archive_name});
         continue;
       }
       if (format != "web") {
@@ -2746,18 +2790,39 @@ void CopyPackageArtifacts(std::span<const PackageArtifact> artifacts, const std:
             artifact.destination.end()) {
       throw std::logic_error("platform produced an invalid package destination");
     }
-    if (!std::filesystem::exists(artifact.source)) {
+    std::error_code status_error;
+    const std::filesystem::file_status status = std::filesystem::symlink_status(artifact.source, status_error);
+    if (status_error || status.type() == std::filesystem::file_type::not_found) {
       throw std::runtime_error("package artifact is missing: " + artifact.source.string());
     }
     const std::filesystem::path destination = destination_root / artifact.destination;
     std::filesystem::create_directories(destination.parent_path());
-    if (std::filesystem::is_directory(artifact.source)) {
+#if defined(__APPLE__)
+    if (std::filesystem::exists(std::filesystem::symlink_status(destination, status_error))) {
+      std::filesystem::remove_all(destination);
+    }
+    copyfile_flags_t flags = COPYFILE_ALL | COPYFILE_NOFOLLOW;
+    if (std::filesystem::is_directory(status)) {
+      flags |= COPYFILE_RECURSIVE;
+    }
+    if (copyfile(artifact.source.c_str(), destination.c_str(), nullptr, flags) != 0) {
+      throw std::system_error(errno, std::generic_category(),
+                              "cannot copy package artifact " + artifact.source.string());
+    }
+#else
+    if (std::filesystem::is_symlink(status)) {
+      if (std::filesystem::exists(std::filesystem::symlink_status(destination, status_error))) {
+        std::filesystem::remove(destination);
+      }
+      std::filesystem::copy_symlink(artifact.source, destination);
+    } else if (std::filesystem::is_directory(status)) {
       std::filesystem::copy(artifact.source, destination,
-                            std::filesystem::copy_options::recursive |
+                            std::filesystem::copy_options::recursive | std::filesystem::copy_options::copy_symlinks |
                                 std::filesystem::copy_options::overwrite_existing);
     } else {
       std::filesystem::copy_file(artifact.source, destination, std::filesystem::copy_options::overwrite_existing);
     }
+#endif
   }
 }
 

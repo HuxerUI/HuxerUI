@@ -93,6 +93,17 @@ std::string_view LineKey(std::string_view line) {
   return key;
 }
 
+/// The quoted string value of a `key = "value"` line, or empty.
+std::string_view LineStringValue(std::string_view line) {
+  const std::size_t equals = line.find('=');
+  const std::size_t open = equals == std::string_view::npos ? equals : line.find('"', equals + 1);
+  const std::size_t close = open == std::string_view::npos ? open : line.find('"', open + 1);
+  if (close == std::string_view::npos) {
+    return {};
+  }
+  return line.substr(open + 1, close - open - 1);
+}
+
 /// The string value that follows `"key":` at or after `from`, with JSON escapes resolved, and where it ended.
 std::pair<std::string, std::size_t> JsonStringAfter(std::string_view json, std::string_view key, std::size_t from,
                                                     std::size_t limit) {
@@ -235,7 +246,7 @@ std::string PackageFormat(std::string_view platform, std::string_view requested)
     return requested.empty() ? "setup" : std::string(requested);
   }
   if (platform == "macos") {
-    return "dmg";
+    return requested.empty() ? "dmg" : std::string(requested);
   }
   if (platform == "web") {
     return "web";
@@ -251,6 +262,28 @@ std::string PackageFormat(std::string_view platform, std::string_view requested)
   }
   throw std::runtime_error("mcpp has no package format for " + std::string(platform) +
                            "; no other format is produced in its place");
+}
+
+std::string PackageArchiveStem(std::string_view manifest, std::string_view fallback) {
+  std::string name;
+  std::string version;
+  ForEachManifestLine(manifest, [&](std::string_view table, std::string_view line, bool header) {
+    if (header || table != "package") {
+      return;
+    }
+    const std::string_view key = LineKey(line);
+    if (key == "name" && name.empty()) {
+      name = LineStringValue(line);
+    } else if (key == "version" && version.empty()) {
+      version = LineStringValue(line);
+    }
+  });
+  const std::string base = name.empty() ? std::string(fallback) : name;
+  std::string stem = version.empty() ? base : base + "-" + version;
+  if (stem.empty() || std::filesystem::path(stem).has_parent_path() || stem == "." || stem == "..") {
+    throw std::runtime_error("mcpp.toml declares an invalid package archive name");
+  }
+  return stem;
 }
 
 std::vector<ProcessCommand> PreparePackCommands(const CommandOptions& options, std::string_view format) {
@@ -271,8 +304,9 @@ std::vector<ProcessCommand> PreparePackCommands(const CommandOptions& options, s
 
 ProcessCommand PackCommand(const CommandOptions& options, std::string_view format) {
   const bool executable = format == "exe";
-  std::vector<std::string> arguments{"pack", "--pkg-format", executable ? "dir" : std::string(format),
-                                     "--message-format", "json"};
+  const std::string_view packed_format =
+      executable ? "dir" : (options.platform == "macos" && format == "zip" ? "app" : format);
+  std::vector<std::string> arguments{"pack", "--pkg-format", std::string(packed_format), "--message-format", "json"};
   const std::vector<std::string> targets = TargetArguments(options);
   arguments.insert(arguments.end(), targets.begin(), targets.end());
   if (executable) {

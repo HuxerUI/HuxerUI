@@ -72,6 +72,9 @@ TEST_CASE("HuxerUICliCreatesMcppPackCommands") {
   REQUIRE(PackageFormat("windows", "zip") == "zip");
   REQUIRE(PackageFormat("windows", "exe") == "exe");
   REQUIRE(PackageFormat("macos", "") == "dmg");
+  REQUIRE(PackageFormat("macos", "dmg") == "dmg");
+  REQUIRE(PackageFormat("macos", "app") == "app");
+  REQUIRE(PackageFormat("macos", "zip") == "zip");
   REQUIRE(PackageFormat("web", "") == "web");
   REQUIRE(PackageFormat("android", "") == "apk");
   REQUIRE(PackageFormat("ios", "") == "app");
@@ -86,6 +89,16 @@ TEST_CASE("HuxerUICliCreatesMcppPackCommands") {
   const auto exe = huxerui::cli::mcpp::PackCommand({"/project", "windows", "release"}, "exe");
   REQUIRE(exe.arguments == std::vector<std::string>{"pack", "--pkg-format", "dir", "--message-format", "json",
                                                     "--target", "x86_64-windows-msvc", "--mode", "static"});
+  const auto macos_app = huxerui::cli::mcpp::PackCommand({"/project", "macos", "release"}, "app");
+  REQUIRE(macos_app.arguments == std::vector<std::string>{"pack", "--pkg-format", "app", "--message-format", "json"});
+  const auto macos_zip = huxerui::cli::mcpp::PackCommand({"/project", "macos", "release"}, "zip");
+  REQUIRE(macos_zip.arguments == std::vector<std::string>{"pack", "--pkg-format", "app", "--message-format", "json"});
+
+  using huxerui::cli::mcpp::PackageArchiveStem;
+  REQUIRE(PackageArchiveStem("[package]\nname = \"sample\"\nversion = \"1.2.3\"\n", "fallback") == "sample-1.2.3");
+  REQUIRE(PackageArchiveStem("[package]\nversion = \"0.1.0\"\n", "Sample") == "Sample-0.1.0");
+  REQUIRE(PackageArchiveStem("", "Sample") == "Sample");
+  REQUIRE_THROWS(PackageArchiveStem("[package]\nname = \"../bad\"\n", "fallback"));
 }
 
 TEST_CASE("HuxerUICliStagesMcppInstallerOnlyForSetupWithAnInstallerTemplate") {
@@ -401,13 +414,24 @@ TEST_CASE("HuxerUICliRejectsInvalidOptimizationOverrides") {
 TEST_CASE("HuxerUICliValidatesPackageFormatForTheSelectedPlatform") {
   TemporaryDirectory temporary;
   const auto help = Invoke(temporary.Path(), {"package", "--help"});
-  REQUIRE(help.output.find("[-f|--format setup|zip|exe|appimage|deb|rpm|development|ad-hoc|app-store|"
+  REQUIRE(help.output.find("[-f|--format setup|zip|exe|dmg|app|appimage|deb|rpm|development|ad-hoc|app-store|"
                            "enterprise|xcarchive|simulator]") != std::string::npos);
+  REQUIRE(help.output.find("With macOS as the sole packaging platform, -f or --format selects dmg (default), app, or "
+                           "zip.") != std::string::npos);
   REQUIRE(Invoke(temporary.Path(), {"package", "windows", "-f", "exe", "--config", "debug"}).result == 2);
   REQUIRE(Invoke(temporary.Path(), {"package", "windows,linux", "-f", "exe"}).result == 2);
   REQUIRE(Invoke(temporary.Path(), {"package", "windows", "-f", "msi"}).result == 2);
+  REQUIRE(Invoke(temporary.Path(), {"package", "windows", "-f", "dmg"}).result == 2);
+  REQUIRE(Invoke(temporary.Path(), {"package", "windows", "-f", "app"}).result == 2);
+  REQUIRE(Invoke(temporary.Path(), {"package", "macos,linux", "-f", "app"}).result == 2);
+  REQUIRE(Invoke(temporary.Path(), {"package", "windows,macos", "-f", "zip"}).result == 2);
   REQUIRE(Invoke(temporary.Path(), {"package", "linux", "-f"}).result == 2);
-  REQUIRE(Invoke(temporary.Path(), {"package", "linux", "--format", "zip"}).result == 2);
+  const auto rejected_linux_zip = Invoke(temporary.Path(), {"package", "linux", "--format", "zip"});
+  REQUIRE(rejected_linux_zip.result == 2);
+  REQUIRE(rejected_linux_zip.error.find("--format zip requires Windows or macOS as the sole packaging platform") !=
+          std::string::npos);
+  REQUIRE(Invoke(temporary.Path(), {"doctor", "linux", "--operation", "package", "--format", "zip"}).result == 2);
+  REQUIRE(Invoke(temporary.Path(), {"doctor", "windows", "--operation", "package", "--format", "app"}).result == 2);
   REQUIRE(Invoke(temporary.Path(), {"package", "linux", "--format", "simulator"}).result == 2);
   REQUIRE(Invoke(temporary.Path(), {"package", "ios", "--format", "deb"}).result == 2);
   REQUIRE(Invoke(temporary.Path(), {"pkg", "linux", "-f", "deb", "--format", "rpm"}).result == 2);
@@ -420,6 +444,11 @@ TEST_CASE("HuxerUICliValidatesPackageFormatForTheSelectedPlatform") {
         Invoke(project, {"package", platforms, "--format", "rpm", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
     REQUIRE(rejected.result == 2);
     REQUIRE(rejected.error.find("--format requires Linux as the sole packaging platform") != std::string::npos);
+
+    const auto rejected_macos =
+        Invoke(project, {"package", platforms, "--format", "app", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
+    REQUIRE(rejected_macos.result == 2);
+    REQUIRE(rejected_macos.error.find("requires macOS as the sole packaging platform") != std::string::npos);
 
     const auto rejected_ios =
         Invoke(project, {"package", platforms, "--format", "ad-hoc", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
