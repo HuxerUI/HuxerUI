@@ -90,6 +90,7 @@ permissions:
   contents: read
 
 env:
+  # Remove the explicit index updates once mcpp-community/mcpp#1127 is fixed.
   MCPP_VERSION: '2026.12.22.3'
   XLINGS_VERSION: '2026.12.22.2'
   XLINGS_NON_INTERACTIVE: '1'
@@ -349,6 +350,10 @@ jobs:
         with:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
+
+      - name: Update the mcpp package index
+        if: matrix.integration == 'mcpp'
+        run: mcpp index update
 
       # The Android package comes from the Gradle shell for every integration; the Android Gradle plugin runs on
       # JDK 17, which not every runner image selects by default.
@@ -662,6 +667,10 @@ jobs:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
 
+      - name: Update the mcpp package index
+        if: matrix.integration == 'mcpp'
+        run: mcpp index update
+
       - name: Build the CMake host tools
         if: matrix.integration == 'cmake'
         run: sh scripts/build_tools.sh
@@ -827,6 +836,10 @@ jobs:
         with:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
+
+      - name: Update the mcpp package index
+        if: matrix.integration == 'mcpp'
+        run: mcpp index update
 
       # The Android package comes from the Gradle shell for every integration; the Android Gradle plugin runs on
       # JDK 17, which not every runner image selects by default.

@@ -38,6 +38,7 @@ permissions:
 
 env:
   # Pin mcpp, xlings, and the Linux Clang toolchain for reproducible validation.
+  # Remove the explicit index updates once mcpp-community/mcpp#1127 is fixed.
   MCPP_VERSION: '2026.12.22.3'
   XLINGS_VERSION: '2026.12.22.2'
   MCPP_LLVM: 'llvm@22.1.8'
@@ -95,6 +96,9 @@ jobs:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
 
+      - name: Update the mcpp package index
+        run: mcpp index update
+
       # The tooling is built by mcpp rather than written in Python: a
       # repository that offers mcpp as a first-class build system should not
       # need a second language to check its own build. It builds only the two
@@ -146,6 +150,9 @@ jobs:
         with:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
+
+      - name: Update the mcpp package index
+        run: mcpp index update
 
       # The framework: 67 core sources, platform/linux, the builtin resource
       # header (hrc) and the C++20 module shell. mcpp provisions the GTK
@@ -288,6 +295,9 @@ jobs:
           xlings-version: ${{ env.XLINGS_VERSION }}
           toolchains: ${{ env.MCPP_LLVM }}
 
+      - name: Update the mcpp package index
+        run: mcpp index update
+
       # `mcpp toolchain default` once, rather than --toolchain on each command.
       # Only `mcpp build` takes that flag: `mcpp test` and `mcpp pack` reject it
       # with `unknown option: --toolchain`, so a per-command flag would have to
@@ -364,6 +374,9 @@ jobs:
         with:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
+
+      - name: Update the mcpp package index
+        run: mcpp index update
 
       # 25 Objective-C++ sources compiled with -fobjc-arc, and the frameworks
       # from the top-level [runtime] table -- which the engine renders only for
@@ -489,6 +502,9 @@ jobs:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
 
+      - name: Update the mcpp package index
+        run: mcpp index update
+
       - name: Build the framework
         shell: pwsh
         run: mcpp build
@@ -606,6 +622,9 @@ jobs:
         with:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
+
+      - name: Update the mcpp package index
+        run: mcpp index update
 
       # The CLI is a CMake artifact; only its dependencies are needed here, not
       # the framework's.
