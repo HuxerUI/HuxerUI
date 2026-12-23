@@ -959,6 +959,32 @@ TEST_CASE("SvgResourcesCompileNoneAndSliceAspectRatioModes") {
   REQUIRE(transform != huxerui::detail::InternalAccess::VectorDrawing(sliced).Commands().end());
 }
 
+TEST_CASE("SvgResourcesKeepDrawingAfterAClosedSubpath") {
+  TemporaryDirectory temporary;
+  const huxerui::VectorAsset vector = CompileVectorResource(
+      temporary.Path(),
+      R"svg(<svg viewBox="0 0 8 8"><path d="M2 2 L6 2 L6 6 Z l0 4 Z Z"/></svg>)svg"
+  );
+
+  REQUIRE(vector.HasValue());
+  REQUIRE(vector.IntrinsicSize() == huxerui::Size{8.0F, 8.0F});
+  const auto& commands = huxerui::detail::InternalAccess::VectorDrawing(vector).Commands();
+  const auto filled = std::ranges::find_if(commands, [](const huxerui::PaintCommand& command) {
+    return std::holds_alternative<huxerui::FillPathCommand>(command);
+  });
+  REQUIRE(filled != commands.end());
+  // The relative line resolves against the closed subpath's initial point, which also starts the new subpath.
+  const std::span<const huxerui::detail::PathElement> elements =
+      huxerui::detail::InternalAccess::Elements(std::get<huxerui::FillPathCommand>(*filled).path);
+  REQUIRE(elements.size() == 7);
+  REQUIRE(elements[3].verb == huxerui::detail::PathVerb::Close);
+  REQUIRE(elements[4].verb == huxerui::detail::PathVerb::MoveTo);
+  REQUIRE(elements[4].points[0] == huxerui::Point{2.0F, 2.0F});
+  REQUIRE(elements[5].verb == huxerui::detail::PathVerb::LineTo);
+  REQUIRE(elements[5].points[0] == huxerui::Point{2.0F, 6.0F});
+  REQUIRE(elements[6].verb == huxerui::detail::PathVerb::Close);
+}
+
 TEST_CASE("SvgResourcesCompileGradientPathFillsInHuxvecVersionOne") {
   TemporaryDirectory temporary;
   const std::filesystem::path root = temporary.Path() / "resources";
