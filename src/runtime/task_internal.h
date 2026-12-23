@@ -45,6 +45,10 @@ std::size_t WorkerConcurrency() noexcept;
 std::shared_ptr<TaskScopeImpl>
 MakeTaskScopeState(UiThreadDispatcher dispatcher, std::shared_ptr<ExecutionContext> execution);
 
+/// Marks a scope closed and flags its retained executions for cancellation before destroying coroutine frames.
+/// @param scope Scope entering retirement on its owning application thread; a null scope is harmless.
+void PrepareCloseTaskScope(const std::shared_ptr<TaskScopeImpl>& scope) noexcept;
+
 /// Idempotently closes a scope and cancels its retained executions before its owner retires.
 /// @param scope Scope to close on its owning application thread; a null scope is harmless.
 void CloseTaskScope(const std::shared_ptr<TaskScopeImpl>& scope) noexcept;

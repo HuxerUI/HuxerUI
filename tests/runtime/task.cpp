@@ -1,5 +1,6 @@
 #include "runtime_test_support.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -155,6 +156,11 @@ public:
     return condition_.wait_for(lock, std::chrono::seconds(5), [this] { return cleaned_; });
   }
 
+  bool Stopped() const {
+    std::scoped_lock lock(mutex_);
+    return stopped_;
+  }
+
   bool Cleaned() const {
     std::scoped_lock lock(mutex_);
     return cleaned_;
@@ -213,6 +219,38 @@ ScrollController task_virtual_scroll;
 std::shared_ptr<ManualSuspensionState> virtual_suspension;
 int composition_task_starts = 0;
 int composition_post_runs = 0;
+State<bool> sequence_siblings_mounted;
+std::array<TaskScope, 4> sequence_child_scopes;
+
+View SiblingSequenceScopesApp() {
+  sequence_siblings_mounted = UseState(true);
+  if (!sequence_siblings_mounted) {
+    return Column {
+      Scope([] {
+        sequence_child_scopes[3] = UseTaskScope();
+        return Text("surviving");
+      }).Key(3),
+    };
+  }
+  return Column {
+    Scope([] {
+      sequence_child_scopes[0] = UseTaskScope();
+      return Text("active");
+    }).Key(0),
+    Scope([] {
+      sequence_child_scopes[1] = UseTaskScope();
+      return Text("stall");
+    }).Key(1),
+    Scope([] {
+      sequence_child_scopes[2] = UseTaskScope();
+      return Text("queued");
+    }).Key(2),
+    Scope([] {
+      sequence_child_scopes[3] = UseTaskScope();
+      return Text("surviving");
+    }).Key(3),
+  };
+}
 
 int AddWorkerValues(int left, int right) {
   return left + right;
@@ -1028,31 +1066,212 @@ TEST_CASE("RuntimeDestructionDiscardsARunningWorkerResult") {
 }
 
 TEST_CASE("RuntimeDestructionCancelsAWorkerSequenceAndSkipsItsQueuedWork") {
+  class DeterministicWorkerThread {
+  public:
+    DeterministicWorkerThread() : worker_([this] { RunLoop(); }) {}
+    ~DeterministicWorkerThread() {
+      {
+        std::scoped_lock lock(mutex_);
+        stopping_ = true;
+      }
+      condition_.notify_all();
+      if (worker_.joinable()) {
+        worker_.join();
+      }
+    }
+
+    WorkerExecutor Executor() {
+      return WorkerExecutor::FromSubmitter([this](std::function<void()> job) {
+        {
+          std::scoped_lock lock(mutex_);
+          if (stopping_) {
+            return false;
+          }
+          jobs_.push_back(std::move(job));
+        }
+        condition_.notify_one();
+        return true;
+      });
+    }
+
+    bool WaitForIdleAfterFirstJob() {
+      std::unique_lock lock(mutex_);
+      return idle_condition_.wait_for(lock, std::chrono::seconds(5), [this] {
+        return completed_ >= 1 && !busy_ && jobs_.empty();
+      });
+    }
+
+  private:
+    void RunLoop() {
+      for (;;) {
+        std::function<void()> job;
+        {
+          std::unique_lock lock(mutex_);
+          condition_.wait(lock, [this] { return stopping_ || !jobs_.empty(); });
+          if (jobs_.empty()) {
+            return;
+          }
+          busy_ = true;
+          job = std::move(jobs_.front());
+          jobs_.erase(jobs_.begin());
+        }
+        job();
+        {
+          std::scoped_lock lock(mutex_);
+          busy_ = false;
+          ++completed_;
+        }
+        idle_condition_.notify_all();
+      }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable condition_;
+    std::condition_variable idle_condition_;
+    std::vector<std::function<void()>> jobs_;
+    bool busy_ = false;
+    bool stopping_ = false;
+    std::size_t completed_ = 0;
+    std::thread worker_;
+  };
+
   captured_task_scope = {};
   ThreadSafeTaskQueue queue;
   TestPlatform platform(queue.Dispatcher());
+  DeterministicWorkerThread worker_thread;
   StopAwareWorkerGate active_gate;
   std::atomic<bool> queued_executed = false;
   bool resumed = false;
-  {
-    UiWindow runtime(TaskScopeApp, platform);
+
+  SECTION("active task launched before queued task") {
+    {
+      UiWindow runtime(TaskScopeApp, platform);
+      runtime.BuildFrame();
+      WorkerSequence sequence(worker_thread.Executor());
+      captured_task_scope.Launch([&, sequence]() -> Task<void> {
+        co_await sequence.Run([&](std::stop_token stop_token) { active_gate.EnterAndWait(stop_token); });
+        resumed = true;
+      });
+      captured_task_scope.Launch([&]() -> Task<void> {
+        co_await AwaitCallback<void>([&](CallbackCompletion<void>) {
+          return [&] {
+            if (active_gate.Stopped()) {
+              REQUIRE(active_gate.WaitForCleanup());
+              REQUIRE(worker_thread.WaitForIdleAfterFirstJob());
+            }
+          };
+        });
+      });
+      captured_task_scope.Launch([&, sequence]() -> Task<void> {
+        co_await sequence.Run([&](std::stop_token) { queued_executed = true; });
+      });
+      queue.Drain();
+      REQUIRE(active_gate.WaitForStarted());
+    }
+
+    REQUIRE(active_gate.WaitForCleanup());
+    REQUIRE(worker_thread.WaitForIdleAfterFirstJob());
+    queue.Drain();
+    REQUIRE_FALSE(resumed);
+    REQUIRE_FALSE(queued_executed);
+  }
+
+  SECTION("queued task launched before active task") {
+    auto gate = std::make_shared<ManualSuspensionState>();
+    {
+      UiWindow runtime(TaskScopeApp, platform);
+      runtime.BuildFrame();
+      WorkerSequence sequence(worker_thread.Executor());
+      captured_task_scope.Launch([&, sequence, gate]() -> Task<void> {
+        co_await ManualSuspensionState::Wait(gate);
+        co_await sequence.Run([&](std::stop_token) { queued_executed = true; });
+      });
+      captured_task_scope.Launch([&]() -> Task<void> {
+        co_await AwaitCallback<void>([&](CallbackCompletion<void>) {
+          return [&] {
+            if (active_gate.Stopped()) {
+              REQUIRE(active_gate.WaitForCleanup());
+              REQUIRE(worker_thread.WaitForIdleAfterFirstJob());
+            }
+          };
+        });
+      });
+      captured_task_scope.Launch([&, sequence]() -> Task<void> {
+        co_await sequence.Run([&](std::stop_token stop_token) { active_gate.EnterAndWait(stop_token); });
+        resumed = true;
+      });
+      queue.Drain();
+      REQUIRE(active_gate.WaitForStarted());
+      gate->Resume();
+      queue.Drain();
+    }
+
+    REQUIRE(active_gate.WaitForCleanup());
+    REQUIRE(worker_thread.WaitForIdleAfterFirstJob());
+    queue.Drain();
+    REQUIRE_FALSE(resumed);
+    REQUIRE_FALSE(queued_executed);
+  }
+
+  SECTION("unmounting sibling scopes skip their queued work while a surviving scope still runs") {
+    sequence_siblings_mounted = State<bool>{};
+    sequence_child_scopes = {};
+    bool surviving_completed = false;
+    UiWindow runtime(SiblingSequenceScopesApp, platform);
     runtime.BuildFrame();
-    WorkerSequence sequence;
-    captured_task_scope.Launch([&, sequence]() -> Task<void> {
+    WorkerSequence sequence(worker_thread.Executor());
+    sequence_child_scopes[0].Launch([&, sequence]() -> Task<void> {
       co_await sequence.Run([&](std::stop_token stop_token) { active_gate.EnterAndWait(stop_token); });
       resumed = true;
     });
-    captured_task_scope.Launch([&, sequence]() -> Task<void> {
+    sequence_child_scopes[1].Launch([&]() -> Task<void> {
+      co_await AwaitCallback<void>([&](CallbackCompletion<void>) {
+        return [&] {
+          if (active_gate.Stopped()) {
+            REQUIRE(active_gate.WaitForCleanup());
+            REQUIRE(worker_thread.WaitForIdleAfterFirstJob());
+          }
+        };
+      });
+    });
+    sequence_child_scopes[2].Launch([&, sequence]() -> Task<void> {
       co_await sequence.Run([&](std::stop_token) { queued_executed = true; });
+    });
+    sequence_child_scopes[3].Launch([&, sequence]() -> Task<void> {
+      co_await sequence.Run([&](std::stop_token) {});
+      surviving_completed = true;
     });
     queue.Drain();
     REQUIRE(active_gate.WaitForStarted());
+
+    sequence_siblings_mounted = false;
+    runtime.BuildFrame();
+    DrainUntil(queue, [&] { return surviving_completed; });
+    REQUIRE_FALSE(resumed);
+    REQUIRE_FALSE(queued_executed);
   }
 
-  REQUIRE(active_gate.WaitForCleanup());
-  queue.Drain();
-  REQUIRE_FALSE(resumed);
-  REQUIRE_FALSE(queued_executed);
+  SECTION("default worker pool") {
+    {
+      UiWindow runtime(TaskScopeApp, platform);
+      runtime.BuildFrame();
+      WorkerSequence sequence;
+      captured_task_scope.Launch([&, sequence]() -> Task<void> {
+        co_await sequence.Run([&](std::stop_token stop_token) { active_gate.EnterAndWait(stop_token); });
+        resumed = true;
+      });
+      captured_task_scope.Launch([&, sequence]() -> Task<void> {
+        co_await sequence.Run([&](std::stop_token) { queued_executed = true; });
+      });
+      queue.Drain();
+      REQUIRE(active_gate.WaitForStarted());
+    }
+
+    REQUIRE(active_gate.WaitForCleanup());
+    queue.Drain();
+    REQUIRE_FALSE(resumed);
+    REQUIRE_FALSE(queued_executed);
+  }
 }
 
 #else

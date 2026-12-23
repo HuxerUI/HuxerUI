@@ -44,6 +44,8 @@ public:
 
   void Resume() const noexcept;
 
+  bool IsCanceled() const noexcept;
+
 private:
   std::weak_ptr<TaskWaitState> wait_;
 };
@@ -722,8 +724,7 @@ public:
 
   bool Start() noexcept override {
     try {
-      Schedule();
-      return true;
+      return Schedule();
     } catch (...) {
       CompleteWithException(std::current_exception());
       return false;
@@ -740,30 +741,56 @@ private:
 
   using StoredResult = std::conditional_t<std::is_void_v<Result>, bool, Result>;
 
-  void Schedule() {
+  bool Schedule() {
     std::shared_ptr<WorkerJob> self;
+    bool release_operation = false;
     {
       std::scoped_lock lock(mutex_);
       if (phase_ != Phase::Queued) {
-        return;
+        return false;
       }
-      phase_ = Phase::Scheduled;
-      self = this->shared_from_this();
+      if (canceled_ || continuation_.IsCanceled()) {
+        canceled_ = true;
+        continuation_ = {};
+        phase_ = Phase::Finished;
+        release_operation = true;
+      } else {
+        phase_ = Phase::Scheduled;
+        self = this->shared_from_this();
+      }
+    }
+    if (release_operation) {
+      operation_.reset();
+      return false;
     }
     const auto& executor = sequence_ ? WorkerSequenceExecutor(*sequence_) : executor_;
     const char* api_name = sequence_ ? "WorkerSequence::Run()" : executor_ ? "WorkerExecutor::Run()" : "RunWorker()";
     SubmitWorkerExecutorOperation(executor, [self] { self->Run(); }, api_name);
+    return true;
   }
 
   void Run() noexcept {
     Operation* operation = nullptr;
+    bool release_operation = false;
     {
       std::scoped_lock lock(mutex_);
       if (phase_ != Phase::Scheduled) {
         return;
       }
-      phase_ = Phase::Running;
-      operation = &*operation_;
+      if (canceled_ || continuation_.IsCanceled()) {
+        canceled_ = true;
+        continuation_ = {};
+        phase_ = Phase::Finished;
+        release_operation = true;
+      } else {
+        phase_ = Phase::Running;
+        operation = &*operation_;
+      }
+    }
+    if (release_operation) {
+      operation_.reset();
+      RetireSequence();
+      return;
     }
 
     try {

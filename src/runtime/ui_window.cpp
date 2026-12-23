@@ -2176,6 +2176,9 @@ void UiWindow::RetireTaskScope(std::shared_ptr<detail::TaskScopeImpl> scope) noe
 
 void UiWindow::CommitTaskScopes() noexcept {
   for (const std::shared_ptr<detail::TaskScopeImpl>& scope : state_->retired_task_scopes_) {
+    detail::PrepareCloseTaskScope(scope);
+  }
+  for (const std::shared_ptr<detail::TaskScopeImpl>& scope : state_->retired_task_scopes_) {
     detail::CloseTaskScope(scope);
   }
   state_->retired_task_scopes_.clear();

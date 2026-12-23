@@ -254,9 +254,12 @@ public:
 };
 
 struct TaskWaitState {
+  TaskWaitState(std::weak_ptr<TaskExecution> execution, std::coroutine_handle<> coroutine) noexcept
+      : execution(std::move(execution)), coroutine(coroutine) {}
+
   std::weak_ptr<TaskExecution> execution;
   std::coroutine_handle<> coroutine;
-  bool active = true;
+  std::atomic<bool> active = true;
 };
 
 namespace {
@@ -285,15 +288,19 @@ public:
 
   void Cancel() noexcept;
 
+  void RequestCancellation() noexcept;
+
   /// Closes this execution during owner retirement on the application thread, deferring destruction while running.
   void CloseOnUi() noexcept;
+
+  bool IsCanceled() const noexcept;
 
   void QueueCompletion() noexcept;
 
   void QueueResume(std::weak_ptr<TaskWaitState> wait) noexcept;
 
   std::shared_ptr<TaskWaitState> BeginWait(std::coroutine_handle<> coroutine) {
-    auto wait = std::make_shared<TaskWaitState>(TaskWaitState{weak_from_this(), coroutine});
+    auto wait = std::make_shared<TaskWaitState>(weak_from_this(), coroutine);
     wait_ = wait;
     return wait;
   }
@@ -435,17 +442,24 @@ public:
     tasks_.erase(identity);
   }
 
-  void Close() noexcept {
+  void PrepareClose() noexcept {
     std::unordered_map<std::uint64_t, std::function<void()>> posts;
     {
       std::scoped_lock lock(mutex_);
-      if (closed_) {
-        return;
-      }
       closed_ = true;
       posts = std::move(posts_);
     }
     posts.clear();
+    for (const auto& [identity, execution] : tasks_) {
+      execution->RequestCancellation();
+    }
+  }
+
+  void Close() noexcept {
+    PrepareClose();
+    if (tasks_.empty() && !context_) {
+      return;
+    }
     auto tasks = std::move(tasks_);
     for (auto& [identity, execution] : tasks) {
       execution->CloseOnUi();
@@ -551,9 +565,21 @@ void TaskExecution::Cancel() noexcept {
   });
 }
 
+void TaskExecution::RequestCancellation() noexcept {
+  cancellation_requested_.store(true, std::memory_order_release);
+}
+
 void TaskExecution::CloseOnUi() noexcept {
-  cancellation_requested_ = true;
+  RequestCancellation();
   CancelOnUi();
+}
+
+bool TaskExecution::IsCanceled() const noexcept {
+  if (cancellation_requested_.load(std::memory_order_acquire)) {
+    return true;
+  }
+  const auto application = context_->application.lock();
+  return !application || (!application->accepts_tasks.load(std::memory_order_acquire) && !stop_);
 }
 
 void TaskExecution::QueueCompletion() noexcept {
@@ -569,7 +595,7 @@ void TaskExecution::QueueResume(std::weak_ptr<TaskWaitState> wait) noexcept {
   std::weak_ptr<TaskExecution> weak = shared_from_this();
   PostNoexcept([weak, wait = std::move(wait)] {
     if (auto execution = weak.lock()) {
-      if (auto pending = wait.lock(); pending && std::exchange(pending->active, false)) {
+      if (auto pending = wait.lock(); pending && pending->active.exchange(false, std::memory_order_acq_rel)) {
         execution->ResumeOnUi(pending->coroutine);
       }
     }
@@ -586,7 +612,7 @@ void TaskExecution::ResumeOnUi(std::coroutine_handle<> coroutine) noexcept {
     CancelOnUi();
     return;
   }
-  if (cancellation_requested_ || !application || (!application->accepts_tasks && !stop_)) {
+  if (!application || IsCanceled()) {
     CancelOnUi();
     return;
   }
@@ -737,6 +763,12 @@ MakeTaskScopeState(UiThreadDispatcher dispatcher, std::shared_ptr<ExecutionConte
   return std::make_shared<TaskScopeImpl>(std::move(dispatcher), std::move(context));
 }
 
+void PrepareCloseTaskScope(const std::shared_ptr<TaskScopeImpl>& scope) noexcept {
+  if (scope) {
+    scope->PrepareClose();
+  }
+}
+
 void CloseTaskScope(const std::shared_ptr<TaskScopeImpl>& scope) noexcept {
   if (scope) {
     scope->Close();
@@ -757,6 +789,15 @@ void TaskContinuation::Resume() const noexcept {
   }
 }
 
+bool TaskContinuation::IsCanceled() const noexcept {
+  const auto wait = wait_.lock();
+  if (!wait || !wait->active.load(std::memory_order_acquire)) {
+    return true;
+  }
+  const auto execution = wait->execution.lock();
+  return !execution || execution->IsCanceled();
+}
+
 std::shared_ptr<TaskWaitState> BeginTaskWait(const std::weak_ptr<TaskExecution>& execution,
                                           std::coroutine_handle<> coroutine) {
   if (auto active = execution.lock()) {
@@ -768,7 +809,7 @@ std::shared_ptr<TaskWaitState> BeginTaskWait(const std::weak_ptr<TaskExecution>&
 
 void RetireTaskWait(const std::shared_ptr<TaskWaitState>& wait) noexcept {
   if (wait) {
-    wait->active = false;
+    wait->active.store(false, std::memory_order_release);
   }
 }
 
