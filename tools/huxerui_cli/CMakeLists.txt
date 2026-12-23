@@ -2,6 +2,9 @@ cmake_minimum_required(VERSION 3.20)
 
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     project(huxerui_cli VERSION 0.8.0 LANGUAGES CXX)
+    if (APPLE AND NOT IOS)
+        enable_language(OBJCXX)
+    endif ()
 endif ()
 
 include("${CMAKE_CURRENT_LIST_DIR}/../../3dparty/cmrc/CMakeRC.cmake")
@@ -45,6 +48,7 @@ add_library(huxerui_cli_core STATIC
         platform/ios.cpp
         platform/linux.cpp
         platform/macos.cpp
+        $<$<AND:$<BOOL:${APPLE}>,$<NOT:$<BOOL:${IOS}>>>:platform/macos_dmg.mm>
         platform/web.cpp
         platform/windows.cpp
         mcpp/mcpp.cpp
@@ -72,6 +76,16 @@ target_include_directories(huxerui_cli_core PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 target_link_libraries(huxerui_cli_core PRIVATE huxerui_cli_template_resources huxerui_cli_installer_resources)
+if (APPLE AND NOT IOS)
+    target_compile_options(huxerui_cli_core PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
+    target_link_libraries(huxerui_cli_core PUBLIC
+            "-framework AppKit"
+            "-framework CoreGraphics"
+            "-framework CoreText"
+            "-framework Foundation"
+            "-framework ImageIO"
+    )
+endif ()
 target_compile_options(huxerui_cli_core PRIVATE
         "$<$<CXX_COMPILER_ID:MSVC>:/W4>"
         "$<$<CXX_COMPILER_ID:MSVC>:/permissive->"

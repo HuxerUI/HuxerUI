@@ -39,9 +39,11 @@ When macOS is the sole target, CMake and mcpp projects accept `--format` / `-f` 
 
 | Command | Distribution |
 | --- | --- |
-| `huxerui package macos` | `dmg` builds `<target>-<version>.dmg` containing the relocated, ad-hoc signed `<Bundle>.app` and an `/Applications` link. |
+| `huxerui package macos` | `dmg` builds `<target>-<version>.dmg` containing the relocated, ad-hoc signed `<Bundle>.app`, an `/Applications` link, Retina HiDPI background artwork, a branded volume icon, and Finder window layout metadata. |
 | `huxerui package macos -f app` | Publishes the standalone `<Bundle>.app` directly to `dist/macos/<Bundle>.app` for local testing, Developer ID re-signing, or custom packaging, preserving framework symlinks and code-signature extended attributes. |
 | `huxerui package macos -f zip` | Archives `<Bundle>.app` (without an `/Applications` link) via `ditto -c -k --sequesterRsrc --keepParent` to `dist/macos/<target>-<version>.zip` for web downloads, `xcrun notarytool` submission, or Sparkle updates. |
+
+By default, `dmg` renders Retina drag-to-install background artwork and a branded volume icon from the application's display name, version, and `AppIcon.icns` headlessly without invoking Finder. Place `dmg-background.tiff` or `dmg-background.png` (with an optional `dmg-background@2x.png`) or `VolumeIcon.icns` in `platform/macos/` to override the generated DMG assets.
 
 ## mcpp projects
 
@@ -267,7 +269,7 @@ System runtimes cannot be bundled via these rules, and missing dependencies, arc
 Replace the generated HuxerUI placeholder icon in place for each platform shell (no CMake option or resource registration needed; HuxerUI does not auto-convert a shared image):
 
 - **Windows**: `platform/windows/app.ico` (app executable, Burn setup, installer, shortcuts, installed-app entry)
-- **macOS**: `platform/macos/AppIcon.icns` (app bundle; DMG keeps the standard volume icon)
+- **macOS**: `platform/macos/AppIcon.icns` (app bundle and default DMG volume badge; place `platform/macos/VolumeIcon.icns` to supply a custom DMG volume icon)
 - **Linux**: `platform/linux/package/<target>.svg` (AppImage, DEB, and RPM desktop entries)
 - **Android**: density and adaptive icon resources under `platform/android/app/src/main/res`
 - **iOS**: `platform/ios/App/Assets.xcassets/AppIcon.appiconset`

@@ -2698,8 +2698,13 @@ int RunMcppPackage(const Project& project, BuildOptions& options, const std::fil
       continue;
     }
     const std::string format = mcpp::PackageFormat(platform->Id(), options.package_format.value_or(""));
-    if (platform->Id() == "macos" && format == "zip" && platform->SupportsCurrentHost() && !FindExecutable("ditto")) {
-      throw std::runtime_error("HuxerUI macOS zip packaging requires ditto on PATH");
+    if (platform->Id() == "macos" && platform->SupportsCurrentHost()) {
+      if (format == "dmg" && !FindExecutable("hdiutil")) {
+        throw std::runtime_error("HuxerUI macOS packaging requires hdiutil on PATH");
+      }
+      if (format == "zip" && !FindExecutable("ditto")) {
+        throw std::runtime_error("HuxerUI macOS zip packaging requires ditto on PATH");
+      }
     }
     mcpp_options.platform = platform->Id();
     ExecuteCommands(mcpp::PreparePackCommands(mcpp_options, format), output, {});
@@ -2720,12 +2725,23 @@ int RunMcppPackage(const Project& project, BuildOptions& options, const std::fil
                                                               project.root / ".huxerui/package/windows/release"));
         continue;
       }
-      if (platform->Id() == "macos" && format == "zip") {
+      if (platform->Id() == "macos" && (format == "dmg" || format == "zip")) {
         const std::string manifest = detail::ReadFile(project.root / "mcpp.toml");
-        const std::string archive_name =
-            mcpp::PackageArchiveStem(manifest, packed.path.stem().string()) + ".zip";
+        const std::string stem = mcpp::PackageArchiveStem(manifest, packed.path.stem().string());
         const std::filesystem::path package_root = project.root / ".huxerui/package/macos" / options.profile;
         std::filesystem::create_directories(package_root);
+        if (format == "dmg") {
+          const mcpp::PackageMetadata metadata = mcpp::ReadPackageMetadata(manifest, packed.path.stem().string());
+          artifacts.push_back(detail::PackageMacOSDiskImage({
+              project.root,
+              packed.path,
+              package_root / (stem + ".dmg"),
+              metadata.display_name,
+              metadata.version,
+          }));
+          continue;
+        }
+        const std::string archive_name = stem + ".zip";
         const std::filesystem::path archive = package_root / archive_name;
         std::error_code remove_error;
         std::filesystem::remove(archive, remove_error);

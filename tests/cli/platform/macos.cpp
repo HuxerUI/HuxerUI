@@ -1,5 +1,9 @@
 #include "support.h"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 using namespace huxerui::cli::test;
 
 TEST_CASE("HuxerUICliCreatesMacOSPackageCommands") {
@@ -43,7 +47,7 @@ TEST_CASE("HuxerUICliCreatesMacOSPackageCommands") {
 
   const std::vector<huxerui::cli::ProcessCommand> package_commands = macos->PackageCommands(context);
   const std::filesystem::path root = context.project_root / ".huxerui/package/macos/release";
-  REQUIRE(package_commands.size() == 5);
+  REQUIRE(package_commands.size() == 3);
   REQUIRE(package_commands[2].arguments.size() == 8);
   REQUIRE(package_commands[2].arguments[0] == "--install");
   REQUIRE(std::filesystem::path(package_commands[2].arguments[1]).generic_string() ==
@@ -55,14 +59,10 @@ TEST_CASE("HuxerUICliCreatesMacOSPackageCommands") {
   REQUIRE(package_commands[2].arguments[6] == "--prefix");
   REQUIRE(std::filesystem::path(package_commands[2].arguments[7]).generic_string() ==
           (root / "staging").generic_string());
-  REQUIRE(package_commands[4].executable == "hdiutil");
-  REQUIRE(std::filesystem::path(package_commands[4].arguments.back()).generic_string() ==
-          (root / "sample-1.2.3.dmg").generic_string());
-
-  const std::vector<huxerui::cli::PackageArtifact> package_artifacts = macos->PackageArtifacts(context);
-  REQUIRE(package_artifacts.size() == 1);
-  REQUIRE(package_artifacts.front().source.generic_string() == (root / "sample-1.2.3.dmg").generic_string());
-  REQUIRE(package_artifacts.front().destination == "sample-1.2.3.dmg");
+#if !(defined(__APPLE__) && TARGET_OS_OSX)
+  REQUIRE_THROWS_WITH(macos->PackageArtifacts(context),
+                      Catch::Matchers::ContainsSubstring("requires a macOS host"));
+#endif
 
   auto app_context = context;
   app_context.package_format = "app";
@@ -104,7 +104,7 @@ TEST_CASE("HuxerUICliCreatesMacOSPackageCommands") {
   REQUIRE(zip_artifacts.front().destination == "sample-1.2.3.zip");
 }
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) && TARGET_OS_OSX
 TEST_CASE("HuxerUICliChecksMacOSPackagingToolsByFormat") {
   TemporaryDirectory temporary;
   const huxerui::cli::PlatformDriver* macos = huxerui::cli::FindPlatformDriver("macos");
@@ -307,5 +307,64 @@ TEST_CASE("HuxerUICliPublishesSignedMacOSAppAndZipPreservingFrameworkSymlinks") 
               {"/usr/bin/ditto", {"-x", "-k", zip_file.string(), extracted_mcpp.string()}, {}})
               .exit_code == 0);
   verify_bundle(extracted_mcpp / "Sample.app");
+
+  const auto verify_dmg = [&](const std::filesystem::path& dmg_path, std::string_view expected_background,
+                              std::string_view expected_volume) {
+    REQUIRE(std::filesystem::is_regular_file(dmg_path));
+    const std::filesystem::path mount_point = temporary.Path() / "dmg-verify-mount";
+    std::filesystem::create_directories(mount_point);
+    const auto attach = huxerui::cli::RunProcessCapture(
+        {"/usr/bin/hdiutil",
+         {"attach", "-readonly", "-noverify", "-noautoopen", "-nobrowse", "-mountpoint", mount_point.string(),
+          dmg_path.string()},
+         {}});
+    INFO(attach.output);
+    REQUIRE(attach.exit_code == 0);
+    try {
+      verify_bundle(mount_point / "Sample.app");
+      REQUIRE(std::filesystem::is_symlink(mount_point / "Applications"));
+      REQUIRE(std::filesystem::read_symlink(mount_point / "Applications") == "/Applications");
+      REQUIRE(std::filesystem::is_regular_file(mount_point / ".background" / expected_background));
+      REQUIRE(std::filesystem::is_regular_file(mount_point / ".VolumeIcon.icns"));
+      REQUIRE(std::filesystem::is_regular_file(mount_point / ".DS_Store"));
+      const std::string ds_store = ReadBinary(mount_point / ".DS_Store");
+      REQUIRE(ds_store.starts_with(std::string("\0\0\0\1Bud1", 8)));
+      REQUIRE(ds_store.find("bwsp") != std::string::npos);
+      REQUIRE(ds_store.find("icvp") != std::string::npos);
+      REQUIRE(ds_store.find("pBBk") != std::string::npos);
+      REQUIRE(ds_store.find("/Volumes/" + std::string(expected_volume)) != std::string::npos);
+      REQUIRE(ds_store.find(project.string()) == std::string::npos);
+    } catch (...) {
+      huxerui::cli::RunProcessCapture({"/usr/bin/hdiutil", {"detach", mount_point.string(), "-force"}, {}});
+      throw;
+    }
+    REQUIRE(huxerui::cli::RunProcessCapture({"/usr/bin/hdiutil", {"detach", mount_point.string()}, {}}).exit_code == 0);
+    std::filesystem::remove_all(mount_point);
+  };
+
+  std::filesystem::copy_file(project / "platform/macos/AppIcon.icns", contents / "Resources/AppIcon.icns",
+                             std::filesystem::copy_options::overwrite_existing);
+  REQUIRE(huxerui::cli::RunProcessCapture(
+              {"/usr/bin/codesign", {"--force", "--sign", "-", source_bundle.string()}, {}})
+              .exit_code == 0);
+
+  const std::filesystem::path dmg_file = project / "dist/macos/sample-0.1.0.dmg";
+  const Invocation cmake_dmg = Invoke(project, {"package", "macos", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
+  INFO(cmake_dmg.error);
+  REQUIRE(cmake_dmg.result == 0);
+  verify_dmg(dmg_file, "background.tiff", "Sample");
+
+  const Invocation mcpp_dmg = Invoke(project, {"package", "macos", "--build-system", "mcpp"});
+  INFO(mcpp_dmg.error);
+  REQUIRE(mcpp_dmg.result == 0);
+  verify_dmg(dmg_file, "background.tiff", "sample");
+
+  std::ofstream(project / "platform/macos/dmg-background.png", std::ios::binary) << "custom-png";
+  std::filesystem::copy_file(project / "platform/macos/AppIcon.icns", project / "platform/macos/VolumeIcon.icns",
+                             std::filesystem::copy_options::overwrite_existing);
+  const Invocation custom_dmg = Invoke(project, {"package", "macos", "--sdk", HUXERUI_TEST_SOURCE_DIRECTORY});
+  INFO(custom_dmg.error);
+  REQUIRE(custom_dmg.result == 0);
+  verify_dmg(dmg_file, "background.png", "Sample");
 }
 #endif

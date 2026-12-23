@@ -89,12 +89,21 @@ TEST_CASE("HuxerUICliCreatesMcppPackCommands") {
   const auto exe = huxerui::cli::mcpp::PackCommand({"/project", "windows", "release"}, "exe");
   REQUIRE(exe.arguments == std::vector<std::string>{"pack", "--pkg-format", "dir", "--message-format", "json",
                                                     "--target", "x86_64-windows-msvc", "--mode", "static"});
+  const auto macos_dmg = huxerui::cli::mcpp::PackCommand({"/project", "macos", "release"}, "dmg");
+  REQUIRE(macos_dmg.arguments == std::vector<std::string>{"pack", "--pkg-format", "app", "--message-format", "json"});
   const auto macos_app = huxerui::cli::mcpp::PackCommand({"/project", "macos", "release"}, "app");
   REQUIRE(macos_app.arguments == std::vector<std::string>{"pack", "--pkg-format", "app", "--message-format", "json"});
   const auto macos_zip = huxerui::cli::mcpp::PackCommand({"/project", "macos", "release"}, "zip");
   REQUIRE(macos_zip.arguments == std::vector<std::string>{"pack", "--pkg-format", "app", "--message-format", "json"});
 
   using huxerui::cli::mcpp::PackageArchiveStem;
+  using huxerui::cli::mcpp::ReadPackageMetadata;
+  const auto metadata = ReadPackageMetadata(
+      "[package]\nname = \"sample_app\"\nversion = \"1.2.3\"\n[package.metadata.huxerui]\nname = \"Sample App\"\n",
+      "fallback");
+  REQUIRE(metadata.name == "sample_app");
+  REQUIRE(metadata.display_name == "Sample App");
+  REQUIRE(metadata.version == "1.2.3");
   REQUIRE(PackageArchiveStem("[package]\nname = \"sample\"\nversion = \"1.2.3\"\n", "fallback") == "sample-1.2.3");
   REQUIRE(PackageArchiveStem("[package]\nversion = \"0.1.0\"\n", "Sample") == "Sample-0.1.0");
   REQUIRE(PackageArchiveStem("", "Sample") == "Sample");

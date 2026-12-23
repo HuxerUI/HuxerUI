@@ -357,6 +357,20 @@ std::vector<std::string_view> PlatformIds();
 
 namespace huxerui::cli::detail {
 
+/// Inputs used to assemble a styled macOS DMG containing `<Bundle>.app` and an `/Applications` link.
+struct MacOSDiskImageOptions {
+  /// Project root checked for optional `platform/macos/dmg-background.*` and `platform/macos/VolumeIcon.icns` assets.
+  std::filesystem::path project_root;
+  /// Staged `<Bundle>.app` directory to copy into the disk image.
+  std::filesystem::path bundle_path;
+  /// Output `.dmg` file path.
+  std::filesystem::path output_path;
+  /// Mounted Finder volume name and header title.
+  std::string volume_name;
+  /// Optional application version string displayed in the header pill badge.
+  std::string version = {};
+};
+
 /// Resolves one CLI spelling to a canonical ABI supported by the selected platform.
 std::string_view NormalizeTargetAbi(const PlatformDriver& platform, std::string_view abi);
 
@@ -392,6 +406,9 @@ std::vector<ProcessCommand> DesktopPackageStageCommands(
 /// Validates a staged application and embeds its resources into a separate unsigned executable.
 PackageArtifact PackageWindowsExecutable(const std::filesystem::path& stage, const std::filesystem::path& program,
                                          const std::filesystem::path& output);
+
+/// Creates a compressed UDZO macOS disk image with Retina background artwork, volume icon, and Finder layout metadata.
+PackageArtifact PackageMacOSDiskImage(const MacOSDiskImageOptions& options);
 
 /// Plans the CMake configure command that emits the app-side library graph.
 std::vector<ProcessCommand> LibraryGraphConfigureCommands(const PlatformCommandContext& context);

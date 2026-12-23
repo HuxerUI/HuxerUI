@@ -264,22 +264,37 @@ std::string PackageFormat(std::string_view platform, std::string_view requested)
                            "; no other format is produced in its place");
 }
 
-std::string PackageArchiveStem(std::string_view manifest, std::string_view fallback) {
+PackageMetadata ReadPackageMetadata(std::string_view manifest, std::string_view fallback) {
   std::string name;
+  std::string display_name;
   std::string version;
   ForEachManifestLine(manifest, [&](std::string_view table, std::string_view line, bool header) {
-    if (header || table != "package") {
+    if (header) {
       return;
     }
     const std::string_view key = LineKey(line);
-    if (key == "name" && name.empty()) {
-      name = LineStringValue(line);
-    } else if (key == "version" && version.empty()) {
-      version = LineStringValue(line);
+    if (table == "package") {
+      if (key == "name" && name.empty()) {
+        name = LineStringValue(line);
+      } else if (key == "version" && version.empty()) {
+        version = LineStringValue(line);
+      }
+    } else if (table == "package.metadata.huxerui" && key == "name" && display_name.empty()) {
+      display_name = LineStringValue(line);
     }
   });
-  const std::string base = name.empty() ? std::string(fallback) : name;
-  std::string stem = version.empty() ? base : base + "-" + version;
+  if (name.empty()) {
+    name = std::string(fallback);
+  }
+  if (display_name.empty()) {
+    display_name = name;
+  }
+  return {std::move(name), std::move(display_name), std::move(version)};
+}
+
+std::string PackageArchiveStem(std::string_view manifest, std::string_view fallback) {
+  const PackageMetadata metadata = ReadPackageMetadata(manifest, fallback);
+  std::string stem = metadata.version.empty() ? metadata.name : metadata.name + "-" + metadata.version;
   if (stem.empty() || std::filesystem::path(stem).has_parent_path() || stem == "." || stem == "..") {
     throw std::runtime_error("mcpp.toml declares an invalid package archive name");
   }
@@ -304,8 +319,8 @@ std::vector<ProcessCommand> PreparePackCommands(const CommandOptions& options, s
 
 ProcessCommand PackCommand(const CommandOptions& options, std::string_view format) {
   const bool executable = format == "exe";
-  const std::string_view packed_format =
-      executable ? "dir" : (options.platform == "macos" && format == "zip" ? "app" : format);
+  const bool macos_bundle_archive = options.platform == "macos" && (format == "dmg" || format == "zip");
+  const std::string_view packed_format = executable ? "dir" : (macos_bundle_archive ? "app" : format);
   std::vector<std::string> arguments{"pack", "--pkg-format", std::string(packed_format), "--message-format", "json"};
   const std::vector<std::string> targets = TargetArguments(options);
   arguments.insert(arguments.end(), targets.begin(), targets.end());
