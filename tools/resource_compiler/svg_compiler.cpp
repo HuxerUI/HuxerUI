@@ -652,6 +652,7 @@ private:
     current_ = point;
     contour_start_ = point;
     has_current_ = true;
+    closed_ = false;
     last_cubic_control_.reset();
     last_quadratic_control_.reset();
   }
@@ -751,7 +752,12 @@ private:
 
   void ParseCommand(char command) {
     const bool relative = std::islower(static_cast<unsigned char>(command));
-    switch (static_cast<char>(std::toupper(static_cast<unsigned char>(command)))) {
+    const char upper = static_cast<char>(std::toupper(static_cast<unsigned char>(command)));
+    // A drawing command after a closepath starts a new subpath at the closed subpath's initial point.
+    if (closed_ && upper != 'M' && upper != 'Z') {
+      Move(current_);
+    }
+    switch (upper) {
     case 'M':
       Move(PointValue(relative));
       break;
@@ -811,9 +817,14 @@ private:
     }
     case 'Z':
       RequireCurrent();
+      if (closed_) {
+        // A repeated closepath has no contour left to close.
+        break;
+      }
       Add(vector_format::PathVerb::Close);
       current_ = contour_start_;
       has_current_ = true;
+      closed_ = true;
       last_cubic_control_.reset();
       last_quadratic_control_.reset();
       break;
@@ -840,6 +851,7 @@ private:
   std::optional<Point> last_cubic_control_;
   std::optional<Point> last_quadratic_control_;
   bool has_current_ = false;
+  bool closed_ = false;
 };
 
 void AppendUtf8(std::string& output, std::uint32_t value) {
