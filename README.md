@@ -141,6 +141,7 @@ Official plugins for Visual Studio Code, CLion, and Android Studio live in [IDE-
 
 | Library | Purpose |
 |---|---|
+| [Lib-AlphaVideo](https://github.com/HuxerUI/Lib-AlphaVideo) | Plays transparent video overlays from split RGB and alpha MP4 files, including VAP and AlphaPlayer assets. |
 | [Lib-AudioCapture](https://github.com/HuxerUI/Lib-AudioCapture) | Captures timestamped microphone audio as PCM and exports recordings. |
 | [Lib-Camera](https://github.com/HuxerUI/Lib-Camera) | Provides camera previews, photo capture, frame processing, and video recording with optional microphone audio. |
 | [Lib-GoogleMap](https://github.com/HuxerUI/Lib-GoogleMap) | Embeds Google Maps on Android and iOS. |
