@@ -57,7 +57,7 @@ Extract `huxerui-sdk-<version>-windows-x86_64.zip` (or `huxerui-sdk-<version>-wi
 Extract `huxerui-sdk-<version>-<platform>-<arch>.tar.gz` and run:
 
 ```bash
-cd huxerui-sdk-0.8.0-macos-arm64
+cd huxerui-sdk-0.9.0-macos-arm64
 ./install.sh
 ./install.sh "$HOME/Environment/HuxerUI"
 ./install.sh .
@@ -69,16 +69,16 @@ Download the standalone installer before passing release-selection flags. Omitti
 
 ```powershell
 Invoke-WebRequest https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.ps1 -OutFile install.ps1
-.\install.ps1 -Version 0.8.0 -Prefix D:\Environment\HuxerUI -Yes
+.\install.ps1 -Version 0.9.0 -Prefix D:\Environment\HuxerUI -Yes
 .\install.ps1 -Win7 -Prefix D:\Environment\HuxerUI-Win7 -Yes
-.\install.ps1 -Archive .\huxerui-sdk-0.8.0-windows-x86_64.zip -Yes
+.\install.ps1 -Archive .\huxerui-sdk-0.9.0-windows-x86_64.zip -Yes
 ```
 
 ```bash
 curl -fsSLO https://github.com/HuxerUI/HuxerUI/releases/latest/download/install.sh
-sh install.sh --version 0.8.0 --prefix "$HOME/Environment/HuxerUI" --yes
-sh install.sh --archive ./huxerui-sdk-0.8.0-linux-x86_64.tar.gz --yes
-sh install.sh --archive ./huxerui-sdk-0.8.0-android-arm64-v8a.tar.gz --yes
+sh install.sh --version 0.9.0 --prefix "$HOME/Environment/HuxerUI" --yes
+sh install.sh --archive ./huxerui-sdk-0.9.0-linux-x86_64.tar.gz --yes
+sh install.sh --archive ./huxerui-sdk-0.9.0-android-arm64-v8a.tar.gz --yes
 ```
 
 When using `-Archive` / `--archive`, place the matching `.sha256` file beside the archive. Both files must match the host platform and architecture.
@@ -89,7 +89,7 @@ Manage installed SDK versions from any directory (requires HuxerUI 0.4.0 or newe
 
 ```bash
 huxerui sdk list
-huxerui sdk use 0.8.0
+huxerui sdk use 0.9.0
 huxerui sdk update --check
 huxerui sdk update
 ```
