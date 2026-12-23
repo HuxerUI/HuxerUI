@@ -38,9 +38,8 @@ permissions:
 
 env:
   # Pin mcpp, xlings, and the Linux Clang toolchain for reproducible validation.
-  # xlings 2026.12.17.1 breaks `xlings self init` inside mcpp 2026.12.13.2's sandbox; bump together once verified.
-  MCPP_VERSION: '2026.12.13.2'
-  XLINGS_VERSION: '2026.12.5.3'
+  MCPP_VERSION: '2026.12.22.3'
+  XLINGS_VERSION: '2026.12.22.2'
   MCPP_LLVM: 'llvm@22.1.8'
   XLINGS_NON_INTERACTIVE: '1'
 
@@ -91,7 +90,7 @@ jobs:
             mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-
 
       - name: Install the pinned mcpp
-        uses: mcpp-community/setup-mcpp@5c65c7d7258af3182188eda8aa070269475e3f32 # v1.0.1
+        uses: mcpp-community/setup-mcpp@6906c28cdff9d0480031b53ff335534af26ca352 # v1.1.0
         with:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
@@ -143,7 +142,7 @@ jobs:
             mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-
 
       - name: Install the pinned mcpp
-        uses: mcpp-community/setup-mcpp@5c65c7d7258af3182188eda8aa070269475e3f32 # v1.0.1
+        uses: mcpp-community/setup-mcpp@6906c28cdff9d0480031b53ff335534af26ca352 # v1.1.0
         with:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
@@ -283,7 +282,7 @@ jobs:
             mcpp-llvm-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-${{ env.MCPP_LLVM }}-
 
       - name: Install the pinned mcpp and clang
-        uses: mcpp-community/setup-mcpp@5c65c7d7258af3182188eda8aa070269475e3f32 # v1.0.1
+        uses: mcpp-community/setup-mcpp@6906c28cdff9d0480031b53ff335534af26ca352 # v1.1.0
         with:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
@@ -361,7 +360,7 @@ jobs:
             mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-
 
       - name: Install the pinned mcpp
-        uses: mcpp-community/setup-mcpp@5c65c7d7258af3182188eda8aa070269475e3f32 # v1.0.1
+        uses: mcpp-community/setup-mcpp@6906c28cdff9d0480031b53ff335534af26ca352 # v1.1.0
         with:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
@@ -485,7 +484,7 @@ jobs:
             mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-
 
       - name: Install the pinned mcpp
-        uses: mcpp-community/setup-mcpp@5c65c7d7258af3182188eda8aa070269475e3f32 # v1.0.1
+        uses: mcpp-community/setup-mcpp@6906c28cdff9d0480031b53ff335534af26ca352 # v1.1.0
         with:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
@@ -603,7 +602,7 @@ jobs:
             mcpp-${{ runner.os }}-${{ runner.arch }}-v2-${{ env.MCPP_VERSION }}-${{ env.XLINGS_VERSION }}-
 
       - name: Install the pinned mcpp
-        uses: mcpp-community/setup-mcpp@5c65c7d7258af3182188eda8aa070269475e3f32 # v1.0.1
+        uses: mcpp-community/setup-mcpp@6906c28cdff9d0480031b53ff335534af26ca352 # v1.1.0
         with:
           version: ${{ env.MCPP_VERSION }}
           xlings-version: ${{ env.XLINGS_VERSION }}
