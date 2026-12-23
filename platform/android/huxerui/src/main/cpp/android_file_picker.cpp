@@ -22,7 +22,7 @@
 #include <vector>
 
 #include <huxerui/android/jni.h>
-#include <huxerui/file_drop.h>
+#include <huxerui/external_drop.h>
 
 #include "io/file_internal.h"
 #include "io/stream_internal.h"
@@ -1534,7 +1534,8 @@ public:
       throw std::runtime_error("HuxerUI Android drop operation is unavailable");
     }
     const jfieldID context_field = environment->GetFieldID(type.Get(), "context", "Landroid/content/Context;");
-    const jfieldID access_field = environment->GetFieldID(type.Get(), "access", "Lorg/huxerui/HuxerUIFileDrop$Access;");
+    const jfieldID access_field =
+        environment->GetFieldID(type.Get(), "access", "Lorg/huxerui/HuxerUIExternalDrop$Access;");
     native_handle_ = environment->GetFieldID(type.Get(), "nativeHandle", "J");
     start_ = environment->GetMethodID(type.Get(), "start", "()V");
     cancel_ = environment->GetMethodID(type.Get(), "cancel", "()V");
@@ -2011,7 +2012,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_huxerui_HuxerUIFilePicker_nativeCompl
   }
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_huxerui_HuxerUIFileDrop_nativeComplete(
+extern "C" JNIEXPORT void JNICALL Java_org_huxerui_HuxerUIExternalDrop_nativeComplete(
     JNIEnv* environment, jclass, jlong native_handle, jobjectArray references, jint error_code) {
   using Handle = std::weak_ptr<huxerui::detail::AndroidDropCapture>;
   std::unique_ptr<Handle> owner(reinterpret_cast<Handle*>(static_cast<std::uintptr_t>(native_handle)));

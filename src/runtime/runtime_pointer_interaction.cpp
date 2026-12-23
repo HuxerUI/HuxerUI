@@ -636,10 +636,22 @@ void detail::PointerInteraction::CancelPointerTarget(PointerSession& session, co
 detail::WindowDrag::WindowDrag(const std::shared_ptr<UiExecutionState>& source, const DragDropSession& drag,
                               const DragSourceCapability& capability, std::shared_ptr<const Environment> environment)
     : source_(source), drag_(drag.drag), payload_type_(drag.payload_type), payload_(drag.payload),
-      files_(capability.files), preview_(capability.preview), environment_(std::move(environment)),
+      offer_(capability.offer), preview_(capability.preview), environment_(std::move(environment)),
       grab_offset_(drag.preview_grab_offset),
       can_cross_windows_(capability.scope == DragDropScope::Application &&
                          drag_.device_kind == PointerDeviceKind::Mouse) {}
+
+const TransferItem* detail::WindowDrag::PendingContent(UiWindow& window, std::int64_t pointer_id) {
+  if (!window.IsInitialized()) return nullptr;
+  const auto& sessions = window.state_->pointer_->pointer_sessions_;
+  const auto found = sessions.find(pointer_id);
+  if (found == sessions.end() || found->second.quarantined) return nullptr;
+  for (const auto& item : found->second.recognitions) {
+    const auto* source = std::get_if<DragSourceRecognitionState>(&item.state);
+    if (item.active && source) return source->source.offer ? source->source.offer->Content() : nullptr;
+  }
+  return nullptr;
+}
 
 std::shared_ptr<detail::WindowDrag> detail::WindowDrag::Lift(UiWindow& window, std::int64_t pointer_id) {
   if (!window.IsInitialized()) return {};
@@ -655,7 +667,7 @@ std::shared_ptr<detail::WindowDrag> detail::WindowDrag::Lift(UiWindow& window, s
       auto& item = session.recognitions[i];
       auto* source = std::get_if<DragSourceRecognitionState>(&item.state);
       if (!item.active || !source) continue;
-      if (!source->source.files || !source->recognizer ||
+      if (!source->source.offer || !source->recognizer ||
           source->recognizer->Deadline().value_or(0) > window.Now()) return {};
       const PointerEvent event{PointerEventType::Move, pointer_id, session.last_position, session.device_kind};
       if (!pointer.AcceptPointerRecognition(session, i, event)) return {};
@@ -665,7 +677,7 @@ std::shared_ptr<detail::WindowDrag> detail::WindowDrag::Lift(UiWindow& window, s
   const auto owner = RecognitionOwnerIndex(session);
   if (!owner || !session.drag_drop || session.drag_drop->window_drag) return {};
   const auto& source = std::get<DragSourceRecognitionState>(session.recognitions[*owner].state);
-  if (!source.source.files) return {};
+  if (!source.source.offer) return {};
   auto& drag = *session.drag_drop;
   auto transport = std::shared_ptr<WindowDrag>(
       new WindowDrag(state.execution_->ui.lock(), drag, source.source, source.environment));
@@ -745,7 +757,7 @@ void detail::WindowDrag::Finish(bool canceled, bool released_outside_application
 }
 
 void detail::WindowDrag::FinishCopy() {
-  if (Active() && files_) {
+  if (Active() && offer_) {
     dropped_externally_ = true;
     dropped_ = true;
   }
@@ -928,7 +940,7 @@ void detail::PointerInteraction::BeginDragDrop(PointerSession& session, DragSour
   }
   const bool cross_window = recognition.source.scope == DragDropScope::Application &&
                             drag.device_kind == PointerDeviceKind::Mouse;
-  const bool use_host = (cross_window || recognition.source.files) &&
+  const bool use_host = (cross_window || recognition.source.offer) &&
                         session.initiating_button == PointerButton::Primary &&
                         session.pressed_buttons == PointerButton::Primary;
   if (!use_host) {

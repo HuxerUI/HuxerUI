@@ -488,10 +488,25 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
     }
 
     private boolean writeClipboardItem(byte[] utf8, byte[] html, String[] types, byte[][] bytes) {
+        Map<Uri, ClipboardProvider.Entry> entries = new HashMap<>();
+        ClipData clip = transferClip(context, utf8, html, types, bytes, entries);
+        return clip != null && publishClipboard(clip, entries);
+    }
+
+    static ClipData dragClip(Context context, byte[] text, byte[] html, String[] types, byte[][] bytes) {
+        return transferClip(context, text, html, types, bytes, ClipboardProvider.dragged);
+    }
+
+    static void releaseDragClip(Uri uri) {
+        ClipboardProvider.dragged.remove(uri);
+    }
+
+    private static ClipData transferClip(Context context, byte[] utf8, byte[] html, String[] types, byte[][] bytes,
+            Map<Uri, ClipboardProvider.Entry> entries) {
         String text = utf8 == null ? null : new String(utf8, StandardCharsets.UTF_8);
         String markup = html == null ? null : new String(html, StandardCharsets.UTF_8);
         // ClipData.Item requires a text value when it carries HTML.
-        if (markup != null && text == null) return false;
+        if (markup != null && text == null) return null;
         ArrayList<String> formats = new ArrayList<>();
         if (text != null) formats.add(ClipDescription.MIMETYPE_TEXT_PLAIN);
         if (markup != null) formats.add(ClipDescription.MIMETYPE_TEXT_HTML);
@@ -500,11 +515,17 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
             streams.put(types[index], bytes[index]);
             formats.add(types[index]);
         }
-        Uri uri = streams.isEmpty() ? null : newClipboardUri();
-        ClipData clip = new ClipData("HuxerUI", formats.toArray(new String[0]),
-                new ClipData.Item(text, markup, null, uri));
-        return publishClipboard(clip, uri == null ? Collections.emptyMap() :
-                Collections.singletonMap(uri, new ClipboardProvider.Entry(streams)));
+        // A ClipData.Item has one URI slot. Keep the link as a typed stream when an image needs the slot.
+        Uri uri = null;
+        if (streams.size() == 1 && streams.containsKey(ClipDescription.MIMETYPE_TEXT_URILIST)) {
+            uri = Uri.parse(new String(streams.get(ClipDescription.MIMETYPE_TEXT_URILIST), StandardCharsets.UTF_8));
+        } else if (!streams.isEmpty()) {
+            uri = new Uri.Builder().scheme(ContentResolver.SCHEME_CONTENT)
+                    .authority(context.getPackageName() + ".huxerui.clipboard")
+                    .appendPath(UUID.randomUUID().toString()).build();
+            entries.put(uri, new ClipboardProvider.Entry(streams));
+        }
+        return new ClipData("HuxerUI", formats.toArray(new String[0]), new ClipData.Item(text, markup, null, uri));
     }
 
     private boolean writeClipboardFiles(String[] paths, String[] uris) {
@@ -601,9 +622,9 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
         return clip;
     }
 
-    private ClipboardItemRead captureClipboardItem(String[] types, int textLimit, int imageLimit, int customLimit) {
-        ClipboardItemRead read =
-                new ClipboardItemRead(context.getContentResolver(), types, textLimit, imageLimit, customLimit);
+    private TransferItemRead captureClipboardItem(String[] types, int textLimit, int imageLimit, int customLimit) {
+        TransferItemRead read =
+                new TransferItemRead(context.getContentResolver(), types, textLimit, imageLimit, customLimit);
         try {
             read.clip = captureClipboard();
         } catch (UnsupportedOperationException ignored) {
@@ -631,7 +652,14 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
     }
 
     /** Loads only requested representations from the captured clip and one of its items. */
-    private static final class ClipboardItemRead {
+    static final class TransferItemRead {
+        private ClipData.Item dropped;
+
+        void captureDrop(ClipData data, int index) {
+            clip = data;
+            dropped = data.getItemAt(index);
+        }
+
         private final ContentResolver resolver;
         private final String[] types;
         private final int textLimit;
@@ -641,7 +669,7 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
         private int status;
         private byte[][] bytes;
 
-        ClipboardItemRead(ContentResolver resolver, String[] types, int textLimit, int imageLimit, int customLimit) {
+        TransferItemRead(ContentResolver resolver, String[] types, int textLimit, int imageLimit, int customLimit) {
             this.resolver = resolver;
             this.types = types;
             this.textLimit = textLimit;
@@ -656,8 +684,13 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
                 return;
             }
             ClipDescription description = clip.getDescription();
-            boolean files = description.hasMimeType(ClipDescription.MIMETYPE_TEXT_URILIST);
+            boolean files = dropped == null && description.hasMimeType(ClipDescription.MIMETYPE_TEXT_URILIST) &&
+                    !description.hasMimeType("image/*") && description.getMimeTypeCount() == 1;
             try {
+                if (dropped != null) {
+                    if (!loadItem(dropped, description, false)) status = CLIPBOARD_MISSING;
+                    return;
+                }
                 for (int index = 0; index < clip.getItemCount(); ++index) {
                     if (loadItem(clip.getItemAt(index), description, files)) return;
                 }
@@ -686,6 +719,9 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
                 boolean html = ClipDescription.MIMETYPE_TEXT_HTML.equals(type);
                 boolean image = "image/png".equals(type) || "image/jpeg".equals(type);
                 CharSequence text = plain ? item.getText() : html ? item.getHtmlText() : null;
+                boolean link = ClipDescription.MIMETYPE_TEXT_URILIST.equals(type);
+                if (link && uri != null && !ContentResolver.SCHEME_CONTENT.equalsIgnoreCase(uri.getScheme()) &&
+                        !ContentResolver.SCHEME_FILE.equalsIgnoreCase(uri.getScheme())) text = uri.toString();
                 boolean advertisedStream = !plain && !html && contentUri &&
                         description.hasMimeType(image ? "image/*" : type);
                 if (advertisedStream && !queriedStreams) {
@@ -707,7 +743,7 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
                 boolean inaccessibleStream = advertisedStream && streamError != 0;
                 if (text == null && !typedStream && !directStream && !unsupportedImage && !inaccessibleStream) continue;
                 selected = true;
-                int limit = plain || html ? textLimit : image ? imageLimit : customLimit;
+                int limit = plain || html || link ? textLimit : image ? imageLimit : customLimit;
                 try {
                     if (text != null) {
                         if (text.length() > limit) {
@@ -832,8 +868,15 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
         }
     }
 
-    /** Serves read-only clipboard URI grants for the current publication. */
+    /** Drag grants outlive the source view and must not be revoked by a clipboard update. */
     public static final class ClipboardProvider extends ContentProvider {
+        private static final Map<Uri, Entry> dragged = new java.util.concurrent.ConcurrentHashMap<>();
+
+        private static Entry lookup(Uri uri) {
+            Entry drag = dragged.get(uri);
+            return drag != null ? drag : entries.get(uri);
+        }
+
         private static volatile Map<Uri, Entry> entries = Collections.emptyMap();
 
         private static final class Entry {
@@ -885,7 +928,7 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
                 if (promise != 0) {
                     // The application thread drives the export Task. Only Binder callers may wait for it.
                     if (Looper.myLooper() == Looper.getMainLooper()) throw new FileNotFoundException("UI thread");
-                    int fd = HuxerUIFileDrop.nativeOpenPromise(promise, index);
+                    int fd = HuxerUIExternalDrop.nativeOpenPromise(promise, index);
                     if (fd < 0) throw new FileNotFoundException("HuxerUI file export failed");
                     return ParcelFileDescriptor.adoptFd(fd);
                 }
@@ -916,7 +959,7 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
         @Override public boolean onCreate() { return true; }
 
         @Override public String getType(Uri uri) {
-            Entry entry = entries.get(uri);
+            Entry entry = lookup(uri);
             return entry == null ? null : entry.type;
         }
 
@@ -924,7 +967,7 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
             String[] columns = projection == null
                     ? new String[] {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE} : projection;
             MatrixCursor cursor = new MatrixCursor(columns, 1);
-            Entry entry = entries.get(uri);
+            Entry entry = lookup(uri);
             if (entry != null) {
                 Object[] row = new Object[columns.length];
                 for (int index = 0; index < columns.length; ++index) {
@@ -937,7 +980,7 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
         }
 
         @Override public String[] getStreamTypes(Uri uri, String mimeTypeFilter) {
-            Entry entry = entries.get(uri);
+            Entry entry = lookup(uri);
             if (entry == null || entry.streams.isEmpty()) return null;
             ArrayList<String> matches = new ArrayList<>();
             for (String type : entry.streams.keySet()) {
@@ -948,7 +991,7 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
 
         @Override public AssetFileDescriptor openTypedAssetFile(Uri uri, String mimeTypeFilter, Bundle options)
                 throws FileNotFoundException {
-            Entry entry = entries.get(uri);
+            Entry entry = lookup(uri);
             if (entry != null && !entry.streams.isEmpty()) {
                 for (Map.Entry<String, byte[]> stream : entry.streams.entrySet()) {
                     if (ClipDescription.compareMimeTypes(stream.getKey(), mimeTypeFilter)) {
@@ -962,7 +1005,7 @@ public final class HuxerUIApplication implements Application.ActivityLifecycleCa
         }
 
         @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-            Entry entry = entries.get(uri);
+            Entry entry = lookup(uri);
             if (entry == null || !"r".equals(mode)) {
                 throw new FileNotFoundException("HuxerUI clipboard entry is unavailable");
             }

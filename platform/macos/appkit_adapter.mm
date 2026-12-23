@@ -170,8 +170,8 @@ NSCursor* MacPointerCursor(huxerui::PointerCursorKind kind) {
   NSTrackingArea* huxeruiTrackingArea;
   std::uint8_t huxeruiModifierKeys;
   __strong NSCursor* huxeruiPointerCursor;
-  std::uint64_t huxeruiFileDropSession;
-  BOOL huxeruiFileDropHover;
+  std::uint64_t huxeruiExternalDropSession;
+  BOOL huxeruiExternalDropHover;
   __strong NSEvent* huxeruiDragPress;
   std::shared_ptr<huxerui::detail::WindowDrag> huxeruiOutgoingDrag;
   std::shared_ptr<huxerui::detail::WindowDrag> huxeruiIncomingDrag;
@@ -328,32 +328,40 @@ namespace huxerui::detail {
 
 namespace {
 
-NSString* MacClipboardString(std::string_view text) {
+NSString* MacTransferString(std::string_view text) {
   return [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding];
 }
 
-bool WriteMacClipboardItem(NSPasteboard* pasteboard, const ClipboardItem& content) {
-  if (!pasteboard) return false;
+NSPasteboardItem* MacTransferItem(const TransferItem& content) {
   NSPasteboardItem* item = [[NSPasteboardItem alloc] init];
   if (content.text) {
-    NSString* text = MacClipboardString(*content.text);
-    if (!text || ![item setString:text forType:NSPasteboardTypeString]) return false;
+    NSString* text = MacTransferString(*content.text);
+    if (!text || ![item setString:text forType:NSPasteboardTypeString]) return nil;
   }
   if (content.html) {
-    NSString* html = MacClipboardString(*content.html);
-    if (!html || ![item setString:html forType:NSPasteboardTypeHTML]) return false;
+    NSString* html = MacTransferString(*content.html);
+    if (!html || ![item setString:html forType:NSPasteboardTypeHTML]) return nil;
+  }
+  if (content.uri && ![item setString:MacTransferString(content.uri->ToString()) forType:NSPasteboardTypeURL]) {
+    return nil;
   }
   if (content.image) {
     const auto bytes = content.image->EncodedBytes();
     NSData* data = [NSData dataWithBytes:bytes.data() length:bytes.size()];
     NSPasteboardType type = content.image->Format() == ImageFormat::Png ? NSPasteboardTypePNG : @"public.jpeg";
-    if (!data || ![item setData:data forType:type]) return false;
+    if (!data || ![item setData:data forType:type]) return nil;
   }
   for (const auto& [mime, bytes] : content.custom_formats) {
-    NSString* type = MacClipboardString(ClipboardTypeIdentifier(mime));
+    NSString* type = MacTransferString(TransferTypeIdentifier(mime));
     NSData* data = [NSData dataWithBytes:bytes.data() length:bytes.size()];
-    if (!type || !data || ![item setData:data forType:type]) return false;
+    if (!type || !data || ![item setData:data forType:type]) return nil;
   }
+  return item;
+}
+
+bool WriteMacClipboardItem(NSPasteboard* pasteboard, const TransferItem& content) {
+  NSPasteboardItem* item = MacTransferItem(content);
+  if (!pasteboard || !item) return false;
   [pasteboard clearContents];
   return [pasteboard writeObjects:@[item]] == YES;
 }
@@ -364,7 +372,7 @@ bool WriteMacClipboardFiles(NSPasteboard* pasteboard, const ClipboardFiles& cont
   if (!files) return false;
   NSMutableArray<NSURL*>* urls = [NSMutableArray arrayWithCapacity:files->size()];
   for (const auto& file : *files) {
-    NSString* path = MacClipboardString(file.Path());
+    NSString* path = MacTransferString(file.Path());
     if (!path) return false;
     [urls addObject:[NSURL fileURLWithPath:path]];
   }
@@ -375,131 +383,177 @@ bool WriteMacClipboardFiles(NSPasteboard* pasteboard, const ClipboardFiles& cont
 using MacClipboardFiles = std::vector<FileReference>;
 
 IoResult<MacClipboardFiles> ReadMacClipboardFiles(NSPasteboard* pasteboard) {
-  if (!pasteboard) return ClipboardFailure<MacClipboardFiles>(IoErrorCode::Unsupported);
+  if (!pasteboard) return TransferFailure<MacClipboardFiles>(IoErrorCode::Unsupported);
   const NSInteger revision = pasteboard.changeCount;
   std::size_t expected = 0;
   for (NSPasteboardItem* item in pasteboard.pasteboardItems) {
     if ([item.types containsObject:NSPasteboardTypeFileURL]) ++expected;
   }
-  if (expected == 0) return ClipboardFailure<MacClipboardFiles>(IoErrorCode::NotFound);
-  if (expected > clipboard_max_files) return ClipboardFailure<MacClipboardFiles>(IoErrorCode::TooLarge);
+  if (expected == 0) return TransferFailure<MacClipboardFiles>(IoErrorCode::NotFound);
+  if (expected > clipboard_max_files) return TransferFailure<MacClipboardFiles>(IoErrorCode::TooLarge);
   NSArray<NSURL*>* urls = [pasteboard readObjectsForClasses:@[NSURL.class]
                                                   options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
   if (pasteboard.changeCount != revision) return IoResult<MacClipboardFiles>::Failure(ClipboardChangedError());
-  if (urls.count != expected) return ClipboardFailure<MacClipboardFiles>(IoErrorCode::Io);
+  if (urls.count != expected) return TransferFailure<MacClipboardFiles>(IoErrorCode::Io);
   MacClipboardFiles files;
   files.reserve(urls.count);
   try {
     for (NSURL* url in urls) {
       auto file = MakeMacFileReference(url, false);
       if (file.Type() != FileType::File && file.Type() != FileType::Directory) {
-        return ClipboardFailure<MacClipboardFiles>(IoErrorCode::Unsupported);
+        return TransferFailure<MacClipboardFiles>(IoErrorCode::Unsupported);
       }
       files.push_back(std::move(file));
     }
   } catch (const std::exception&) {
-    return ClipboardFailure<MacClipboardFiles>(IoErrorCode::Io);
+    return TransferFailure<MacClipboardFiles>(IoErrorCode::Io);
   }
   return IoResult<MacClipboardFiles>::Success(std::move(files));
 }
 
-Bytes MacClipboardBytes(NSData* data) {
+Bytes MacTransferBytes(NSData* data) {
   Bytes bytes(data.length);
   if (!bytes.empty()) std::memcpy(bytes.data(), data.bytes, bytes.size());
   return bytes;
 }
 
-Task<IoResult<ImageAsset>> DecodeMacClipboardImageAsync(Bytes bytes) {
+Task<IoResult<ImageAsset>> DecodeMacTransferImageAsync(Bytes bytes) {
   co_return co_await RunWorker([bytes = std::move(bytes)] {
     @autoreleasepool {
       NSData* data = [NSData dataWithBytes:bytes.data() length:bytes.size()];
       CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, nullptr);
-      if (!source) return ClipboardFailure<ImageAsset>(IoErrorCode::InvalidEncoding);
+      if (!source) return TransferFailure<ImageAsset>(IoErrorCode::InvalidEncoding);
       NSDictionary* properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, nullptr));
       const auto width = [properties[(__bridge NSString*)kCGImagePropertyPixelWidth] unsignedLongLongValue];
       const auto height = [properties[(__bridge NSString*)kCGImagePropertyPixelHeight] unsignedLongLongValue];
-      CGImageRef image = ClipboardImageSizeAllowed(width, height)
+      CGImageRef image = TransferImageSizeAllowed(width, height)
           ? CGImageSourceCreateImageAtIndex(source, 0, nullptr) : nullptr;
       CFRelease(source);
       if (!image) {
-        return ClipboardFailure<ImageAsset>(width && height ? IoErrorCode::TooLarge : IoErrorCode::InvalidEncoding);
+        return TransferFailure<ImageAsset>(width && height ? IoErrorCode::TooLarge : IoErrorCode::InvalidEncoding);
       }
       NSMutableData* png = [NSMutableData data];
       CGImageDestinationRef destination =
           CGImageDestinationCreateWithData((__bridge CFMutableDataRef)png, CFSTR("public.png"), 1, nullptr);
       if (!destination) {
         CGImageRelease(image);
-        return ClipboardFailure<ImageAsset>(IoErrorCode::Io);
+        return TransferFailure<ImageAsset>(IoErrorCode::Io);
       }
       CGImageDestinationAddImage(destination, image, nullptr);
       const bool written = CGImageDestinationFinalize(destination);
       CFRelease(destination);
       CGImageRelease(image);
-      if (!written) return ClipboardFailure<ImageAsset>(IoErrorCode::Io);
-      if (png.length > clipboard_max_image_bytes) return ClipboardFailure<ImageAsset>(IoErrorCode::TooLarge);
-      return ClipboardImage(MacClipboardBytes(png));
+      if (!written) return TransferFailure<ImageAsset>(IoErrorCode::Io);
+      if (png.length > transfer_max_image_bytes) return TransferFailure<ImageAsset>(IoErrorCode::TooLarge);
+      return TransferImage(MacTransferBytes(png));
     }
   });
 }
 
-IoResult<std::string> ReadMacClipboardString(NSPasteboardItem* item, NSPasteboardType type) {
+IoResult<std::string> ReadMacTransferString(NSPasteboardItem* item, NSPasteboardType type) {
   NSString* value = [item stringForType:type];
-  if (!value) return ClipboardFailure<std::string>(IoErrorCode::Io);
+  if (!value) return TransferFailure<std::string>(IoErrorCode::Io);
   const auto length = [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
-  if (length > clipboard_max_text_bytes) return ClipboardFailure<std::string>(IoErrorCode::TooLarge);
+  if (length > transfer_max_text_bytes) return TransferFailure<std::string>(IoErrorCode::TooLarge);
   const char* utf8 = value.UTF8String;
-  if (!utf8) return ClipboardFailure<std::string>(IoErrorCode::InvalidEncoding);
+  if (!utf8) return TransferFailure<std::string>(IoErrorCode::InvalidEncoding);
   return IoResult<std::string>::Success(std::string(utf8, length));
 }
 
-Task<IoResult<ClipboardItem>> ReadMacClipboardItem(NSPasteboard* pasteboard, const ClipboardReadOptions& options) {
-  if (!pasteboard) return ClipboardResult(ClipboardFailure(IoErrorCode::Unsupported));
-  const auto revision = pasteboard.changeCount;
-  NSArray<NSPasteboardType>* image_types = @[NSPasteboardTypePNG, @"public.jpeg", NSPasteboardTypeTIFF];
-  NSMutableArray<NSPasteboardType>* custom_types = [NSMutableArray arrayWithCapacity:options.custom_mime_types.size()];
-  for (const auto& mime : options.custom_mime_types) {
-    [custom_types addObject:MacClipboardString(ClipboardTypeIdentifier(mime))];
-  }
-  for (NSPasteboardItem* source in pasteboard.pasteboardItems) {
-    const bool text = options.text && [source.types containsObject:NSPasteboardTypeString];
-    const bool html = options.html && [source.types containsObject:NSPasteboardTypeHTML];
-    NSPasteboardType image_type = options.image ? [source availableTypeFromArray:image_types] : nil;
-    if (!text && !html && !image_type && ![source availableTypeFromArray:custom_types]) continue;
-    ClipboardItemRead item;
-    if (text) item.SetText(&ClipboardItem::text, ReadMacClipboardString(source, NSPasteboardTypeString));
-    if (html) item.SetText(&ClipboardItem::html, ReadMacClipboardString(source, NSPasteboardTypeHTML));
-    for (std::size_t index = 0; index < options.custom_mime_types.size(); ++index) {
-      NSPasteboardType type = custom_types[index];
-      if (![source.types containsObject:type]) continue;
-      NSData* data = [source dataForType:type];
-      if (!data) item.RecordError(ClipboardError(IoErrorCode::Io));
-      else if (data.length > item.RemainingCustomBytes()) item.RecordError(ClipboardError(IoErrorCode::TooLarge));
-      else item.SetCustom(options.custom_mime_types[index], IoResult<Bytes>::Success(MacClipboardBytes(data)));
-    }
-    std::optional<Task<IoResult<ImageAsset>>> image;
-    if (image_type) {
-      NSData* data = [source dataForType:image_type];
-      if (!data) {
-        item.RecordError(ClipboardError(IoErrorCode::Io));
-      } else if (data.length > clipboard_max_image_bytes) {
-        item.RecordError(ClipboardError(IoErrorCode::TooLarge));
-      } else if ([image_type isEqualToString:NSPasteboardTypeTIFF]) {
-        image = DecodeMacClipboardImageAsync(MacClipboardBytes(data));
-      } else {
-        item.SetImage(ClipboardImage(MacClipboardBytes(data)));
-      }
-    }
-    if (pasteboard.changeCount != revision) {
-      return ClipboardResult(IoResult<ClipboardItem>::Failure(ClipboardChangedError()));
-    }
-    return FinishClipboardItemRead(std::move(item), std::move(image));
-  }
-  if (pasteboard.changeCount != revision) {
-    return ClipboardResult(IoResult<ClipboardItem>::Failure(ClipboardChangedError()));
-  }
-  return ClipboardResult(ClipboardFailure(IoErrorCode::NotFound));
+NSPasteboardType MacImageType(NSPasteboardItem* item) {
+  return [item availableTypeFromArray:@[NSPasteboardTypePNG, @"public.jpeg", NSPasteboardTypeTIFF]];
 }
 
+bool MacItemMatches(NSPasteboardItem* item, const TransferFormats& formats) {
+  return (formats.text && [item.types containsObject:NSPasteboardTypeString]) ||
+         (formats.html && [item.types containsObject:NSPasteboardTypeHTML]) ||
+         (formats.uri && [item.types containsObject:NSPasteboardTypeURL]) ||
+         (formats.image && MacImageType(item)) || std::ranges::any_of(formats.custom_mime_types, [&](const auto& mime) {
+           return [item.types containsObject:MacTransferString(TransferTypeIdentifier(mime))];
+         });
+}
+
+Task<IoResult<TransferItem>> ReadMacTransferItem(NSPasteboardItem* source, const TransferFormats& options) {
+  TransferItemRead item;
+  if (options.text && [source.types containsObject:NSPasteboardTypeString]) {
+    item.SetText(&TransferItem::text, ReadMacTransferString(source, NSPasteboardTypeString));
+  }
+  if (options.html && [source.types containsObject:NSPasteboardTypeHTML]) {
+    item.SetText(&TransferItem::html, ReadMacTransferString(source, NSPasteboardTypeHTML));
+  }
+  if (options.uri && [source.types containsObject:NSPasteboardTypeURL]) {
+    item.SetUri(ReadMacTransferString(source, NSPasteboardTypeURL));
+  }
+  for (const auto& mime : options.custom_mime_types) {
+    NSPasteboardType type = MacTransferString(TransferTypeIdentifier(mime));
+    if (![source.types containsObject:type]) continue;
+    NSData* data = [source dataForType:type];
+    if (!data) item.RecordError(TransferError(IoErrorCode::Io));
+    else if (data.length > item.RemainingCustomBytes()) item.RecordError(TransferError(IoErrorCode::TooLarge));
+    else item.SetCustom(mime, IoResult<Bytes>::Success(MacTransferBytes(data)));
+  }
+  std::optional<Task<IoResult<ImageAsset>>> image;
+  NSPasteboardType image_type = options.image ? MacImageType(source) : nil;
+  if (image_type) {
+    NSData* data = [source dataForType:image_type];
+    if (!data) {
+      item.RecordError(TransferError(IoErrorCode::Io));
+    } else if (data.length > transfer_max_image_bytes) {
+      item.RecordError(TransferError(IoErrorCode::TooLarge));
+    } else if ([image_type isEqualToString:NSPasteboardTypeTIFF]) {
+      image = DecodeMacTransferImageAsync(MacTransferBytes(data));
+    } else {
+      item.SetImage(TransferImage(MacTransferBytes(data)));
+    }
+  }
+  return FinishTransferItemRead(std::move(item), std::move(image));
+}
+
+Task<IoResult<TransferItem>> ReadMacClipboardItem(NSPasteboard* pasteboard, const TransferFormats& options) {
+  if (!pasteboard) return TransferResult(TransferFailure(IoErrorCode::Unsupported));
+  const auto revision = pasteboard.changeCount;
+  for (NSPasteboardItem* source in pasteboard.pasteboardItems) {
+    if (!MacItemMatches(source, options)) continue;
+    auto read = ReadMacTransferItem(source, options);
+    if (pasteboard.changeCount != revision) {
+      return TransferResult(IoResult<TransferItem>::Failure(ClipboardChangedError()));
+    }
+    return read;
+  }
+  if (pasteboard.changeCount != revision) {
+    return TransferResult(IoResult<TransferItem>::Failure(ClipboardChangedError()));
+  }
+  return TransferResult(TransferFailure(IoErrorCode::NotFound));
+}
+
+DropFormats MacDropFormats(NSPasteboard* board) {
+  NSArray<NSPasteboardItem*>* items = board.pasteboardItems;
+  bool files = items.count > 0;
+  for (NSPasteboardItem* item in items) files &= [item.types containsObject:NSPasteboardTypeFileURL];
+  return {files, [items](const TransferFormats& formats) {
+    for (NSPasteboardItem* item in items) {
+      if (!MacItemMatches(item, formats)) return false;
+    }
+    return items.count != 0;
+  }};
+}
+
+ExternalDropOffer MacDropOffer(NSPasteboard* board) {
+  ExternalDropOffer offer{.item_count = board.pasteboardItems.count};
+  for (NSString* type in board.types) {
+    NSString* mime = [UTType typeWithIdentifier:type].preferredMIMEType;
+    if (mime.UTF8String) offer.content_types.emplace_back(mime.UTF8String);
+  }
+  return offer;
+}
+
+Task<IoResult<std::vector<TransferItem>>> CaptureMacContent(NSPasteboard* board, const TransferFormats& formats) {
+  std::vector<Task<IoResult<TransferItem>>> reads;
+  for (NSPasteboardItem* item in board.pasteboardItems) reads.push_back(ReadMacTransferItem(item, formats));
+  return CollectTransferItems(std::move(reads));
+}
+
+NSString* const content_drag_type = @"org.huxerui.transfer-content";
 NSString* const application_drag_type = @"org.huxerui.application-drag";
 
 std::shared_ptr<WindowDrag> LocalApplicationDrag(id<NSDraggingInfo> sender) {
@@ -644,24 +698,30 @@ std::vector<DisplayInfo> QueryMacDisplays() {
 
 } // namespace
 
-NSArray<NSDraggingItem*>* MacDragItems(const DragFiles* files, NSPoint point) {
+NSArray<NSDraggingItem*>* MacDragItems(const DragOffer* offer, NSPoint point) {
   NSMutableArray<NSDraggingItem*>* items = [NSMutableArray array];
   auto append = [&](id<NSPasteboardWriting> writer, NSImage* image) {
     NSDraggingItem* item = [[NSDraggingItem alloc] initWithPasteboardWriter:writer];
-    const CGFloat size = files ? 32 : 1;
+    const CGFloat size = offer ? 32 : 1;
     [item setDraggingFrame:NSMakeRect(point.x, point.y - size, size, size) contents:image];
     [items addObject:item];
   };
-  if (!files) {
+  if (!offer) {
     NSPasteboardItem* marker = [[NSPasteboardItem alloc] init];
     if (![marker setData:NSData.data forType:application_drag_type]) return nil;
     append(marker, [[NSImage alloc] initWithSize:NSMakeSize(1, 1)]);
-  } else if (const auto* promises = files->Promises()) {
+  } else if (const auto* content = offer->Content()) {
+    NSPasteboardItem* item = MacTransferItem(*content);
+    if (!item) return nil;
+    // AppKit registers destinations before the target can request a custom type.
+    if (!content->custom_formats.empty()) [item setData:NSData.data forType:content_drag_type];
+    append(item, [NSWorkspace.sharedWorkspace iconForContentType:content->image ? UTTypeImage : UTTypeText]);
+  } else if (const auto* promises = offer->Promises()) {
     for (const auto& promise : *promises) {
       HuxerUIFilePromise* delegate = [[HuxerUIFilePromise alloc] init];
-      delegate->name = MacClipboardString(promise.name);
+      delegate->name = MacTransferString(promise.name);
       delegate->writer = std::make_shared<FilePromiseWriter>(promise);
-      UTType* type = promise.mime_type.empty() ? nil : [UTType typeWithMIMEType:MacClipboardString(promise.mime_type)];
+      UTType* type = promise.mime_type.empty() ? nil : [UTType typeWithMIMEType:MacTransferString(promise.mime_type)];
       if (!type) type = [UTType typeWithFilenameExtension:delegate->name.pathExtension];
       if (![type conformsToType:UTTypeData]) type = UTTypeData;
       NSFilePromiseProvider* provider = [[NSFilePromiseProvider alloc] initWithFileType:type.identifier
@@ -671,10 +731,10 @@ NSArray<NSDraggingItem*>* MacDragItems(const DragFiles* files, NSPoint point) {
       append(provider, [NSWorkspace.sharedWorkspace iconForContentType:type]);
     }
   } else {
-    const auto paths = files->LocalPaths();
+    const auto paths = offer->LocalPaths();
     if (!paths) return nil;
     for (const auto& file : *paths) {
-      NSString* path = MacClipboardString(file.Path());
+      NSString* path = MacTransferString(file.Path());
       if (!path) return nil;
       append([NSURL fileURLWithPath:path], [NSWorkspace.sharedWorkspace iconForFile:path]);
     }
@@ -1009,13 +1069,13 @@ public:
     return [pasteboard setString:value forType:NSPasteboardTypeString] == YES;
   }
 
-  bool WriteItem(ClipboardItem item) override {
+  bool WriteItem(TransferItem item) override {
     if (!WriteMacClipboardItem([NSPasteboard generalPasteboard], item)) return false;
     clipboard_references_.clear();
     return true;
   }
 
-  Task<IoResult<ClipboardItem>> ReadItemAsync(ClipboardReadOptions options) override {
+  Task<IoResult<TransferItem>> ReadItemAsync(TransferFormats options) override {
     return ReadMacClipboardItem([NSPasteboard generalPasteboard], options);
   }
 
@@ -1029,7 +1089,7 @@ public:
   }
 
   Task<IoResult<MacClipboardFiles>> ReadFilesAsync() override {
-    return ClipboardResult(ReadMacClipboardFiles([NSPasteboard generalPasteboard]));
+    return TransferResult(ReadMacClipboardFiles([NSPasteboard generalPasteboard]));
   }
 
   bool MayHaveText() const noexcept override {
@@ -1152,7 +1212,9 @@ public:
       delegate_->huxeruiWindow = this;
       view_->huxeruiWindow = this;
       [view_ registerForDraggedTypes:[NSFilePromiseReceiver.readableDraggedTypes
-          arrayByAddingObjectsFromArray:@[NSPasteboardTypeFileURL, application_drag_type]]];
+          arrayByAddingObjectsFromArray:@[NSPasteboardTypeFileURL, NSPasteboardTypeString, NSPasteboardTypeHTML,
+                                         NSPasteboardTypeURL, NSPasteboardTypePNG, NSPasteboardTypeTIFF,
+                                         @"public.jpeg", content_drag_type, application_drag_type]]];
       [NSNotificationCenter.defaultCenter addObserver:view_
                                              selector:@selector(resourceConfigurationDidChange:)
                                                  name:NSCurrentLocaleDidChangeNotification
@@ -1214,7 +1276,7 @@ public:
     if (view_ == nil || view_->huxeruiOutgoingDrag || !view_->huxeruiDragPress ||
         !(NSEvent.pressedMouseButtons & 1U)) return false;
     const NSPoint point = [view_ convertPoint:view_->huxeruiDragPress.locationInWindow fromView:nil];
-    NSArray<NSDraggingItem*>* items = MacDragItems(drag->Files().get(), point);
+    NSArray<NSDraggingItem*>* items = MacDragItems(drag->Offer().get(), point);
     if (!items.count) return false;
     view_->huxeruiOutgoingDrag = std::move(drag);
     NSDraggingSession* session = [view_ beginDraggingSessionWithItems:items event:view_->huxeruiDragPress source:view_];
@@ -2301,7 +2363,7 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
     sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
   HUXERUI_UNUSED(session);
   return huxeruiOutgoingDrag && huxeruiOutgoingDrag->Active() &&
-         (context == NSDraggingContextWithinApplication || huxeruiOutgoingDrag->Files())
+         (context == NSDraggingContextWithinApplication || huxeruiOutgoingDrag->Offer())
              ? NSDragOperationCopy : NSDragOperationNone;
 }
 
@@ -2337,12 +2399,13 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
       return NSDragOperationNone;
     }
   }
-  if (![sender.draggingPasteboard.types containsObject:NSPasteboardTypeFileURL]) return NSDragOperationNone;
-  huxeruiFileDropHover = YES;
-  ++huxeruiFileDropSession;
+  huxeruiExternalDropHover = YES;
+  ++huxeruiExternalDropSession;
   try {
-    const bool accepted = huxeruiWindow->HandleFileDragEntered(
-        huxeruiFileDropSession, {}, {static_cast<float>(position.x), static_cast<float>(position.y)}
+    const bool accepted = huxeruiWindow->HandleExternalDragEntered(
+        huxeruiExternalDropSession, huxerui::detail::MacDropOffer(sender.draggingPasteboard),
+        {static_cast<float>(position.x), static_cast<float>(position.y)},
+        huxerui::detail::MacDropFormats(sender.draggingPasteboard)
     );
     return accepted ? NSDragOperationCopy : NSDragOperationNone;
   } catch (...) {
@@ -2368,13 +2431,15 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
       return NSDragOperationNone;
     }
   }
-  if (!huxeruiFileDropHover) {
+  if (!huxeruiExternalDropHover) {
     return [self draggingEntered:sender];
   }
   const NSPoint position = [self convertPoint:sender.draggingLocation fromView:nil];
   try {
-    return huxeruiWindow != nullptr && huxeruiWindow->HandleFileDragMoved(
-        huxeruiFileDropSession, {}, {static_cast<float>(position.x), static_cast<float>(position.y)}
+    return huxeruiWindow != nullptr && huxeruiWindow->HandleExternalDragMoved(
+        huxeruiExternalDropSession, huxerui::detail::MacDropOffer(sender.draggingPasteboard),
+        {static_cast<float>(position.x), static_cast<float>(position.y)},
+        huxerui::detail::MacDropFormats(sender.draggingPasteboard)
     ) ? NSDragOperationCopy : NSDragOperationNone;
   } catch (...) {
     [self draggingExited:nil];
@@ -2388,10 +2453,10 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
   if (auto drag = std::exchange(huxeruiIncomingDrag, {}); drag && huxeruiWindow != nullptr) {
     try { drag->Leave(*huxeruiWindow); } catch (...) {}
   }
-  if (huxeruiFileDropHover && huxeruiWindow != nullptr) {
-    huxeruiFileDropHover = NO;
+  if (huxeruiExternalDropHover && huxeruiWindow != nullptr) {
+    huxeruiExternalDropHover = NO;
     try {
-      huxeruiWindow->HandleFileDragExited(huxeruiFileDropSession);
+      huxeruiWindow->HandleExternalDragExited(huxeruiExternalDropSession);
     } catch (...) {
     }
   }
@@ -2409,17 +2474,21 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
       return NO;
     }
   }
-  if (huxeruiWindow == nullptr || !huxeruiFileDropHover ||
+  if (huxeruiWindow == nullptr || !huxeruiExternalDropHover ||
       !(sender.draggingSourceOperationMask & NSDragOperationCopy)) {
     [self draggingExited:nil];
     return NO;
   }
   const NSPoint position = [self convertPoint:sender.draggingLocation fromView:nil];
   try {
-    const bool accepted = huxeruiWindow->HandleFileDrop(
-        huxeruiFileDropSession, {}, {static_cast<float>(position.x), static_cast<float>(position.y)},
-        huxerui::detail::CaptureMacFileDrop(sender.draggingPasteboard)
-    );
+    const bool accepted = huxeruiWindow->HandleExternalDrop(
+        huxeruiExternalDropSession, huxerui::detail::MacDropOffer(sender.draggingPasteboard),
+        {static_cast<float>(position.x), static_cast<float>(position.y)},
+        [sender](auto done) { return huxerui::detail::CaptureMacFileDrop(sender.draggingPasteboard)(std::move(done)); },
+        [sender](const auto& formats) {
+          return huxerui::detail::CaptureMacContent(sender.draggingPasteboard, formats);
+        },
+        huxerui::detail::MacDropFormats(sender.draggingPasteboard));
     [self draggingExited:nil];
     return accepted;
   } catch (...) {

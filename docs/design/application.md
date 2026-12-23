@@ -1,6 +1,6 @@
 # Application Activation and Lifecycle
 
-The application shell, `Runtime`, and `ApplicationHandle` define the boundary for startup activation, subsequent external activation, current application lifecycle state, clipboard access, and standard directories. Public declarations live in [app.h](../../include/huxerui/app.h) and [system.h](../../include/huxerui/system.h); shared implementation lives in `src/application/application.cpp`, `src/application/application_internal.h`, `src/application/application_runtime.cpp`, and `src/application/clipboard.cpp`.
+The application shell, `Runtime`, and `ApplicationHandle` define the boundary for startup activation, subsequent external activation, current application lifecycle state, clipboard access, and standard directories. Public declarations live in [app.h](../../include/huxerui/app.h), [system.h](../../include/huxerui/system.h), and [transfer.h](../../include/huxerui/transfer.h); shared implementation lives in `src/application/application.cpp`, `src/application/application_internal.h`, `src/application/application_runtime.cpp`, and `src/application/transfer.cpp`.
 
 ## Activation model
 

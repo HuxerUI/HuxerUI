@@ -54,6 +54,26 @@ private:
 
 } // namespace
 
+TEST_CASE("Windows content offers encode one selection without publishing file paths") {
+  detail::Win32TransferFormats formats;
+  REQUIRE(detail::EncodeWin32Transfer(
+      {.text = "title", .html = "<b>title</b>", .uri = Uri("https://example.org/link")}, formats));
+  REQUIRE(formats.size() == 3);
+  const auto url = RegisterClipboardFormatW(L"UniformResourceLocatorW");
+  const auto html = RegisterClipboardFormatW(L"HTML Format");
+  for (const auto& [type, block] : formats) {
+    REQUIRE(type != CF_HDROP);
+    REQUIRE(block);
+    if (type == html) continue;
+    REQUIRE((type == CF_UNICODETEXT || type == url));
+    const auto* text = static_cast<const wchar_t*>(GlobalLock(block.get()));
+    REQUIRE(text);
+    const std::wstring value(text);
+    GlobalUnlock(block.get());
+    CHECK(value == (type == url ? L"https://example.org/link" : L"title"));
+  }
+}
+
 TEST_CASE("Win32 file offers encode ordered paths in a double-terminated Unicode drop list") {
   const auto bytes = detail::Win32FileList({File("C:/folder"), File("C:/folder/文档.txt")});
   constexpr wchar_t paths[] = L"C:\\folder\0C:\\folder\\文档.txt\0";

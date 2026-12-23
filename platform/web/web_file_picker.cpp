@@ -14,6 +14,7 @@
 #include <emscripten.h>
 #include <emscripten/val.h>
 
+#include "application/application_internal.h"
 #include "io/file_internal.h"
 #include "io/stream_internal.h"
 #include "web_file_internal.h"
@@ -1201,27 +1202,37 @@ std::shared_ptr<FileAccessStore> CreateWebFileAccessStore(const AppDirectories& 
   return std::make_shared<WebFileAccessStore>(directories.data_directory);
 }
 
-FileDropOffer ReadWebFileDropOffer(const val& transfer) {
-  FileDropOffer offer;
+ExternalDropOffer ReadWebExternalDropOffer(const val& transfer, DropFormats& formats) {
+  ExternalDropOffer offer;
+  formats.files = false;
   const auto items = transfer["items"];
-  if (items.isNull() || items.isUndefined()) {
-    return offer;
-  }
+  if (items.isNull() || items.isUndefined()) return offer;
   const auto length = items["length"].as<unsigned>();
   std::size_t count = 0;
+  bool all_images = true;
+  std::vector<std::string> strings;
   for (unsigned index = 0; index < length; ++index) {
-    if (items[index]["kind"].as<std::string>() != "file") {
-      continue;
+    const auto item = items[index];
+    const auto mime = item["type"].as<std::string>();
+    if (item["kind"].as<std::string>() == "file") {
+      ++count;
+      all_images &= mime == "image/png" || mime == "image/jpeg";
+    } else if (mime != "image/png" && mime != "image/jpeg" && mime != "image/tiff") {
+      strings.push_back(mime);
     }
-    ++count;
-    const auto mime = items[index]["type"].as<std::string>();
     if (!mime.empty() && std::ranges::find(offer.content_types, mime) == offer.content_types.end()) {
       offer.content_types.push_back(mime);
     }
   }
-  if (count != 0) {
-    offer.item_count = count;
-  }
+  if (count) offer.item_count = count;
+  formats.files = count != 0;
+  // A text file is not a string. A selection-wide string cannot stand in for each file in a batch.
+  formats.content = [count, all_images, strings = std::move(strings)](const TransferFormats& requested) {
+    if (count && all_images && requested.image) return true;
+    return count <= 1 && std::ranges::any_of(strings, [&](const auto& mime) {
+      return MatchesTransferFormat(requested, mime);
+    });
+  };
   return offer;
 }
 

@@ -145,7 +145,7 @@ public final class HuxerUIView extends ViewGroup {
 
     /** Supplies a drag grant from the owning Activity without assuming the View's Context is an Activity. */
     public interface FileDropPermissionRequester {
-        /** Returns an owned grant to close after its last file reference, or null when access is unavailable. */
+        /** Returns a grant held through the last file reference or pending content read, or null if unavailable. */
         AutoCloseable request(DragEvent event);
     }
 
@@ -245,11 +245,11 @@ public final class HuxerUIView extends ViewGroup {
     private HuxerUIActivityResultLauncher activityResults = new HuxerUIActivityResultLauncher(null);
     private boolean activityResultResumed;
     private FileDropPermissionRequester fileDropPermissionRequester;
-    private HuxerUIFileDrop.Source fileDragSource;
-    private long fileDropSession;
-    private boolean fileDropStarted;
-    private boolean fileDropHover;
-    private String[] fileDropTypes = new String[0];
+    private HuxerUIExternalDrop.Source externalDragSource;
+    private long externalDropSession;
+    private boolean externalDropStarted;
+    private boolean externalDropHover;
+    private String[] externalDropTypes = new String[0];
     private HuxerUIApplication.PermissionLauncher permissionLauncher;
     private long presentationIdentity = 1;
     private long[] platformComposition = EMPTY_PLATFORM_COMPOSITION;
@@ -302,56 +302,69 @@ public final class HuxerUIView extends ViewGroup {
         systemBarsController = controller;
     }
 
-    /** Sets the Activity-owned permission hook. Passing null disables incoming file drops only. */
+    /**
+     * Supplies temporary URI access for dropped files and content streams such as images and custom formats.
+     * Passing null disables file reception and leaves streams subject to existing permissions.
+     * Inline text, HTML and links do not require a grant.
+     */
     public void setFileDropPermissionRequester(FileDropPermissionRequester requester) {
-        endFileDropHover();
-        fileDropStarted = false;
+        endExternalDropHover();
+        externalDropStarted = false;
         fileDropPermissionRequester = requester;
     }
 
-    private void endFileDropHover() {
-        if (fileDropHover) {
-            fileDropHover = false;
+    private void endExternalDropHover() {
+        if (externalDropHover) {
+            externalDropHover = false;
             if (nativeHandle != 0L) {
                 try {
-                    nativeFileDrag(nativeHandle, fileDropSession, 2, 0, 0, null, null);
+                    nativeExternalDrag(nativeHandle, externalDropSession, 2, 0, 0, null, null);
                 } catch (RuntimeException ignored) {
                 }
             }
         }
     }
 
-    private boolean updateFileDropHover(DragEvent event) {
-        int phase = fileDropHover ? 1 : 0;
-        if (!fileDropHover) {
-            ++fileDropSession;
-            fileDropHover = true;
+    private boolean updateExternalDropHover(DragEvent event) {
+        int phase = externalDropHover ? 1 : 0;
+        if (!externalDropHover) {
+            ++externalDropSession;
+            externalDropHover = true;
         }
-        return nativeFileDrag(nativeHandle, fileDropSession, phase,
-                event.getX() / density, event.getY() / density, fileDropTypes, null);
+        return nativeExternalDrag(nativeHandle, externalDropSession, phase,
+                event.getX() / density, event.getY() / density, externalDropTypes, null);
     }
 
     private boolean beginFileDrag(long id, String[] values) {
-        if (Build.VERSION.SDK_INT < 24 || fileDragSource != null) return false;
-        fileDragSource = new HuxerUIFileDrop.Source(id);
-        if (fileDragSource.begin(this, values)) return true;
-        fileDragSource.finish(false);
-        fileDragSource = null;
+        if (Build.VERSION.SDK_INT < 24 || externalDragSource != null) return false;
+        externalDragSource = new HuxerUIExternalDrop.Source(id);
+        if (externalDragSource.begin(this, values)) return true;
+        externalDragSource.finish(false);
+        externalDragSource = null;
         return false;
     }
 
-    private void cancelFileDrag() {
-        if (Build.VERSION.SDK_INT < 24 || fileDragSource == null) return;
-        HuxerUIFileDrop.Source source = fileDragSource;
-        fileDragSource = null;
+    private boolean beginContentDrag(long id, byte[] text, byte[] html, String[] types, byte[][] bytes) {
+        if (Build.VERSION.SDK_INT < 24 || externalDragSource != null) return false;
+        externalDragSource = new HuxerUIExternalDrop.Source(id);
+        if (externalDragSource.beginContent(this, text, html, types, bytes)) return true;
+        externalDragSource.finish(false);
+        externalDragSource = null;
+        return false;
+    }
+
+    private void cancelExternalDrag() {
+        if (Build.VERSION.SDK_INT < 24 || externalDragSource == null) return;
+        HuxerUIExternalDrop.Source source = externalDragSource;
+        externalDragSource = null;
         source.finish(false);
         if (isAttachedToWindow()) cancelDragAndDrop();
     }
 
-    private void endFileDrag(boolean copied) {
-        HuxerUIFileDrop.Source source = fileDragSource;
+    private void endExternalDrag(boolean copied) {
+        HuxerUIExternalDrop.Source source = externalDragSource;
         if (source == null) return;
-        fileDragSource = null;
+        externalDragSource = null;
         source.finish(copied && !source.droppedLocally);
         if (nativeHandle != 0L) nativeLocalDrag(nativeHandle, source.id, DragEvent.ACTION_DRAG_ENDED, 0, 0, copied);
     }
@@ -360,73 +373,64 @@ public final class HuxerUIView extends ViewGroup {
     public boolean onDragEvent(DragEvent event) {
         if (Build.VERSION.SDK_INT < 24 || nativeHandle == 0L) return false;
         try {
-            if (event.getLocalState() instanceof HuxerUIFileDrop.Source) {
-                if (event.getLocalState() != fileDragSource) return false;
+            if (event.getLocalState() instanceof HuxerUIExternalDrop.Source) {
+                if (event.getLocalState() != externalDragSource) return false;
                 if (event.getAction() == DragEvent.ACTION_DRAG_STARTED) return true;
                 if (event.getAction() == DragEvent.ACTION_DRAG_ENDED) {
-                    endFileDrag(event.getResult());
+                    endExternalDrag(event.getResult());
                     return true;
                 }
-                HuxerUIFileDrop.Source source = fileDragSource;
+                HuxerUIExternalDrop.Source source = externalDragSource;
                 boolean accepted = nativeLocalDrag(nativeHandle, source.id, event.getAction(),
                         event.getX() / density, event.getY() / density, false);
                 if (event.getAction() == DragEvent.ACTION_DROP) source.droppedLocally = accepted;
                 return accepted;
             }
-            if (fileDropPermissionRequester == null) return false;
             switch (event.getAction()) {
                 case DragEvent.ACTION_DRAG_STARTED:
-                    endFileDropHover();
+                    endExternalDropHover();
                     ClipDescription description = event.getClipDescription();
-                    fileDropStarted = description != null && description.getMimeTypeCount() > 0;
-                    if (fileDropStarted) {
-                        fileDropTypes = new String[description.getMimeTypeCount()];
-                        for (int index = 0; index < fileDropTypes.length; ++index) {
-                            fileDropTypes[index] = description.getMimeType(index);
+                    externalDropStarted = description != null && description.getMimeTypeCount() > 0;
+                    if (externalDropStarted) {
+                        externalDropTypes = new String[description.getMimeTypeCount()];
+                        for (int index = 0; index < externalDropTypes.length; ++index) {
+                            externalDropTypes[index] = description.getMimeType(index);
                         }
                     }
-                    return fileDropStarted;
+                    return externalDropStarted;
                 case DragEvent.ACTION_DRAG_ENTERED:
                 case DragEvent.ACTION_DRAG_LOCATION:
-                    return fileDropStarted && updateFileDropHover(event);
+                    return externalDropStarted && updateExternalDropHover(event);
                 case DragEvent.ACTION_DRAG_EXITED:
-                    endFileDropHover();
-                    return fileDropStarted;
+                    endExternalDropHover();
+                    return externalDropStarted;
                 case DragEvent.ACTION_DROP:
-                    if (!fileDropStarted || !updateFileDropHover(event)) {
-                        endFileDropHover();
+                    if (!externalDropStarted || !updateExternalDropHover(event)) {
+                        endExternalDropHover();
                         return false;
                     }
-                    AutoCloseable permission = fileDropPermissionRequester.request(event);
-                    if (permission == null) {
-                        endFileDropHover();
-                        return false;
-                    }
-                    HuxerUIFileDrop.Access access = new HuxerUIFileDrop.Access(permission);
+                    HuxerUIExternalDrop.Incoming incoming =
+                            new HuxerUIExternalDrop.Incoming(getContext(), event, fileDropPermissionRequester);
                     boolean accepted = false;
                     try {
-                        HuxerUIFileDrop.Operation operation =
-                                new HuxerUIFileDrop.Operation(getContext(), event.getClipData(), access);
-                        accepted = nativeFileDrag(nativeHandle, fileDropSession, 3,
-                                event.getX() / density, event.getY() / density, fileDropTypes, operation);
+                        accepted = nativeExternalDrag(nativeHandle, externalDropSession, 3,
+                                event.getX() / density, event.getY() / density, externalDropTypes, incoming);
                         return accepted;
                     } finally {
-                        endFileDropHover();
-                        if (!accepted) {
-                            access.close();
-                        }
+                        endExternalDropHover();
+                        if (!accepted && incoming.access != null) incoming.access.close();
                     }
                 case DragEvent.ACTION_DRAG_ENDED:
-                    endFileDropHover();
-                    fileDropStarted = false;
-                    fileDropTypes = new String[0];
+                    endExternalDropHover();
+                    externalDropStarted = false;
+                    externalDropTypes = new String[0];
                     return true;
                 default:
                     return false;
             }
         } catch (RuntimeException exception) {
-            endFileDropHover();
-            fileDropStarted = false;
+            endExternalDropHover();
+            externalDropStarted = false;
             return false;
         }
     }
@@ -640,9 +644,9 @@ public final class HuxerUIView extends ViewGroup {
     @Override
     protected void onDetachedFromWindow() {
         releaseScrollTracker();
-        endFileDrag(false);
-        endFileDropHover();
-        fileDropStarted = false;
+        endExternalDrag(false);
+        endExternalDropHover();
+        externalDropStarted = false;
         ViewTreeObserver observer = getViewTreeObserver();
         if (observer.isAlive()) {
             observer.removeOnPreDrawListener(textInputGeometryListener);
@@ -2914,7 +2918,7 @@ public final class HuxerUIView extends ViewGroup {
      * Cancels scheduled frames and retires the original native UiWindow on the main thread.
      */
     void releaseWindow() {
-        endFileDrag(false);
+        endExternalDrag(false);
         if (backdropLayer != null) backdropLayer.deactivate();
         backdropBootstrap = null;
         backdropRenderer = null;
@@ -2985,8 +2989,8 @@ public final class HuxerUIView extends ViewGroup {
 
     private static native boolean nativeLocalDrag(long handle, long id, int action, float x, float y, boolean copied);
 
-    private static native boolean nativeFileDrag(long handle, long session, int phase, float x, float y,
-            String[] contentTypes, HuxerUIFileDrop.Operation operation);
+    private static native boolean nativeExternalDrag(long handle, long session, int phase, float x, float y,
+            String[] contentTypes, HuxerUIExternalDrop.Incoming incoming);
 
     private static native void nativePointer(long handle, int type, int deviceKind, long pointerId, float x, float y,
             int changedButton, int pressedButtons, boolean shift, boolean control, boolean alt, boolean meta);

@@ -3,14 +3,13 @@ set(HUXERUI_PUBLIC_HEADERS
         animation.h
         app.h
         bitmap.h
-        clipboard.h
         color.h
         data.h
         environment.h
         event.h
+        external_drop.h
         external_texture.h
         file.h
-        file_drop.h
         geometry.h
         gesture.h
         http.h
@@ -36,6 +35,7 @@ set(HUXERUI_PUBLIC_HEADERS
         text.h
         text_input.h
         theme.h
+        transfer.h
         validation.h
         vector.h
         view.h

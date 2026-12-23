@@ -16,7 +16,7 @@ class IosUiWindow;
   huxerui::detail::IosUiWindow* huxeruiPlatformWindow;
   __strong NSMutableSet<UITouch*>* huxeruiTouches;
   __strong NSMutableDictionary<NSNumber*, NSNumber*>* huxeruiPointerButtons;
-  __strong id<UIDropInteractionDelegate, UIDragInteractionDelegate> huxeruiFileDropDelegate;
+  __strong id<UIDropInteractionDelegate, UIDragInteractionDelegate> huxeruiExternalDropDelegate;
 }
 - (void)commitHuxerUIFrame;
 

@@ -18,46 +18,54 @@
 
 namespace huxerui {
 
-namespace detail {
-class ApplicationService;
-class TextInteraction;
-using ClipboardFiles = std::variant<std::vector<File>, std::vector<FileReference>>;
-}
-
-/// Owned representations of one clipboard item. Publish at least one representation.
-struct ClipboardItem {
+/// Owned representations of one selection shared by the clipboard and external drag and drop.
+/// Publish at least one representation.
+struct TransferItem {
   /// Plain UTF-8 text. An empty string is a present representation.
-  std::optional<std::string> text;
+  std::optional<std::string> text{};
   /// UTF-8 HTML fragment. Set text explicitly to offer a plain-text alternative, which Android requires.
-  std::optional<std::string> html;
-  /// Encoded raster image content. A copied image file uses Clipboard::WriteFiles().
-  std::optional<ImageAsset> image;
+  std::optional<std::string> html{};
+  /// Encoded raster image content. Use the file APIs to transfer an image as a file.
+  std::optional<ImageAsset> image{};
+  /// A link to an external resource. File and content URIs require the file transfer APIs.
+  std::optional<Uri> uri{};
   /// Opaque bytes by MIME type, including empty byte sequences. MIME names are case-insensitive.
-  std::map<std::string, Bytes, std::less<>> custom_formats;
+  std::map<std::string, Bytes, std::less<>> custom_formats{};
 
-  /// Creates an item with plain text and clipboard HTML for the supported styles and links.
+  /// Creates an item with plain text and HTML for the supported styles and links.
   /// @param text Formatted text to publish.
   /// @return The two text representations of the same content.
   /// @throws std::invalid_argument If the text contains an embedded null character.
   /// @throws std::length_error If the text or generated HTML exceeds the supported size.
-  static ClipboardItem FromAttributedText(const AttributedText& text);
+  static TransferItem FromAttributedText(const AttributedText& text);
 
   /// Converts the available HTML into styled text, or uses the item's plain text if HTML cannot be used.
   /// @return Owned text with supported styles and links, or an IoError when neither representation can be used.
   IoResult<AttributedText> ToAttributedText() const;
 };
 
-/// Selects the representations to fetch from one system clipboard item.
-struct ClipboardReadOptions {
+/// Selects the representations to fetch from one item. An explicit selection must request at least one format.
+/// Clipboard::ReadItemAsync() and ContentDropTarget::Accepts() default to plain text and HTML when omitted.
+struct TransferFormats {
   /// Read plain text when available.
-  bool text = true;
+  bool text = false;
   /// Read HTML when available.
-  bool html = true;
+  bool html = false;
   /// Read an encoded image when available.
   bool image = false;
+  /// Read a link without opening it or loading its contents.
+  bool uri = false;
   /// Read these custom MIME types. Results use lowercase names.
-  std::vector<std::string> custom_mime_types;
+  std::vector<std::string> custom_mime_types{};
+
+  bool operator==(const TransferFormats&) const = default;
 };
+
+namespace detail {
+class ApplicationService;
+class TextInteraction;
+using ClipboardFiles = std::variant<std::vector<File>, std::vector<FileReference>>;
+}
 
 /// @brief Identifies a semantic editing command for the currently focused text client.
 ///
@@ -121,14 +129,14 @@ private:
   virtual bool SupportsSynchronousText() const noexcept { return true; }
 
   /// Publishes all validated representations as one item.
-  virtual bool WriteItem(ClipboardItem item);
+  virtual bool WriteItem(TransferItem item);
 
   /// Starts publication of a validated value. The returned Task owns what it needs to report the result.
   /// The default implementation publishes synchronously and returns the result through the Task.
-  virtual Task<bool> WriteItemAsync(ClipboardItem item);
+  virtual Task<bool> WriteItemAsync(TransferItem item);
 
   /// Starts or captures one item read. Its Task owns the inputs needed to finish independently of this instance.
-  virtual Task<IoResult<ClipboardItem>> ReadItemAsync(ClipboardReadOptions options);
+  virtual Task<IoResult<TransferItem>> ReadItemAsync(TransferFormats options);
 
   /// Publishes a file list, retaining any access the system needs for deferred reads.
   virtual bool WriteFiles(detail::ClipboardFiles files);
@@ -200,7 +208,7 @@ public:
   /// access, oversized items, and failed publications return false. A failure may leave the clipboard empty.
   /// @throws std::invalid_argument For an empty item, invalid MIME names, conflicting formats, invalid UTF-8,
   /// embedded nulls in text or HTML, or an empty image.
-  bool WriteItem(ClipboardItem item) const;
+  bool WriteItem(TransferItem item) const;
 
   /// Starts publication of all representations in the item and returns a Task for its result.
   /// @param item Owned representations under the same validation and ownership rules as WriteItem().
@@ -209,7 +217,7 @@ public:
   ///
   /// On Web, call directly from the user action. The browser may require permission and can reject unsupported
   /// formats. Canceling the Task suppresses delivery. A publication already started may still finish.
-  Task<bool> WriteItemAsync(ClipboardItem item) const;
+  Task<bool> WriteItemAsync(TransferItem item) const;
 
   /// Captures the requested representations of the first system item that advertises any of them.
   /// @param options Representations to fetch. The default requests plain text and HTML.
@@ -217,7 +225,7 @@ public:
   /// are absent. When none can be read, the result is NotFound or the corresponding read error. If the platform
   /// loses access to the original item during capture, the whole read fails.
   /// @throws std::invalid_argument If no representations are requested or the custom MIME list is invalid.
-  Task<IoResult<ClipboardItem>> ReadItemAsync(ClipboardReadOptions options = {}) const;
+  Task<IoResult<TransferItem>> ReadItemAsync(TransferFormats options = {.text = true, .html = true}) const;
 
   /// @brief Reads image content advertised by the clipboard.
   /// @return A Task yielding an owned encoded raster image or an IoError. A file-list representation, including one

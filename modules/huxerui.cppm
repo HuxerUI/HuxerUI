@@ -77,8 +77,6 @@ export namespace huxerui {
     using huxerui::ClipChildren;
     using huxerui::ClipShape;
     using huxerui::Clipboard;
-    using huxerui::ClipboardItem;
-    using huxerui::ClipboardReadOptions;
     using huxerui::Color;
     using huxerui::ColorScheme;
     using huxerui::Column;
@@ -86,6 +84,9 @@ export namespace huxerui {
     using huxerui::ComboBoxEvents;
     using huxerui::ComboBoxStyle;
     using huxerui::Constraints;
+    using huxerui::ContentDropEvents;
+    using huxerui::ContentDropOptions;
+    using huxerui::ContentDropTarget;
     using huxerui::ContinuedTask;
     using huxerui::CornerRadii;
     using huxerui::CornerRadius;
@@ -153,15 +154,15 @@ export namespace huxerui {
     using huxerui::EnvironmentValue;
     using huxerui::Event;
     using huxerui::EventEmitter;
+    using huxerui::ExternalDropEvent;
+    using huxerui::ExternalDropOffer;
     using huxerui::ExternalOpenCapabilities;
     using huxerui::ExternalTexture;
     using huxerui::FadeTransition;
     using huxerui::File;
     using huxerui::FileAccessMode;
     using huxerui::FileActivation;
-    using huxerui::FileDropEvent;
     using huxerui::FileDropEvents;
-    using huxerui::FileDropOffer;
     using huxerui::FileDropOptions;
     using huxerui::FileDropTarget;
     using huxerui::FileInfo;
@@ -597,6 +598,8 @@ export namespace huxerui {
     using huxerui::TopAppBar;
     using huxerui::TopAppBarStyle;
     using huxerui::TopAppBarTitleAlignment;
+    using huxerui::TransferFormats;
+    using huxerui::TransferItem;
     using huxerui::Transform2D;
     using huxerui::TransformEvent;
     using huxerui::TransformEvents;

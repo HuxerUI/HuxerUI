@@ -6,11 +6,11 @@
 #include <string>
 #include <vector>
 
-#include <huxerui/clipboard.h>
 #include <huxerui/color.h>
 #include <huxerui/event.h>
 #include <huxerui/geometry.h>
 #include <huxerui/text.h>
+#include <huxerui/transfer.h>
 
 namespace huxerui {
 

@@ -1121,13 +1121,7 @@ private:
   bool opened_;
 };
 
-struct GlobalFreeDeleter {
-  void operator()(HGLOBAL block) const noexcept { GlobalFree(block); }
-};
-using GlobalBlock = std::unique_ptr<void, GlobalFreeDeleter>;
-using ClipboardFormats = std::vector<std::pair<UINT, GlobalBlock>>;
-
-bool AddFormat(ClipboardFormats& formats, UINT format, std::span<const std::byte> bytes) {
+bool AddFormat(Win32TransferFormats& formats, UINT format, std::span<const std::byte> bytes) {
   if (!format || bytes.empty()) return false;
   GlobalBlock block(GlobalAlloc(GMEM_MOVEABLE, bytes.size()));
   if (!block) return false;
@@ -1139,44 +1133,77 @@ bool AddFormat(ClipboardFormats& formats, UINT format, std::span<const std::byte
   return true;
 }
 
-bool AddText(ClipboardFormats& formats, std::string_view text) {
+bool AddText(Win32TransferFormats& formats, std::string_view text, UINT format = CF_UNICODETEXT) {
   auto wide = StrictUtf8ToWide(text);
-  return wide && AddFormat(formats, CF_UNICODETEXT, std::as_bytes(std::span(wide->c_str(), wide->size() + 1)));
+  return wide && AddFormat(formats, format, std::as_bytes(std::span(wide->c_str(), wide->size() + 1)));
 }
 
-IoResult<Bytes> CopyFormat(UINT format, std::size_t limit) {
-  const HANDLE handle = GetClipboardData(format);
+UINT UrlFormat() { return RegisterClipboardFormatW(L"UniformResourceLocatorW"); }
+
+bool OffersFormat(IDataObject* object, UINT format) {
+  if (!format) return false;
+  if (!object) return IsClipboardFormatAvailable(format) != FALSE;
+  FORMATETC query{static_cast<CLIPFORMAT>(format), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+  return object->QueryGetData(&query) == S_OK;
+}
+
+// Clipboard handles are borrowed. OLE owns the entire medium, including its optional custom releaser.
+struct TransferMedium {
+  STGMEDIUM medium{};
+  HANDLE handle = nullptr;
+
+  TransferMedium(IDataObject* object, UINT format) {
+    if (!object) {
+      handle = GetClipboardData(format);
+      return;
+    }
+    FORMATETC query{static_cast<CLIPFORMAT>(format), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    if (object->GetData(&query, &medium) == S_OK) {
+      if (medium.tymed == TYMED_HGLOBAL) handle = medium.hGlobal;
+    } else {
+      medium = {};
+    }
+  }
+  ~TransferMedium() { if (medium.tymed) ReleaseStgMedium(&medium); }
+  TransferMedium(const TransferMedium&) = delete;
+  TransferMedium& operator=(const TransferMedium&) = delete;
+};
+
+IoResult<Bytes> CopyFormat(IDataObject* object, UINT format, std::size_t limit) {
+  TransferMedium storage(object, format);
+  const HANDLE handle = storage.handle;
   const SIZE_T size = handle ? GlobalSize(handle) : 0;
-  if (size > limit) return IoResult<Bytes>::Failure({IoErrorCode::TooLarge, "HuxerUI clipboard format is too large"});
-  if (size == 0) return IoResult<Bytes>::Failure({IoErrorCode::Io, "HuxerUI clipboard format has no storage"});
+  if (size > limit) return IoResult<Bytes>::Failure({IoErrorCode::TooLarge, "HuxerUI transfer format is too large"});
+  if (size == 0) return IoResult<Bytes>::Failure({IoErrorCode::Io, "HuxerUI transfer format has no storage"});
   Bytes bytes(size);
   const void* source = GlobalLock(handle);
-  if (!source) return IoResult<Bytes>::Failure({IoErrorCode::Io, "HuxerUI could not access clipboard storage"});
+  if (!source) return IoResult<Bytes>::Failure({IoErrorCode::Io, "HuxerUI could not access the transferred data"});
   std::memcpy(bytes.data(), source, size);
   GlobalUnlock(handle);
   return IoResult<Bytes>::Success(std::move(bytes));
 }
 
-IoResult<std::string> ReadUnicodeText() {
-  if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return ClipboardFailure<std::string>(IoErrorCode::NotFound);
-  HANDLE handle = GetClipboardData(CF_UNICODETEXT);
+IoResult<std::string> ReadUnicodeText(IDataObject* object = nullptr, UINT format = CF_UNICODETEXT) {
+  if (!OffersFormat(object, format)) return TransferFailure<std::string>(IoErrorCode::NotFound);
+  TransferMedium storage(object, format);
+  HANDLE handle = storage.handle;
   const auto size = handle ? GlobalSize(handle) : 0;
-  if (size > (clipboard_max_text_bytes + 1) * sizeof(wchar_t)) {
-    return ClipboardFailure<std::string>(IoErrorCode::TooLarge);
+  if (size > (transfer_max_text_bytes + 1) * sizeof(wchar_t)) {
+    return TransferFailure<std::string>(IoErrorCode::TooLarge);
   }
-  if (size == 0) return ClipboardFailure<std::string>(IoErrorCode::Io);
-  if (size % sizeof(wchar_t) != 0) return ClipboardFailure<std::string>(IoErrorCode::InvalidEncoding);
+  if (size == 0) return TransferFailure<std::string>(IoErrorCode::Io);
+  if (size % sizeof(wchar_t) != 0) return TransferFailure<std::string>(IoErrorCode::InvalidEncoding);
   struct Unlock {
     HANDLE handle;
     void operator()(const wchar_t*) const noexcept { GlobalUnlock(handle); }
   };
   const std::unique_ptr<const wchar_t, Unlock> data(static_cast<const wchar_t*>(GlobalLock(handle)), Unlock{handle});
-  if (!data) return ClipboardFailure<std::string>(IoErrorCode::Io);
+  if (!data) return TransferFailure<std::string>(IoErrorCode::Io);
   const std::wstring_view wide(data.get(), size / sizeof(wchar_t));
   const auto end = wide.find(L'\0');
-  if (end == wide.npos) return ClipboardFailure<std::string>(IoErrorCode::InvalidEncoding);
+  if (end == wide.npos) return TransferFailure<std::string>(IoErrorCode::InvalidEncoding);
   auto text = StrictWideToUtf8(wide.substr(0, end));
-  if (!text) return ClipboardFailure<std::string>(IoErrorCode::InvalidEncoding);
+  if (!text) return TransferFailure<std::string>(IoErrorCode::InvalidEncoding);
   return IoResult<std::string>::Success(std::move(*text));
 }
 
@@ -1202,8 +1229,8 @@ std::string Win32Html(std::string_view fragment) {
   return result;
 }
 
-IoResult<std::string> ReadWin32Html(UINT format) {
-  auto bytes = CopyFormat(format, clipboard_max_text_bytes + 1024);
+IoResult<std::string> ReadWin32Html(IDataObject* object, UINT format) {
+  auto bytes = CopyFormat(object, format, transfer_max_text_bytes + 1024);
   if (!bytes.Succeeded()) return IoResult<std::string>::Failure(std::move(bytes).Error());
   std::string_view html(reinterpret_cast<const char*>(bytes.Value().data()), bytes.Value().size());
   html = html.substr(0, html.find('\0'));
@@ -1224,7 +1251,7 @@ IoResult<std::string> ReadWin32Html(UINT format) {
   const auto marker_start = html.find(marker);
   const auto marker_end = html.find("<!--EndFragment-->");
   if (marker_start == html.npos || marker_end == html.npos || marker_end < marker_start + marker.size()) {
-    return ClipboardFailure<std::string>(IoErrorCode::InvalidEncoding);
+    return TransferFailure<std::string>(IoErrorCode::InvalidEncoding);
   }
   const auto fragment_start = marker_start + marker.size();
   return IoResult<std::string>::Success(std::string(html.substr(fragment_start, marker_end - fragment_start)));
@@ -1267,23 +1294,23 @@ Task<IoResult<std::vector<FileReference>>> RetainPaths(std::vector<std::wstring>
     files.reserve(paths.size());
     for (const auto& path : paths) {
       if (!std::filesystem::path(path).is_absolute()) {
-        return ClipboardFailure<std::vector<FileReference>>(IoErrorCode::InvalidEncoding);
+        return TransferFailure<std::vector<FileReference>>(IoErrorCode::InvalidEncoding);
       }
       const DWORD attributes = GetFileAttributesW(path.c_str());
       if (attributes == INVALID_FILE_ATTRIBUTES) {
         const auto code = GetLastError() == ERROR_ACCESS_DENIED ? IoErrorCode::PermissionDenied : IoErrorCode::Io;
-        return ClipboardFailure<std::vector<FileReference>>(code);
+        return TransferFailure<std::vector<FileReference>>(code);
       }
       const auto type = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ? FileType::Directory : FileType::File;
       auto file = MakeWin32FileReference(path, type, false);
-      if (!file) return ClipboardFailure<std::vector<FileReference>>(IoErrorCode::Io);
+      if (!file) return TransferFailure<std::vector<FileReference>>(IoErrorCode::Io);
       files.push_back(std::move(*file));
     }
     return IoResult<std::vector<FileReference>>::Success(std::move(files));
   });
 }
 
-bool AddFiles(ClipboardFormats& formats, const ClipboardFiles& content) {
+bool AddFiles(Win32TransferFormats& formats, const ClipboardFiles& content) {
   const auto files = ClipboardFilePaths(content);
   if (!files) return false;
   const auto data = Win32FileList(*files);
@@ -1313,7 +1340,7 @@ ComPtr<IWICImagingFactory> ImagingFactory() {
   return factory;
 }
 
-bool AddImage(ClipboardFormats& formats, const ImageAsset& image) {
+bool AddImage(Win32TransferFormats& formats, const ImageAsset& image) {
   auto factory = ImagingFactory();
   if (!factory) return false;
   auto frame = DecodeImage(*factory.Get(), image.EncodedBytes());
@@ -1345,24 +1372,24 @@ bool AddImage(ClipboardFormats& formats, const ImageAsset& image) {
 
 IoResult<ImageAsset> DecodeDib(Bytes dib) {
   BITMAPINFOHEADER info{};
-  if (dib.size() < sizeof(info)) return ClipboardFailure<ImageAsset>(IoErrorCode::InvalidEncoding);
+  if (dib.size() < sizeof(info)) return TransferFailure<ImageAsset>(IoErrorCode::InvalidEncoding);
   std::memcpy(&info, dib.data(), sizeof(info));
   if (info.biSize < sizeof(info) || info.biSize > dib.size() || info.biWidth <= 0 || info.biHeight == 0 ||
       info.biPlanes != 1 || (info.biCompression != BI_RGB && info.biCompression != BI_BITFIELDS) ||
       (info.biBitCount != 1 && info.biBitCount != 4 && info.biBitCount != 8 && info.biBitCount != 16 &&
        info.biBitCount != 24 && info.biBitCount != 32)) {
-    return ClipboardFailure<ImageAsset>(IoErrorCode::Unsupported);
+    return TransferFailure<ImageAsset>(IoErrorCode::Unsupported);
   }
   const auto height = static_cast<std::size_t>(info.biHeight < 0 ? -std::int64_t(info.biHeight) : info.biHeight);
-  if (!ClipboardImageSizeAllowed(info.biWidth, height)) return ClipboardFailure<ImageAsset>(IoErrorCode::TooLarge);
+  if (!TransferImageSizeAllowed(info.biWidth, height)) return TransferFailure<ImageAsset>(IoErrorCode::TooLarge);
   const std::size_t masks = info.biSize == sizeof(info) && info.biCompression == BI_BITFIELDS ? 12 : 0;
   const std::size_t palette = info.biClrUsed ? info.biClrUsed : info.biBitCount <= 8 ? 1U << info.biBitCount : 0U;
   if (dib.size() - info.biSize < masks || palette > (dib.size() - info.biSize - masks) / 4) {
-    return ClipboardFailure<ImageAsset>(IoErrorCode::InvalidEncoding);
+    return TransferFailure<ImageAsset>(IoErrorCode::InvalidEncoding);
   }
   const std::size_t pixels = info.biSize + masks + palette * 4;
   const auto stride = (static_cast<std::size_t>(info.biWidth) * info.biBitCount + 31) / 32 * 4;
-  if (stride > (dib.size() - pixels) / height) return ClipboardFailure<ImageAsset>(IoErrorCode::InvalidEncoding);
+  if (stride > (dib.size() - pixels) / height) return TransferFailure<ImageAsset>(IoErrorCode::InvalidEncoding);
 
   BITMAPFILEHEADER file{};
   file.bfType = 0x4D42;
@@ -1371,9 +1398,9 @@ IoResult<ImageAsset> DecodeDib(Bytes dib) {
   dib.insert(dib.begin(), reinterpret_cast<const std::byte*>(&file),
              reinterpret_cast<const std::byte*>(&file) + sizeof(file));
   auto factory = ImagingFactory();
-  if (!factory) return ClipboardFailure<ImageAsset>(IoErrorCode::Io);
+  if (!factory) return TransferFailure<ImageAsset>(IoErrorCode::Io);
   auto decoded = DecodeImage(*factory.Get(), dib);
-  if (!decoded) return ClipboardFailure<ImageAsset>(IoErrorCode::InvalidEncoding);
+  if (!decoded) return TransferFailure<ImageAsset>(IoErrorCode::InvalidEncoding);
   ComPtr<IStream> stream;
   ComPtr<IWICBitmapEncoder> encoder;
   ComPtr<IWICBitmapFrameEncode> frame;
@@ -1382,24 +1409,24 @@ IoResult<ImageAsset> DecodeDib(Bytes dib) {
       FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) ||
       FAILED(encoder->CreateNewFrame(&frame, nullptr)) || FAILED(frame->Initialize(nullptr)) ||
       FAILED(frame->WriteSource(decoded.Get(), nullptr)) || FAILED(frame->Commit()) || FAILED(encoder->Commit())) {
-    return ClipboardFailure<ImageAsset>(IoErrorCode::Io);
+    return TransferFailure<ImageAsset>(IoErrorCode::Io);
   }
   STATSTG stat{};
-  if (FAILED(stream->Stat(&stat, STATFLAG_NONAME))) return ClipboardFailure<ImageAsset>(IoErrorCode::Io);
-  if (stat.cbSize.QuadPart > clipboard_max_image_bytes) return ClipboardFailure<ImageAsset>(IoErrorCode::TooLarge);
+  if (FAILED(stream->Stat(&stat, STATFLAG_NONAME))) return TransferFailure<ImageAsset>(IoErrorCode::Io);
+  if (stat.cbSize.QuadPart > transfer_max_image_bytes) return TransferFailure<ImageAsset>(IoErrorCode::TooLarge);
   Bytes png(static_cast<std::size_t>(stat.cbSize.QuadPart));
   ULONG read = 0;
   if (FAILED(stream->Seek({}, STREAM_SEEK_SET, nullptr)) ||
       FAILED(stream->Read(png.data(), static_cast<ULONG>(png.size()), &read)) || read != png.size()) {
-    return ClipboardFailure<ImageAsset>(IoErrorCode::Io);
+    return TransferFailure<ImageAsset>(IoErrorCode::Io);
   }
-  return ClipboardImage(std::move(png));
+  return TransferImage(std::move(png));
 }
 
 Task<IoResult<ImageAsset>> DecodeDibAsync(Bytes bytes) {
   co_return co_await RunWorker([bytes = std::move(bytes)]() mutable {
     const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    if (FAILED(initialized) && initialized != RPC_E_CHANGED_MODE) return ClipboardFailure<ImageAsset>(IoErrorCode::Io);
+    if (FAILED(initialized) && initialized != RPC_E_CHANGED_MODE) return TransferFailure<ImageAsset>(IoErrorCode::Io);
     struct Apartment {
       HRESULT initialized;
       ~Apartment() { if (SUCCEEDED(initialized)) CoUninitialize(); }
@@ -1408,13 +1435,13 @@ Task<IoResult<ImageAsset>> DecodeDibAsync(Bytes bytes) {
   });
 }
 
-UINT Win32CustomClipboardFormat(std::string_view mime) {
+UINT Win32CustomTransferFormat(std::string_view mime) {
   std::wstring name = L"HuxerUI MIME v1: ";
   name.append(mime.begin(), mime.end());
   return RegisterClipboardFormatW(name.c_str());
 }
 
-bool PublishWin32Clipboard(HWND window, ClipboardFormats formats) {
+bool PublishWin32Clipboard(HWND window, Win32TransferFormats formats) {
   ClipboardAccess access(window);
   if (!access || !EmptyClipboard()) return false;
   for (auto& [format, block] : formats) {
@@ -1427,73 +1454,99 @@ bool PublishWin32Clipboard(HWND window, ClipboardFormats formats) {
   return true;
 }
 
-bool WriteWin32ClipboardItem(HWND window, const ClipboardItem& item) {
-  ClipboardFormats formats;
+} // namespace
+
+bool EncodeWin32Transfer(const TransferItem& item, Win32TransferFormats& formats) {
   for (const auto& [mime, bytes] : item.custom_formats) {
     // GlobalSize may include padding. The registered format carries the logical byte count.
     const auto size = static_cast<std::uint32_t>(bytes.size());
     Bytes storage(sizeof(size) + bytes.size());
     std::memcpy(storage.data(), &size, sizeof(size));
     if (!bytes.empty()) std::memcpy(storage.data() + sizeof(size), bytes.data(), bytes.size());
-    if (!AddFormat(formats, Win32CustomClipboardFormat(mime), storage)) return false;
+    if (!AddFormat(formats, Win32CustomTransferFormat(mime), storage)) return false;
   }
   if (item.html) {
     const auto html = Win32Html(*item.html);
     if (!AddFormat(formats, HtmlFormat(), std::as_bytes(std::span(html.c_str(), html.size() + 1)))) return false;
   }
+  if (item.uri && !AddText(formats, item.uri->ToString(), UrlFormat())) return false;
   if (item.image && !AddImage(formats, *item.image)) return false;
   if (item.text && !AddText(formats, *item.text)) return false;
-  return PublishWin32Clipboard(window, std::move(formats));
+  return true;
 }
 
-IoResult<Bytes> ReadWin32CustomClipboard(UINT format, std::size_t limit) {
+namespace {
+
+IoResult<Bytes> ReadWin32CustomTransfer(IDataObject* object, UINT format, std::size_t limit) {
   constexpr auto header_size = sizeof(std::uint32_t);
-  if (!format) return ClipboardFailure<Bytes>(IoErrorCode::Io);
-  if (!IsClipboardFormatAvailable(format)) return ClipboardFailure<Bytes>(IoErrorCode::NotFound);
-  auto captured = CopyFormat(format, limit + header_size + 4096);
+  if (!format) return TransferFailure<Bytes>(IoErrorCode::Io);
+  if (!OffersFormat(object, format)) return TransferFailure<Bytes>(IoErrorCode::NotFound);
+  auto captured = CopyFormat(object, format, limit + header_size + 4096);
   if (!captured.Succeeded()) return captured;
   auto bytes = std::move(captured).Value();
-  if (bytes.size() < header_size) return ClipboardFailure<Bytes>(IoErrorCode::Io);
+  if (bytes.size() < header_size) return TransferFailure<Bytes>(IoErrorCode::Io);
   std::uint32_t size = 0;
   std::memcpy(&size, bytes.data(), header_size);
-  if (size > limit) return ClipboardFailure<Bytes>(IoErrorCode::TooLarge);
-  if (size > bytes.size() - header_size) return ClipboardFailure<Bytes>(IoErrorCode::Io);
+  if (size > limit) return TransferFailure<Bytes>(IoErrorCode::TooLarge);
+  if (size > bytes.size() - header_size) return TransferFailure<Bytes>(IoErrorCode::Io);
   bytes.erase(bytes.begin(), bytes.begin() + header_size);
   bytes.resize(size);
   return IoResult<Bytes>::Success(std::move(bytes));
 }
 
-Task<IoResult<ImageAsset>> ReadWin32ClipboardImage() {
+Task<IoResult<ImageAsset>> ReadWin32TransferImage(IDataObject* object) {
   const UINT png = PngFormat();
-  if (png && IsClipboardFormatAvailable(png)) {
-    auto bytes = CopyFormat(png, clipboard_max_image_bytes);
-    if (!bytes.Succeeded()) return ClipboardResult(IoResult<ImageAsset>::Failure(std::move(bytes).Error()));
-    return ClipboardResult(ClipboardImage(std::move(bytes).Value()));
+  if (png && OffersFormat(object, png)) {
+    auto bytes = CopyFormat(object, png, transfer_max_image_bytes);
+    if (!bytes.Succeeded()) return TransferResult(IoResult<ImageAsset>::Failure(std::move(bytes).Error()));
+    return TransferResult(TransferImage(std::move(bytes).Value()));
   }
-  const UINT format = IsClipboardFormatAvailable(CF_DIBV5) ? CF_DIBV5 : CF_DIB;
-  if (!IsClipboardFormatAvailable(format)) return ClipboardResult(ClipboardFailure<ImageAsset>(IoErrorCode::NotFound));
-  auto bytes = CopyFormat(format, clipboard_max_image_pixels * 4 + 64 * 1024);
-  if (!bytes.Succeeded()) return ClipboardResult(IoResult<ImageAsset>::Failure(std::move(bytes).Error()));
+  const UINT format = OffersFormat(object, CF_DIBV5) ? CF_DIBV5 : CF_DIB;
+  if (!OffersFormat(object, format)) return TransferResult(TransferFailure<ImageAsset>(IoErrorCode::NotFound));
+  auto bytes = CopyFormat(object, format, transfer_max_image_pixels * 4 + 64 * 1024);
+  if (!bytes.Succeeded()) return TransferResult(IoResult<ImageAsset>::Failure(std::move(bytes).Error()));
   return DecodeDibAsync(std::move(bytes).Value());
 }
 
-Task<IoResult<ClipboardItem>> ReadWin32ClipboardItem(HWND window, const ClipboardReadOptions& options) {
-  ClipboardAccess access(window);
-  if (!access) return ClipboardResult(ClipboardFailure(IoErrorCode::Io));
-  ClipboardItemRead item;
-  if (options.text) item.SetText(&ClipboardItem::text, ReadUnicodeText());
+Task<IoResult<TransferItem>> ReadWin32Transfer(IDataObject* object, const TransferFormats& options) {
+  TransferItemRead item;
+  if (options.text) item.SetText(&TransferItem::text, ReadUnicodeText(object));
+  if (options.uri) item.SetUri(ReadUnicodeText(object, UrlFormat()));
   if (options.html) {
     const auto format = HtmlFormat();
-    if (format && IsClipboardFormatAvailable(format)) item.SetText(&ClipboardItem::html, ReadWin32Html(format));
+    if (format && OffersFormat(object, format)) item.SetText(&TransferItem::html, ReadWin32Html(object, format));
   }
   for (const auto& mime : options.custom_mime_types) {
-    item.SetCustom(mime, ReadWin32CustomClipboard(Win32CustomClipboardFormat(mime), item.RemainingCustomBytes()));
+    item.SetCustom(mime,
+                   ReadWin32CustomTransfer(object, Win32CustomTransferFormat(mime), item.RemainingCustomBytes()));
   }
-  if (options.image) return FinishClipboardItemRead(std::move(item), ReadWin32ClipboardImage());
-  return ClipboardResult(std::move(item).Finish());
+  if (options.image) return FinishTransferItemRead(std::move(item), ReadWin32TransferImage(object));
+  return TransferResult(std::move(item).Finish());
 }
 
 } // namespace
+
+DropFormats Win32DropFormats(IDataObject* object, ExternalDropOffer& offer) {
+  const bool files = OffersFormat(object, CF_HDROP);
+  if (OffersFormat(object, CF_UNICODETEXT)) offer.content_types.emplace_back("text/plain");
+  if (OffersFormat(object, HtmlFormat())) offer.content_types.emplace_back("text/html");
+  if (OffersFormat(object, UrlFormat())) offer.content_types.emplace_back("text/uri-list");
+  if (OffersFormat(object, PngFormat()) || OffersFormat(object, CF_DIBV5) || OffersFormat(object, CF_DIB)) {
+    offer.content_types.emplace_back("image/png");
+  }
+  return {files, [types = offer.content_types, source = ComPtr<IDataObject>(object)](const TransferFormats& formats) {
+    return std::ranges::any_of(types, [&](const auto& mime) { return MatchesTransferFormat(formats, mime); }) ||
+           std::ranges::any_of(formats.custom_mime_types, [&](const auto& mime) {
+             return OffersFormat(source.Get(), Win32CustomTransferFormat(mime));
+           });
+  }};
+}
+
+Task<IoResult<std::vector<TransferItem>>> CaptureWin32Content(IDataObject* object, const TransferFormats& formats) {
+  std::vector<Task<IoResult<TransferItem>>> reads;
+  reads.push_back(ReadWin32Transfer(object, formats));
+  return CollectTransferItems(std::move(reads));
+}
 
 class WindowsUiWindow;
 
@@ -1744,24 +1797,27 @@ public:
   }
 
   bool WriteText(std::string_view text) override {
-    ClipboardFormats formats;
+    Win32TransferFormats formats;
     if (!AddText(formats, text) || !PublishWin32Clipboard(window_, std::move(formats))) return false;
     clipboard_references_.clear();
     return true;
   }
 
-  bool WriteItem(ClipboardItem item) override {
-    if (!WriteWin32ClipboardItem(window_, item)) return false;
+  bool WriteItem(TransferItem item) override {
+    Win32TransferFormats formats;
+    if (!EncodeWin32Transfer(item, formats) || !PublishWin32Clipboard(window_, std::move(formats))) return false;
     clipboard_references_.clear();
     return true;
   }
 
-  Task<IoResult<ClipboardItem>> ReadItemAsync(ClipboardReadOptions options) override {
-    return ReadWin32ClipboardItem(window_, options);
+  Task<IoResult<TransferItem>> ReadItemAsync(TransferFormats options) override {
+    ClipboardAccess access(window_);
+    if (!access) return TransferResult(TransferFailure(IoErrorCode::Io));
+    return ReadWin32Transfer(nullptr, options);
   }
 
   bool WriteFiles(ClipboardFiles files) override {
-    ClipboardFormats formats;
+    Win32TransferFormats formats;
     if (!AddFiles(formats, files) || !PublishWin32Clipboard(window_, std::move(formats))) return false;
     clipboard_references_.clear();
     if (auto* references = std::get_if<std::vector<FileReference>>(&files)) {
@@ -1773,9 +1829,9 @@ public:
   Task<IoResult<std::vector<FileReference>>> ReadFilesAsync() override {
     using Files = std::vector<FileReference>;
     ClipboardAccess access(window_);
-    if (!access) return ClipboardResult(ClipboardFailure<Files>(IoErrorCode::Io));
+    if (!access) return TransferResult(TransferFailure<Files>(IoErrorCode::Io));
     auto paths = CapturePaths();
-    if (!paths.Succeeded()) return ClipboardResult(IoResult<Files>::Failure(std::move(paths).Error()));
+    if (!paths.Succeeded()) return TransferResult(IoResult<Files>::Failure(std::move(paths).Error()));
     return RetainPaths(std::move(paths).Value());
   }
 
@@ -2009,7 +2065,7 @@ public:
   }
 
   bool BeginApplicationDrag(std::shared_ptr<WindowDrag> drag) override {
-    if (!window_ || !file_drop_ || pending_drag_ || transport_drag_) return false;
+    if (!window_ || !external_drop_ || pending_drag_ || transport_drag_) return false;
     if (!PostMessageW(window_, kApplicationDragMessage, 0, 0)) return false;
     pending_drag_ = std::move(drag);
     return true;
@@ -2349,7 +2405,7 @@ private:
                                              [this](HWND source, UINT message, WPARAM w_param, LPARAM l_param) {
                                                return HandleOverlayMessage(source, message, w_param, l_param);
                                              });
-    file_drop_ = std::make_unique<Win32FileDrop>(window_, *this, [this] { return DpiScale(); });
+    external_drop_ = std::make_unique<Win32ExternalDrop>(window_, *this, [this] { return DpiScale(); });
 #if !defined(HUXERUI_WINDOWS_7_COMPAT)
     RECT initial_client{};
     GetClientRect(window_, &initial_client);
@@ -2407,7 +2463,7 @@ private:
     direct_manipulation_.Shutdown();
 #endif
     Retire();
-    file_drop_.reset();
+    external_drop_.reset();
     text_input_.Reset();
     committed_frame_ = nullptr;
     accessibility_.Reset();
@@ -3090,7 +3146,7 @@ private:
 #if !defined(HUXERUI_WINDOWS_7_COMPAT)
       direct_manipulation_.Shutdown();
 #endif
-      file_drop_.reset();
+      external_drop_.reset();
       text_input_.SetWindow(nullptr);
       accessibility_.Reset();
       if (platform_views_) {
@@ -3445,7 +3501,7 @@ private:
   Win32SystemTheme system_theme_;
   Win32Renderer renderer_;
   std::unique_ptr<Win32PlatformViews> platform_views_;
-  std::unique_ptr<Win32FileDrop> file_drop_;
+  std::unique_ptr<Win32ExternalDrop> external_drop_;
 #if !defined(HUXERUI_WINDOWS_7_COMPAT)
   Win32DirectManipulation direct_manipulation_;
 #endif

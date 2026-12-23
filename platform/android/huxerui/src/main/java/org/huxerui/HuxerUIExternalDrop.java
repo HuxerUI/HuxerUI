@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.system.ErrnoException;
+import android.view.DragEvent;
 import android.view.View;
 
 import java.io.IOException;
@@ -22,7 +23,7 @@ import java.util.LinkedHashSet;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-final class HuxerUIFileDrop {
+final class HuxerUIExternalDrop {
     private static final int ERROR_PERMISSION_DENIED = 1;
     private static final int ERROR_IO = 3;
     private static final int ERROR_UNSUPPORTED = 6;
@@ -70,22 +71,42 @@ final class HuxerUIFileDrop {
                     uris[i / 3] = uri;
                 }
                 ClipData clip = createClip(context.getContentResolver(), uris);
-                return view.startDragAndDrop(clip, new View.DragShadowBuilder(view) {
-                    @Override public void onProvideShadowMetrics(Point size, Point touch) {
-                        int side = Math.round(36 * context.getResources().getDisplayMetrics().density);
-                        size.set(side, side);
-                        touch.set(side / 2, side / 2);
-                    }
-
-                    @Override public void onDrawShadow(Canvas canvas) {
-                        Drawable icon = context.getDrawable(android.R.drawable.ic_menu_save);
-                        icon.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());
-                        icon.draw(canvas);
-                    }
-                }, this, flags);
+                return start(view, clip, flags);
             } catch (RuntimeException | ErrnoException | IOException failure) {
                 return false;
             }
+        }
+
+        boolean beginContent(View view, byte[] text, byte[] html, String[] types, byte[][] bytes) {
+            ClipData clip = HuxerUIApplication.dragClip(view.getContext(), text, html, types, bytes);
+            if (clip == null) return false;
+            Uri uri = clip.getItemAt(0).getUri();
+            int flags = View.DRAG_FLAG_GLOBAL;
+            if (uri != null && ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
+                flags |= View.DRAG_FLAG_GLOBAL_URI_READ;
+                published.add(uri);
+            }
+            try {
+                return start(view, clip, flags);
+            } catch (RuntimeException failure) {
+                return false;
+            }
+        }
+
+        private boolean start(View view, ClipData clip, int flags) {
+            Context context = view.getContext();
+            return view.startDragAndDrop(clip, new View.DragShadowBuilder(view) {
+                @Override public void onProvideShadowMetrics(Point size, Point touch) {
+                    int side = Math.round(36 * context.getResources().getDisplayMetrics().density);
+                    size.set(side, side);
+                    touch.set(side / 2, side / 2);
+                }
+                @Override public void onDrawShadow(Canvas canvas) {
+                    Drawable icon = context.getDrawable(android.R.drawable.ic_menu_save);
+                    icon.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());
+                    icon.draw(canvas);
+                }
+            }, this, flags);
         }
 
         static ClipData createClip(ContentResolver resolver, Uri[] uris) {
@@ -107,7 +128,10 @@ final class HuxerUIFileDrop {
         void finish(boolean accepted) {
             // Receivers frequently open the URI after ACTION_DRAG_ENDED. Already opened descriptors stay valid.
             Runnable release = () -> {
-                for (Uri uri : published) HuxerUIApplication.ExternalFileProvider.releaseDrag(uri);
+                for (Uri uri : published) {
+                    HuxerUIApplication.ExternalFileProvider.releaseDrag(uri);
+                    HuxerUIApplication.releaseDragClip(uri);
+                }
                 nativeReleasePromises(id);
             };
             if (accepted) new Handler(Looper.getMainLooper()).postDelayed(release, 300_000);
@@ -135,6 +159,75 @@ final class HuxerUIFileDrop {
                 } catch (Exception ignored) {
                 }
             }
+        }
+    }
+
+    /** Only valid during ACTION_DROP. The selected route captures its own data and grant before returning. */
+    static final class Incoming {
+        final Context context;
+        final DragEvent event;
+        final HuxerUIView.FileDropPermissionRequester requester;
+        final String[][] formats;
+        boolean files;
+        boolean hasContentUri;
+        Access access;
+
+        Incoming(Context context, DragEvent event, HuxerUIView.FileDropPermissionRequester requester) {
+            this.context = context;
+            this.event = event;
+            this.requester = requester;
+            ClipData clip = event.getClipData();
+            formats = new String[clip.getItemCount()][];
+            files = requester != null;
+            for (int i = 0; i < formats.length; ++i) {
+                ClipData.Item item = clip.getItemAt(i);
+                ArrayList<String> types = new ArrayList<>();
+                if (item.getText() != null) types.add(ClipDescription.MIMETYPE_TEXT_PLAIN);
+                if (item.getHtmlText() != null) types.add(ClipDescription.MIMETYPE_TEXT_HTML);
+                Uri uri = item.getUri();
+                if (uri != null && "content".equalsIgnoreCase(uri.getScheme())) {
+                    hasContentUri = true;
+                    ClipDescription description = clip.getDescription();
+                    for (int j = 0; j < description.getMimeTypeCount(); ++j) {
+                        String type = description.getMimeType(j);
+                        if (!"text/plain".equals(type) && !"text/html".equals(type) &&
+                                (!"text/uri-list".equals(type) || description.getMimeTypeCount() > 1)) types.add(type);
+                    }
+                } else {
+                    files = false;
+                    if (uri != null && !"file".equalsIgnoreCase(uri.getScheme())) types.add("text/uri-list");
+                }
+                formats[i] = types.toArray(new String[0]);
+            }
+        }
+
+        Operation captureFiles() {
+            AutoCloseable grant = requester.request(event);
+            if (grant == null) return null;
+            access = new Access(grant);
+            return new Operation(context, event.getClipData(), access);
+        }
+
+        Object[] captureContent(String[] types, int textLimit, int imageLimit, int customLimit) {
+            ClipData clip = event.getClipData();
+            Object[] reads = new Object[formats.length];
+            for (int i = 0; i < reads.length; ++i) {
+                HuxerUIApplication.TransferItemRead read = new HuxerUIApplication.TransferItemRead(
+                        context.getContentResolver(), types, textLimit, imageLimit, customLimit);
+                read.captureDrop(clip, i);
+                reads[i] = read;
+            }
+            if (hasContentUri && requester != null) {
+                for (String type : types) {
+                    if (!"text/plain".equals(type) && !"text/html".equals(type) &&
+                            clip.getDescription().hasMimeType(type)) {
+                        AutoCloseable grant = requester.request(event);
+                        if (grant != null) access = new Access(grant);
+                        break;
+                    }
+                }
+            }
+            return reads;
         }
     }
 

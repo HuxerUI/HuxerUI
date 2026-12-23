@@ -98,6 +98,24 @@ void ResetMacFileReferenceState() {
 
 } // namespace
 
+TEST_CASE("Mac content drags publish one pasteboard item with alternative representations") {
+  @autoreleasepool {
+    detail::DragOffer offer{TransferItem{
+        .text = "Title",
+        .html = "<b>Title</b>",
+        .uri = Uri("https://example.org/video"),
+        .custom_formats = {{"application/x-hui", Bytes{std::byte{1}}}},
+    }};
+    auto* items = detail::MacDragItems(&offer, NSZeroPoint);
+    REQUIRE(items.count == 1);
+    auto* item = (NSPasteboardItem*)items.firstObject.item;
+    CHECK([[item stringForType:NSPasteboardTypeString] isEqual:@"Title"]);
+    CHECK([[item stringForType:NSPasteboardTypeHTML] isEqual:@"<b>Title</b>"]);
+    CHECK([[item stringForType:NSPasteboardTypeURL] isEqual:@"https://example.org/video"]);
+    CHECK_FALSE([item.types containsObject:NSPasteboardTypeFileURL]);
+  }
+}
+
 TEST_CASE("Mac file drags preserve file URLs and write each promised destination on demand") {
   @autoreleasepool {
     TemporaryDirectory temporary;
@@ -105,7 +123,7 @@ TEST_CASE("Mac file drags preserve file URLs and write each promised destination
     const File file = temporary.Child("entry.txt");
     REQUIRE(folder.CreateDirectory());
     REQUIRE(file.WriteString("entry"));
-    detail::DragFiles paths{std::vector<File>{file, folder}};
+    detail::DragOffer paths{std::vector<File>{file, folder}};
     auto* items = detail::MacDragItems(&paths, NSZeroPoint);
     REQUIRE(items.count == 2);
     REQUIRE([[(NSURL*)items[0].item path] isEqual:temporary.ChildURL(@"entry.txt").path]);
@@ -115,7 +133,7 @@ TEST_CASE("Mac file drags preserve file URLs and write each promised destination
     Application application([]() -> View { return {}; }, {.show_debug_overlay = false});
     RuntimeLifetime lifetime(application, platform);
     int writes = 0;
-    detail::DragFiles promised{std::vector<FilePromise>{{
+    detail::DragOffer promised{std::vector<FilePromise>{{
         .name = "draft.txt",
         .write = [&](File destination) -> Task<IoResult<void>> {
           ++writes;

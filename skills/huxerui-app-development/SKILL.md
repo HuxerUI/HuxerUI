@@ -39,7 +39,7 @@ Create libraries with `--build-system cmake,mcpp` (the library default) so consu
 - Built-in controls (`Text`, `Button`, `Select`, `ComboBox`, `TreeView`, pickers, `TextField`): [components.md](references/components.md)
 - Layout, coordinates, scrolling, `VirtualList`/`VirtualGrid`, responsive structure: [layout-and-ui.md](references/layout-and-ui.md)
 - Modifiers, `ViewHandle`, `CornerRadius`, retained `NodeExtension`, paint interception: [modifiers.md](references/modifiers.md)
-- Gestures, pointer/hover/cursor/intercept, drag-and-drop, offering and receiving files: [gestures-and-drag-drop.md](references/gestures-and-drag-drop.md)
+- Gestures, pointer/hover/cursor/intercept, drag-and-drop, offering and receiving files, text, links and images: [gestures-and-drag-drop.md](references/gestures-and-drag-drop.md)
 - Themes, system brightness, indication, animation, transitions, overlays: [theme-animation-presentation.md](references/theme-animation-presentation.md)
 - Attributed text, selection, custom fonts/layout, controlled editing, semantics: [text-input-and-semantics.md](references/text-input-and-semantics.md)
 - Colors, fills, `Canvas`, `Path`, backdrop filters, `ExternalTexture`: [canvas-paint-and-images.md](references/canvas-paint-and-images.md)

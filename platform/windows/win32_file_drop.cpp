@@ -19,7 +19,7 @@
 #include <vector>
 
 #include <huxerui/app.h>
-#include <huxerui/file_drop.h>
+#include <huxerui/external_drop.h>
 
 #include "win32_internal.h"
 #include "io/file_internal.h"
@@ -115,9 +115,14 @@ public:
       : drag_(std::move(drag)), button_(swapped_buttons ? MK_RBUTTON : MK_LBUTTON), dispatcher_(dispatcher) {
     const auto marker = static_cast<CLIPFORMAT>(ApplicationDragFormat());
     formats_.push_back({marker, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL});
-    const auto& files = drag_->Files();
-    if (!files) return;
-    if (const auto* promises = files->Promises()) {
+    const auto& offer = drag_->Offer();
+    if (!offer) return;
+    if (const auto* item = offer->Content()) {
+      if (!EncodeWin32Transfer(*item, content_)) return;
+      for (const auto& entry : content_) {
+        formats_.push_back({static_cast<CLIPFORMAT>(entry.first), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL});
+      }
+    } else if (const auto* promises = offer->Promises()) {
       if (promises->size() > LONG_MAX) return;
       Bytes group(offsetof(FILEGROUPDESCRIPTORW, fgd) + promises->size() * sizeof(FILEDESCRIPTORW));
       auto* metadata = reinterpret_cast<FILEGROUPDESCRIPTORW*>(group.data());
@@ -137,7 +142,7 @@ public:
       formats_.push_back({descriptor, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL});
       formats_.push_back({contents, nullptr, DVASPECT_CONTENT, 0, TYMED_ISTREAM});
       for (const auto& promise : *promises) writers_.push_back(std::make_shared<FilePromiseWriter>(promise));
-    } else if (auto paths = files->LocalPaths()) {
+    } else if (auto paths = offer->LocalPaths()) {
       data_ = Win32FileList(*paths);
       if (!data_.empty()) formats_.push_back({CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL});
     }
@@ -201,6 +206,13 @@ public:
         return E_FAIL;
       }
     }
+    for (const auto& [type, block] : content_) {
+      if (type != format->cfFormat) continue;
+      medium->hGlobal = OleDuplicateData(block.get(), format->cfFormat, 0);
+      if (!medium->hGlobal) return E_OUTOFMEMORY;
+      medium->tymed = TYMED_HGLOBAL;
+      return S_OK;
+    }
     const bool marker = format->cfFormat == ApplicationDragFormat();
     medium->hGlobal = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, marker ? 1 : data_.size());
     if (!medium->hGlobal) return E_OUTOFMEMORY;
@@ -262,6 +274,7 @@ private:
   HWND dispatcher_;
   std::vector<FORMATETC> formats_;
   Bytes data_;
+  Win32TransferFormats content_;
   std::vector<std::shared_ptr<FilePromiseWriter>> writers_;
   bool released_ = false;
   bool released_outside_application_ = false;
@@ -359,7 +372,7 @@ void RunWin32ApplicationDrag(const std::shared_ptr<WindowDrag>& drag, bool swapp
                operation->ReleasedOutsideApplication());
 }
 
-class Win32FileDrop::Target final : public IDropTarget {
+class Win32ExternalDrop::Target final : public IDropTarget {
 public:
   Target(HWND platform_window, UiWindow& ui_window, std::function<float()> scale)
       : platform_window_(platform_window), ui_window_(&ui_window), scale_(std::move(scale)) {}
@@ -399,15 +412,15 @@ public:
       MoveApplicationDrag(point, copy, effect);
       return S_OK;
     }
-    FORMATETC format = ShellFileFormat();
-    offered_ = object && SUCCEEDED(object->QueryGetData(&format));
-    if (!ui_window_ || !offered_ || !copy) {
+    if (!ui_window_ || !object || !copy) {
       return S_OK;
     }
     ++session_;
     hovering_ = true;
     try {
-      const bool accepted = ui_window_->HandleFileDragEntered(session_, {}, Position(point));
+      formats_ = Win32DropFormats(object, offer_);
+      offered_ = true;
+      const bool accepted = ui_window_->HandleExternalDragEntered(session_, offer_, Position(point), formats_);
       *effect = copy && accepted ? DROPEFFECT_COPY : DROPEFFECT_NONE;
     } catch (...) {
       Leave();
@@ -436,8 +449,9 @@ public:
           ++session_;
           hovering_ = true;
         }
-        const bool accepted = entered ? ui_window_->HandleFileDragEntered(session_, {}, Position(point))
-                                      : ui_window_->HandleFileDragMoved(session_, {}, Position(point));
+        const bool accepted = entered
+                                  ? ui_window_->HandleExternalDragEntered(session_, offer_, Position(point), formats_)
+                                  : ui_window_->HandleExternalDragMoved(session_, offer_, Position(point), formats_);
         *effect = copy && accepted ? DROPEFFECT_COPY : DROPEFFECT_NONE;
       } catch (...) {
         Leave();
@@ -468,8 +482,11 @@ public:
     }
     if (ui_window_ && offered_ && copy) {
       try {
-        auto source = CaptureFiles(object);
-        if (ui_window_->HandleFileDrop(session_, {}, Position(point), std::move(source))) {
+        ExternalDropOffer offer;
+        auto formats = object ? Win32DropFormats(object, offer) : DropFormats{};
+        if (object && ui_window_->HandleExternalDrop(session_, std::move(offer), Position(point),
+                [object](auto done) { return CaptureFiles(object)(std::move(done)); },
+                [object](const auto& options) { return CaptureWin32Content(object, options); }, std::move(formats))) {
           *effect = DROPEFFECT_COPY;
         }
       } catch (...) {
@@ -503,11 +520,11 @@ private:
   Point Position(POINTL point) const {
     POINT client{point.x, point.y};
     if (!ScreenToClient(platform_window_, &client)) {
-      throw std::runtime_error("HuxerUI could not map the Windows file drop position");
+      throw std::runtime_error("HuxerUI could not map the Windows drop position");
     }
     const float scale = scale_();
     if (!std::isfinite(scale) || scale <= 0.0F) {
-      throw std::runtime_error("HuxerUI Windows file drop has an invalid DPI scale");
+      throw std::runtime_error("HuxerUI Windows drop has an invalid DPI scale");
     }
     return {static_cast<float>(client.x) / scale, static_cast<float>(client.y) / scale};
   }
@@ -516,7 +533,7 @@ private:
     const bool hovering = std::exchange(hovering_, false);
     if (ui_window_ && hovering) {
       try {
-        ui_window_->HandleFileDragExited(session_);
+        ui_window_->HandleExternalDragExited(session_);
       } catch (...) {
       }
     }
@@ -528,6 +545,8 @@ private:
       try { drag->Leave(*ui_window_); } catch (...) {}
     }
     offered_ = false;
+    offer_ = {};
+    formats_ = {};
     EndHover();
   }
 
@@ -537,19 +556,21 @@ private:
   std::function<float()> scale_;
   std::shared_ptr<WindowDrag> application_drag_;
   std::uint64_t session_ = 0;
+  ExternalDropOffer offer_;
+  DropFormats formats_;
   bool offered_ = false;
   bool hovering_ = false;
 };
 
-Win32FileDrop::Win32FileDrop(HWND platform_window, UiWindow& ui_window, std::function<float()> scale)
+Win32ExternalDrop::Win32ExternalDrop(HWND platform_window, UiWindow& ui_window, std::function<float()> scale)
     : platform_window_(platform_window), target_(new Target(platform_window, ui_window, std::move(scale))) {
   if (FAILED(RegisterDragDrop(platform_window_, target_))) {
     target_->Release();
-    throw std::runtime_error("HuxerUI could not register Windows file drop reception");
+    throw std::runtime_error("HuxerUI could not register Windows drop target");
   }
 }
 
-Win32FileDrop::~Win32FileDrop() {
+Win32ExternalDrop::~Win32ExternalDrop() {
   target_->Detach();
   HUXERUI_DISCARD(RevokeDragDrop(platform_window_));
   target_->Release();

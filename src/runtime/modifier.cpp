@@ -367,8 +367,9 @@ const DropTargetCapability* InternalAccess::GetDropTargetCapability(const NodeEx
   return extension.GetDropTargetCapability();
 }
 
-const FileDropTargetCapability* InternalAccess::GetFileDropTargetCapability(const NodeExtension& extension) noexcept {
-  return extension.GetFileDropTargetCapability();
+const ExternalDropTargetCapability*
+InternalAccess::GetExternalDropTargetCapability(const NodeExtension& extension) noexcept {
+  return extension.GetExternalDropTargetCapability();
 }
 
 } // namespace huxerui::detail

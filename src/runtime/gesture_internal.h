@@ -117,9 +117,13 @@ public:
   virtual const DragEvent& CurrentEvent() const noexcept = 0;
 };
 
-/// Immutable per declaration. FromFiles aliases the vector as the typed payload without copying it.
-struct DragFiles {
-  std::variant<std::vector<File>, std::vector<FileReference>, std::vector<FilePromise>> entries;
+/// FromContent and FromFiles alias the immutable offer as the typed payload without copying it.
+struct DragOffer {
+  std::variant<TransferItem, std::vector<File>, std::vector<FileReference>, std::vector<FilePromise>> entries;
+
+  const TransferItem* Content() const noexcept {
+    return std::get_if<TransferItem>(&entries);
+  }
 
   const std::vector<FilePromise>* Promises() const noexcept {
     return std::get_if<std::vector<FilePromise>>(&entries);
@@ -154,7 +158,7 @@ struct DragSourceCapability {
   std::type_index payload_type = typeid(void);
   std::shared_ptr<const void> payload;
   std::function<View()> preview;
-  std::shared_ptr<const DragFiles> files;
+  std::shared_ptr<const DragOffer> offer;
   DragDropScope scope = DragDropScope::Window;
 };
 
@@ -276,13 +280,16 @@ class WindowDrag final : public std::enable_shared_from_this<WindowDrag> {
 public:
   ~WindowDrag() = default;
 
+  /// Lets a browser arm dragging on pointer down without accepting the gesture before dragstart.
+  static const TransferItem* PendingContent(UiWindow& window, std::int64_t pointer_id);
+
   /// Joins a host-initiated lift to the original pointer recognizer without starting a second drag.
   static std::shared_ptr<WindowDrag> Lift(UiWindow& window, std::int64_t pointer_id);
 
   /// Reports whether the source is live and the drag can still accept receiver updates.
   bool Active() const noexcept;
 
-  const std::shared_ptr<const DragFiles>& Files() const noexcept { return files_; }
+  const std::shared_ptr<const DragOffer>& Offer() const noexcept { return offer_; }
 
   bool CanCrossWindows() const noexcept { return can_cross_windows_; }
 
@@ -334,7 +341,7 @@ private:
   DragEvent drag_;
   std::type_index payload_type_;
   std::shared_ptr<const void> payload_;
-  std::shared_ptr<const DragFiles> files_;
+  std::shared_ptr<const DragOffer> offer_;
   std::function<View()> preview_;
   std::shared_ptr<const Environment> environment_;
   Point grab_offset_;

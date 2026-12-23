@@ -12,7 +12,7 @@ HuxerUI separates application lifetime, mounted window lifetime, and platform ho
 | `UiWindow` | Window installation, composition, mounted identity, layout, focus, input routing, frame commit, and retirement |
 | `PointerInteraction` | Physical pointer ownership, gesture arbitration, hover, and typed drag and drop |
 | `TextInteraction` | IME session identity, editing commands, selection interaction, and the editing overlay |
-| `FileDropReceiver` | External hover and asynchronously prepared file deliveries |
+| `ExternalDropReceiver` | External hover, selection of one file or content receiver and deferred delivery |
 | `SemanticTree` | Committed semantic identities, hierarchy, and action dispatch |
 | `SceneTransitionService` | Retained visual transition state and frozen scenes |
 

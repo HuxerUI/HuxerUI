@@ -18,7 +18,7 @@ CMake registers resource roots with `huxerui_add_resources(<target> ROOT resourc
 
 ## Clipboard
 
-`UseApplication().Clipboard()` returns `std::shared_ptr<Clipboard>` (use `->`, e.g. `UseApplication().Clipboard()->WriteText(text)`): `SupportsSynchronousText()`, `ReadText()`, `ReadTextAsync()`, `ReadImageAsync()`, `WriteText()`, `WriteItem`/`WriteItemAsync`, `ReadItemAsync`, `WriteFiles`, `ReadFilesAsync`. Use `ClipboardItem` for plain text, HTML, encoded pixels, and custom MIME bytes (`FromAttributedText()`, `ToAttributedText()`, `ClipboardReadOptions`). On Web, start `WriteItemAsync()` and reads directly inside the user action before scheduling the Task.
+`UseApplication().Clipboard()` returns `std::shared_ptr<Clipboard>` (use `->`, e.g. `UseApplication().Clipboard()->WriteText(text)`): `SupportsSynchronousText()`, `ReadText()`, `ReadTextAsync()`, `ReadImageAsync()`, `WriteText()`, `WriteItem`/`WriteItemAsync`, `ReadItemAsync`, `WriteFiles`, `ReadFilesAsync`. Use `TransferItem` for plain text, HTML, a link, encoded pixels and custom MIME bytes. Use `FromAttributedText()` and `ToAttributedText()` for styled text. `ReadItemAsync()` requests text and HTML. Explicit `TransferFormats` select only the requested fields, e.g. `ReadItemAsync({.uri = true})`. Share the same item with [external drag and drop](gestures-and-drag-drop.md#external-content). On Web, start `WriteItemAsync()` and reads directly inside the user action before scheduling the Task.
 
 ## Files, directories, and streams
 

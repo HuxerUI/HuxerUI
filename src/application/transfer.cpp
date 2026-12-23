@@ -1,4 +1,4 @@
-#include <huxerui/clipboard.h>
+#include <huxerui/transfer.h>
 
 #include <algorithm>
 #include <array>
@@ -16,15 +16,29 @@
 
 namespace huxerui::detail {
 
-IoError ClipboardError(IoErrorCode code) {
-  const char* message = "HuxerUI could not read clipboard content";
+namespace {
+
+char LowerAscii(char value) {
+  return value >= 'A' && value <= 'Z' ? static_cast<char>(value + ('a' - 'A')) : value;
+}
+
+std::string Lower(std::string_view value) {
+  std::string result(value);
+  std::ranges::transform(result, result.begin(), LowerAscii);
+  return result;
+}
+
+} // namespace
+
+IoError TransferError(IoErrorCode code) {
+  const char* message = "HuxerUI could not read the transferred content";
   switch (code) {
-  case IoErrorCode::NotFound: message = "HuxerUI clipboard has no matching content"; break;
-  case IoErrorCode::Unsupported: message = "HuxerUI clipboard operation is unsupported"; break;
-  case IoErrorCode::PermissionDenied: message = "HuxerUI clipboard access was denied"; break;
-  case IoErrorCode::TooLarge: message = "HuxerUI clipboard content exceeds the supported size"; break;
-  case IoErrorCode::InvalidEncoding: message = "HuxerUI clipboard content has an invalid encoding"; break;
-  case IoErrorCode::Timeout: message = "HuxerUI clipboard read timed out"; break;
+  case IoErrorCode::NotFound: message = "HuxerUI found no matching content"; break;
+  case IoErrorCode::Unsupported: message = "HuxerUI transfer is unsupported"; break;
+  case IoErrorCode::PermissionDenied: message = "HuxerUI access to the transferred content was denied"; break;
+  case IoErrorCode::TooLarge: message = "HuxerUI transfer content exceeds the supported size"; break;
+  case IoErrorCode::InvalidEncoding: message = "HuxerUI transfer content has an invalid encoding"; break;
+  case IoErrorCode::Timeout: message = "HuxerUI transfer timed out"; break;
   default: break;
   }
   return {code, message};
@@ -34,30 +48,30 @@ IoError ClipboardChangedError() {
   return {IoErrorCode::Io, "HuxerUI clipboard item changed during capture"};
 }
 
-IoResult<std::string> ClipboardText(std::string text) {
-  if (text.size() > clipboard_max_text_bytes) return ClipboardFailure<std::string>(IoErrorCode::TooLarge);
+IoResult<std::string> TransferText(std::string text) {
+  if (text.size() > transfer_max_text_bytes) return TransferFailure<std::string>(IoErrorCode::TooLarge);
   if (text.find('\0') != text.npos || !Utf16Length(text)) {
-    return ClipboardFailure<std::string>(IoErrorCode::InvalidEncoding);
+    return TransferFailure<std::string>(IoErrorCode::InvalidEncoding);
   }
   return IoResult<std::string>::Success(std::move(text));
 }
 
-bool ClipboardImageSizeAllowed(std::size_t width, std::size_t height) noexcept {
-  return width != 0 && height != 0 && width <= clipboard_max_image_pixels / height;
+bool TransferImageSizeAllowed(std::size_t width, std::size_t height) noexcept {
+  return width != 0 && height != 0 && width <= transfer_max_image_pixels / height;
 }
 
-IoResult<ImageAsset> ClipboardImage(Bytes bytes) {
-  if (bytes.size() > clipboard_max_image_bytes) {
-    return ClipboardFailure<ImageAsset>(IoErrorCode::TooLarge);
+IoResult<ImageAsset> TransferImage(Bytes bytes) {
+  if (bytes.size() > transfer_max_image_bytes) {
+    return TransferFailure<ImageAsset>(IoErrorCode::TooLarge);
   }
   try {
     ImageAsset image = ImageAsset::FromEncoded(std::move(bytes));
-    if (!ClipboardImageSizeAllowed(image.PixelWidth(), image.PixelHeight())) {
-      return ClipboardFailure<ImageAsset>(IoErrorCode::TooLarge);
+    if (!TransferImageSizeAllowed(image.PixelWidth(), image.PixelHeight())) {
+      return TransferFailure<ImageAsset>(IoErrorCode::TooLarge);
     }
     return IoResult<ImageAsset>::Success(std::move(image));
   } catch (const std::invalid_argument&) {
-    return ClipboardFailure<ImageAsset>(IoErrorCode::InvalidEncoding);
+    return TransferFailure<ImageAsset>(IoErrorCode::InvalidEncoding);
   }
 }
 
@@ -76,8 +90,9 @@ std::optional<std::vector<File>> ClipboardFilePaths(const ClipboardFiles& conten
   return paths;
 }
 
-std::string ClipboardTypeIdentifier(std::string_view mime) {
+std::string TransferTypeIdentifier(std::string_view mime) {
   constexpr std::string_view hex = "0123456789abcdef";
+  // Keep the identifier stable for items published by earlier SDKs.
   std::string result = "org.huxerui.clipboard.mime.";
   for (const auto value : mime) {
     const auto byte = static_cast<unsigned char>(value);
@@ -87,44 +102,85 @@ std::string ClipboardTypeIdentifier(std::string_view mime) {
   return result;
 }
 
-void ClipboardItemRead::SetText(std::optional<std::string> ClipboardItem::* field, IoResult<std::string> result) {
-  if (result.Succeeded()) result = ClipboardText(std::move(result).Value());
+bool MatchesTransferFormat(const TransferFormats& formats, std::string_view mime) {
+  if (mime == "text/plain" || mime == "text/plain;charset=utf-8") return formats.text;
+  if (mime == "text/html" || mime == "text/html;charset=utf-8") return formats.html;
+  if (mime == "text/uri-list") return formats.uri;
+  if (mime == "image/png" || mime == "image/jpeg" || mime == "image/tiff") return formats.image;
+  return std::ranges::find(formats.custom_mime_types, mime) != formats.custom_mime_types.end();
+}
+
+std::vector<Uri> TransferLinks(std::string_view list) {
+  std::vector<Uri> links;
+  while (!list.empty()) {
+    const auto end = list.find_first_of("\r\n");
+    const auto line = list.substr(0, end);
+    list.remove_prefix(end == list.npos ? list.size() : end + 1);
+    if (line.empty() || line.front() == '#') continue;
+    auto uri = Uri::Parse(line);
+    if (!uri || Lower(uri->Scheme()) == "file" || Lower(uri->Scheme()) == "content") return {};
+    links.push_back(std::move(*uri));
+  }
+  return links;
+}
+
+Task<IoResult<std::vector<TransferItem>>> CollectTransferItems(std::vector<Task<IoResult<TransferItem>>> reads) {
+  std::vector<TransferItem> items;
+  items.reserve(reads.size());
+  for (auto& read : reads) {
+    auto result = co_await std::move(read);
+    if (!result.Succeeded()) co_return IoResult<std::vector<TransferItem>>(std::move(result).Error());
+    items.push_back(std::move(result).Value());
+  }
+  co_return IoResult<std::vector<TransferItem>>(std::move(items));
+}
+
+void TransferItemRead::SetText(std::optional<std::string> TransferItem::* field, IoResult<std::string> result) {
+  if (result.Succeeded()) result = TransferText(std::move(result).Value());
   if (result.Succeeded()) item_.*field = std::move(result).Value();
   else RecordError(std::move(result).Error());
 }
 
-void ClipboardItemRead::SetImage(IoResult<ImageAsset> result) {
+void TransferItemRead::SetUri(IoResult<std::string> result) {
+  if (!result.Succeeded()) return RecordError(std::move(result).Error());
+  if (result.Value().size() > transfer_max_text_bytes) return RecordError(TransferError(IoErrorCode::TooLarge));
+  auto links = TransferLinks(result.Value());
+  if (links.empty()) return RecordError(TransferError(IoErrorCode::Unsupported));
+  item_.uri = std::move(links.front());
+}
+
+void TransferItemRead::SetImage(IoResult<ImageAsset> result) {
   if (result.Succeeded()) item_.image.emplace(std::move(result).Value());
   else RecordError(std::move(result).Error());
 }
 
-void ClipboardItemRead::SetCustom(std::string_view mime, IoResult<Bytes> result) {
+void TransferItemRead::SetCustom(std::string_view mime, IoResult<Bytes> result) {
   if (!result.Succeeded()) {
     RecordError(std::move(result).Error());
     return;
   }
   const auto size = result.Value().size();
   if (size > remaining_custom_bytes_) {
-    RecordError(ClipboardError(IoErrorCode::TooLarge));
+    RecordError(TransferError(IoErrorCode::TooLarge));
     return;
   }
   remaining_custom_bytes_ -= size;
   item_.custom_formats.emplace(mime, std::move(result).Value());
 }
 
-void ClipboardItemRead::RecordError(IoError error) {
+void TransferItemRead::RecordError(IoError error) {
   if (!error_ && error.code != IoErrorCode::NotFound) error_ = std::move(error);
 }
 
-IoResult<ClipboardItem> ClipboardItemRead::Finish() && {
-  if (item_.text || item_.html || item_.image || !item_.custom_formats.empty()) {
-    return IoResult<ClipboardItem>::Success(std::move(item_));
+IoResult<TransferItem> TransferItemRead::Finish() && {
+  if (item_.text || item_.html || item_.image || item_.uri || !item_.custom_formats.empty()) {
+    return IoResult<TransferItem>::Success(std::move(item_));
   }
-  return IoResult<ClipboardItem>::Failure(error_ ? std::move(*error_) : ClipboardError(IoErrorCode::NotFound));
+  return IoResult<TransferItem>::Failure(error_ ? std::move(*error_) : TransferError(IoErrorCode::NotFound));
 }
 
-Task<IoResult<ClipboardItem>> FinishClipboardItemRead(ClipboardItemRead item,
-                                                      std::optional<Task<IoResult<ImageAsset>>> image) {
+Task<IoResult<TransferItem>> FinishTransferItemRead(TransferItemRead item,
+                                                    std::optional<Task<IoResult<ImageAsset>>> image) {
   if (image) item.SetImage(co_await std::move(*image));
   co_return std::move(item).Finish();
 }
@@ -138,16 +194,6 @@ constexpr std::size_t max_ranges = 65536;
 std::string_view Trim(std::string_view text) {
   const auto first = text.find_first_not_of(whitespace);
   return first == text.npos ? std::string_view{} : text.substr(first, text.find_last_not_of(whitespace) - first + 1);
-}
-
-char LowerAscii(char value) {
-  return value >= 'A' && value <= 'Z' ? static_cast<char>(value + ('a' - 'A')) : value;
-}
-
-std::string Lower(std::string_view value) {
-  std::string result(value);
-  std::ranges::transform(result, result.begin(), LowerAscii);
-  return result;
 }
 
 void AppendEscaped(std::string& output, std::string_view text, bool attribute = false) {
@@ -224,7 +270,7 @@ std::string Decode(std::string_view text, bool collapse_spaces = false) {
   return result;
 }
 
-std::optional<Uri> ClipboardLink(std::string_view url) {
+std::optional<Uri> TransferLink(std::string_view url) {
   auto target = Uri::Parse(Trim(url));
   if (target) {
     const auto scheme = Lower(target->Scheme());
@@ -391,7 +437,7 @@ void ApplyAttributes(HtmlContext& context, std::string_view attributes) {
     const auto value = attributes.substr(0, value_end);
     attributes.remove_prefix(value.size() + (quoted && value_end != attributes.npos ? 1 : 0));
     if (name == "style") ApplyCss(context.style, Decode(value));
-    if (name == "href" && context.tag == "a") context.link = ClipboardLink(Decode(value));
+    if (name == "href" && context.tag == "a") context.link = TransferLink(Decode(value));
     if (name == "color" && context.tag == "font") {
       if (auto color = CssColor(Lower(value))) context.style.foreground = *color;
     }
@@ -403,7 +449,7 @@ bool IsBlock(std::string_view tag) {
       tag == "tr" || (tag.size() == 2 && tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '6');
 }
 
-class ClipboardFragment {
+class TransferFragment {
 public:
   void AddText(std::string text) {
     if (text.empty()) return;
@@ -434,7 +480,7 @@ public:
     if (IsBlock(tag)) pending_break_ = !text_.empty();
     if (closing || tag.empty() || contents.ends_with('/') || tag == "img" || tag == "meta" ||
         tag == "hr" || tag == "link" || tag == "input" || tag == "wbr") return;
-    if (contexts_.size() >= max_nesting) throw std::length_error("HuxerUI clipboard HTML nesting is too deep");
+    if (contexts_.size() >= max_nesting) throw std::length_error("HuxerUI transfer HTML nesting is too deep");
     HtmlContext next = contexts_.back();
     next.tag = tag;
     if (tag == "b" || tag == "strong") next.style.font_weight = FontWeight::Bold;
@@ -457,7 +503,7 @@ public:
 private:
   void Append(std::string_view text) {
     const auto length = Utf16Length(text);
-    if (!length) throw std::invalid_argument("HuxerUI clipboard HTML contains invalid UTF-8");
+    if (!length) throw std::invalid_argument("HuxerUI transfer HTML contains invalid UTF-8");
     const TextRange range{offset_, offset_ + *length};
     const auto& context = contexts_.back();
     if (context.style != TextSpanStyle{}) {
@@ -475,7 +521,7 @@ private:
       }
     }
     if (styles_.size() + links_.size() > max_ranges) {
-      throw std::length_error("HuxerUI clipboard HTML has too many styled ranges");
+      throw std::length_error("HuxerUI transfer HTML has too many styled ranges");
     }
     text_ += text;
     offset_ = range.end;
@@ -491,7 +537,7 @@ private:
 
 } // namespace
 
-std::string ClipboardHtml(const AttributedText& text) {
+std::string TransferHtml(const AttributedText& text) {
   std::string fragment;
   const auto styles = text.StyleRanges();
   const auto links = text.LinkRanges();
@@ -510,7 +556,7 @@ std::string ClipboardHtml(const AttributedText& text) {
     }
     if (link_index < links.size()) {
       const auto& range = links[link_index];
-      if (range.range.start <= start) link = ClipboardLink(range.target.ToString());
+      if (range.range.start <= start) link = TransferLink(range.target.ToString());
       end = std::min(end, range.range.start <= start ? range.range.end : range.range.start);
     }
     if (link) {
@@ -522,18 +568,18 @@ std::string ClipboardHtml(const AttributedText& text) {
     AppendEscaped(fragment, text.TextInRange({start, end}));
     if (!css.empty()) fragment += "</span>";
     if (link) fragment += "</a>";
-    if (fragment.size() > clipboard_max_text_bytes) return {};
+    if (fragment.size() > transfer_max_text_bytes) return {};
     start = end;
   }
   return fragment;
 }
 
-IoResult<AttributedText> ReadClipboardHtml(std::string_view fragment) {
-  if (fragment.size() > clipboard_max_text_bytes) return ClipboardFailure<AttributedText>(IoErrorCode::TooLarge);
+IoResult<AttributedText> ReadTransferHtml(std::string_view fragment) {
+  if (fragment.size() > transfer_max_text_bytes) return TransferFailure<AttributedText>(IoErrorCode::TooLarge);
   if (fragment.find('\0') != fragment.npos || !Utf16Length(fragment)) {
-    return ClipboardFailure<AttributedText>(IoErrorCode::InvalidEncoding);
+    return TransferFailure<AttributedText>(IoErrorCode::InvalidEncoding);
   }
-  ClipboardFragment result;
+  TransferFragment result;
   try {
     while (!fragment.empty()) {
       const auto tag_begin = fragment.find('<');
@@ -547,7 +593,7 @@ IoResult<AttributedText> ReadClipboardHtml(std::string_view fragment) {
         continue;
       }
       const auto end = TagEnd(fragment);
-      if (end == fragment.npos) return ClipboardFailure<AttributedText>(IoErrorCode::InvalidEncoding);
+      if (end == fragment.npos) return TransferFailure<AttributedText>(IoErrorCode::InvalidEncoding);
       const auto contents = Trim(fragment.substr(1, end - 1));
       fragment.remove_prefix(end + 1);
       if (contents.empty() || contents.starts_with('!') || contents.starts_with('?')) continue;
@@ -564,9 +610,9 @@ IoResult<AttributedText> ReadClipboardHtml(std::string_view fragment) {
     }
     return IoResult<AttributedText>::Success(std::move(result).Finish());
   } catch (const std::length_error&) {
-    return ClipboardFailure<AttributedText>(IoErrorCode::TooLarge);
+    return TransferFailure<AttributedText>(IoErrorCode::TooLarge);
   } catch (const std::invalid_argument&) {
-    return ClipboardFailure<AttributedText>(IoErrorCode::InvalidEncoding);
+    return TransferFailure<AttributedText>(IoErrorCode::InvalidEncoding);
   }
 }
 
@@ -576,7 +622,7 @@ namespace huxerui {
 
 namespace {
 
-std::string NormalizeClipboardMime(std::string_view mime) {
+std::string NormalizeTransferMime(std::string_view mime) {
   constexpr std::string_view punctuation = "!#$%&'*+-.^_`|~";
   const auto slash = mime.find('/');
   const auto token = [&](std::string_view value) {
@@ -586,66 +632,74 @@ std::string NormalizeClipboardMime(std::string_view mime) {
     });
   };
   if (mime.size() > 127 || slash == mime.npos || !token(mime.substr(0, slash)) || !token(mime.substr(slash + 1))) {
-    throw std::invalid_argument("HuxerUI clipboard custom format must be a parameter-free MIME type");
+    throw std::invalid_argument("HuxerUI custom transfer format must be a parameter-free MIME type");
   }
   auto normalized = detail::Lower(mime);
   constexpr std::array<std::string_view, 9> reserved{
       "text/plain", "text/html", "image/png", "image/jpeg", "image/tiff", "text/uri-list",
       "x-special/gnome-copied-files", "application/x-kde-cutselection", "application/vnd.portal.filetransfer"};
   if (std::ranges::find(reserved, normalized) != reserved.end()) {
-    throw std::invalid_argument("HuxerUI clipboard custom format conflicts with a built-in representation");
+    throw std::invalid_argument("HuxerUI custom transfer format conflicts with a built-in representation");
   }
   return normalized;
 }
 
-bool ValidateClipboardText(std::string_view text) {
-  if (text.size() > detail::clipboard_max_text_bytes) return false;
+bool ValidateTransferText(std::string_view text) {
+  if (text.size() > detail::transfer_max_text_bytes) return false;
   if (text.find('\0') != text.npos || !detail::Utf16Length(text)) {
-    throw std::invalid_argument("HuxerUI clipboard text must contain valid UTF-8 without null characters");
+    throw std::invalid_argument("HuxerUI transfer text must contain valid UTF-8 without null characters");
   }
   return true;
 }
 
-bool PrepareClipboardItem(ClipboardItem& item) {
-  if (!item.text && !item.html && !item.image && item.custom_formats.empty()) {
-    throw std::invalid_argument("HuxerUI clipboard item must contain a representation");
+} // namespace
+
+bool detail::PrepareTransferItem(TransferItem& item) {
+  if (item.uri && (Lower(item.uri->Scheme()) == "file" || Lower(item.uri->Scheme()) == "content")) {
+    throw std::invalid_argument("HuxerUI file grants cannot be offered as links");
   }
-  if ((item.text && !ValidateClipboardText(*item.text)) || (item.html && !ValidateClipboardText(*item.html))) {
+  if (item.uri && item.uri->ToString().size() > transfer_max_text_bytes) return false;
+  if (!item.text && !item.html && !item.image && !item.uri && item.custom_formats.empty()) {
+    throw std::invalid_argument("HuxerUI transfer item must contain a representation");
+  }
+  if ((item.text && !ValidateTransferText(*item.text)) || (item.html && !ValidateTransferText(*item.html))) {
     return false;
   }
   if (item.image) {
     if (item.image->EncodedBytes().empty()) {
-      throw std::invalid_argument("HuxerUI clipboard image must contain encoded pixels");
+      throw std::invalid_argument("HuxerUI transfer image must contain encoded pixels");
     }
-    if (item.image->EncodedBytes().size() > detail::clipboard_max_image_bytes ||
-        !detail::ClipboardImageSizeAllowed(item.image->PixelWidth(), item.image->PixelHeight())) return false;
+    if (item.image->EncodedBytes().size() > detail::transfer_max_image_bytes ||
+        !detail::TransferImageSizeAllowed(item.image->PixelWidth(), item.image->PixelHeight())) return false;
   }
-  if (item.custom_formats.size() > detail::clipboard_max_custom_formats) return false;
+  if (item.custom_formats.size() > detail::transfer_max_custom_formats) return false;
   decltype(item.custom_formats) normalized;
-  auto remaining = detail::clipboard_max_custom_bytes;
+  auto remaining = detail::transfer_max_custom_bytes;
   for (auto& [mime, bytes] : item.custom_formats) {
     if (bytes.size() > remaining) return false;
     remaining -= bytes.size();
-    if (!normalized.emplace(NormalizeClipboardMime(mime), std::move(bytes)).second) {
-      throw std::invalid_argument("HuxerUI clipboard custom formats must be unique");
+    if (!normalized.emplace(NormalizeTransferMime(mime), std::move(bytes)).second) {
+      throw std::invalid_argument("HuxerUI custom transfer formats must be unique");
     }
   }
   item.custom_formats = std::move(normalized);
   return true;
 }
 
-void NormalizeClipboardReadOptions(ClipboardReadOptions& options) {
-  if ((!options.text && !options.html && !options.image && options.custom_mime_types.empty()) ||
-      options.custom_mime_types.size() > detail::clipboard_max_custom_formats) {
-    throw std::invalid_argument("HuxerUI clipboard read must request a supported number of representations");
+void detail::NormalizeTransferFormats(TransferFormats& options) {
+  if ((!options.text && !options.html && !options.image && !options.uri && options.custom_mime_types.empty()) ||
+      options.custom_mime_types.size() > detail::transfer_max_custom_formats) {
+    throw std::invalid_argument("HuxerUI transfer must request a supported number of representations");
   }
   for (auto current = options.custom_mime_types.begin(); current != options.custom_mime_types.end(); ++current) {
-    *current = NormalizeClipboardMime(*current);
+    *current = NormalizeTransferMime(*current);
     if (std::find(options.custom_mime_types.begin(), current, *current) != current) {
-      throw std::invalid_argument("HuxerUI clipboard requested formats must be unique");
+      throw std::invalid_argument("HuxerUI requested formats must be unique");
     }
   }
 }
+
+namespace {
 
 bool ValidateClipboardFiles(std::size_t size) {
   if (size == 0) throw std::invalid_argument("HuxerUI clipboard file list must not be empty");
@@ -654,58 +708,58 @@ bool ValidateClipboardFiles(std::size_t size) {
 
 template <class T>
 Task<IoResult<T>> ReadWhileConnected(std::weak_ptr<const void> connection, Task<IoResult<T>> operation) {
-  if (connection.expired()) co_return detail::ClipboardFailure<T>(IoErrorCode::Unsupported);
+  if (connection.expired()) co_return detail::TransferFailure<T>(IoErrorCode::Unsupported);
   auto result = co_await std::move(operation);
-  if (connection.expired()) co_return detail::ClipboardFailure<T>(IoErrorCode::Unsupported);
+  if (connection.expired()) co_return detail::TransferFailure<T>(IoErrorCode::Unsupported);
   co_return std::move(result);
 }
 
 template <class T>
-Task<IoResult<T>> ReadItemField(Task<IoResult<ClipboardItem>> operation, std::optional<T> ClipboardItem::* field) {
+Task<IoResult<T>> ReadItemField(Task<IoResult<TransferItem>> operation, std::optional<T> TransferItem::* field) {
   auto result = co_await std::move(operation);
   if (!result.Succeeded()) co_return IoResult<T>::Failure(std::move(result).Error());
   auto& value = result.Value().*field;
-  if (!value) co_return detail::ClipboardFailure<T>(IoErrorCode::NotFound);
+  if (!value) co_return detail::TransferFailure<T>(IoErrorCode::NotFound);
   co_return IoResult<T>::Success(std::move(*value));
 }
 
 } // namespace
 
-ClipboardItem ClipboardItem::FromAttributedText(const AttributedText& text) {
-  if (!ValidateClipboardText(text.PlainText())) {
-    throw std::length_error("HuxerUI clipboard text exceeds the supported size");
+TransferItem TransferItem::FromAttributedText(const AttributedText& text) {
+  if (!ValidateTransferText(text.PlainText())) {
+    throw std::length_error("HuxerUI transfer text exceeds the supported size");
   }
-  auto html = detail::ClipboardHtml(text);
+  auto html = detail::TransferHtml(text);
   if (html.empty() && !text.PlainText().empty()) {
-    throw std::length_error("HuxerUI clipboard HTML exceeds the supported size");
+    throw std::length_error("HuxerUI transfer HTML exceeds the supported size");
   }
-  return {.text = text.PlainText(), .html = std::move(html), .image = {}, .custom_formats = {}};
+  return {.text = text.PlainText(), .html = std::move(html)};
 }
 
-IoResult<AttributedText> ClipboardItem::ToAttributedText() const {
-  auto result = html ? detail::ReadClipboardHtml(*html)
-                     : detail::ClipboardFailure<AttributedText>(IoErrorCode::NotFound);
+IoResult<AttributedText> TransferItem::ToAttributedText() const {
+  auto result = html ? detail::ReadTransferHtml(*html)
+                     : detail::TransferFailure<AttributedText>(IoErrorCode::NotFound);
   if (result.Succeeded() || !text) return result;
-  auto plain = detail::ClipboardText(*text);
+  auto plain = detail::TransferText(*text);
   if (!plain.Succeeded()) return IoResult<AttributedText>::Failure(std::move(plain).Error());
   return IoResult<AttributedText>::Success(AttributedText::FromRanges(std::move(plain).Value(), {}));
 }
 
-bool PlatformClipboard::WriteItem(ClipboardItem item) {
-  return item.text && !item.html && !item.image && item.custom_formats.empty() && WriteText(*item.text);
+bool PlatformClipboard::WriteItem(TransferItem item) {
+  return item.text && !item.html && !item.image && !item.uri && item.custom_formats.empty() && WriteText(*item.text);
 }
 
-Task<bool> PlatformClipboard::WriteItemAsync(ClipboardItem item) {
-  return detail::ClipboardResult(WriteItem(std::move(item)));
+Task<bool> PlatformClipboard::WriteItemAsync(TransferItem item) {
+  return detail::TransferResult(WriteItem(std::move(item)));
 }
 
-Task<IoResult<ClipboardItem>> PlatformClipboard::ReadItemAsync(ClipboardReadOptions options) {
+Task<IoResult<TransferItem>> PlatformClipboard::ReadItemAsync(TransferFormats options) {
   if (!SupportsSynchronousText() || !options.text) {
-    return detail::ClipboardResult(detail::ClipboardFailure(IoErrorCode::Unsupported));
+    return detail::TransferResult(detail::TransferFailure(IoErrorCode::Unsupported));
   }
-  detail::ClipboardItemRead item;
-  if (auto text = ReadText()) item.SetText(&ClipboardItem::text, IoResult<std::string>::Success(std::move(*text)));
-  return detail::ClipboardResult(std::move(item).Finish());
+  detail::TransferItemRead item;
+  if (auto text = ReadText()) item.SetText(&TransferItem::text, IoResult<std::string>::Success(std::move(*text)));
+  return detail::TransferResult(std::move(item).Finish());
 }
 
 bool PlatformClipboard::WriteFiles(detail::ClipboardFiles) {
@@ -713,7 +767,7 @@ bool PlatformClipboard::WriteFiles(detail::ClipboardFiles) {
 }
 
 Task<IoResult<std::vector<FileReference>>> PlatformClipboard::ReadFilesAsync() {
-  return detail::ClipboardResult(detail::ClipboardFailure<std::vector<FileReference>>(IoErrorCode::Unsupported));
+  return detail::TransferResult(detail::TransferFailure<std::vector<FileReference>>(IoErrorCode::Unsupported));
 }
 
 Clipboard::Clipboard(PlatformClipboard* platform)
@@ -724,41 +778,41 @@ bool Clipboard::SupportsSynchronousText() const noexcept {
 }
 
 bool Clipboard::WriteText(std::string_view text) const {
-  return ValidateClipboardText(text) && SupportsSynchronousText() && connection_->platform->WriteText(text);
+  return ValidateTransferText(text) && SupportsSynchronousText() && connection_->platform->WriteText(text);
 }
 
 std::optional<std::string> Clipboard::ReadText() const {
   if (!SupportsSynchronousText()) return std::nullopt;
   auto text = connection_->platform->ReadText();
   if (!text) return std::nullopt;
-  auto result = detail::ClipboardText(std::move(*text));
+  auto result = detail::TransferText(std::move(*text));
   if (!result.Succeeded()) return std::nullopt;
   return std::move(result).Value();
 }
 
 Task<IoResult<std::string>> Clipboard::ReadTextAsync() const {
-  return ReadItemField(ReadItemAsync({.html = false, .custom_mime_types = {}}), &ClipboardItem::text);
+  return ReadItemField(ReadItemAsync({.text = true}), &TransferItem::text);
 }
 
-bool Clipboard::WriteItem(ClipboardItem item) const {
-  return PrepareClipboardItem(item) && connection_ && connection_->platform->WriteItem(std::move(item));
+bool Clipboard::WriteItem(TransferItem item) const {
+  return detail::PrepareTransferItem(item) && connection_ && connection_->platform->WriteItem(std::move(item));
 }
 
-Task<bool> Clipboard::WriteItemAsync(ClipboardItem item) const {
-  if (!PrepareClipboardItem(item) || !connection_) return detail::ClipboardResult(false);
+Task<bool> Clipboard::WriteItemAsync(TransferItem item) const {
+  if (!detail::PrepareTransferItem(item) || !connection_) return detail::TransferResult(false);
   return connection_->platform->WriteItemAsync(std::move(item));
 }
 
-Task<IoResult<ClipboardItem>> Clipboard::ReadItemAsync(ClipboardReadOptions options) const {
-  NormalizeClipboardReadOptions(options);
+Task<IoResult<TransferItem>> Clipboard::ReadItemAsync(TransferFormats options) const {
+  detail::NormalizeTransferFormats(options);
   auto operation =
-      connection_ ? connection_->platform->ReadItemAsync(std::move(options)) : Task<IoResult<ClipboardItem>>{};
+      connection_ ? connection_->platform->ReadItemAsync(std::move(options)) : Task<IoResult<TransferItem>>{};
   return ReadWhileConnected(connection_, std::move(operation));
 }
 
 Task<IoResult<ImageAsset>> Clipboard::ReadImageAsync() const {
-  return ReadItemField(ReadItemAsync({.text = false, .html = false, .image = true, .custom_mime_types = {}}),
-                       &ClipboardItem::image);
+  return ReadItemField(ReadItemAsync({.image = true}),
+                       &TransferItem::image);
 }
 
 bool Clipboard::WriteFiles(std::vector<File> files) const {

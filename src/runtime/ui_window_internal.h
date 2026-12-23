@@ -18,10 +18,9 @@
 
 #include <huxerui/animation.h>
 #include <huxerui/app.h>
-#include <huxerui/clipboard.h>
 #include <huxerui/event.h>
 #include <huxerui/environment.h>
-#include <huxerui/file_drop.h>
+#include <huxerui/external_drop.h>
 #include <huxerui/gesture.h>
 #include <huxerui/lifecycle.h>
 #include <huxerui/modifier.h>
@@ -53,28 +52,32 @@ struct SystemThemeEnvironment {
   bool operator==(const SystemThemeEnvironment&) const = default;
 };
 
-class FileDropReceiver final {
+class ExternalDropReceiver final {
 public:
-  explicit FileDropReceiver(UiWindow::State& runtime_state) : runtime_state_(runtime_state) {}
-  ~FileDropReceiver();
+  explicit ExternalDropReceiver(UiWindow::State& runtime_state) : runtime_state_(runtime_state) {}
+  ~ExternalDropReceiver();
 
-  bool HandleFileDragEntered(std::uint64_t session, FileDropOffer offer, Point position);
+  bool HandleExternalDragEntered(std::uint64_t session, ExternalDropOffer offer, Point position,
+                                 detail::DropFormats formats);
 
-  bool HandleFileDragMoved(std::uint64_t session, FileDropOffer offer, Point position);
+  bool HandleExternalDragMoved(std::uint64_t session, ExternalDropOffer offer, Point position,
+                               detail::DropFormats formats);
 
-  void HandleFileDragExited(std::uint64_t session);
+  void HandleExternalDragExited(std::uint64_t session);
 
-  bool HandleFileDrop(std::uint64_t session, FileDropOffer offer, Point position, FileDropPreparation prepare);
+  bool HandleExternalDrop(std::uint64_t session, ExternalDropOffer offer, Point position,
+                          detail::FileDropPreparation prepare, detail::ContentDropPreparation content,
+                          detail::DropFormats formats);
 
-  void AdvanceFileDrop(const FrameInfo& frame);
+  void AdvanceExternalDrop(const FrameInfo& frame);
 
-  void DisconnectFileDrop() noexcept;
+  void DisconnectExternalDrop() noexcept;
 
 private:
   struct State;
-  void RefreshFileDropTarget(bool emit_moved);
+  void RefreshExternalDropTarget(bool emit_moved);
 
-  void FinishFileDrop(std::uint64_t operation, IoResult<std::vector<FileReference>> result);
+  void FinishExternalDrop(std::uint64_t operation, DropResult result);
 
   UiWindow::State& runtime_state_;
   std::shared_ptr<State> state_;
@@ -635,7 +638,7 @@ struct UiWindow::State {
   std::uint64_t next_node_identity_ = 1;
   std::uint64_t next_press_id_ = 1;
   std::optional<Point> current_interaction_origin_;
-  std::unique_ptr<detail::FileDropReceiver> file_drop_;
+  std::unique_ptr<detail::ExternalDropReceiver> external_drop_;
   std::optional<std::uint64_t> focused_node_identity_;
   bool focus_reveal_pending_ = false;
   bool focus_visible_ = false;

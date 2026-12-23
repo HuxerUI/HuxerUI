@@ -70,7 +70,7 @@ View PosterDesk() {
   const auto selected = UseState<std::size_t>(0);
   const auto queue = UseStateList<Poster>();
   const auto hovering = UseState(false);
-  const auto status = UseState(std::string{"Hold and drag a poster into the print queue."});
+  const auto status = UseState(std::string{"Drag a poster here to print, or into another app to copy its title."});
   const auto& colors = UseTheme().colors;
   const auto can_print = [queue](const Poster& poster) {
     if (!poster.ready) return false;
@@ -92,12 +92,14 @@ View PosterDesk() {
         Padding(12), Spacing(4), CornerRadius(12), Background(poster.ink),
         Border{selected == i ? colors.primary : Color::Transparent(), 3},
         DragSource(poster, preview, DragGesture{.minimum_press_duration = std::chrono::duration<double>{0.18}})
+            .OfferContent({.text = poster.title})
     ).OnClick([=] { selected = i; })
         .On<DragSourceEvents::Started>([=](const DragEvent&) {
           status = can_print(poster) ? "Drop to queue this poster." : "Only new, finished posters can be queued.";
         })
         .On<DragSourceEvents::Ended>([=](const DragDropResult& result) {
-          if (!result.dropped && can_print(poster)) status = "Poster returned to the desk.";
+          if (result.dropped_externally) status = "Title shared.";
+          else if (!result.dropped && can_print(poster)) status = "Poster returned to the desk.";
         })
         .On<DragSourceEvents::Canceled>([=](const DragEvent&) { status = "Drag canceled."; })
         .Key(poster.id));
@@ -109,6 +111,23 @@ View PosterDesk() {
       Text("Select a poster. Pinch and rotate the preview with two fingers."),
       PosterPreview(posters[selected]).Key(posters[selected].id),
       Flow {std::move(choices)}.With(Spacing(8)),
+      Text("Drop a title to select a poster, or a link to show its address.")
+          .With(Padding(12), Background(colors.surface_container_low), CornerRadius(12),
+                ContentDropTarget::Accepts({.formats = {.text = true, .uri = true}, .allows_multiple = false}))
+          .On<ContentDropEvents::Dropped>([=](const auto& items, const ExternalDropEvent&) {
+            const auto& item = items.front();
+            for (std::size_t i = 0; i < posters.size(); ++i) {
+              if (item.text == posters[i].title) {
+                selected = i;
+                status = posters[i].title + " selected.";
+                return;
+              }
+            }
+            status = item.uri ? "Reference: " + item.uri->ToString() : "No poster matches that title.";
+          })
+          .On<ContentDropEvents::Failed>([=](const IoError&, const ExternalDropEvent&) {
+            status = "Drop a single title or reference link.";
+          }),
       Column {
         Text(hovering ? "Release to print" : "Print queue", TextRole::Title),
         Text(status),

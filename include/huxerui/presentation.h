@@ -11,7 +11,6 @@
 #include <vector>
 
 #include <huxerui/animation.h>
-#include <huxerui/clipboard.h>
 #include <huxerui/color.h>
 #include <huxerui/event.h>
 #include <huxerui/geometry.h>
@@ -22,6 +21,7 @@
 #include <huxerui/paint.h>
 #include <huxerui/resource.h>
 #include <huxerui/text.h>
+#include <huxerui/transfer.h>
 #include <huxerui/vector.h>
 
 namespace huxerui {

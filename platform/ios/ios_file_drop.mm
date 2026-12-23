@@ -11,9 +11,10 @@
 #include <vector>
 
 #include <huxerui/app.h>
-#include <huxerui/file_drop.h>
+#include <huxerui/external_drop.h>
 
 #include "uikit_view.h"
+#include "application/application_internal.h"
 #include "macros_internal.h"
 #include "runtime/gesture_internal.h"
 
@@ -24,28 +25,49 @@ NSString* FileRepresentationType(NSItemProvider* provider) {
   if ([provider hasItemConformingToTypeIdentifier:UTTypeFolder.identifier]) {
     return UTTypeFolder.identifier;
   }
+  // Text and HTML alone must not be promoted to temporary documents.
+  NSString* in_place =
+      [provider registeredTypeIdentifiersWithFileOptions:NSItemProviderFileOptionOpenInPlace].firstObject;
+  if (in_place) return in_place;
   for (NSString* identifier in provider.registeredTypeIdentifiers) {
     UTType* type = [UTType typeWithIdentifier:identifier];
-    if ([type conformsToType:UTTypeData] && ![type conformsToType:UTTypeURL]) {
+    if ([type conformsToType:UTTypeData] && ![type conformsToType:UTTypeURL] &&
+        (![type conformsToType:UTTypeText] || provider.suggestedName.length)) {
       return identifier;
     }
   }
   return nil;
 }
 
-FileDropOffer IosDropOffer(id<UIDropSession> session) {
-  FileDropOffer offer{.item_count = session.items.count};
+ExternalDropOffer IosDropOffer(id<UIDropSession> session) {
+  ExternalDropOffer offer{.item_count = session.items.count};
   for (UIDragItem* item in session.items) {
-    NSString* identifier = FileRepresentationType(item.itemProvider);
-    NSString* mime = identifier == nil ? nil : [UTType typeWithIdentifier:identifier].preferredMIMEType;
-    if (mime.UTF8String != nullptr) {
-      const std::string value(mime.UTF8String);
-      if (std::ranges::find(offer.content_types, value) == offer.content_types.end()) {
-        offer.content_types.push_back(value);
+    for (NSString* identifier in item.itemProvider.registeredTypeIdentifiers) {
+      NSString* mime = [UTType typeWithIdentifier:identifier].preferredMIMEType;
+      if (mime.UTF8String && std::ranges::find(offer.content_types, mime.UTF8String) == offer.content_types.end()) {
+        offer.content_types.emplace_back(mime.UTF8String);
       }
     }
   }
   return offer;
+}
+
+DropFormats IosDropFormats(id<UIDropSession> session) {
+  NSArray<UIDragItem*>* items = [session.items copy];
+  bool files = items.count > 0;
+  for (UIDragItem* item in items) files &= FileRepresentationType(item.itemProvider) != nil;
+  return {files, [items](const TransferFormats& options) {
+    for (UIDragItem* item in items) {
+      if (!IosItemMatches(item.itemProvider, options)) return false;
+    }
+    return items.count != 0;
+  }};
+}
+
+Task<IoResult<std::vector<TransferItem>>> CaptureIosContent(id<UIDropSession> session, const TransferFormats& options) {
+  std::vector<Task<IoResult<TransferItem>>> reads;
+  for (UIDragItem* item in session.items) reads.push_back(ReadIosTransferItem(item.itemProvider, options));
+  return CollectTransferItems(std::move(reads));
 }
 
 class IosDropPreparation final : public std::enable_shared_from_this<IosDropPreparation> {
@@ -142,9 +164,13 @@ FileDropPreparation CaptureIosFileDrop(id<UIDropSession> session) {
   }};
 }
 
-NSArray<UIDragItem*>* IosDragItems(std::shared_ptr<const DragFiles> files) {
+NSArray<UIDragItem*>* IosDragItems(std::shared_ptr<const DragOffer> offer) {
   NSMutableArray<UIDragItem*>* items = [NSMutableArray array];
-  if (const auto* promises = files->Promises()) {
+  if (const auto* content = offer->Content()) {
+    NSItemProvider* provider = IosContentProvider(*content);
+    if (!provider) return nil;
+    [items addObject:[[UIDragItem alloc] initWithItemProvider:provider]];
+  } else if (const auto* promises = offer->Promises()) {
     for (const auto& promise : *promises) {
       auto writer = std::make_shared<FilePromiseWriter>(promise);
       NSItemProvider* provider = [[NSItemProvider alloc] init];
@@ -169,7 +195,7 @@ NSArray<UIDragItem*>* IosDragItems(std::shared_ptr<const DragFiles> files) {
       [items addObject:[[UIDragItem alloc] initWithItemProvider:provider]];
     }
   } else {
-    auto paths = files->LocalPaths();
+    auto paths = offer->LocalPaths();
     if (!paths) return @[];
     for (const auto& file : *paths) {
       NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:file.Path().c_str()]];
@@ -182,7 +208,7 @@ NSArray<UIDragItem*>* IosDragItems(std::shared_ptr<const DragFiles> files) {
           visibility:NSItemProviderRepresentationVisibilityAll
           loadHandler:^NSProgress*(void (^complete)(NSURL*, BOOL, NSError*)) {
             // Keep scoped access and any imported temporary file alive through the provider callback.
-            HUXERUI_UNUSED(files);
+            HUXERUI_UNUSED(offer);
             complete(url, NO, nil);
             return nil;
           }];
@@ -209,11 +235,11 @@ static std::shared_ptr<huxerui::detail::WindowDrag> LocalDrag(id<UIDragSession> 
   return [local isKindOfClass:HuxerUILocalDrag.class] ? local->drag : nullptr;
 }
 
-@interface HuxerUIFileDropDelegate : NSObject <UIDropInteractionDelegate, UIDragInteractionDelegate>
+@interface HuxerUIExternalDropDelegate : NSObject <UIDropInteractionDelegate, UIDragInteractionDelegate>
 - (instancetype)initWithView:(HuxerUIView*)view;
 @end
 
-@implementation HuxerUIFileDropDelegate {
+@implementation HuxerUIExternalDropDelegate {
   __weak HuxerUIView* _view;
   __strong id<UIDropSession> _hover;
   std::uint64_t _session;
@@ -237,7 +263,7 @@ static std::shared_ptr<huxerui::detail::WindowDrag> LocalDrag(id<UIDragSession> 
   try {
     local->drag = huxerui::detail::WindowDrag::Lift(*view->huxeruiWindow, pointer);
     if (!local->drag) return @[];
-    NSArray<UIDragItem*>* items = huxerui::detail::IosDragItems(local->drag->Files());
+    NSArray<UIDragItem*>* items = huxerui::detail::IosDragItems(local->drag->Offer());
     if (items.count) {
       session.localContext = local;
       return items;
@@ -279,15 +305,7 @@ static std::shared_ptr<huxerui::detail::WindowDrag> LocalDrag(id<UIDragSession> 
 
 - (BOOL)dropInteraction:(UIDropInteraction*)interaction canHandleSession:(id<UIDropSession>)session {
   if (LocalDrag(session.localDragSession)) return YES;
-  if (session.items.count == 0) {
-    return NO;
-  }
-  for (UIDragItem* item in session.items) {
-    if (huxerui::detail::FileRepresentationType(item.itemProvider) == nil) {
-      return NO;
-    }
-  }
-  return YES;
+  return session.items.count != 0;
 }
 
 - (void)dropInteraction:(UIDropInteraction*)interaction sessionDidEnter:(id<UIDropSession>)session {
@@ -303,8 +321,9 @@ static std::shared_ptr<huxerui::detail::WindowDrag> LocalDrag(id<UIDragSession> 
   ++_session;
   const CGPoint point = [session locationInView:view];
   try {
-    HUXERUI_DISCARD(view->huxeruiWindow->HandleFileDragEntered(
-        _session, huxerui::detail::IosDropOffer(session), {static_cast<float>(point.x), static_cast<float>(point.y)}
+    HUXERUI_DISCARD(view->huxeruiWindow->HandleExternalDragEntered(
+        _session, huxerui::detail::IosDropOffer(session), {static_cast<float>(point.x), static_cast<float>(point.y)},
+        huxerui::detail::IosDropFormats(session)
     ));
   } catch (...) {
     [self dropInteraction:interaction sessionDidExit:session];
@@ -321,7 +340,8 @@ static std::shared_ptr<huxerui::detail::WindowDrag> LocalDrag(id<UIDragSession> 
       if (auto drag = LocalDrag(session.localDragSession)) {
         accepted = drag->Move(*view->huxeruiWindow, position);
       } else {
-        accepted = view->huxeruiWindow->HandleFileDragMoved(_session, huxerui::detail::IosDropOffer(session), position);
+        accepted = view->huxeruiWindow->HandleExternalDragMoved(_session, huxerui::detail::IosDropOffer(session),
+                                                                position, huxerui::detail::IosDropFormats(session));
       }
     } catch (...) {
       [self dropInteraction:interaction sessionDidExit:session];
@@ -339,7 +359,7 @@ static std::shared_ptr<huxerui::detail::WindowDrag> LocalDrag(id<UIDragSession> 
   if (view != nil && view->huxeruiWindow != nullptr) {
     try {
       if (auto drag = LocalDrag(session.localDragSession)) drag->Leave(*view->huxeruiWindow);
-      else view->huxeruiWindow->HandleFileDragExited(_session);
+      else view->huxeruiWindow->HandleExternalDragExited(_session);
     } catch (...) {
     }
   }
@@ -354,8 +374,10 @@ static std::shared_ptr<huxerui::detail::WindowDrag> LocalDrag(id<UIDragSession> 
       if (auto drag = LocalDrag(session.localDragSession)) {
         drag->Drop(*view->huxeruiWindow, position);
       } else {
-        HUXERUI_DISCARD(view->huxeruiWindow->HandleFileDrop(
-            _session, huxerui::detail::IosDropOffer(session), position, huxerui::detail::CaptureIosFileDrop(session)
+        HUXERUI_DISCARD(view->huxeruiWindow->HandleExternalDrop(
+            _session, huxerui::detail::IosDropOffer(session), position, huxerui::detail::CaptureIosFileDrop(session),
+            [session](const auto& formats) { return huxerui::detail::CaptureIosContent(session, formats); },
+            huxerui::detail::IosDropFormats(session)
         ));
       }
     } catch (...) {
@@ -372,10 +394,10 @@ static std::shared_ptr<huxerui::detail::WindowDrag> LocalDrag(id<UIDragSession> 
 
 namespace huxerui::detail {
 
-void InstallIosFileDrop(HuxerUIView* view) {
-  view->huxeruiFileDropDelegate = [[HuxerUIFileDropDelegate alloc] initWithView:view];
-  [view addInteraction:[[UIDropInteraction alloc] initWithDelegate:view->huxeruiFileDropDelegate]];
-  UIDragInteraction* source = [[UIDragInteraction alloc] initWithDelegate:view->huxeruiFileDropDelegate];
+void InstallIosExternalDrop(HuxerUIView* view) {
+  view->huxeruiExternalDropDelegate = [[HuxerUIExternalDropDelegate alloc] initWithView:view];
+  [view addInteraction:[[UIDropInteraction alloc] initWithDelegate:view->huxeruiExternalDropDelegate]];
+  UIDragInteraction* source = [[UIDragInteraction alloc] initWithDelegate:view->huxeruiExternalDropDelegate];
   source.enabled = YES;
   [view addInteraction:source];
 }

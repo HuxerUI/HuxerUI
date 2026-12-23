@@ -7,13 +7,13 @@ const source = fs.readFileSync(process.argv[2], "utf8");
 global.Emval = { toValue: (value) => value, toHandle: (value) => value };
 global.File = File;
 
-function embedded(name, parameters) {
-  const declaration = source.indexOf(", " + name + ",");
+function embedded(name, parameters, code = source) {
+  const declaration = code.indexOf(", " + name + ",");
   assert(declaration >= 0, name);
-  const start = source.indexOf(", {", declaration) + 3;
-  const end = source.indexOf("\n});", start);
+  const start = code.indexOf(", {", declaration) + 3;
+  const end = code.indexOf("\n});", start);
   assert(end > start, name);
-  return new Function(...parameters, source.slice(start, end));
+  return new Function(...parameters, code.slice(start, end));
 }
 
 const captureDrop = embedded("CaptureWebDroppedFiles", ["transfer_handle"]);
@@ -96,6 +96,27 @@ async function run(source, request, canceled = false) {
 }
 
 (async () => {
+  const path = require("node:path");
+  const app = fs.readFileSync(path.join(path.dirname(process.argv[2]), "web_application.cpp"), "utf8");
+  const content = embedded("CaptureWebDropItem", ["handle", "requested", "link", "index", "limit"], app);
+  const image = new File([Uint8Array.of(1, 2, 3)], "photo.png", { type: "image/png" });
+  const transfer = {
+    types: ["Files", "text/plain", "text/html", "application/x-test"],
+    files: [image],
+    getData: (type) => ({ "text/plain": "示例", "application/x-test": "custom" })[type],
+  };
+  const requested = ["text/plain", "image/png", "application/x-test"];
+  const capturedItem = content(transfer, requested, "https://example.org", 0, 3);
+  transfer.getData = () => assert.fail("DataTransfer was accessed after drop");
+  const values = (await capturedItem.result).representations;
+  assert.deepEqual(values.map((v) => v.type), ["text/uri-list", "text/plain", "web application/x-test", "image/png"]);
+  assert.equal(new TextDecoder().decode(values[1].bytes), "示例");
+  assert.deepEqual([...values[3].bytes], [1, 2, 3]);
+  transfer.files.push(image);
+  const second = await content(transfer, requested, undefined, 1, 3).result;
+  assert.deepEqual(second.representations.map((v) => v.type), ["image/png"]);
+  assert.equal((await content(transfer, requested, undefined, 0, 2).result).error, 4);
+
   const drop = (...items) => run(captureDrop({ items }), { kind: "drop" });
   const folder = new DirectoryHandle("project");
   const sub = await folder.getDirectoryHandle("子目录", { create: true });

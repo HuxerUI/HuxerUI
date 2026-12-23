@@ -25,6 +25,7 @@ import android.text.Layout;
 import android.text.TextPaint;
 
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 
 /** Android-runtime regression checks; host checks require the matching native HuxerUI library. */
 public final class HuxerUIRuntimeTest extends Instrumentation {
@@ -51,6 +52,7 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
         try {
             verifyHostFocusHighlight();
             verifyFileDragClip();
+            verifyContentDragClip();
             verifyGradientBrushes();
             verifyShadowAlignment();
             verifyBackdropSlices();
@@ -94,6 +96,44 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
         }
     }
 
+    private void verifyContentDragClip() throws Exception {
+        Context context = getTargetContext();
+        String link = "https://example.org/guide";
+        String title = "文档 📎";
+        byte[] plain = title.getBytes(StandardCharsets.UTF_8);
+        byte[] html = "<b>文档 📎</b>".getBytes(StandardCharsets.UTF_8);
+        byte[] url = link.getBytes(StandardCharsets.UTF_8);
+        String[] linkTypes = {"text/uri-list"};
+        ClipData direct = HuxerUIApplication.dragClip(context, plain, html, linkTypes, new byte[][]{url});
+        check(direct.getItemCount() == 1, "Representations must share one ClipData item");
+        ClipData.Item item = direct.getItemAt(0);
+        check(title.contentEquals(item.getText()), "Dragged plain text must retain Unicode");
+        check("<b>文档 📎</b>".equals(item.getHtmlText()), "HTML must keep its plain alternative");
+        check(Uri.parse(link).equals(item.getUri()), "An ordinary link must not need a grant");
+        check(HuxerUIApplication.dragClip(context, null, html, linkTypes, new byte[][]{url}) == null,
+                "ClipData cannot publish HTML without text");
+
+        String[] types = {"image/png", "text/uri-list", "application/x-huxerui-test"};
+        byte[][] data = {{1, 2, 3}, url, {0, -1, 0}};
+        ClipData offered = HuxerUIApplication.dragClip(context, plain, html, types, data);
+        Uri provider = offered.getItemAt(0).getUri();
+        try {
+            check("content".equals(provider.getScheme()), "Binary content must use a grantable URI");
+            for (int i = 0; i < types.length; ++i) {
+                check(offered.getDescription().hasMimeType(types[i]), "ClipDescription must advertise each stream");
+                try (android.content.res.AssetFileDescriptor stream = context.getContentResolver()
+                        .openTypedAssetFileDescriptor(provider, types[i], null);
+                     java.io.InputStream input = stream.createInputStream()) {
+                    for (byte value : data[i]) check(input.read() == (value & 255), "Changed transfer byte");
+                    check(input.read() == -1, "Unexpected trailing data");
+                }
+            }
+        } finally {
+            HuxerUIApplication.releaseDragClip(provider);
+        }
+        check(context.getContentResolver().getType(provider) == null, "Released drag data must be inaccessible");
+    }
+
     private void verifyFileDragClip() throws Exception {
         Context context = getTargetContext();
         Uri[] uris = new Uri[3];
@@ -101,7 +141,7 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
             uris[0] = HuxerUIApplication.ExternalFileProvider.publishDrag(context, 1, 0, null, "a.txt", "text/plain");
             uris[1] = HuxerUIApplication.ExternalFileProvider.publishDrag(context, 1, 1, null, "b.png", "image/png");
             uris[2] = HuxerUIApplication.ExternalFileProvider.publishDrag(context, 1, 2, null, "c.txt", "text/plain");
-            ClipData clip = HuxerUIFileDrop.Source.createClip(context.getContentResolver(), uris);
+            ClipData clip = HuxerUIExternalDrop.Source.createClip(context.getContentResolver(), uris);
             check(clip.getItemCount() == uris.length, "A drag must include every file");
             for (int i = 0; i < uris.length; ++i) {
                 check(uris[i].equals(clip.getItemAt(i).getUri()), "File drag order must match the source");

@@ -2,7 +2,7 @@
 
 #include <memory>
 
-#include <huxerui/file_drop.h>
+#include <huxerui/external_drop.h>
 
 namespace emscripten {
 class val;
@@ -13,7 +13,7 @@ namespace huxerui::detail {
 class FileAccessStore;
 class FilePickerTransport;
 
-FileDropOffer ReadWebFileDropOffer(const emscripten::val& transfer);
+ExternalDropOffer ReadWebExternalDropOffer(const emscripten::val& transfer, DropFormats& formats);
 
 FileDropPreparation CaptureWebFileDrop(const emscripten::val& transfer);
 

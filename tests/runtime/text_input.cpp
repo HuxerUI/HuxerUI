@@ -182,7 +182,7 @@ public:
   std::optional<std::string> written_text;
 
 private:
-  bool WriteItem(ClipboardItem) override { return false; }
+  bool WriteItem(TransferItem) override { return false; }
 };
 
 std::shared_ptr<EditingActionProbe> editing_action_probe;

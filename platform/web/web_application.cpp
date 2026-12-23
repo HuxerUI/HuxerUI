@@ -3,6 +3,7 @@
 #include <emscripten.h>
 #include <emscripten/val.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -76,6 +77,39 @@ EM_JS(emscripten::EM_VAL, BeginWebClipboardRead,
   return Emval.toHandle(operation);
 });
 
+// The browser protects the data store as soon as the drop handler returns. Retain only owned bytes or a Blob.
+EM_JS(emscripten::EM_VAL, CaptureWebDropItem,
+      (emscripten::EM_VAL handle, emscripten::EM_VAL requested, emscripten::EM_VAL link,
+       unsigned index, std::size_t limit), {
+  const transfer = Emval.toValue(handle);
+  const types = Emval.toValue(requested);
+  const representations = [];
+  const file = transfer.files[index];
+  if (Emval.toValue(link)) {
+    representations.push({type: "text/uri-list", bytes: new TextEncoder().encode(Emval.toValue(link))});
+  }
+  if (transfer.files.length <= 1) {
+    for (const type of types) {
+      if (!transfer.types.includes(type)) continue;
+      const bytes = new TextEncoder().encode(transfer.getData(type));
+      const standard = type === "text/plain" || type === "text/html";
+      representations.push({type: standard ? type : "web " + type, bytes});
+    }
+  }
+  const operation = {callback: 0};
+  operation.result = (async () => {
+    let error = 1;
+    if (file && types.includes(file.type) && ["image/png", "image/jpeg"].includes(file.type)) {
+      try {
+        if (file.size > limit) error = 4;
+        else representations.push({type: file.type, bytes: new Uint8Array(await file.arrayBuffer())});
+      } catch (_) { error = 5; }
+    }
+    return {status: 0, error, representations};
+  })();
+  return Emval.toHandle(operation);
+});
+
 EM_JS(emscripten::EM_VAL, BeginWebClipboardWrite, (emscripten::EM_VAL item_handle), {
   const operation = { callback: 0, result: Promise.resolve(false) };
   try {
@@ -102,17 +136,17 @@ EM_JS(emscripten::EM_VAL, BeginWebClipboardWrite, (emscripten::EM_VAL item_handl
   return Emval.toHandle(operation);
 });
 
-EM_JS(void, AwaitWebClipboardOperation, (emscripten::EM_VAL handle, std::uintptr_t callback), {
+EM_JS(void, AwaitWebTransferOperation, (emscripten::EM_VAL handle, std::uintptr_t callback), {
   const operation = Emval.toValue(handle);
   operation.callback = callback;
   operation.result.then((result) => {
     const callback = operation.callback;
     operation.callback = 0;
-    if (callback) Module._huxerui_web_clipboard_complete(callback, Emval.toHandle(result));
+    if (callback) Module._huxerui_web_transfer_complete(callback, Emval.toHandle(result));
   });
 });
 
-EM_JS(void, CancelWebClipboardOperation, (emscripten::EM_VAL handle), {
+EM_JS(void, CancelWebTransferOperation, (emscripten::EM_VAL handle), {
   Emval.toValue(handle).callback = 0;
 });
 
@@ -183,11 +217,11 @@ EM_JS(void, CancelWebPermissionOperation, (emscripten::EM_VAL operation_handle),
 });
 // clang-format on
 
-using ClipboardCompletion = std::function<void(const val&)>;
+using TransferCompletion = std::function<void(const val&)>;
 
-template <class T> Task<T> AwaitClipboardResult(val operation, T (*decode)(const val&)) {
+template <class T> Task<T> AwaitTransferResult(val operation, T (*decode)(const val&)) {
   return AwaitCallback<T>([operation = std::move(operation), decode](CallbackCompletion<T> complete) {
-    auto callback = std::make_unique<ClipboardCompletion>([complete, decode](const val& value) {
+    auto callback = std::make_unique<TransferCompletion>([complete, decode](const val& value) {
       try {
         complete.Complete(decode(value));
       } catch (...) {
@@ -195,30 +229,30 @@ template <class T> Task<T> AwaitClipboardResult(val operation, T (*decode)(const
       }
     });
     std::function<void()> cancel = [operation, handle = callback.get()] {
-      CancelWebClipboardOperation(operation.as_handle());
+      CancelWebTransferOperation(operation.as_handle());
       delete handle;
     };
-    AwaitWebClipboardOperation(operation.as_handle(), reinterpret_cast<std::uintptr_t>(callback.release()));
+    AwaitWebTransferOperation(operation.as_handle(), reinterpret_cast<std::uintptr_t>(callback.release()));
     return cancel;
   });
 }
 
-IoError WebClipboardError(int status) {
+IoError WebTransferError(int status) {
   switch (status) {
-  case 1: return ClipboardError(IoErrorCode::NotFound);
-  case 2: return ClipboardError(IoErrorCode::Unsupported);
-  case 3: return ClipboardError(IoErrorCode::PermissionDenied);
-  case 4: return ClipboardError(IoErrorCode::TooLarge);
+  case 1: return TransferError(IoErrorCode::NotFound);
+  case 2: return TransferError(IoErrorCode::Unsupported);
+  case 3: return TransferError(IoErrorCode::PermissionDenied);
+  case 4: return TransferError(IoErrorCode::TooLarge);
   case 6: return ClipboardChangedError();
-  default: return ClipboardError(IoErrorCode::Io);
+  default: return TransferError(IoErrorCode::Io);
   }
 }
 
-IoResult<ClipboardItem> DecodeWebClipboard(const val& result) {
+IoResult<TransferItem> DecodeWebTransfer(const val& result) {
   const auto status = result["status"].as<int>();
-  if (status != 0) return IoResult<ClipboardItem>::Failure(WebClipboardError(status));
-  ClipboardItemRead item;
-  item.RecordError(WebClipboardError(result["error"].as<int>()));
+  if (status != 0) return IoResult<TransferItem>::Failure(WebTransferError(status));
+  TransferItemRead item;
+  item.RecordError(WebTransferError(result["error"].as<int>()));
   const auto representations = result["representations"];
   const auto count = representations["length"].as<unsigned>();
   for (unsigned index = 0; index < count; ++index) {
@@ -231,18 +265,19 @@ IoResult<ClipboardItem> DecodeWebClipboard(const val& result) {
         val(emscripten::typed_memory_view(size, static_cast<unsigned char*>(data))).call<void>("set", source);
       }
     };
-    if (mime == "text/plain" || mime == "text/html") {
+    if (mime == "text/plain" || mime == "text/html" || mime == "text/uri-list" || mime == "web text/uri-list") {
       std::string text(size, '\0');
       copy(text.data());
-      item.SetText(mime == "text/plain" ? &ClipboardItem::text : &ClipboardItem::html,
-                   IoResult<std::string>::Success(std::move(text)));
+      if (mime.ends_with("uri-list")) item.SetUri(IoResult<std::string>::Success(std::move(text)));
+      else item.SetText(mime == "text/plain" ? &TransferItem::text : &TransferItem::html,
+                        IoResult<std::string>::Success(std::move(text)));
     } else {
       Bytes bytes(size);
       copy(bytes.data());
       if (mime.starts_with("web ")) {
         item.SetCustom(std::string_view(mime).substr(4), IoResult<Bytes>::Success(std::move(bytes)));
       } else {
-        item.SetImage(ClipboardImage(std::move(bytes)));
+        item.SetImage(TransferImage(std::move(bytes)));
       }
     }
   }
@@ -421,31 +456,64 @@ public:
 
 } // namespace
 
-Task<bool> WriteWebClipboardAsync(const ClipboardItem& item) {
-  if (item.image && item.image->Format() != ImageFormat::Png) return ClipboardResult(false);
+Task<IoResult<std::vector<TransferItem>>> CaptureWebContent(const val& transfer, const TransferFormats& formats) {
+  auto types = val::array();
+  const auto advertised = transfer["types"];
+  for (unsigned i = 0; i < advertised["length"].as<unsigned>(); ++i) {
+    const auto mime = advertised[i].as<std::string>();
+    if (mime == "text/uri-list" || mime == "image/png" || mime == "image/jpeg" || mime == "image/tiff") continue;
+    if (MatchesTransferFormat(formats, mime)) types.call<void>("push", mime);
+  }
+  if (formats.image) {
+    types.call<void>("push", std::string("image/png"));
+    types.call<void>("push", std::string("image/jpeg"));
+  }
+  const auto count = std::max(1U, transfer["files"]["length"].as<unsigned>());
+  std::vector<Uri> links;
+  if (count == 1 && formats.uri && advertised.call<bool>("includes", std::string("text/uri-list"))) {
+    const auto text = transfer.call<std::string>("getData", std::string("text/uri-list"));
+    if (text.size() <= transfer_max_text_bytes) links = TransferLinks(text);
+  }
+  std::vector<Task<IoResult<TransferItem>>> reads;
+  for (unsigned i = 0; i < count; ++i) {
+    const auto link = links.empty() ? val::undefined() : val(links.front().ToString());
+    auto op = val::take_ownership(CaptureWebDropItem(
+        transfer.as_handle(), types.as_handle(), link.as_handle(), i, transfer_max_image_bytes));
+    reads.push_back(AwaitTransferResult(op, DecodeWebTransfer));
+  }
+  for (std::size_t i = 1; i < links.size(); ++i) {
+    reads.push_back(TransferResult(IoResult<TransferItem>(TransferItem{.uri = std::move(links[i])})));
+  }
+  return CollectTransferItems(std::move(reads));
+}
+
+Task<bool> WriteWebClipboardAsync(const TransferItem& item) {
+  if (item.image && item.image->Format() != ImageFormat::Png) return TransferResult(false);
   auto formats = val::object();
   if (item.text) formats.set("text/plain", *item.text);
+  if (item.uri) formats.set("web text/uri-list", item.uri->ToString());
   if (item.html) formats.set("text/html", *item.html);
   if (item.image) formats.set("image/png", WebClipboardBytes(item.image->EncodedBytes()));
   for (const auto& [mime, bytes] : item.custom_formats) {
     formats.set(("web " + mime).c_str(), WebClipboardBytes(bytes));
   }
   const val operation = val::take_ownership(BeginWebClipboardWrite(formats.as_handle()));
-  return AwaitClipboardResult<bool>(operation, [](const val& result) { return result.as<bool>(); });
+  return AwaitTransferResult<bool>(operation, [](const val& result) { return result.as<bool>(); });
 }
 
-Task<IoResult<ClipboardItem>> ReadWebClipboardAsync(const ClipboardReadOptions& options) {
+Task<IoResult<TransferItem>> ReadWebClipboardAsync(const TransferFormats& options) {
   auto formats = val::array();
   if (options.text) formats.call<void>("push", std::string("text/plain"));
+  if (options.uri) formats.call<void>("push", std::string("web text/uri-list"));
   if (options.html) formats.call<void>("push", std::string("text/html"));
   if (options.image) {
     formats.call<void>("push", std::string("image/png"));
     formats.call<void>("push", std::string("image/jpeg"));
   }
   for (const auto& mime : options.custom_mime_types) formats.call<void>("push", "web " + mime);
-  const val operation = val::take_ownership(BeginWebClipboardRead(formats.as_handle(), clipboard_max_text_bytes,
-      clipboard_max_image_bytes, clipboard_max_custom_bytes));
-  return AwaitClipboardResult(operation, DecodeWebClipboard);
+  const val operation = val::take_ownership(BeginWebClipboardRead(formats.as_handle(), transfer_max_text_bytes,
+      transfer_max_image_bytes, transfer_max_custom_bytes));
+  return AwaitTransferResult(operation, DecodeWebTransfer);
 }
 
 std::shared_ptr<ExternalOpenTransport> CreateWebExternalOpenTransport() {
@@ -459,8 +527,8 @@ std::shared_ptr<PermissionTransport> CreateWebPermissionTransport() {
 } // namespace huxerui::detail
 
 extern "C" EMSCRIPTEN_KEEPALIVE void
-huxerui_web_clipboard_complete(std::uintptr_t callback, emscripten::EM_VAL result) {
-  using Completion = huxerui::detail::ClipboardCompletion;
+huxerui_web_transfer_complete(std::uintptr_t callback, emscripten::EM_VAL result) {
+  using Completion = huxerui::detail::TransferCompletion;
   const std::unique_ptr<Completion> completion(reinterpret_cast<Completion*>(callback));
   (*completion)(emscripten::val::take_ownership(result));
 }

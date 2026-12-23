@@ -200,7 +200,7 @@ co_return result.saved;
 
 Use `DragSource::FromFiles(files)` from `<huxerui/gesture.h>` to offer a nonempty vector of `File`, `FileReference`, or `FilePromise` values for copying. A local `DropTarget` receives that exact vector type, even for one entry. A directory counts as one entry and the SDK never walks or archives its contents.
 
-Use `OfferFiles` to give an existing typed drag a separate system representation. For example, a document can move by ID inside the app and export a text snapshot to a file manager.
+Use `OfferFiles` to give an existing typed drag a separate system representation. To offer a title, link or image instead, see [Dragging content between applications](components.md#dragging-content-between-applications). For example, a document can move by ID inside the app and export a text snapshot to a file manager.
 
 ```cpp
 return Text("Drag draft").With(
@@ -230,7 +230,9 @@ A promise describes one ordinary file. Supply a single filename and an optional 
 
 ## Receiving dropped files
 
-Attach `FileDropTarget` (`<huxerui/file_drop.h>`) with `.With(...)`. The default accepts ordinary files. Set `entry_type` to `FileType::Directory` to receive folders alone, or to `std::nullopt` to accept both files and folders in the same drop.
+For a shared drop zone, declare the preferred target last when both file and [content](components.md#dragging-content-between-applications) representations are usable.
+
+Attach `FileDropTarget` (`<huxerui/external_drop.h>`) with `.With(...)`. The default accepts ordinary files. Set `entry_type` to `FileType::Directory` to receive folders alone, or to `std::nullopt` to accept both files and folders in the same drop.
 
 ```cpp
 return Text("Drop text files or folders here")
@@ -239,7 +241,7 @@ return Text("Drop text files or folders here")
         .content_types = {"text/*"},
         .entry_type = std::nullopt,
     }))
-    .On<FileDropEvents::Dropped>([](const std::vector<FileReference>& entries, const FileDropEvent&) {
+    .On<FileDropEvents::Dropped>([](const std::vector<FileReference>& entries, const ExternalDropEvent&) {
       for (const auto& entry : entries) {
         if (entry.Type() == FileType::Directory) {
           OpenFolder(entry);
@@ -254,7 +256,7 @@ Every top-level entry must match. `allows_multiple = false` limits the drop to o
 
 Dotless extensions (including compound suffixes such as `tar.gz`) and MIME patterns (`image/*`, `*/*`) are alternatives with ASCII case-insensitive matching. They apply only to top-level files. A directory-only target with either filter, or a target requesting `FileType::Other`, throws `std::invalid_argument` at construction.
 
-Use `Entered`, `Moved`, and `Exited` for hover feedback. The optional predicate in `Accepts(options, predicate)` receives provisional `FileDropOffer` metadata and must stay fast and free of side effects. Release ends hover immediately. After preparation, the UI thread receives either `Dropped` for the whole batch or `Failed` with an `IoError` and the drop coordinates. Unmounting cancels pending delivery.
+Use `Entered`, `Moved`, and `Exited` for hover feedback. The optional predicate in `Accepts(options, predicate)` receives provisional `ExternalDropOffer` metadata and must stay fast and free of side effects. Release ends hover immediately. After preparation, the UI thread receives either `Dropped` for the whole batch or `Failed` with an `IoError` and the drop coordinates. Unmounting cancels pending delivery.
 
 Copy a read-only `FileReference` to keep it past the callback. The [Files example](../../examples/files/main.cpp) calls `ListChildrenAsync()` when a folder is expanded. Dropping a folder does not import its contents or persist access. Keep a picker action available for keyboard and touch users and for sources unable to grant directory access. See [Native access](../design/drag-and-drop.md#native-access).
 

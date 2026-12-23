@@ -3,8 +3,12 @@
 #include <functional>
 #include <memory>
 
+#include <huxerui/transfer.h>
+#include <huxerui/task.h>
+
 #ifdef __OBJC__
 @class NSURL;
+@class NSItemProvider;
 @class NSError;
 @class UIDocumentPickerViewController;
 @class HUXPresentationCoordinator;
@@ -32,7 +36,13 @@ CreateIosFilePickerTransport(HUXPresentationCoordinator* coordinator);
 // Called on the main thread with a nonempty completion; native transitions finish before releasing the picker slot.
 void DismissIosFilePicker(UIDocumentPickerViewController* picker, std::function<void()> completion);
 
-void InstallIosFileDrop(HuxerUIView* view);
+void InstallIosExternalDrop(HuxerUIView* view);
+
+NSItemProvider* IosContentProvider(const TransferItem& item);
+
+bool IosItemMatches(NSItemProvider* provider, const TransferFormats& options);
+
+Task<IoResult<TransferItem>> ReadIosTransferItem(NSItemProvider* provider, TransferFormats options);
 
 FileReference MakeIosFileReference(NSURL* url, bool writable = true);
 

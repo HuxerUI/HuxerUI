@@ -24,6 +24,7 @@
 #include <huxerui/state.h>
 #include <huxerui/system.h>
 #include <huxerui/task.h>
+#include <huxerui/transfer.h>
 
 namespace huxerui::detail {
 
@@ -31,38 +32,51 @@ class AppResources;
 class HttpTransport;
 class HttpOperation;
 
-inline constexpr std::size_t clipboard_max_text_bytes = 16 * 1024 * 1024;
-inline constexpr std::size_t clipboard_max_image_bytes = 64 * 1024 * 1024;
-inline constexpr std::size_t clipboard_max_image_pixels = 32 * 1024 * 1024;
-inline constexpr std::size_t clipboard_max_custom_bytes = 16 * 1024 * 1024;
-inline constexpr std::size_t clipboard_max_custom_formats = 16;
+inline constexpr std::size_t transfer_max_text_bytes = 16 * 1024 * 1024;
+inline constexpr std::size_t transfer_max_image_bytes = 64 * 1024 * 1024;
+inline constexpr std::size_t transfer_max_image_pixels = 32 * 1024 * 1024;
+inline constexpr std::size_t transfer_max_custom_bytes = 16 * 1024 * 1024;
+inline constexpr std::size_t transfer_max_custom_formats = 16;
 inline constexpr std::size_t clipboard_max_files = 4096;
 
-template <class T> Task<T> ClipboardResult(T result) {
+template <class T> Task<T> TransferResult(T result) {
   co_return std::move(result);
 }
 
-IoError ClipboardError(IoErrorCode code);
+IoError TransferError(IoErrorCode code);
 
 IoError ClipboardChangedError();
 
-template <class T = ClipboardItem> IoResult<T> ClipboardFailure(IoErrorCode code) {
-  return IoResult<T>::Failure(ClipboardError(code));
+template <class T = TransferItem> IoResult<T> TransferFailure(IoErrorCode code) {
+  return IoResult<T>::Failure(TransferError(code));
 }
 
-IoResult<std::string> ClipboardText(std::string text);
+IoResult<std::string> TransferText(std::string text);
 
-IoResult<ImageAsset> ClipboardImage(Bytes bytes);
+IoResult<ImageAsset> TransferImage(Bytes bytes);
 
-bool ClipboardImageSizeAllowed(std::size_t width, std::size_t height) noexcept;
+bool TransferImageSizeAllowed(std::size_t width, std::size_t height) noexcept;
 
 std::optional<std::vector<File>> ClipboardFilePaths(const ClipboardFiles& files);
 
-std::string ClipboardTypeIdentifier(std::string_view mime);
+std::string TransferTypeIdentifier(std::string_view mime);
 
-class ClipboardItemRead {
+bool PrepareTransferItem(TransferItem& item);
+
+void NormalizeTransferFormats(TransferFormats& formats);
+
+bool MatchesTransferFormat(const TransferFormats& formats, std::string_view mime);
+
+/// Parses a link representation without interpreting file paths or file grants as links.
+std::vector<Uri> TransferLinks(std::string_view list);
+
+Task<IoResult<std::vector<TransferItem>>> CollectTransferItems(std::vector<Task<IoResult<TransferItem>>> reads);
+
+class TransferItemRead {
 public:
-  void SetText(std::optional<std::string> ClipboardItem::* field, IoResult<std::string> result);
+  void SetText(std::optional<std::string> TransferItem::* field, IoResult<std::string> result);
+
+  void SetUri(IoResult<std::string> result);
 
   void SetImage(IoResult<ImageAsset> result);
 
@@ -72,21 +86,21 @@ public:
 
   std::size_t RemainingCustomBytes() const noexcept { return remaining_custom_bytes_; }
 
-  IoResult<ClipboardItem> Finish() &&;
+  IoResult<TransferItem> Finish() &&;
 
 private:
-  ClipboardItem item_;
+  TransferItem item_;
   std::optional<IoError> error_;
-  std::size_t remaining_custom_bytes_ = clipboard_max_custom_bytes;
+  std::size_t remaining_custom_bytes_ = transfer_max_custom_bytes;
 };
 
-Task<IoResult<ClipboardItem>> FinishClipboardItemRead(ClipboardItemRead item,
-                                                      std::optional<Task<IoResult<ImageAsset>>> image);
+Task<IoResult<TransferItem>> FinishTransferItemRead(TransferItemRead item,
+                                                    std::optional<Task<IoResult<ImageAsset>>> image);
 
 // The fragment codec only handles character styles and links represented by AttributedText.
-std::string ClipboardHtml(const AttributedText& text);
+std::string TransferHtml(const AttributedText& text);
 
-IoResult<AttributedText> ReadClipboardHtml(std::string_view fragment);
+IoResult<AttributedText> ReadTransferHtml(std::string_view fragment);
 
 /// Window identity and observable resource overrides retained independently of the native window.
 /// Callbacks capture this state weakly. Retirement clears ui_window before native facilities disappear, so keeping

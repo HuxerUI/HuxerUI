@@ -18,6 +18,7 @@
 #include <huxerui/modifier.h>
 #include <huxerui/stream.h>
 #include <huxerui/task.h>
+#include <huxerui/transfer.h>
 
 namespace huxerui {
 
@@ -182,12 +183,12 @@ struct DropEvent {
 struct DragDropResult {
   /// Latest source-window snapshot. Platform drag transport may provide no further source positions.
   DragEvent drag;
-  /// Whether a typed target received the drop or the host accepted the file offer.
+  /// Whether a typed target received the drop or the host accepted the external offer.
   bool dropped = false;
   /// Whether the platform confirmed a release outside the application's windows.
   /// Always false after a successful drop or when the platform cannot confirm the release location.
   bool released_outside_application = false;
-  /// The host reported acceptance of the file offer outside typed routing. Implies dropped, but does not
+  /// The host reported acceptance of the external offer outside typed routing. Implies dropped, but does not
   /// guarantee that the destination has finished reading or that a deferred export succeeded.
   bool dropped_externally = false;
 
@@ -229,7 +230,7 @@ struct FilePromise {
 
 namespace detail {
 
-struct DragFiles;
+struct DragOffer;
 class DragSourceExtension;
 class DropTargetExtension;
 
@@ -245,7 +246,7 @@ struct DropTargetDispatch {
 } // namespace detail
 
 /// Starts an in-app typed drag when its DragGesture wins pointer ownership.
-/// Use FromFiles or OfferFiles to also offer files to the system. Scope controls only the in-app transfer.
+/// Use FromContent or FromFiles to publish a copy to the system. Scope controls only the in-app transfer.
 class DragSource {
 public:
   template <class T>
@@ -259,6 +260,12 @@ public:
       : DragSource(
             typeid(T), std::make_shared<const T>(std::move(payload)), std::move(preview), std::move(gesture)
         ) {}
+
+  /// Offers one selection to the system and the same immutable TransferItem to typed targets.
+  /// Hosts can publish a subset of its representations. Supply plain text as a fallback for HTML or a link.
+  /// @throws std::invalid_argument For invalid or empty content or an invalid gesture.
+  /// @throws std::length_error If a representation exceeds the supported size.
+  static DragSource FromContent(TransferItem item, DragGesture gesture = {});
 
   /// Offers existing files or directories to the system for copying and the same vector to typed targets.
   /// @throws std::invalid_argument If the vector is empty or the gesture is invalid.
@@ -279,6 +286,12 @@ public:
   /// @throws std::invalid_argument If scope is not a declared DragDropScope value.
   DragSource&& Scope(DragDropScope scope) &&;
 
+  /// Replaces the system offer with one selection without changing the typed payload, preview or scope.
+  /// Unsupported hosts or formats leave the typed drag available.
+  /// @throws std::invalid_argument For invalid or empty content.
+  /// @throws std::length_error If a representation exceeds the supported size.
+  DragSource&& OfferContent(TransferItem item) &&;
+
   /// Adds or replaces the copy-only system offer without changing the typed payload or its scope.
   /// Directories are single entries. Unsupported hosts or batches retain normal typed drag behavior.
   /// @throws std::invalid_argument If the vector is empty.
@@ -296,13 +309,13 @@ private:
   DragSource(std::type_index payload_type, std::shared_ptr<const void> payload, std::function<View()> preview,
              DragGesture gesture);
 
-  DragSource(std::shared_ptr<const detail::DragFiles> files, DragGesture gesture);
+  DragSource(std::shared_ptr<const detail::DragOffer> offer, DragGesture gesture);
 
   std::type_index payload_type_ = typeid(void);
   std::shared_ptr<const void> payload_;
   std::function<View()> preview_;
   DragGesture gesture_;
-  std::shared_ptr<const detail::DragFiles> files_;
+  std::shared_ptr<const detail::DragOffer> offer_;
   DragDropScope scope_ = DragDropScope::Window;
 
   friend class detail::DragSourceExtension;

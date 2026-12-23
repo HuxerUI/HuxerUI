@@ -289,29 +289,29 @@ std::optional<std::string> OptionalString(JNIEnv* environment, jstring value) {
   return android::JavaStringToUtf8(environment, value);
 }
 
-std::optional<IoError> AndroidClipboardError(jint status) {
+std::optional<IoError> AndroidTransferError(jint status) {
   switch (status) {
   case 0: return std::nullopt;
-  case 1: return ClipboardError(IoErrorCode::NotFound);
-  case 2: return ClipboardError(IoErrorCode::Unsupported);
-  case 3: return ClipboardError(IoErrorCode::PermissionDenied);
-  case 4: return ClipboardError(IoErrorCode::TooLarge);
-  default: return ClipboardError(IoErrorCode::Io);
+  case 1: return TransferError(IoErrorCode::NotFound);
+  case 2: return TransferError(IoErrorCode::Unsupported);
+  case 3: return TransferError(IoErrorCode::PermissionDenied);
+  case 4: return TransferError(IoErrorCode::TooLarge);
+  default: return TransferError(IoErrorCode::Io);
   }
 }
 
 template <class T, class Decode>
-Task<IoResult<T>> LoadAndroidClipboard(JavaVM* vm, JNIEnv* environment, jobject capture, Decode decode) {
+Task<IoResult<T>> LoadAndroidTransfer(JavaVM* vm, JNIEnv* environment, jobject capture, Decode decode) {
   auto retained = std::shared_ptr<std::remove_pointer_t<jobject>>(
       environment->NewGlobalRef(capture), [vm](jobject object) {
         JniEnvironment attached(vm);
         if (object && attached.Get()) attached.Get()->DeleteGlobalRef(object);
       });
-  if (!retained) return ClipboardResult(ClipboardFailure<T>(IoErrorCode::Io));
+  if (!retained) return TransferResult(TransferFailure<T>(IoErrorCode::Io));
   return RunWorker([vm, retained = std::move(retained), decode = std::move(decode)] {
     JniEnvironment attached(vm);
     JNIEnv* environment = attached.Get();
-    if (!environment) return ClipboardFailure<T>(IoErrorCode::Io);
+    if (!environment) return TransferFailure<T>(IoErrorCode::Io);
     const jobject capture = retained.get();
     android::LocalRef<jclass> type(environment, environment->GetObjectClass(capture));
     const jmethodID load = type ? environment->GetMethodID(type.Get(), "load", "()V") : nullptr;
@@ -321,12 +321,12 @@ Task<IoResult<T>> LoadAndroidClipboard(JavaVM* vm, JNIEnv* environment, jobject 
     if (status && !environment->ExceptionCheck()) {
       try {
         return decode(environment, capture, type.Get(),
-                      AndroidClipboardError(environment->GetIntField(capture, status)));
+                      AndroidTransferError(environment->GetIntField(capture, status)));
       } catch (const std::exception&) {
       }
     }
     ClearJavaException(environment);
-    return ClipboardFailure<T>(IoErrorCode::Io);
+    return TransferFailure<T>(IoErrorCode::Io);
   });
 }
 
@@ -400,23 +400,38 @@ std::optional<ApplicationActivation> DecodeAndroidApplicationActivation(
   return ApplicationActivation{FileActivation{std::move(files)}};
 }
 
-Task<IoResult<ClipboardItem>> ReadAndroidClipboardItem(JavaVM* vm, JNIEnv* environment, jobject capture,
-                                                       std::vector<std::string> types) {
-  return LoadAndroidClipboard<ClipboardItem>(
+std::shared_ptr<void> RetainAndroidDragAccess(JavaVM* vm, JNIEnv* environment, jobject access) {
+  return std::shared_ptr<std::remove_pointer_t<jobject>>(environment->NewGlobalRef(access), [vm](jobject object) {
+    JniEnvironment attached(vm);
+    auto* env = attached.Get();
+    if (!object || !env) return;
+    android::LocalRef<jclass> type(env, env->GetObjectClass(object));
+    const auto close = type ? env->GetMethodID(type.Get(), "close", "()V") : nullptr;
+    if (close) env->CallVoidMethod(object, close);
+    env->DeleteGlobalRef(object);
+  });
+}
+
+Task<IoResult<TransferItem>> ReadAndroidTransferItem(JavaVM* vm, JNIEnv* environment, jobject capture,
+                                                     std::vector<std::string> types, std::shared_ptr<void> grant) {
+  return LoadAndroidTransfer<TransferItem>(
       vm, environment, capture,
-      [types = std::move(types)](JNIEnv* env, jobject capture, jclass type, std::optional<IoError> error) {
-        ClipboardItemRead item;
-        if (error) item.RecordError(std::move(*error));
+      [types = std::move(types), grant = std::move(grant)](JNIEnv* env, jobject capture, jclass type,
+                                                           std::optional<IoError> error) {
+        TransferItemRead item;
+        if (error)
+          item.RecordError(std::move(*error));
         const auto field = env->GetFieldID(type, "bytes", "[[B");
         android::LocalRef<jobjectArray> representations(env, field
             ? static_cast<jobjectArray>(env->GetObjectField(capture, field)) : nullptr);
         if (env->ExceptionCheck()) {
           ClearJavaException(env);
-          return ClipboardFailure(IoErrorCode::Io);
+          return TransferFailure(IoErrorCode::Io);
         }
-        if (!representations) return std::move(item).Finish();
+        if (!representations)
+          return std::move(item).Finish();
         if (env->GetArrayLength(representations.Get()) != static_cast<jsize>(types.size())) {
-          return ClipboardFailure(IoErrorCode::Io);
+          return TransferFailure(IoErrorCode::Io);
         }
         bool has_image = false;
         for (std::size_t index = 0; index < types.size(); ++index) {
@@ -424,23 +439,29 @@ Task<IoResult<ClipboardItem>> ReadAndroidClipboardItem(JavaVM* vm, JNIEnv* envir
               env->GetObjectArrayElement(representations.Get(), static_cast<jsize>(index))));
           if (env->ExceptionCheck()) {
             ClearJavaException(env);
-            return ClipboardFailure(IoErrorCode::Io);
+            return TransferFailure(IoErrorCode::Io);
           }
-          if (!value) continue;
+          if (!value)
+            continue;
           const auto& mime = types[index];
           auto bytes = android::JavaByteArrayToBytes(env, value.Get());
           if (env->ExceptionCheck()) {
             ClearJavaException(env);
-            return ClipboardFailure(IoErrorCode::Io);
+            return TransferFailure(IoErrorCode::Io);
           }
-          if (mime == "text/plain" || mime == "text/html") {
+          if (mime == "text/plain" || mime == "text/html" || mime == "text/uri-list") {
             std::string text;
-            if (!bytes.empty()) text.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-            item.SetText(mime == "text/plain" ? &ClipboardItem::text : &ClipboardItem::html,
-                         IoResult<std::string>::Success(std::move(text)));
+            if (!bytes.empty())
+              text.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            if (mime == "text/uri-list")
+              item.SetUri(IoResult<std::string>::Success(std::move(text)));
+            else
+              item.SetText(mime == "text/plain" ? &TransferItem::text : &TransferItem::html,
+                           IoResult<std::string>::Success(std::move(text)));
           } else if (mime == "image/png" || mime == "image/jpeg") {
-            if (has_image) continue;
-            auto image = ClipboardImage(std::move(bytes));
+            if (has_image)
+              continue;
+            auto image = TransferImage(std::move(bytes));
             has_image = image.Succeeded();
             item.SetImage(std::move(image));
           } else {
@@ -455,7 +476,7 @@ Task<IoResult<std::vector<FileReference>>> ReadAndroidClipboardFiles(JavaVM* vm,
                                                                      jobject capture) {
   using Files = std::vector<FileReference>;
   auto decode_files = CreateAndroidFileReferenceDecoder(vm, environment, context);
-  return LoadAndroidClipboard<Files>(
+  return LoadAndroidTransfer<Files>(
       vm, environment, capture,
       [decode_files = std::move(decode_files)](
           JNIEnv* env, jobject capture, jclass type, std::optional<IoError> error) {
@@ -465,7 +486,7 @@ Task<IoResult<std::vector<FileReference>>> ReadAndroidClipboardFiles(JavaVM* vm,
             ? static_cast<jobjectArray>(env->GetObjectField(capture, field)) : nullptr);
         if (!decode_files || !files || env->ExceptionCheck()) {
           ClearJavaException(env);
-          return ClipboardFailure<Files>(IoErrorCode::Io);
+          return TransferFailure<Files>(IoErrorCode::Io);
         }
         return IoResult<Files>::Success(decode_files(env, files.Get()));
       });

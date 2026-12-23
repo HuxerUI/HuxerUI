@@ -480,6 +480,40 @@ return CardView(card)
 
 Call `Scope(DragDropScope::Application)` on both `DragSource` and `DropTarget` for primary-button cross-window dragging on Windows, macOS, and Linux (`DragDropResult::released_outside_application` reports confirmed outside releases where supported, such as Windows). To offer copies to the OS, use [DragSource::FromFiles or OfferFiles](files.md#dragging-files-out). For incoming files, use [FileDropTarget](files.md#receiving-dropped-files). See [Gestures Design](../design/gestures.md) and [Drag and Drop Design](../design/drag-and-drop.md).
 
+### Dragging content between applications
+
+Use a [TransferItem](../../include/huxerui/transfer.h) for alternative representations of one selection. A browser link can carry its title, a URL, and HTML. A receiver can use whichever representation it understands. Use [file drops](files.md#receiving-dropped-files) for access to a file or directory.
+
+```cpp
+TransferItem link{
+    .text = "HuxerUI",
+    .uri = Uri("https://github.com/HuxerUI/HuxerUI"),
+};
+return Row {
+  Text("Drag this link").With(DragSource::FromContent(link)),
+  Text("Drop text or a link")
+      .With(ContentDropTarget::Accepts({.formats = {.text = true, .uri = true}}))
+      .On<ContentDropEvents::Dropped>([](const std::vector<TransferItem>& items, const ExternalDropEvent& event) {
+        for (const auto& item : items) {
+          if (item.uri) InsertLink(*item.uri, event.position);
+          else if (item.text) InsertText(*item.text, event.position);
+        }
+      }),
+};
+```
+
+`FromContent(item)` also delivers a `TransferItem` to a local `DropTarget::Accepts<TransferItem>()`. Use `DragSource(id).OfferContent(item)` to keep an existing typed payload private. The last `OfferContent` or `OfferFiles` replaces the external offer. An in-app drag follows typed routing only. External transfers are copies. A positive `dropped_externally` confirms host acceptance, even if the destination later fails to read the data.
+
+`ContentDropTarget::Accepts()` requests plain text and HTML. Explicit `TransferFormats` select only the named formats. Use `.image = true` for encoded pixels, `.uri = true` for a link, and `.custom_mime_types = {"application/vnd.example.selection"}` for opaque bytes. Each delivered item has at least one requested representation. Check the optionals before use. A link never triggers a network fetch. Treat external HTML, URLs and custom bytes as untrusted input.
+
+`ContentDropTarget` and `FileDropTarget` share one hit route. The deepest eligible node wins. On one node the last eligible modifier wins. For example, declare the file target last to prefer file references when the source also offers image data. The optional predicate receives provisional `ExternalDropOffer` metadata and must perform no I/O. Use `allows_multiple = false` for one logical item. A batch succeeds as a whole or fails once, with no second attempt on another target.
+
+Use `ContentDropEvents::Entered`, `Moved`, and `Exited` for hover feedback. Physical release ends hover before deferred `Dropped` or `Failed`. Both carry the original `ExternalDropEvent` coordinates. Copy values you need after the callback. Removing the target cancels delivery.
+
+Provide a paste or import action alongside dragging. Windows, macOS, Linux, iOS and Android 24+ negotiate the representations the source and destination support. Android needs a plain alternative for HTML and a readable provider grant for binary content. Android 23 keeps typed in-app drags. Web can publish text, HTML, links and browser-permitted UTF-8 custom strings in a native drag. Binary and file drag-out are unavailable on Web. Incoming PNG and JPEG files can supply image data. A page may offer only an image URL or HTML. Some browsers cannot confirm an external copy at drag end.
+
+See the [print studio example](../../examples/gestures/main.cpp) for typed poster moves with an external text offer and a separate content receiver.
+
 ## TextField
 
 `TextField` is controlled by a complete `TextEditingValue` preserving text, selection, affinity, and active IME composition:
@@ -537,14 +571,14 @@ return Button("Copy").OnClick([clipboard] {
 });
 ```
 
-Check `SupportsSynchronousText()` before calling synchronous `ReadText()`/`WriteText()` (the clipboard stops working once its owning Runtime retires). Publish multi-representation entries atomically with `WriteItem()` or `WriteItemAsync()` using `ClipboardItem` (plain text, HTML fragment, encoded image, and MIME-keyed `custom_formats`; use `ClipboardItem::FromAttributedText()` for styled text, and always include a plain-text `text` fallback when writing HTML, which Android requires):
+Check `SupportsSynchronousText()` before calling synchronous `ReadText()`/`WriteText()` (the clipboard stops working once its owning Runtime retires). Publish multi-representation entries atomically with `WriteItem()` or `WriteItemAsync()` using `TransferItem` (plain text, HTML fragment, link, encoded image, and MIME-keyed `custom_formats`; use `TransferItem::FromAttributedText()` for styled text, and always include a plain-text `text` fallback when writing HTML, which Android requires):
 
 ```cpp
-auto item = ClipboardItem::FromAttributedText(AttributedText("Selected text"));
+auto item = TransferItem::FromAttributedText(AttributedText("Selected text"));
 item.custom_formats.emplace("application/vnd.example.selection", serialized_selection);
 const bool copied = clipboard->WriteItem(std::move(item));
 ```
 
-`ReadItemAsync()` reads plain text and HTML by default (`ClipboardReadOptions` requests images or custom MIME types; `ToAttributedText()` converts HTML or falls back to plain text; `ReadTextAsync()` and `ReadImageAsync()` fetch a single kind). `WriteFiles()` and `ReadFilesAsync()` exchange ordered read-only file lists on desktop, Android (local files and readable content URIs), and iOS (local files and file URLs/provider copies); use `ClipboardItem::image` for pixel data. On Web, start `WriteItemAsync()` or async reads inside a user action in a secure context (plain text, HTML, PNG, and web-namespaced custom formats are supported; file lists are unsupported).
+`ReadItemAsync()` reads plain text and HTML by default (explicit `TransferFormats` opt into each field, including links, images and custom MIME types; `ToAttributedText()` converts HTML or falls back to plain text; `ReadTextAsync()` and `ReadImageAsync()` fetch a single kind). `WriteFiles()` and `ReadFilesAsync()` exchange ordered read-only file lists on desktop, Android (local files and readable content URIs), and iOS (local files and file URLs/provider copies); use `TransferItem::image` for pixel data. On Web, start `WriteItemAsync()` or async reads inside a user action in a secure context (plain text, HTML, PNG, and web-namespaced custom formats are supported; file lists are unsupported).
 
 Custom editors can override `TextSelectionClient::GetTextEditingActionStatus()` and `PerformTextEditingAction()` (`Handle`, `Disabled`, or `UseDefault`) to unify keyboard shortcuts and touch selection menus—wait for a successful clipboard write before deleting Cut text, and re-verify editor/selection identity after async work. See [Text Input and TextField Design](../design/text-input.md) for editing invariants and platform protocols.

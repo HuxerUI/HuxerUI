@@ -103,9 +103,28 @@ Environment(const TemporaryDirectory& temporary, std::string runtime_directory, 
 
 } // namespace
 
+TEST_CASE("Linux content drags advertise alternative representations through a single GDK provider") {
+  const detail::DragOffer offer{TransferItem{
+      .text = "title",
+      .html = "<b>title</b>",
+      .uri = Uri("https://example.org"),
+      .custom_formats = {{"application/x-test", Bytes{std::byte{1}}}},
+  }};
+  auto* provider = detail::LinuxDragProvider(offer);
+  REQUIRE(provider);
+  auto* formats = gdk_content_provider_ref_formats(provider);
+  g_object_unref(provider);
+  CHECK(gdk_content_formats_contain_gtype(formats, G_TYPE_STRING));
+  CHECK(gdk_content_formats_contain_mime_type(formats, "text/uri-list"));
+  CHECK(gdk_content_formats_contain_mime_type(formats, "text/html"));
+  CHECK(gdk_content_formats_contain_mime_type(formats, "application/x-test"));
+  CHECK_FALSE(gdk_content_formats_contain_gtype(formats, GDK_TYPE_FILE_LIST));
+  gdk_content_formats_unref(formats);
+}
+
 TEST_CASE("Linux file offers expose the original ordered paths through GDK") {
   const std::vector<File> files{File("/tmp/folder"), File("/tmp/folder/文档.txt")};
-  auto* provider = detail::LinuxDragFiles(detail::DragFiles{files});
+  auto* provider = detail::LinuxDragProvider(detail::DragOffer{files});
   REQUIRE(provider);
   GValue value = G_VALUE_INIT;
   g_value_init(&value, GDK_TYPE_FILE_LIST);

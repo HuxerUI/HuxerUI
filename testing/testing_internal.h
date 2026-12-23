@@ -10,9 +10,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include <huxerui/clipboard.h>
 #include <huxerui/app.h>
 #include <huxerui/testing/ui_test.h>
+#include <huxerui/transfer.h>
 
 namespace huxerui::detail {
 

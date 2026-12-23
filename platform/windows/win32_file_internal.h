@@ -1,11 +1,13 @@
 #pragma once
 
 #include <windows.h>
+#include <objidl.h>
 
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <huxerui/app.h>
@@ -20,18 +22,30 @@ namespace detail {
 
 class FilePickerTransport;
 
-class Win32FileDrop final {
+class Win32ExternalDrop final {
 public:
-  Win32FileDrop(HWND platform_window, UiWindow& ui_window, std::function<float()> scale);
-  ~Win32FileDrop();
-  Win32FileDrop(const Win32FileDrop&) = delete;
-  Win32FileDrop& operator=(const Win32FileDrop&) = delete;
+  Win32ExternalDrop(HWND platform_window, UiWindow& ui_window, std::function<float()> scale);
+  ~Win32ExternalDrop();
+  Win32ExternalDrop(const Win32ExternalDrop&) = delete;
+  Win32ExternalDrop& operator=(const Win32ExternalDrop&) = delete;
 
 private:
   class Target;
   HWND platform_window_;
   Target* target_;
 };
+
+struct GlobalFreeDeleter {
+  void operator()(HGLOBAL block) const noexcept { GlobalFree(block); }
+};
+using GlobalBlock = std::unique_ptr<void, GlobalFreeDeleter>;
+using Win32TransferFormats = std::vector<std::pair<UINT, GlobalBlock>>;
+
+bool EncodeWin32Transfer(const TransferItem& item, Win32TransferFormats& formats);
+
+DropFormats Win32DropFormats(IDataObject* object, ExternalDropOffer& offer);
+
+Task<IoResult<std::vector<TransferItem>>> CaptureWin32Content(IDataObject* object, const TransferFormats& formats);
 
 Bytes Win32FileList(const std::vector<File>& files);
 

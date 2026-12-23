@@ -38,7 +38,7 @@ namespace detail {
 struct AnchoredPresentation;
 struct DragSourceCapability;
 struct DropTargetCapability;
-struct FileDropTargetCapability;
+struct ExternalDropTargetCapability;
 struct PaintInterception;
 struct ViewHandleBinding;
 class GestureRecognizer;
@@ -411,7 +411,7 @@ private:
 
   virtual const detail::DropTargetCapability* GetDropTargetCapability() const noexcept;
 
-  virtual const detail::FileDropTargetCapability* GetFileDropTargetCapability() const noexcept;
+  virtual const detail::ExternalDropTargetCapability* GetExternalDropTargetCapability() const noexcept;
 
   void BindEvents(const detail::EventBindings& bindings) {
     event_bindings_ = &bindings;

@@ -2,8 +2,8 @@
 -keep class org.huxerui.HuxerUIApplication$* { *; }
 -keep class org.huxerui.HuxerUISystemTasks { *; }
 -keep class org.huxerui.HuxerUIHttpRequest { *; }
--keep class org.huxerui.HuxerUIFileDrop { *; }
--keep class org.huxerui.HuxerUIFileDrop$* { *; }
+-keep class org.huxerui.HuxerUIExternalDrop { *; }
+-keep class org.huxerui.HuxerUIExternalDrop$* { *; }
 -keep class org.huxerui.HuxerUIFilePicker { *; }
 -keep class org.huxerui.HuxerUIFilePicker$* { *; }
 -keep class org.huxerui.HuxerUIFileReference { *; }
@@ -29,7 +29,8 @@
     org.huxerui.HuxerUIFilePicker filePicker();
     private void requestTextInputKeyboard(long, boolean);
     private boolean beginFileDrag(long, java.lang.String[]);
-    private void cancelFileDrag();
+    private boolean beginContentDrag(long, byte[], byte[], java.lang.String[], byte[][]);
+    private void cancelExternalDrag();
     private static native boolean nativeLocalDrag(long, long, int, float, float, boolean);
     private java.lang.Object createTextLayout(byte[], float, float, int, byte[], int, int, int, int, int, int, byte[],
         byte[]);

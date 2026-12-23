@@ -3,14 +3,13 @@
 #include <huxerui/animation.h>
 #include <huxerui/app.h>
 #include <huxerui/bitmap.h>
-#include <huxerui/clipboard.h>
 #include <huxerui/color.h>
 #include <huxerui/data.h>
 #include <huxerui/environment.h>
 #include <huxerui/event.h>
 #include <huxerui/external_texture.h>
 #include <huxerui/file.h>
-#include <huxerui/file_drop.h>
+#include <huxerui/external_drop.h>
 #include <huxerui/geometry.h>
 #include <huxerui/gesture.h>
 #include <huxerui/http.h>
@@ -35,6 +34,7 @@
 #include <huxerui/text.h>
 #include <huxerui/text_input.h>
 #include <huxerui/theme.h>
+#include <huxerui/transfer.h>
 #include <huxerui/validation.h>
 #include <huxerui/vector.h>
 #include <huxerui/view.h>

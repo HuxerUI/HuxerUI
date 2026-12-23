@@ -1830,7 +1830,7 @@ void UiWindow::InitializeWindow(Runtime& application_runtime, ViewFactory conten
     state_->app_resources_ = application_state->resources;
     state_->text_ = std::make_unique<TextInteraction>(*state_);
     state_->pointer_ = std::make_unique<PointerInteraction>(*state_);
-    state_->file_drop_ = std::make_unique<FileDropReceiver>(*state_);
+    state_->external_drop_ = std::make_unique<ExternalDropReceiver>(*state_);
     state_->semantics_ = std::make_unique<SemanticTree>(*state_);
     const ResourceConfiguration resource_configuration =
         configuration.value_or(state_->app_resources_->Configuration());
@@ -1939,8 +1939,8 @@ void UiWindow::RetireContent() noexcept {
   }
   state_->text_layout_cache_.clear();
   state_->text_layout_cache_bytes_ = 0;
-  if (state_->file_drop_) {
-    state_->file_drop_->DisconnectFileDrop();
+  if (state_->external_drop_) {
+    state_->external_drop_->DisconnectExternalDrop();
   }
   if (state_->text_) {
     state_->text_->HideTextSelectionOverlay();
@@ -2046,25 +2046,29 @@ bool UiWindow::HasContextMenuHandler(Point position) const {
   return state_->pointer_->HasContextMenuHandler(position);
 }
 
-bool UiWindow::HandleFileDragEntered(std::uint64_t session, FileDropOffer offer, Point position) {
+bool UiWindow::HandleExternalDragEntered(std::uint64_t session, ExternalDropOffer offer, Point position,
+                                         detail::DropFormats formats) {
   ExecutionGuard execution_guard(state_->execution_);
-  return state_->file_drop_->HandleFileDragEntered(session, std::move(offer), position);
+  return state_->external_drop_->HandleExternalDragEntered(session, std::move(offer), position, std::move(formats));
 }
 
-bool UiWindow::HandleFileDragMoved(std::uint64_t session, FileDropOffer offer, Point position) {
+bool UiWindow::HandleExternalDragMoved(std::uint64_t session, ExternalDropOffer offer, Point position,
+                                       detail::DropFormats formats) {
   ExecutionGuard execution_guard(state_->execution_);
-  return state_->file_drop_->HandleFileDragMoved(session, std::move(offer), position);
+  return state_->external_drop_->HandleExternalDragMoved(session, std::move(offer), position, std::move(formats));
 }
 
-void UiWindow::HandleFileDragExited(std::uint64_t session) {
+void UiWindow::HandleExternalDragExited(std::uint64_t session) {
   ExecutionGuard execution_guard(state_->execution_);
-  state_->file_drop_->HandleFileDragExited(session);
+  state_->external_drop_->HandleExternalDragExited(session);
 }
 
-bool UiWindow::HandleFileDrop(std::uint64_t session, FileDropOffer offer, Point position,
-                             detail::FileDropPreparation prepare) {
+bool UiWindow::HandleExternalDrop(std::uint64_t session, ExternalDropOffer offer, Point position,
+                                  detail::FileDropPreparation prepare, detail::ContentDropPreparation content,
+                                  detail::DropFormats formats) {
   ExecutionGuard execution_guard(state_->execution_);
-  return state_->file_drop_->HandleFileDrop(session, std::move(offer), position, std::move(prepare));
+  return state_->external_drop_->HandleExternalDrop(session, std::move(offer), position, std::move(prepare),
+                                                    std::move(content), std::move(formats));
 }
 
 void UiWindow::BuildSemantics() {
@@ -2618,7 +2622,7 @@ const FrameCommit& UiWindow::BuildFrame(FrameInfo frame) {
       ComposeLayers();
       RefreshInteractionTree();
     }
-    state_->file_drop_->AdvanceFileDrop(frame);
+    state_->external_drop_->AdvanceExternalDrop(frame);
     state_->text_->RefreshTextInputSession();
     HUXERUI_PROFILE_NEXT(profile_stage, Semantics);
     BuildSemantics();
@@ -2742,7 +2746,7 @@ const FrameCommit& UiWindow::BuildFrame(FrameInfo frame) {
   state_->text_->RefreshTextInputSession();
   state_->pointer_->AdvancePointerRecognition(frame.timestamp);
   state_->pointer_->AdvanceDragDrop(frame);
-  state_->file_drop_->AdvanceFileDrop(frame);
+  state_->external_drop_->AdvanceExternalDrop(frame);
   // Selection re-hits use the prepared geometry above; any new auto-scroll is realized by the following frame.
   state_->text_->AdvanceTextSelectionDrag(frame);
   // A completed long press can focus a client and change its selection. Resolve it before building the shared overlay

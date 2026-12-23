@@ -19,12 +19,11 @@
 #include <vector>
 
 #include <huxerui/bitmap.h>
-#include <huxerui/clipboard.h>
 #include <huxerui/data.h>
 #include <huxerui/environment.h>
 #include <huxerui/event.h>
 #include <huxerui/file.h>
-#include <huxerui/file_drop.h>
+#include <huxerui/external_drop.h>
 #include <huxerui/layer.h>
 #include <huxerui/lifecycle.h>
 #include <huxerui/platform_registry.h>
@@ -37,6 +36,7 @@
 #include <huxerui/system_task.h>
 #include <huxerui/task.h>
 #include <huxerui/text_input.h>
+#include <huxerui/transfer.h>
 #include <huxerui/view.h>
 #include <huxerui/window.h>
 
@@ -188,7 +188,7 @@ namespace detail {
 class ApplicationService;
 class ExternalOpenController;
 class FileAccessStore;
-class FileDropReceiver;
+class ExternalDropReceiver;
 class GlobalShortcutService;
 class PointerInteraction;
 class SemanticTree;
@@ -1146,33 +1146,39 @@ public:
   /// The native host preserves ordered input and cancellation on the application thread.
   void HandlePointerEvent(const PointerEvent& event);
 
-  /// Starts native file-drag hover over this window.
+  /// Starts external drag hover over this window.
   /// @param session Nonzero session identity increasing within this UiWindow.
-  /// @param offer Provisional file formats and operation capabilities; no file payload is read yet.
+  /// @param offer Provisional representations, without reading any payload.
   /// @param position Hover location in window-local logical units.
-  /// @return Provisional Copy acceptance, not confirmation of completed asynchronous file delivery.
-  bool HandleFileDragEntered(std::uint64_t session, FileDropOffer offer, Point position);
+  /// @param formats Available file and content routes, based on metadata alone.
+  /// @return Provisional Copy acceptance, not confirmation of asynchronous delivery.
+  bool HandleExternalDragEntered(std::uint64_t session, ExternalDropOffer offer, Point position,
+                                 detail::DropFormats formats = {});
 
-  /// Updates hover for the active native file-drag session.
+  /// Updates hover for the active external drag session.
   /// @param session Identity of the current native drag; stale sessions are ignored.
-  /// @param offer Updated provisional file formats and capabilities.
+  /// @param offer Updated provisional formats and capabilities.
   /// @param position Current logical window-local hover point.
+  /// @param formats Available file and content routes.
   /// @return Whether the current target provisionally accepts Copy.
-  bool HandleFileDragMoved(std::uint64_t session, FileDropOffer offer, Point position);
+  bool HandleExternalDragMoved(std::uint64_t session, ExternalDropOffer offer, Point position,
+                               detail::DropFormats formats = {});
 
-  /// Ends matching native file-drag hover without canceling already accepted asynchronous deliveries.
+  /// Ends matching external drag hover without canceling already accepted asynchronous deliveries.
   /// @param session Session to leave; stale or unknown identities have no effect.
-  void HandleFileDragExited(std::uint64_t session);
+  void HandleExternalDragExited(std::uint64_t session);
 
-  /// Commits a native file drop and starts platform preparation for its selected target.
+  /// Commits an external drop and starts platform preparation for its selected target.
   /// @param session Current nonzero native drag identity.
   /// @param offer Formats and capabilities accepted by the target.
   /// @param position Final logical window-local drop point.
-  /// @param prepare Platform-owned preparation callback; asynchronous delivery retains only the accepted source
-  /// lifetime.
-  /// @return Whether the drop was accepted for preparation, not whether every file was subsequently received.
-  bool HandleFileDrop(std::uint64_t session, FileDropOffer offer, Point position,
-                                    detail::FileDropPreparation prepare);
+  /// @param prepare Captures file access if a file target wins.
+  /// @param content Captures the selected formats before returning a task for deferred reading.
+  /// @param formats Final representation availability. Only one producer is invoked.
+  /// @return Whether the drop was accepted for preparation, not whether every item was subsequently received.
+  bool HandleExternalDrop(std::uint64_t session, ExternalDropOffer offer, Point position,
+                          detail::FileDropPreparation prepare, detail::ContentDropPreparation content = {},
+                          detail::DropFormats formats = {});
 
   /// Checks whether HuxerUI claims a native context-menu location.
   /// @param position Logical window-local point.
@@ -1263,7 +1269,7 @@ public:
 protected:
   UiWindow();
 
-  /// Starts platform transport for an accepted cross-window or file drag on this window's application thread.
+  /// Starts platform transport for an accepted cross-window or external drag on this window's application thread.
   /// A false result leaves the original pointer sequence in charge. Keep the operation for asynchronous delivery
   /// only after accepting it. Deliver platform callbacks after the handoff returns.
   virtual bool BeginApplicationDrag(std::shared_ptr<detail::WindowDrag>) { return false; }
@@ -1498,7 +1504,7 @@ private:
   friend class ViewHandle;
   friend class WindowHandle;
   friend class detail::ApplicationService;
-  friend class detail::FileDropReceiver;
+  friend class detail::ExternalDropReceiver;
   friend class detail::PointerInteraction;
   friend class detail::RecomposeScope;
   friend class detail::SceneTransitionService;

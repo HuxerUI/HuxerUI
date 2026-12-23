@@ -7,7 +7,7 @@
 #include <optional>
 
 #include <huxerui/app.h>
-#include <huxerui/clipboard.h>
+#include <huxerui/transfer.h>
 
 namespace huxerui::detail {
 
@@ -49,9 +49,12 @@ std::optional<ApplicationActivation> DecodeAndroidApplicationActivation(
     const AndroidApplicationActivationInput& input
 );
 
-/// Retains the captured clip and resolves one item's requested representations on a worker.
-Task<IoResult<ClipboardItem>> ReadAndroidClipboardItem(JavaVM* vm, JNIEnv* environment, jobject capture,
-                                                       std::vector<std::string> types);
+/// Resolves a captured clipboard or drop item on a worker, retaining any temporary grant through the read.
+Task<IoResult<TransferItem>> ReadAndroidTransferItem(JavaVM* vm, JNIEnv* environment, jobject capture,
+                                                     std::vector<std::string> types, std::shared_ptr<void> grant = {});
+
+/// Retains a shared temporary grant until all worker reads have finished, including canceled reads.
+std::shared_ptr<void> RetainAndroidDragAccess(JavaVM* vm, JNIEnv* environment, jobject access);
 
 /// Retains the captured file list and resolves its read grants on a worker.
 Task<IoResult<std::vector<FileReference>>> ReadAndroidClipboardFiles(JavaVM* vm, JNIEnv* environment, jobject context,

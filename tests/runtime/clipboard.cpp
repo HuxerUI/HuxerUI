@@ -27,24 +27,25 @@ public:
     return write_succeeds;
   }
 
-  bool WriteItem(ClipboardItem item) override {
+  bool WriteItem(TransferItem item) override {
     written_item = std::move(item);
     return write_succeeds;
   }
 
-  Task<IoResult<ClipboardItem>> ReadItemAsync(ClipboardReadOptions options) override {
+  Task<IoResult<TransferItem>> ReadItemAsync(TransferFormats options) override {
     ++item_reads;
-    if (changed) return detail::ClipboardResult(IoResult<ClipboardItem>::Failure(detail::ClipboardChangedError()));
-    detail::ClipboardItemRead read;
-    read.RecordError(detail::ClipboardError(read_error));
-    if (options.text && item.text) read.SetText(&ClipboardItem::text, IoResult<std::string>::Success(*item.text));
-    if (options.html && item.html) read.SetText(&ClipboardItem::html, IoResult<std::string>::Success(*item.html));
+    if (changed) return detail::TransferResult(IoResult<TransferItem>::Failure(detail::ClipboardChangedError()));
+    detail::TransferItemRead read;
+    read.RecordError(detail::TransferError(read_error));
+    if (options.text && item.text) read.SetText(&TransferItem::text, IoResult<std::string>::Success(*item.text));
+    if (options.html && item.html) read.SetText(&TransferItem::html, IoResult<std::string>::Success(*item.html));
+    if (options.uri && item.uri) read.SetUri(IoResult<std::string>(item.uri->ToString()));
     for (const auto& mime : options.custom_mime_types) {
       if (const auto found = item.custom_formats.find(mime); found != item.custom_formats.end()) {
         read.SetCustom(mime, IoResult<Bytes>::Success(found->second));
       }
     }
-    return detail::ClipboardResult(std::move(read).Finish());
+    return detail::TransferResult(std::move(read).Finish());
   }
 
   bool WriteFiles(detail::ClipboardFiles files) override {
@@ -53,14 +54,14 @@ public:
   }
 
   Task<IoResult<std::vector<FileReference>>> ReadFilesAsync() override {
-    return detail::ClipboardResult(detail::ClipboardFailure<std::vector<FileReference>>(read_error));
+    return detail::TransferResult(detail::TransferFailure<std::vector<FileReference>>(read_error));
   }
 
   bool MayHaveText() const noexcept override { return text.has_value(); }
 
   std::optional<std::string> text;
-  ClipboardItem item;
-  std::optional<ClipboardItem> written_item;
+  TransferItem item;
+  std::optional<TransferItem> written_item;
   std::optional<detail::ClipboardFiles> written_files;
   int item_reads = 0;
   bool changed = false;
@@ -136,7 +137,8 @@ TEST_CASE("UnsupportedClipboardServiceReturnsUnavailableResults") {
   REQUIRE_FALSE(clipboard_service->WriteText("text"));
   std::optional<bool> result;
   clipboard_tasks.Launch(Receive(
-      clipboard_service->WriteItemAsync({.text = "text", .html = {}, .image = {}, .custom_formats = {}}), result));
+      clipboard_service->WriteItemAsync({.text = "text", .html = {}, .image = {}, .uri = {}, .custom_formats = {}}),
+      result));
   platform.RunPlatformModuleTasks();
   REQUIRE(result.has_value());
   CHECK_FALSE(*result);
@@ -247,13 +249,13 @@ TEST_CASE("Clipboard rich text preserves character ranges and falls back to plai
   const auto formatted = AttributedText::FromRanges(
       "\xF0\x9F\x98\x80 Link\n", {{{0, 2}, {.font_size = 12.5F, .font_weight = FontWeight::Bold}}},
       {{{3, 7}, Uri("https://example.test/?a=1&b=2")}});
-  auto item = ClipboardItem::FromAttributedText(formatted);
+  auto item = TransferItem::FromAttributedText(formatted);
   REQUIRE(clipboard_service->WriteItem(item));
   REQUIRE(platform_clipboard.written_item);
   CHECK(platform_clipboard.written_item->text == formatted.PlainText());
   CHECK(platform_clipboard.written_item->html == item.html);
 
-  std::optional<IoResult<ClipboardItem>> read;
+  std::optional<IoResult<TransferItem>> read;
   platform_clipboard.item = std::move(item);
   clipboard_tasks.Launch(Receive(clipboard_service->ReadItemAsync(), read));
   platform.RunPlatformModuleTasks();
@@ -263,7 +265,7 @@ TEST_CASE("Clipboard rich text preserves character ranges and falls back to plai
   REQUIRE(rich.Succeeded());
   CHECK(rich.Value() == formatted);
 
-  const ClipboardItem plain{.text = "plain", .html = "<span", .image = {}, .custom_formats = {}};
+  const TransferItem plain{.text = "plain", .html = "<span", .image = {}, .uri = {}, .custom_formats = {}};
   rich = plain.ToAttributedText();
   REQUIRE(rich.Succeeded());
   CHECK(rich.Value().PlainText() == "plain");
@@ -271,7 +273,7 @@ TEST_CASE("Clipboard rich text preserves character ranges and falls back to plai
 }
 
 TEST_CASE("Clipboard HTML preserves supported font sizes and ignores invalid sizes") {
-  const auto content = detail::ReadClipboardHtml(
+  const auto content = detail::ReadTransferHtml(
       "<span style=\"font-size:9pt\">A</span><span style=\"font-size:1e-40px\">B</span>"
       "<span style=\"font-size:1000.00001px\">C</span><span style=\"font-size:12,5px\">D</span>"
       "<span style=\"font-size:12 px\">E</span><span style=\"font-size:0x1p3px\">F</span>"
@@ -294,7 +296,7 @@ TEST_CASE("Clipboard validates typed publication before calling the platform") {
 
   CHECK_THROWS_AS(clipboard_service->WriteFiles(std::vector<File>{}), std::invalid_argument);
   CHECK_THROWS_AS(clipboard_service->WriteItem({}), std::invalid_argument);
-  ClipboardItem item;
+  TransferItem item;
   item.image.emplace();
   CHECK_THROWS_AS(clipboard_service->WriteItemAsync(item), std::invalid_argument);
   item.image.reset();
@@ -316,7 +318,7 @@ TEST_CASE("Clipboard asynchronous publication starts immediately and reports pla
   UiWindow runtime(ClipboardApp, platform);
   runtime.BuildFrame();
 
-  const ClipboardItem item{
+  const TransferItem item{
       .text = "copy",
       .html = "<b>copy</b>",
       .image = {},
@@ -345,6 +347,32 @@ TEST_CASE("Clipboard asynchronous publication starts immediately and reports pla
   CHECK_FALSE(*rejected);
 }
 
+TEST_CASE("Clipboard shares link representations with drag sources and only reads requested formats") {
+  ResetClipboardService();
+  TestClipboard clipboard;
+  TestPlatform platform;
+  platform.platform_clipboard = &clipboard;
+  UiWindow runtime(ClipboardApp, platform);
+  runtime.BuildFrame();
+  REQUIRE(clipboard_service->WriteItem({.text = "link", .uri = Uri("https://example.org")}));
+  clipboard.item = *clipboard.written_item;
+  std::optional<IoResult<TransferItem>> read;
+  clipboard_tasks.Launch(Receive(clipboard_service->ReadItemAsync(), read));
+  platform.RunPlatformModuleTasks();
+  REQUIRE(read->Succeeded());
+  CHECK(read->Value().text == "link");
+  CHECK_FALSE(read->Value().uri);
+  clipboard_tasks.Launch(Receive(clipboard_service->ReadItemAsync({.uri = true}), read));
+  platform.RunPlatformModuleTasks();
+  REQUIRE(read->Succeeded());
+  CHECK_FALSE(read->Value().text);
+  CHECK(read->Value().uri == clipboard.item.uri);
+  CHECK(detail::TransferLinks("#comment\r\nhttps://a.test\r\nhttps://b.test").size() == 2);
+  CHECK(detail::TransferLinks("https://a.test\nfile:///tmp/data").empty());
+  CHECK(detail::TransferLinks("content://example.test/path").empty());
+  CHECK_THROWS_AS(clipboard_service->ReadItemAsync({}), std::invalid_argument);
+}
+
 TEST_CASE("Clipboard returns readable representations from a single requested item", "[clipboard-item]") {
   ResetClipboardService();
   TestClipboard clipboard;
@@ -358,11 +386,13 @@ TEST_CASE("Clipboard returns readable representations from a single requested it
   clipboard.item.html = "<table><tr><td>a</td><td>b</td></tr></table>";
   clipboard.item.custom_formats.emplace("application/vnd.example.selection", custom);
   clipboard.item.custom_formats.emplace("application/vnd.example.empty", Bytes{});
-  const ClipboardReadOptions options{
+  const TransferFormats options{
+      .text = true,
+      .html = true,
       .custom_mime_types = {
           "Application/Vnd.Example.Selection", "application/vnd.example.empty", "application/vnd.example.missing"},
   };
-  std::optional<IoResult<ClipboardItem>> read;
+  std::optional<IoResult<TransferItem>> read;
   clipboard_tasks.Launch(Receive(clipboard_service->ReadItemAsync(options), read));
   platform.RunPlatformModuleTasks();
   REQUIRE(clipboard.item_reads == 1);

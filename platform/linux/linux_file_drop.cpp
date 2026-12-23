@@ -2,6 +2,7 @@
 
 #include <gtk/gtk.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <optional>
@@ -9,8 +10,9 @@
 #include <vector>
 
 #include <huxerui/app.h>
-#include <huxerui/file_drop.h>
+#include <huxerui/external_drop.h>
 
+#include "application/application_internal.h"
 #include "io/file_internal.h"
 #include "linux_file_internal.h"
 #include "linux_file_picker_internal.h"
@@ -205,8 +207,9 @@ private:
 
 } // namespace
 
-GdkContentProvider* LinuxDragFiles(const DragFiles& files) {
-  if (const auto* promises = files.Promises()) {
+GdkContentProvider* LinuxDragProvider(const DragOffer& offer) {
+  if (const auto* content = offer.Content()) return LinuxTransferProvider(*content);
+  if (const auto* promises = offer.Promises()) {
     auto writers = std::make_unique<Writers>();
     for (const auto& promise : *promises) writers->push_back(std::make_shared<FilePromiseWriter>(promise));
     auto* provider = GDK_CONTENT_PROVIDER(g_object_new(huxerui_file_provider_get_type(), nullptr));
@@ -214,7 +217,7 @@ GdkContentProvider* LinuxDragFiles(const DragFiles& files) {
                            [](gpointer value) { delete static_cast<Writers*>(value); });
     return provider;
   }
-  const auto paths = files.LocalPaths();
+  const auto paths = offer.LocalPaths();
   if (!paths) return nullptr;
   std::vector<GFile*> items;
   for (const auto& file : *paths) items.push_back(g_file_new_for_path(file.Path().c_str()));
@@ -225,10 +228,10 @@ GdkContentProvider* LinuxDragFiles(const DragFiles& files) {
   return provider;
 }
 
-struct LinuxFileDrop::Impl {
+struct LinuxExternalDrop::Impl {
   Impl(GtkWidget* target, UiWindow& owner, UiThreadDispatcher dispatch)
       : widget(GTK_WIDGET(g_object_ref(target))), ui_window(owner), dispatcher(std::move(dispatch)) {
-    controller = gtk_drop_target_async_new(gdk_content_formats_new_for_gtype(GDK_TYPE_FILE_LIST), GDK_ACTION_COPY);
+    controller = gtk_drop_target_async_new(nullptr, GDK_ACTION_COPY);
     g_signal_connect(controller, "drag-enter", G_CALLBACK(Entered), this);
     g_signal_connect(controller, "drag-motion", G_CALLBACK(Moved), this);
     g_signal_connect(controller, "drag-leave", G_CALLBACK(Left), this);
@@ -253,7 +256,7 @@ struct LinuxFileDrop::Impl {
       g_object_unref(current);
       current = nullptr;
       try {
-        ui_window.HandleFileDragExited(session);
+        ui_window.HandleExternalDragExited(session);
       } catch (...) {
       }
     }
@@ -271,8 +274,22 @@ struct LinuxFileDrop::Impl {
     self.current = GDK_DROP(g_object_ref(drop));
     ++self.session;
     try {
-      return self.ui_window.HandleFileDragEntered(self.session, {}, {static_cast<float>(x), static_cast<float>(y)})
-                 ? GDK_ACTION_COPY : static_cast<GdkDragAction>(0);
+      auto* formats = gdk_drop_get_formats(drop);
+      gsize count = 0;
+      const auto* types = gdk_content_formats_get_mime_types(formats, &count);
+      self.offer.content_types.clear();
+      for (gsize i = 0; i < count; ++i) self.offer.content_types.emplace_back(types[i]);
+      self.formats.files = gdk_content_formats_contain_gtype(formats, GDK_TYPE_FILE_LIST) ||
+                           gdk_content_formats_contain_mime_type(formats, "text/uri-list");
+      self.formats.content = [types = self.offer.content_types](const TransferFormats& requested) {
+        return std::ranges::any_of(types, [&](const auto& type) {
+          return type != "image/tiff" && MatchesTransferFormat(requested, type);
+        });
+      };
+      return self.ui_window.HandleExternalDragEntered(self.session, self.offer,
+                                                      {static_cast<float>(x), static_cast<float>(y)}, self.formats)
+                 ? GDK_ACTION_COPY
+                 : static_cast<GdkDragAction>(0);
     } catch (...) {
       self.Leave();
       return static_cast<GdkDragAction>(0);
@@ -283,8 +300,10 @@ struct LinuxFileDrop::Impl {
     auto& self = *static_cast<Impl*>(data);
     try {
       return self.current == drop && (gdk_drop_get_actions(drop) & GDK_ACTION_COPY) &&
-                     self.ui_window.HandleFileDragMoved(self.session, {}, {static_cast<float>(x), static_cast<float>(y)})
-                 ? GDK_ACTION_COPY : static_cast<GdkDragAction>(0);
+                     self.ui_window.HandleExternalDragMoved(
+                         self.session, self.offer, {static_cast<float>(x), static_cast<float>(y)}, self.formats)
+                 ? GDK_ACTION_COPY
+                 : static_cast<GdkDragAction>(0);
     } catch (...) {
       self.Leave();
       return static_cast<GdkDragAction>(0);
@@ -305,12 +324,17 @@ struct LinuxFileDrop::Impl {
       return FALSE;
     }
     try {
-      auto operation = std::make_shared<LinuxDropPreparation>(drop, self.dispatcher);
-      std::erase_if(self.pending, [](const auto& weak) { return weak.expired(); });
-      self.pending.push_back(operation);
-      const bool accepted = self.ui_window.HandleFileDrop(
-          self.session, {}, {static_cast<float>(x), static_cast<float>(y)},
-          {[operation](FileDropCompletion completion) {
+      auto formats = self.formats;
+      // GDK also advertises a file-list conversion for a list of web links.
+      if (self.offer.content_types.size() == 1 && self.offer.content_types.front() == "text/uri-list") {
+        formats.resolve = [drop](bool allow_files) { return ResolveLinuxUris(drop, allow_files); };
+      }
+      const bool accepted = self.ui_window.HandleExternalDrop(
+          self.session, self.offer, {static_cast<float>(x), static_cast<float>(y)},
+          [&self, drop](FileDropCompletion completion) {
+            auto operation = std::make_shared<LinuxDropPreparation>(drop, self.dispatcher);
+            std::erase_if(self.pending, [](const auto& weak) { return weak.expired(); });
+            self.pending.push_back(operation);
             try {
               operation->Start(std::move(completion));
             } catch (...) {
@@ -318,8 +342,9 @@ struct LinuxFileDrop::Impl {
               throw;
             }
             return [operation] { operation->Cancel(); };
-          }}
-      );
+          },
+          [drop](TransferFormats requested) { return CaptureLinuxContent(drop, std::move(requested)); },
+          std::move(formats));
       self.Leave();
       return accepted;
     } catch (...) {
@@ -333,13 +358,15 @@ struct LinuxFileDrop::Impl {
   UiWindow& ui_window;
   UiThreadDispatcher dispatcher;
   GdkDrop* current = nullptr;
+  ExternalDropOffer offer;
+  DropFormats formats;
   std::uint64_t session = 0;
   std::vector<std::weak_ptr<LinuxDropPreparation>> pending;
 };
 
-LinuxFileDrop::LinuxFileDrop(GtkWidget* widget, UiWindow& ui_window, UiThreadDispatcher dispatcher)
+LinuxExternalDrop::LinuxExternalDrop(GtkWidget* widget, UiWindow& ui_window, UiThreadDispatcher dispatcher)
     : impl_(std::make_unique<Impl>(widget, ui_window, std::move(dispatcher))) {}
 
-LinuxFileDrop::~LinuxFileDrop() = default;
+LinuxExternalDrop::~LinuxExternalDrop() = default;
 
 } // namespace huxerui::detail

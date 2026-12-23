@@ -215,7 +215,7 @@ struct InternalAccess {
 
   static const DropTargetCapability* GetDropTargetCapability(const NodeExtension& extension) noexcept;
 
-  static const FileDropTargetCapability* GetFileDropTargetCapability(const NodeExtension& extension) noexcept;
+  static const ExternalDropTargetCapability* GetExternalDropTargetCapability(const NodeExtension& extension) noexcept;
 
 #pragma endregion
 

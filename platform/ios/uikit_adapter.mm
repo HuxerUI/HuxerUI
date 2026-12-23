@@ -391,7 +391,7 @@ namespace {
 
 NSString* const clipboard_file_type = @"org.huxerui.clipboard-file";
 
-NSString* IosClipboardString(std::string_view text) {
+NSString* IosTransferString(std::string_view text) {
   return [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding];
 }
 
@@ -401,21 +401,21 @@ NSString* IosClipboardFileType(NSItemProvider* provider) {
   return [provider registeredTypeIdentifiersWithFileOptions:NSItemProviderFileOptionOpenInPlace].firstObject;
 }
 
-IoErrorCode IosClipboardError(NSError* error) {
+IoErrorCode IosTransferError(NSError* error) {
   if ([error.domain isEqualToString:NSCocoaErrorDomain] && error.code == NSFileReadNoPermissionError) {
     return IoErrorCode::PermissionDenied;
   }
   return IoErrorCode::Io;
 }
 
-Task<IoResult<Bytes>> LoadIosClipboardData(NSItemProvider* provider, NSString* type, std::size_t limit) {
+Task<IoResult<Bytes>> LoadIosTransferData(NSItemProvider* provider, NSString* type, std::size_t limit) {
   return AwaitCallback<IoResult<Bytes>>([provider, type, limit](auto complete) {
     auto receive = ^(NSData* data, NSError* error) {
       try {
         if (!data) {
-          complete.Complete(ClipboardFailure<Bytes>(IosClipboardError(error)));
+          complete.Complete(TransferFailure<Bytes>(IosTransferError(error)));
         } else if (data.length > limit) {
-          complete.Complete(ClipboardFailure<Bytes>(IoErrorCode::TooLarge));
+          complete.Complete(TransferFailure<Bytes>(IoErrorCode::TooLarge));
         } else {
           Bytes bytes(data.length);
           if (!bytes.empty()) std::memcpy(bytes.data(), data.bytes, bytes.size());
@@ -426,13 +426,19 @@ Task<IoResult<Bytes>> LoadIosClipboardData(NSItemProvider* provider, NSString* t
       }
     };
     NSProgress* progress = nil;
-    if (type == nil) {
+    if ([type isEqualToString:UTTypeURL.identifier]) {
+      progress = [provider loadObjectOfClass:NSURL.class
+                          completionHandler:^(__kindof id<NSItemProviderReading> value, NSError* error) {
+        NSURL* url = [value isKindOfClass:NSURL.class] ? (NSURL*)value : nil;
+        receive([url.absoluteString dataUsingEncoding:NSUTF8StringEncoding], error);
+      }];
+    } else if (type == nil) {
       progress = [provider loadObjectOfClass:NSString.class
                           completionHandler:^(__kindof id<NSItemProviderReading> value, NSError* error) {
         NSString* text = [value isKindOfClass:NSString.class] ? (NSString*)value : nil;
         if ([text lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > limit) {
           try {
-            complete.Complete(ClipboardFailure<Bytes>(IoErrorCode::TooLarge));
+            complete.Complete(TransferFailure<Bytes>(IoErrorCode::TooLarge));
           } catch (...) {
             complete.Fail(std::current_exception());
           }
@@ -447,67 +453,123 @@ Task<IoResult<Bytes>> LoadIosClipboardData(NSItemProvider* provider, NSString* t
   });
 }
 
-Task<IoResult<std::string>> LoadIosClipboardString(NSItemProvider* provider, NSString* type) {
-  auto result = co_await LoadIosClipboardData(provider, type, clipboard_max_text_bytes);
+Task<IoResult<std::string>> LoadIosTransferString(NSItemProvider* provider, NSString* type) {
+  auto result = co_await LoadIosTransferData(provider, type, transfer_max_text_bytes);
   if (!result.Succeeded()) co_return IoResult<std::string>::Failure(std::move(result).Error());
   const auto& bytes = result.Value();
   co_return IoResult<std::string>::Success(bytes.empty() ? std::string{} :
       std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
 }
 
-Task<IoResult<ClipboardItem>> LoadIosClipboardItem(NSItemProvider* provider, bool text, bool html, NSString* image_type,
-                                                   std::vector<std::string> custom_mime_types) {
-  ClipboardItemRead item;
-  if (text) {
-    NSString* type = [provider canLoadObjectOfClass:NSString.class] ? nil : UTTypeUTF8PlainText.identifier;
-    item.SetText(&ClipboardItem::text, co_await LoadIosClipboardString(provider, type));
+NSString* IosImageType(NSItemProvider* provider) {
+  for (NSString* type in @[UTTypePNG.identifier, UTTypeJPEG.identifier]) {
+    if ([provider hasItemConformingToTypeIdentifier:type]) return type;
   }
-  if (html) item.SetText(&ClipboardItem::html, co_await LoadIosClipboardString(provider, UTTypeHTML.identifier));
+  return nil;
+}
+
+NSDictionary<NSString*, id>* IosTransferRepresentations(const TransferItem& item) {
+  NSMutableDictionary<NSString*, id>* formats = [NSMutableDictionary dictionary];
+  if (item.text) {
+    NSString* text = IosTransferString(*item.text);
+    if (!text) return nil;
+    formats[UTTypeUTF8PlainText.identifier] = text;
+  }
+  if (item.html) formats[UTTypeHTML.identifier] = [NSData dataWithBytes:item.html->data() length:item.html->size()];
+  if (item.uri) {
+    NSURL* url = [NSURL URLWithString:IosTransferString(item.uri->ToString())];
+    if (!url) return nil;
+    formats[UTTypeURL.identifier] = url;
+  }
+  if (item.image) {
+    const auto bytes = item.image->EncodedBytes();
+    NSString* type = item.image->Format() == ImageFormat::Png ? UTTypePNG.identifier : UTTypeJPEG.identifier;
+    formats[type] = [NSData dataWithBytes:bytes.data() length:bytes.size()];
+  }
+  for (const auto& [mime, bytes] : item.custom_formats) {
+    NSString* type = IosTransferString(TransferTypeIdentifier(mime));
+    if (!type) return nil;
+    formats[type] = [NSData dataWithBytes:bytes.data() length:bytes.size()];
+  }
+  return formats;
+}
+
+} // namespace
+
+NSItemProvider* IosContentProvider(const TransferItem& item) {
+  NSDictionary<NSString*, id>* formats = IosTransferRepresentations(item);
+  if (!formats) return nil;
+  NSItemProvider* provider = [[NSItemProvider alloc] init];
+  for (NSString* type in formats) {
+    id value = formats[type];
+    if ([value isKindOfClass:NSData.class]) {
+      [provider registerDataRepresentationForTypeIdentifier:type visibility:NSItemProviderRepresentationVisibilityAll
+          loadHandler:^NSProgress*(void (^complete)(NSData*, NSError*)) {
+            complete(value, nil);
+            return nil;
+          }];
+    } else {
+      [provider registerObject:value visibility:NSItemProviderRepresentationVisibilityAll];
+    }
+  }
+  return provider;
+}
+
+bool IosItemMatches(NSItemProvider* provider, const TransferFormats& options) {
+  return (options.text && ([provider canLoadObjectOfClass:NSString.class] ||
+          [provider hasItemConformingToTypeIdentifier:UTTypeUTF8PlainText.identifier])) ||
+         (options.html && [provider hasItemConformingToTypeIdentifier:UTTypeHTML.identifier]) ||
+         (options.image && IosImageType(provider)) ||
+         (options.uri && [provider canLoadObjectOfClass:NSURL.class] &&
+          ![provider hasItemConformingToTypeIdentifier:UTTypeFileURL.identifier]) ||
+         std::ranges::any_of(options.custom_mime_types, [&](const auto& mime) {
+           return [provider.registeredTypeIdentifiers containsObject:IosTransferString(TransferTypeIdentifier(mime))];
+         });
+}
+
+Task<IoResult<TransferItem>> ReadIosTransferItem(NSItemProvider* provider, TransferFormats options) {
+  NSString* image_type = options.image ? IosImageType(provider) : nil;
+  TransferItemRead item;
+  if (options.text && ([provider canLoadObjectOfClass:NSString.class] ||
+      [provider hasItemConformingToTypeIdentifier:UTTypeUTF8PlainText.identifier])) {
+    NSString* type = [provider canLoadObjectOfClass:NSString.class] ? nil : UTTypeUTF8PlainText.identifier;
+    item.SetText(&TransferItem::text, co_await LoadIosTransferString(provider, type));
+  }
+  if (options.uri && [provider canLoadObjectOfClass:NSURL.class]) {
+    item.SetUri(co_await LoadIosTransferString(provider, UTTypeURL.identifier));
+  }
+  if (options.html && [provider hasItemConformingToTypeIdentifier:UTTypeHTML.identifier]) {
+    item.SetText(&TransferItem::html, co_await LoadIosTransferString(provider, UTTypeHTML.identifier));
+  }
   if (image_type) {
-    auto bytes = co_await LoadIosClipboardData(provider, image_type, clipboard_max_image_bytes);
-    if (bytes.Succeeded()) item.SetImage(ClipboardImage(std::move(bytes).Value()));
+    auto bytes = co_await LoadIosTransferData(provider, image_type, transfer_max_image_bytes);
+    if (bytes.Succeeded()) item.SetImage(TransferImage(std::move(bytes).Value()));
     else item.RecordError(std::move(bytes).Error());
   }
-  for (const auto& mime : custom_mime_types) {
-    NSString* type = IosClipboardString(ClipboardTypeIdentifier(mime));
-    item.SetCustom(mime, co_await LoadIosClipboardData(provider, type, item.RemainingCustomBytes()));
+  for (const auto& mime : options.custom_mime_types) {
+    NSString* type = IosTransferString(TransferTypeIdentifier(mime));
+    if (![provider.registeredTypeIdentifiers containsObject:type]) continue;
+    item.SetCustom(mime, co_await LoadIosTransferData(provider, type, item.RemainingCustomBytes()));
   }
   co_return std::move(item).Finish();
 }
 
-Task<IoResult<ClipboardItem>> ReadIosClipboardItem(UIPasteboard* pasteboard, const ClipboardReadOptions& options) {
-  if (!pasteboard) return ClipboardResult(ClipboardFailure(IoErrorCode::Unsupported));
+namespace {
+
+Task<IoResult<TransferItem>> ReadIosClipboardItem(UIPasteboard* pasteboard, const TransferFormats& options) {
+  if (!pasteboard) return TransferResult(TransferFailure(IoErrorCode::Unsupported));
   NSArray<NSItemProvider*>* providers = pasteboard.itemProviders;
   if (providers.count == 0) {
     const auto code = pasteboard.numberOfItems == 0 ? IoErrorCode::NotFound : IoErrorCode::PermissionDenied;
-    return ClipboardResult(ClipboardFailure(code));
+    return TransferResult(TransferFailure(code));
   }
   bool unsupported_image = false;
   for (NSItemProvider* provider in providers) {
     if (IosClipboardFileType(provider) != nil) continue;
-    const bool html = options.html && [provider hasItemConformingToTypeIdentifier:UTTypeHTML.identifier];
-    const bool text = options.text && ([provider canLoadObjectOfClass:NSString.class] ||
-        [provider hasItemConformingToTypeIdentifier:UTTypeUTF8PlainText.identifier]);
-    NSString* image_type = nil;
-    if (options.image) {
-      for (NSString* type in @[UTTypePNG.identifier, UTTypeJPEG.identifier]) {
-        if (![provider hasItemConformingToTypeIdentifier:type]) continue;
-        image_type = type;
-        break;
-      }
-      unsupported_image |= [provider hasItemConformingToTypeIdentifier:UTTypeImage.identifier];
-    }
-    std::vector<std::string> custom_mime_types;
-    for (const auto& mime : options.custom_mime_types) {
-      NSString* type = IosClipboardString(ClipboardTypeIdentifier(mime));
-      if ([provider.registeredTypeIdentifiers containsObject:type]) custom_mime_types.push_back(mime);
-    }
-    // A retained item provider keeps all loads bound to the selected pasteboard item.
-    if (text || html || image_type || !custom_mime_types.empty()) {
-      return LoadIosClipboardItem(provider, text, html, image_type, std::move(custom_mime_types));
-    }
+    if (IosItemMatches(provider, options)) return ReadIosTransferItem(provider, options);
+    unsupported_image |= options.image && [provider hasItemConformingToTypeIdentifier:UTTypeImage.identifier];
   }
-  return ClipboardResult(ClipboardFailure(unsupported_image ? IoErrorCode::Unsupported : IoErrorCode::NotFound));
+  return TransferResult(TransferFailure(unsupported_image ? IoErrorCode::Unsupported : IoErrorCode::NotFound));
 }
 
 Task<IoResult<FileReference>> LoadIosClipboardFile(NSItemProvider* provider) {
@@ -516,7 +578,7 @@ Task<IoResult<FileReference>> LoadIosClipboardFile(NSItemProvider* provider) {
       try {
         if (!url.isFileURL || error != nil) {
           complete.Complete(IoResult<FileReference>::Failure(
-              {IosClipboardError(error), "HuxerUI could not read the iOS clipboard file"}));
+              {IosTransferError(error), "HuxerUI could not read the iOS clipboard file"}));
           return;
         }
         // Provider-owned copies may expire as soon as this callback returns.
@@ -560,21 +622,21 @@ Task<IoResult<IosClipboardFiles>> LoadIosClipboardFiles(NSArray<NSItemProvider*>
 }
 
 Task<IoResult<IosClipboardFiles>> ReadIosClipboardFiles(UIPasteboard* pasteboard) {
-  if (!pasteboard) return ClipboardResult(ClipboardFailure<IosClipboardFiles>(IoErrorCode::Unsupported));
+  if (!pasteboard) return TransferResult(TransferFailure<IosClipboardFiles>(IoErrorCode::Unsupported));
   NSArray<NSItemProvider*>* providers = pasteboard.itemProviders;
   if (providers.count == 0) {
     const auto code = pasteboard.numberOfItems == 0 ? IoErrorCode::NotFound : IoErrorCode::PermissionDenied;
-    return ClipboardResult(ClipboardFailure<IosClipboardFiles>(code));
+    return TransferResult(TransferFailure<IosClipboardFiles>(code));
   }
   NSMutableArray<NSItemProvider*>* files = [NSMutableArray array];
   for (NSItemProvider* provider in providers) {
     if (IosClipboardFileType(provider) == nil) continue;
     if (files.count == clipboard_max_files) {
-      return ClipboardResult(ClipboardFailure<IosClipboardFiles>(IoErrorCode::TooLarge));
+      return TransferResult(TransferFailure<IosClipboardFiles>(IoErrorCode::TooLarge));
     }
     [files addObject:provider];
   }
-  if (files.count == 0) return ClipboardResult(ClipboardFailure<IosClipboardFiles>(IoErrorCode::NotFound));
+  if (files.count == 0) return TransferResult(TransferFailure<IosClipboardFiles>(IoErrorCode::NotFound));
   return LoadIosClipboardFiles(files);
 }
 
@@ -584,7 +646,7 @@ bool WriteIosClipboardFiles(UIPasteboard* pasteboard, const ClipboardFiles& cont
   const auto* references = std::get_if<std::vector<FileReference>>(&content);
   NSMutableArray<NSItemProvider*>* providers = [NSMutableArray arrayWithCapacity:paths->size()];
   for (std::size_t index = 0; index < paths->size(); ++index) {
-    NSString* path = IosClipboardString((*paths)[index].Path());
+    NSString* path = IosTransferString((*paths)[index].Path());
     if (path == nil) return false;
     NSURL* url = [NSURL fileURLWithPath:path];
     NSNumber* regular = nil;
@@ -776,31 +838,16 @@ public:
   }
 
 private:
-  bool WriteItem(ClipboardItem item) override {
+  bool WriteItem(TransferItem item) override {
     UIPasteboard* pasteboard = UIPasteboard.generalPasteboard;
     if (!pasteboard) return false;
-    NSMutableDictionary<NSString*, id>* formats = [NSMutableDictionary dictionary];
-    if (item.text) {
-      NSString* text = IosClipboardString(*item.text);
-      if (!text) return false;
-      formats[UTTypeUTF8PlainText.identifier] = text;
-    }
-    if (item.html) formats[UTTypeHTML.identifier] = [NSData dataWithBytes:item.html->data() length:item.html->size()];
-    if (item.image) {
-      const auto bytes = item.image->EncodedBytes();
-      NSString* type = item.image->Format() == ImageFormat::Png ? UTTypePNG.identifier : UTTypeJPEG.identifier;
-      formats[type] = [NSData dataWithBytes:bytes.data() length:bytes.size()];
-    }
-    for (const auto& [mime, bytes] : item.custom_formats) {
-      NSString* type = IosClipboardString(ClipboardTypeIdentifier(mime));
-      if (!type) return false;
-      formats[type] = [NSData dataWithBytes:bytes.data() length:bytes.size()];
-    }
+    NSDictionary<NSString*, id>* formats = IosTransferRepresentations(item);
+    if (!formats) return false;
     pasteboard.items = @[formats];
     return true;
   }
 
-  Task<IoResult<ClipboardItem>> ReadItemAsync(ClipboardReadOptions options) override {
+  Task<IoResult<TransferItem>> ReadItemAsync(TransferFormats options) override {
     return ReadIosClipboardItem(UIPasteboard.generalPasteboard, options);
   }
 
@@ -858,7 +905,7 @@ public:
              const std::shared_ptr<WindowService>& service) {
     keyboard_avoidance_ = options.keyboard_avoidance;
     window_ = [[UIWindow alloc] initWithWindowScene:scene];
-    scene.title = IosClipboardString(options.title);
+    scene.title = IosTransferString(options.title);
     view_controller_ = [[HuxerUIIOSViewController alloc] init];
     view_controller_->huxeruiPlatformWindow = this;
     presentation_ = [[HUXPresentationCoordinator alloc] initWithOwner:view_controller_];
@@ -1580,7 +1627,7 @@ UIViewController* GetUIKitViewController(UiWindow& ui_window) {
     scroll.cancelsTouchesInView = NO;
     [self addGestureRecognizer:scroll];
   }
-  huxerui::detail::InstallIosFileDrop(self);
+  huxerui::detail::InstallIosExternalDrop(self);
   return self;
 }
 

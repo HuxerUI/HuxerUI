@@ -10,9 +10,11 @@
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
+#include <variant>
 
-#include <huxerui/file_drop.h>
+#include <huxerui/external_drop.h>
 
+#include "application/application_internal.h"
 #include "gesture_internal.h"
 #include "io/file_internal.h"
 
@@ -42,7 +44,7 @@ File CreateExportDirectory(const File& root) {
 
 } // namespace
 
-std::optional<std::vector<File>> DragFiles::LocalPaths() const {
+std::optional<std::vector<File>> DragOffer::LocalPaths() const {
   if (const auto* paths = std::get_if<std::vector<File>>(&entries)) return *paths;
   const auto* references = std::get_if<std::vector<FileReference>>(&entries);
   if (!references) return std::nullopt;
@@ -103,18 +105,22 @@ void FilePromiseWriter::Request(Completion completion, std::optional<File> desti
   }
 }
 
-struct FileDropTargetCapability {
-  FileDropOptions options;
-  std::function<bool(const FileDropOffer&)> predicate;
+using DropOptions = std::variant<FileDropOptions, ContentDropOptions>;
+
+struct ExternalDropTargetCapability {
+  DropOptions options;
+  std::function<bool(const ExternalDropOffer&)> predicate;
 };
 
-class FileDropTargetExtension final : public NodeExtension {
+class ExternalDropTargetExtension final : public NodeExtension {
 public:
-  FileDropTargetExtension(huxerui::ViewNode& node, const FileDropTarget& target) {
+  template <class Target>
+  ExternalDropTargetExtension(huxerui::ViewNode& node, const Target& target) {
     Update(node, target);
   }
 
-  void Update(huxerui::ViewNode&, const FileDropTarget& target) {
+  template <class Target>
+  void Update(huxerui::ViewNode&, const Target& target) {
     capability_ = {target.options_, target.predicate_};
   }
 
@@ -123,11 +129,11 @@ public:
   }
 
 private:
-  const FileDropTargetCapability* GetFileDropTargetCapability() const noexcept override {
+  const ExternalDropTargetCapability* GetExternalDropTargetCapability() const noexcept override {
     return &capability_;
   }
 
-  FileDropTargetCapability capability_;
+  ExternalDropTargetCapability capability_;
 };
 
 namespace {
@@ -165,9 +171,35 @@ bool MatchesFile(const FileDropOptions& options, const FileReference& file) {
          (file.ContentType() && MatchesContentType(options.content_types, *file.ContentType()));
 }
 
-bool AcceptsFileDropOffer(const FileDropOptions& options, const FileDropOffer& offer) {
+bool AcceptsExternalDropOffer(const DropOptions& options, const ExternalDropOffer& offer, const DropFormats& formats) {
   // An aggregate MIME list cannot prove every item matches, or identify a filename suffix fallback.
-  return !offer.item_count || (*offer.item_count > 0 && (options.allows_multiple || *offer.item_count == 1));
+  if (offer.item_count && *offer.item_count == 0) return false;
+  const bool multiple = offer.item_count && *offer.item_count > 1;
+  if (const auto* files = std::get_if<FileDropOptions>(&options)) {
+    return formats.files && (!multiple || files->allows_multiple);
+  }
+  const auto& content = std::get<ContentDropOptions>(options);
+  return (!multiple || content.allows_multiple) && formats.content && formats.content(content.formats);
+}
+
+std::optional<IoError> ValidateDroppedContent(const ContentDropOptions& options, std::vector<TransferItem>& items) {
+  const auto& formats = options.formats;
+  if (items.empty() || (!options.allows_multiple && items.size() != 1)) {
+    return IoError{IoErrorCode::Unsupported, "HuxerUI content drop contains a disallowed number of items"};
+  }
+  for (auto& item : items) {
+    if (!formats.text) item.text.reset();
+    if (!formats.html) item.html.reset();
+    if (!formats.image) item.image.reset();
+    if (!formats.uri) item.uri.reset();
+    std::erase_if(item.custom_formats, [&](const auto& entry) {
+      return std::ranges::find(formats.custom_mime_types, entry.first) == formats.custom_mime_types.end();
+    });
+    if (!item.text && !item.html && !item.image && !item.uri && item.custom_formats.empty()) {
+      return IoError{IoErrorCode::Unsupported, "HuxerUI dropped item has no requested representation"};
+    }
+  }
+  return std::nullopt;
 }
 
 std::optional<IoError> ValidateDroppedFiles(const FileDropOptions& options, const std::vector<FileReference>& files) {
@@ -191,21 +223,32 @@ std::optional<IoError> ValidateDroppedFiles(const FileDropOptions& options, cons
   return std::nullopt;
 }
 
-struct FileDropTargetMatch {
+Task<DropResult> ReadContent(Task<IoResult<std::vector<TransferItem>>> read) {
+  co_return co_await std::move(read);
+}
+
+struct ExternalDropTargetMatch {
   NodeExtensionHandle extension;
-  FileDropEvent event;
+  ExternalDropEvent event;
+  bool content;
 };
 
-struct FileDropHover {
+struct ExternalDropHover {
   std::uint64_t session = 0;
-  FileDropOffer offer;
+  ExternalDropOffer offer;
   Point position;
-  std::optional<FileDropTargetMatch> target{};
+  DropFormats formats;
+  std::optional<ExternalDropTargetMatch> target{};
+  std::optional<ExternalDropTargetMatch> alternate{};
 };
 
-struct PendingFileDrop {
-  FileDropTargetMatch target;
-  FileDropOptions options;
+struct DropSelection {
+  ExternalDropTargetMatch target;
+  DropOptions options;
+};
+
+struct PendingExternalDrop : DropSelection {
+  std::optional<DropSelection> alternate;
   std::atomic<bool> completed = false;
   std::atomic<bool> canceled = false;
   std::function<void()> cancellation;
@@ -224,12 +267,12 @@ struct PendingFileDrop {
 
 } // namespace
 
-struct FileDropReceiver::State {
-  FileDropReceiver* receiver = nullptr;
+struct ExternalDropReceiver::State {
+  ExternalDropReceiver* receiver = nullptr;
   std::uint64_t last_session = 0;
   std::uint64_t next_operation = 1;
-  std::optional<FileDropHover> hover;
-  std::unordered_map<std::uint64_t, std::shared_ptr<PendingFileDrop>> pending;
+  std::optional<ExternalDropHover> hover;
+  std::unordered_map<std::uint64_t, std::shared_ptr<PendingExternalDrop>> pending;
 };
 
 } // namespace huxerui::detail
@@ -237,11 +280,11 @@ struct FileDropReceiver::State {
 namespace huxerui {
 using namespace detail;
 
-const detail::FileDropTargetCapability* NodeExtension::GetFileDropTargetCapability() const noexcept {
+const detail::ExternalDropTargetCapability* NodeExtension::GetExternalDropTargetCapability() const noexcept {
   return nullptr;
 }
 
-FileDropTarget::FileDropTarget(FileDropOptions options, std::function<bool(const FileDropOffer&)> predicate)
+FileDropTarget::FileDropTarget(FileDropOptions options, std::function<bool(const ExternalDropOffer&)> predicate)
     : options_(std::move(options)), predicate_(std::move(predicate)) {
   if (options_.entry_type && options_.entry_type != FileType::File && options_.entry_type != FileType::Directory) {
     throw std::invalid_argument("HuxerUI file drop entry type must be File or Directory");
@@ -256,18 +299,34 @@ FileDropTarget::FileDropTarget(FileDropOptions options, std::function<bool(const
 }
 
 FileDropTarget FileDropTarget::Accepts(FileDropOptions options) {
-  return FileDropTarget(std::move(options), [](const FileDropOffer&) { return true; });
+  return FileDropTarget(std::move(options), [](const ExternalDropOffer&) { return true; });
 }
 
 const detail::ModifierDescriptor& FileDropTarget::Descriptor() {
-  return detail::ModifierDescriptorFor<FileDropTarget, detail::FileDropTargetExtension>();
+  return detail::ModifierDescriptorFor<FileDropTarget, detail::ExternalDropTargetExtension>();
 }
 
-detail::FileDropReceiver::~FileDropReceiver() {
-  DisconnectFileDrop();
+ContentDropTarget::ContentDropTarget(ContentDropOptions options,
+                                     std::function<bool(const ExternalDropOffer&)> predicate)
+    : options_(std::move(options)), predicate_(std::move(predicate)) {
+  NormalizeTransferFormats(options_.formats);
+  if (!predicate_) throw std::invalid_argument("HuxerUI content drop predicate must not be empty");
 }
 
-bool detail::FileDropReceiver::HandleFileDragEntered(std::uint64_t session, FileDropOffer offer, Point position) {
+ContentDropTarget ContentDropTarget::Accepts(ContentDropOptions options) {
+  return ContentDropTarget(std::move(options), [](const ExternalDropOffer&) { return true; });
+}
+
+const detail::ModifierDescriptor& ContentDropTarget::Descriptor() {
+  return detail::ModifierDescriptorFor<ContentDropTarget, detail::ExternalDropTargetExtension>();
+}
+
+detail::ExternalDropReceiver::~ExternalDropReceiver() {
+  DisconnectExternalDrop();
+}
+
+bool detail::ExternalDropReceiver::HandleExternalDragEntered(std::uint64_t session, ExternalDropOffer offer,
+                                                             Point position, detail::DropFormats formats) {
   if (!state_) {
     state_ = std::make_shared<State>();
     state_->receiver = this;
@@ -277,16 +336,16 @@ bool detail::FileDropReceiver::HandleFileDragEntered(std::uint64_t session, File
     return false;
   }
   if (drop.hover) {
-    HandleFileDragExited(drop.hover->session);
+    HandleExternalDragExited(drop.hover->session);
   }
   drop.last_session = session;
-  drop.hover = FileDropHover{session, std::move(offer), position};
+  drop.hover = ExternalDropHover{session, std::move(offer), position, std::move(formats)};
   try {
-    RefreshFileDropTarget(false);
+    RefreshExternalDropTarget(false);
   } catch (...) {
     const auto error = std::current_exception();
     try {
-      HandleFileDragExited(session);
+      HandleExternalDragExited(session);
     } catch (...) {
     }
     std::rethrow_exception(error);
@@ -298,19 +357,21 @@ bool detail::FileDropReceiver::HandleFileDragEntered(std::uint64_t session, File
   return false;
 }
 
-bool detail::FileDropReceiver::HandleFileDragMoved(std::uint64_t session, FileDropOffer offer, Point position) {
+bool detail::ExternalDropReceiver::HandleExternalDragMoved(std::uint64_t session, ExternalDropOffer offer,
+                                                           Point position, detail::DropFormats formats) {
   const auto drop = state_;
   if (!drop || !drop->hover || drop->hover->session != session) {
     return false;
   }
   drop->hover->offer = std::move(offer);
   drop->hover->position = position;
+  drop->hover->formats = std::move(formats);
   try {
-    RefreshFileDropTarget(true);
+    RefreshExternalDropTarget(true);
   } catch (...) {
     const auto error = std::current_exception();
     try {
-      HandleFileDragExited(session);
+      HandleExternalDragExited(session);
     } catch (...) {
     }
     std::rethrow_exception(error);
@@ -322,7 +383,7 @@ bool detail::FileDropReceiver::HandleFileDragMoved(std::uint64_t session, FileDr
   return false;
 }
 
-void detail::FileDropReceiver::HandleFileDragExited(std::uint64_t session) {
+void detail::ExternalDropReceiver::HandleExternalDragExited(std::uint64_t session) {
   const auto drop = state_;
   if (!drop || !drop->hover || drop->hover->session != session) {
     return;
@@ -333,26 +394,33 @@ void detail::FileDropReceiver::HandleFileDragExited(std::uint64_t session) {
       FindExtension(*runtime_state_.mounted_root_, previous.target->extension)) {
     if (auto* node = FindNode(*runtime_state_.mounted_root_, previous.target->extension.node_identity)) {
       const auto bindings = node->event_bindings;
-      EmitEvent<FileDropEvents::Exited>(bindings, previous.offer, previous.target->event);
+      if (previous.target->content)
+        EmitEvent<ContentDropEvents::Exited>(bindings, previous.offer, previous.target->event);
+      else EmitEvent<FileDropEvents::Exited>(bindings, previous.offer, previous.target->event);
     }
   }
 }
 
-void detail::FileDropReceiver::RefreshFileDropTarget(bool emit_moved) {
+void detail::ExternalDropReceiver::RefreshExternalDropTarget(bool emit_moved) {
   const auto drop = state_;
   if (!drop || !drop->hover) {
     return;
   }
   const auto session = drop->hover->session;
   const auto offer = drop->hover->offer;
+  const auto formats = drop->hover->formats;
   const auto position = drop->hover->position;
   const auto previous = drop->hover->target;
-  std::optional<FileDropTargetMatch> next;
+  std::optional<ExternalDropTargetMatch> next;
+  std::optional<ExternalDropTargetMatch> alternate;
+  // Only an ambiguous URI list needs a candidate of each kind. Freeze both before ending hover so a
+  // delayed read cannot switch to a target that appeared after release.
+  const auto selected = [&] { return next && (!formats.resolve || alternate); };
   std::vector<detail::MountedNode*> route;
   if (std::isfinite(position.x) && std::isfinite(position.y) && runtime_state_.mounted_root_ &&
       !runtime_state_.owner_.HitTestPlatformView(position) &&
       BuildPointerRoute(*runtime_state_.mounted_root_, position, route)) {
-    for (auto node = route.rbegin(); node != route.rend() && !next; ++node) {
+    for (auto node = route.rbegin(); node != route.rend() && !selected(); ++node) {
       if (!(*node)->interaction.enabled) {
         continue;
       }
@@ -362,10 +430,15 @@ void detail::FileDropReceiver::RefreshFileDropTarget(bool emit_moved) {
       }
       for (std::size_t index = (*node)->extensions.size(); index > 0; --index) {
         const auto& entry = (*node)->extensions[index - 1];
-        const auto* capability = entry.extension ? InternalAccess::GetFileDropTargetCapability(*entry.extension) : nullptr;
-        if (capability && AcceptsFileDropOffer(capability->options, offer) && capability->predicate(offer)) {
-          next = FileDropTargetMatch{{(*node)->identity, index - 1, entry.descriptor}, {*local, position}};
-          break;
+        const auto* capability =
+            entry.extension ? InternalAccess::GetExternalDropTargetCapability(*entry.extension) : nullptr;
+        if (!capability) continue;
+        const bool content = std::holds_alternative<ContentDropOptions>(capability->options);
+        if (next && next->content == content) continue;
+        if (AcceptsExternalDropOffer(capability->options, offer, formats) && capability->predicate(offer)) {
+          (next ? alternate : next) =
+              ExternalDropTargetMatch{{(*node)->identity, index - 1, entry.descriptor}, {*local, position}, content};
+          if (selected()) break;
         }
       }
     }
@@ -374,6 +447,7 @@ void detail::FileDropReceiver::RefreshFileDropTarget(bool emit_moved) {
     return;
   }
   const bool same = previous && next && previous->extension == next->extension;
+  drop->hover->alternate = alternate;
   drop->hover->target = same ? next : std::nullopt;
   if (previous && !same && runtime_state_.mounted_root_ &&
       FindExtension(*runtime_state_.mounted_root_, previous->extension)) {
@@ -382,7 +456,8 @@ void detail::FileDropReceiver::RefreshFileDropTarget(bool emit_moved) {
       event.window_position = position;
       event.position = node->WindowToLocal(position).value_or(event.position);
       const auto bindings = node->event_bindings;
-      EmitEvent<FileDropEvents::Exited>(bindings, offer, event);
+      if (previous->content) EmitEvent<ContentDropEvents::Exited>(bindings, offer, event);
+      else EmitEvent<FileDropEvents::Exited>(bindings, offer, event);
     }
   }
   if (!next || !drop->hover || drop->hover->session != session || !runtime_state_.mounted_root_ ||
@@ -396,37 +471,50 @@ void detail::FileDropReceiver::RefreshFileDropTarget(bool emit_moved) {
   drop->hover->target = next;
   const auto bindings = node->event_bindings;
   if (!same) {
-    EmitEvent<FileDropEvents::Entered>(bindings, offer, next->event);
+    if (next->content) EmitEvent<ContentDropEvents::Entered>(bindings, offer, next->event);
+    else EmitEvent<FileDropEvents::Entered>(bindings, offer, next->event);
   } else if (emit_moved || previous->event != next->event) {
-    EmitEvent<FileDropEvents::Moved>(bindings, offer, next->event);
+    if (next->content) EmitEvent<ContentDropEvents::Moved>(bindings, offer, next->event);
+    else EmitEvent<FileDropEvents::Moved>(bindings, offer, next->event);
   }
 }
 
-bool detail::FileDropReceiver::HandleFileDrop(
-    std::uint64_t session, FileDropOffer offer, Point position, FileDropPreparation prepare
-) {
+bool detail::ExternalDropReceiver::HandleExternalDrop(std::uint64_t session, ExternalDropOffer offer, Point position,
+                                                      detail::FileDropPreparation prepare,
+                                                      detail::ContentDropPreparation content,
+                                                      detail::DropFormats formats) {
   const auto drop = state_;
   if (!drop || !drop->hover || drop->hover->session != session) {
     return false;
   }
-  if (!prepare || !HandleFileDragMoved(session, std::move(offer), position)) {
-    HandleFileDragExited(session);
+  formats.files = formats.files && bool(prepare);
+  if (!content) formats.content = {};
+  if (!HandleExternalDragMoved(session, std::move(offer), position, std::move(formats))) {
+    HandleExternalDragExited(session);
     return false;
   }
   const auto target = *drop->hover->target;
   const auto* extension = FindExtension(*runtime_state_.mounted_root_, target.extension);
-  const auto* capability = extension ? InternalAccess::GetFileDropTargetCapability(*extension) : nullptr;
+  const auto* capability = extension ? InternalAccess::GetExternalDropTargetCapability(*extension) : nullptr;
   if (!capability) {
-    HandleFileDragExited(session);
+    HandleExternalDragExited(session);
     return false;
   }
-  auto pending = std::make_shared<PendingFileDrop>();
+  auto pending = std::make_shared<PendingExternalDrop>();
   pending->target = target;
   pending->options = capability->options;
+  auto resolve = std::move(drop->hover->formats.resolve);
+  if (const auto& other = drop->hover->alternate) {
+    if (const auto* alternate = FindExtension(*runtime_state_.mounted_root_, other->extension)) {
+      if (const auto* candidate = InternalAccess::GetExternalDropTargetCapability(*alternate)) {
+        pending->alternate = DropSelection{*other, candidate->options};
+      }
+    }
+  }
   const auto operation = drop->next_operation++;
   drop->pending.emplace(operation, pending);
   try {
-    HandleFileDragExited(session);
+    HandleExternalDragExited(session);
   } catch (...) {
     drop->pending.erase(operation);
     pending->Cancel();
@@ -439,14 +527,14 @@ bool detail::FileDropReceiver::HandleFileDrop(
     return false;
   }
   const std::weak_ptr<State> weak_drop = drop;
-  const std::weak_ptr<PendingFileDrop> weak_pending = pending;
+  const std::weak_ptr<PendingExternalDrop> weak_pending = pending;
   const auto dispatcher = runtime_state_.application_->Dispatcher();
   if (!dispatcher) {
     drop->pending.erase(operation);
     pending->Cancel();
     return false;
   }
-  const FileDropCompletion completion = [weak_drop, weak_pending, dispatcher, operation](auto result) {
+  const auto completion = [weak_drop, weak_pending, dispatcher, operation](auto result) {
     const auto active = weak_pending.lock();
     if (!active || active->canceled || active->completed.exchange(true)) {
       return;
@@ -457,22 +545,39 @@ bool detail::FileDropReceiver::HandleFileDrop(
       if (!active || active->canceled || !owner || !owner->receiver) {
         return;
       }
-      owner->receiver->FinishFileDrop(operation, std::move(result));
+      owner->receiver->FinishExternalDrop(operation, std::move(result));
     });
   };
   try {
-    pending->cancellation = prepare(completion);
+    if (resolve || target.content) {
+      // Capture short-lived host data now. Only the owned read operation may outlive the drop callback.
+      auto read = resolve ? resolve(!target.content || pending->alternate.has_value())
+                          : ReadContent(content(std::get<ContentDropOptions>(pending->options).formats));
+      auto task = UseApplicationTaskScope().Launch([read = std::move(read), completion]() mutable -> Task<void> {
+        try {
+          completion(co_await std::move(read));
+        } catch (...) {
+          completion(IoResult<std::vector<TransferItem>>(IoError{IoErrorCode::Io, "HuxerUI content read failed"}));
+        }
+      });
+      pending->cancellation = [task] { task.Cancel(); };
+    } else {
+      pending->cancellation = prepare(completion);
+    }
     if (pending->canceled) {
       pending->Cancel();
     }
   } catch (...) {
-    completion(IoResult<std::vector<FileReference>>(
-        IoError{IoErrorCode::Io, "HuxerUI could not prepare the dropped files"}));
+    if (target.content) {
+      completion(IoResult<std::vector<TransferItem>>(IoError{IoErrorCode::Io, "HuxerUI content capture failed"}));
+    } else {
+      completion(IoResult<std::vector<FileReference>>(IoError{IoErrorCode::Io, "HuxerUI file capture failed"}));
+    }
   }
   return true;
 }
 
-void detail::FileDropReceiver::FinishFileDrop(std::uint64_t operation, IoResult<std::vector<FileReference>> result) {
+void detail::ExternalDropReceiver::FinishExternalDrop(std::uint64_t operation, DropResult result) {
   const auto drop = state_;
   if (!drop) {
     return;
@@ -484,6 +589,13 @@ void detail::FileDropReceiver::FinishFileDrop(std::uint64_t operation, IoResult<
   const auto pending = found->second;
   drop->pending.erase(found);
   pending->cancellation = {};
+  // A successful disambiguation can select only a frozen candidate. Failed reads never change targets.
+  const bool content_result = std::holds_alternative<IoResult<std::vector<TransferItem>>>(result);
+  const bool success = std::visit([](const auto& value) { return value.Succeeded(); }, result);
+  if (success && content_result != pending->target.content && pending->alternate) {
+    pending->target = pending->alternate->target;
+    pending->options = std::move(pending->alternate->options);
+  }
   if (pending->canceled || !runtime_state_.mounted_root_ ||
       !FindExtension(*runtime_state_.mounted_root_, pending->target.extension)) {
     return;
@@ -493,25 +605,42 @@ void detail::FileDropReceiver::FinishFileDrop(std::uint64_t operation, IoResult<
     return;
   }
   const auto bindings = node->event_bindings;
-  if (result.Succeeded()) {
-    if (auto error = ValidateDroppedFiles(pending->options, result.Value())) {
-      result = IoResult<std::vector<FileReference>>(std::move(*error));
-    }
+  const auto& event = pending->target.event;
+  if (!success || content_result != pending->target.content) {
+    const auto error = success ? IoError{IoErrorCode::Unsupported, "HuxerUI drop has no matching target"}
+                               : std::visit([](const auto& value) { return value.Error(); }, result);
+    if (pending->target.content) EmitEvent<ContentDropEvents::Failed>(bindings, error, event);
+    else EmitEvent<FileDropEvents::Failed>(bindings, error, event);
+    return;
   }
-  if (result.Succeeded()) {
-    EmitEvent<FileDropEvents::Dropped>(bindings, result.Value(), pending->target.event);
+  if (auto* content = std::get_if<IoResult<std::vector<TransferItem>>>(&result)) {
+    if (auto error = ValidateDroppedContent(std::get<ContentDropOptions>(pending->options), content->Value())) {
+      EmitEvent<ContentDropEvents::Failed>(bindings, *error, event);
+      return;
+    }
+    EmitEvent<ContentDropEvents::Dropped>(bindings, content->Value(), event);
   } else {
-    EmitEvent<FileDropEvents::Failed>(bindings, result.Error(), pending->target.event);
+    auto& files = std::get<IoResult<std::vector<FileReference>>>(result);
+    if (auto error = ValidateDroppedFiles(std::get<FileDropOptions>(pending->options), files.Value())) {
+      EmitEvent<FileDropEvents::Failed>(bindings, *error, event);
+      return;
+    }
+    EmitEvent<FileDropEvents::Dropped>(bindings, files.Value(), event);
   }
 }
 
-void detail::FileDropReceiver::AdvanceFileDrop(const FrameInfo& frame) {
+void detail::ExternalDropReceiver::AdvanceExternalDrop(const FrameInfo& frame) {
   const auto drop = state_;
   if (!drop) {
     return;
   }
-  std::vector<std::shared_ptr<PendingFileDrop>> canceled;
+  std::vector<std::shared_ptr<PendingExternalDrop>> canceled;
   for (auto it = drop->pending.begin(); it != drop->pending.end();) {
+    auto& alternate = it->second->alternate;
+    if (alternate && (!runtime_state_.mounted_root_ ||
+                      !FindExtension(*runtime_state_.mounted_root_, alternate->target.extension))) {
+      alternate.reset();
+    }
     if (!runtime_state_.mounted_root_ || !FindExtension(*runtime_state_.mounted_root_, it->second->target.extension)) {
       canceled.push_back(it->second);
       it = drop->pending.erase(it);
@@ -523,17 +652,17 @@ void detail::FileDropReceiver::AdvanceFileDrop(const FrameInfo& frame) {
     pending->Cancel();
   }
   try {
-    RefreshFileDropTarget(false);
+    RefreshExternalDropTarget(false);
     if (drop->hover && drop->hover->target) {
       AutoScrollDropTarget(runtime_state_.owner_, runtime_state_.mounted_root_,
                            drop->hover->target->extension.node_identity, drop->hover->position, frame);
-      RefreshFileDropTarget(false);
+      RefreshExternalDropTarget(false);
     }
   } catch (...) {
     const auto error = std::current_exception();
     if (drop->hover) {
       try {
-        HandleFileDragExited(drop->hover->session);
+        HandleExternalDragExited(drop->hover->session);
       } catch (...) {
       }
     }
@@ -541,7 +670,7 @@ void detail::FileDropReceiver::AdvanceFileDrop(const FrameInfo& frame) {
   }
 }
 
-void detail::FileDropReceiver::DisconnectFileDrop() noexcept {
+void detail::ExternalDropReceiver::DisconnectExternalDrop() noexcept {
   auto drop = std::move(state_);
   if (!drop) {
     return;

@@ -328,6 +328,57 @@ void ResetGestureEvents() {
 
 } // namespace
 
+TEST_CASE("Content offers preserve the typed payload with and without native transport") {
+  const bool host = GENERATE(true, false);
+  const bool custom = GENERATE(true, false);
+  DragTestPlatform source;
+  source.accept_transport = host;
+  Application application([]() -> View { return {}; }, {.show_debug_overlay = false});
+  RuntimeLifetime lifetime(application, source);
+  TransferItem item{.text = "title", .uri = Uri("https://example.org")};
+  int received = 0;
+  source.Attach(source, [&] {
+    if (custom) {
+      return Text("source")
+          .With(
+              Frame{100, 60}, DragSource(42).OfferFiles({File("test")}).OfferContent(item), DropTarget::Accepts<int>()
+          )
+          .On<DropEvents<int>::Dropped>([&](int value, const auto&) { received += value; });
+    }
+    return Text("source")
+        .With(Frame{100, 60}, DragSource::FromContent(item), DropTarget::Accepts<TransferItem>())
+        .On<DropEvents<TransferItem>::Dropped>([&](const TransferItem& value, const auto&) {
+          CHECK(value.text == item.text);
+          CHECK(value.uri == item.uri);
+          ++received;
+        });
+  });
+  source.StartMouseDrag();
+  if (host) {
+    REQUIRE(source.drag);
+    REQUIRE(source.drag->Offer()->Content());
+    CHECK(source.drag->Offer()->Content()->text == item.text);
+    CHECK_FALSE(source.drag->Offer()->LocalPaths());
+    REQUIRE(source.drag->Drop(source, {30, 20}));
+    source.drag->FinishCopy();
+  } else {
+    source.HandlePointerEvent({PointerEventType::Up, 7, {30, 20}, PointerDeviceKind::Mouse, PointerButton::Primary});
+  }
+  CHECK(received == (custom ? 42 : 1));
+  source.Detach();
+}
+
+TEST_CASE("Content drag declarations reject invalid or reserved formats") {
+  CHECK_THROWS_AS(DragSource::FromContent({}), std::invalid_argument);
+  CHECK_THROWS_AS(DragSource(1).OfferContent({.uri = Uri("file:///tmp/test")}), std::invalid_argument);
+  CHECK_THROWS_AS(DragSource::FromContent({.uri = Uri("content://test/data")}), std::invalid_argument);
+  CHECK_THROWS_AS(ContentDropTarget::Accepts({.formats = {}}), std::invalid_argument);
+  CHECK_THROWS_AS(ContentDropTarget::Accepts({.formats = {.custom_mime_types = {"text/uri-list"}}}),
+                  std::invalid_argument);
+  CHECK_THROWS_AS(ContentDropTarget::Accepts({.formats = {.custom_mime_types = {"a/b", "A/B"}}}),
+                  std::invalid_argument);
+}
+
 TEST_CASE("Typed drag-and-drop preserves source and target lifecycle order") {
   ResetGestureEvents();
   TestPlatform platform;
@@ -392,7 +443,7 @@ TEST_CASE("File drag distinguishes typed delivery, external copy, rejection and 
   });
   source.StartMouseDrag();
   REQUIRE(source.drag);
-  REQUIRE(source.drag->Files()->Promises()->front().name == "draft.txt");
+  REQUIRE(source.drag->Offer()->Promises()->front().name == "draft.txt");
   REQUIRE_FALSE(source.drag->Move(target, {16, 20}));
   REQUIRE_FALSE(source.drag->Drop(target, {16, 20}));
   SECTION("same window drop wins over a system copy result") {
@@ -445,7 +496,7 @@ TEST_CASE("File drag factory preserves exact vector type and falls back without 
   source.StartMouseDrag();
   if (host) {
     REQUIRE(source.drag);
-    REQUIRE(source.drag->Files()->LocalPaths() == files);
+    REQUIRE(source.drag->Offer()->LocalPaths() == files);
     REQUIRE(source.drag->Drop(source, {30, 20}));
     source.drag->FinishCopy();
   } else {

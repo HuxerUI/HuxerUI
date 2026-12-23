@@ -1,6 +1,6 @@
 # Drag and Drop
 
-`PointerSession` owns typed transfers and can offer a separate file representation to the host. Incoming files from other apps follow the host drop lifecycle and deliver `FileReference` values. For underlying pointer arbitration, see [Gesture Recognition and Arbitration](gestures.md); for scroll transactions, see [Scrolling](scrolling.md); for Layer policies, see [Windowing](windowing.md); for file capabilities, see [Files](files.md).
+`PointerSession` owns typed transfers and can publish a separate system offer. Incoming drags follow the host drop lifecycle and deliver a batch of `FileReference` or `TransferItem` values. For underlying pointer arbitration, see [Gesture Recognition and Arbitration](gestures.md); for scroll transactions, see [Scrolling](scrolling.md); for Layer policies, see [Windowing](windowing.md); for file capabilities, see [Files](files.md).
 
 ## Typed in-process drag-and-drop
 
@@ -59,7 +59,11 @@ Nested auto-scroll activates only when a compatible target exists along the rele
 
 Implementation lives across [gesture.h](../../include/huxerui/gesture.h), `src/runtime/gesture.cpp`, `src/runtime/gesture_internal.h`, and `src/runtime/runtime_pointer_interaction.cpp`, discovered through private `NodeExtension` capabilities with no concrete component branches in `UiWindow`.
 
-## Outgoing file offers
+## Outgoing offers
+
+An immutable offer holds either one [TransferItem](../../include/huxerui/transfer.h) or a file batch. `FromContent` shares ownership of the item with the typed payload. `OfferContent` replaces only the host representation. The clipboard and drag adapters reuse the same validation and representation codecs. No system clipboard mutation is involved.
+
+Windows publishes OLE data backed by duplicated global blocks. AppKit writes one pasteboard item and UIKit registers item provider representations. GTK combines providers into a single selection. Android uses one ClipData item. Binary streams share a grantable content URI, so a simultaneous link travels as a typed URI-list stream. Web enables browser drag recognition only on eligible pending sources and populates DataTransfer synchronously during dragstart. The browser owns completion. Only an explicit copy result confirms an external drop.
 
 [Dragging files out](../guide/files.md#dragging-files-out) uses the existing source recognizer and `WindowDrag` transport. `FromFiles` aliases the immutable entry vector as the typed payload. `OfferFiles` retains a separate batch. No host receives the typed payload. Local sessions use their original typed route, including the source and target scope checks. A committed local drop wins over the host's subsequent copy notification.
 
@@ -69,25 +73,27 @@ The source freezes entries at recognition. UIKit can lift a pending or recognize
 
 Windows advertises paths through `CF_HDROP` or descriptors and indexed file streams through OLE. A synchronous stream request pumps only application task messages while waiting. Linux publishes a GDK file list or generates a URI list on demand. UIKit retains item providers. Android publishes read-only URIs and permits waiting for a writer only off the UI thread. Windows and Android bound synchronous waits to five minutes. Linux retains staged URIs for five minutes after delivery and Android retains accepted publications for five minutes after the drag ends to allow delayed opens.
 
-## External file drop
+## External drops
 
-External file drop ([file_drop.h](../../include/huxerui/file_drop.h)) receives files and directories from the host drag system as `FileReference` values ([file.h](../../include/huxerui/file.h)). For application usage, see [Receiving dropped files](../guide/files.md#receiving-dropped-files).
+[External drop targets](../../include/huxerui/external_drop.h) receive [content](../guide/components.md#dragging-content-between-applications) or [files and directories](../guide/files.md#receiving-dropped-files).
 
 ### Routing, validation, and deferred delivery
 
-`FileDropTarget` is a retained modifier exposing a private `NodeExtension` capability. `UiWindow` forwards normalized host drag input in window DIPs to `FileDropReceiver`, which selects one target along the committed pointer hit route (deepest node first, reverse modifier order on a node), respecting Layer order, clipping, enabled state, and presentation transforms. Coordinates convert to target-local DIPs without fabricating a pointer ID. `PlatformView` regions keep native ownership rather than falling through to an ancestor `FileDropTarget`.
+`FileDropTarget` and `ContentDropTarget` expose one private `NodeExtension` capability with different filters. `UiWindow` forwards normalized host drag input in window DIPs to `ExternalDropReceiver`, which selects one target along the committed pointer hit route (deepest node first, reverse modifier order on a node), respecting Layer order, clipping, enabled state, and presentation transforms. Coordinates convert to target-local DIPs without fabricating a pointer ID. `PlatformView` regions keep native ownership rather than falling through to an ancestor target.
 
 External drag hover is not a `PointerSession` (no HuxerUI source, gesture recognition, capture, or preview); it shares only route traversal and edge auto-scroll (deepest-to-ancestor under `ScrollSource::DragDrop`, no momentum). Stationary hover re-evaluates after layout and scrolling.
 
 Hover rejects only offers known ineligible from advertised metadata. `Entered`, `Moved`, and `Exited` cover hover only; every entered target receives `Exited` when hover ends, including at physical drop, unless its mounted identity has disappeared.
 
-At physical drop, `FileDropReceiver` freezes the selected extension identity, target-local and window coordinates, and acceptance options before ending hover and auto-scroll. The host adapter captures native access within the host callback's lifetime and prepares `FileReference`s asynchronously when required. Final validation checks the nonempty batch against the frozen count and entry type, then applies suffix and MIME filters to top-level files only. It never enumerates directories or retargets a rejected drop to an ancestor. A file-only target reports `IsDirectory` for a directory, a directory-only target reports `NotDirectory` for an ordinary file, and other kinds, count violations and filter mismatches report `Unsupported`. Completion is always deferred to the UI thread—even when native preparation finishes synchronously—and emits either `Dropped` (`std::vector<FileReference>`) or `Failed` (`IoError`), never both.
+At physical drop, `ExternalDropReceiver` freezes the selected extension identity, target-local and window coordinates, and acceptance options before ending hover and auto-scroll. The adapter captures native access synchronously within the host callback. Content preparation reads the requested representations and preserves item boundaries. Every item must supply at least one selected representation. A single GTK URI list can describe files or web links. For that offer only, freeze one candidate of each kind before reading the list once. Resolution never repeats hit testing. Failure never starts a second read.
+
+File preparation retains `FileReference` values asynchronously when required. Final validation checks the nonempty batch against the frozen count and entry type, then applies suffix and MIME filters to top-level files only. It never enumerates directories or retargets a rejected drop to an ancestor. A file-only target reports `IsDirectory` for a directory, a directory-only target reports `NotDirectory` for an ordinary file, and other kinds, count violations and filter mismatches report `Unsupported`. Completion is always deferred to the UI thread—even when native preparation finishes synchronously—and emits either `Dropped` (`std::vector<FileReference>`) or `Failed` (`IoError`), never both.
 
 One host surface holds at most one active hover session alongside multiple concurrent pending deliveries; a newer hover or drop never cancels an older accepted delivery. Compatible recomposition keeps pending deliveries using current event bindings and the options frozen at drop; post-drop hover-eligibility changes do not reject accepted deliveries. Unmounting, incompatible replacement, or `UiWindow` retirement cancels pending deliveries without invoking stale handlers. State commits before callbacks, and exceptions cannot escape native callback boundaries.
 
 ### Native access
 
-Host adapters negotiate `Copy` only and use the existing [file backends](files.md) to create read-only references in source order. Children retain the access owner independently of the parent reference. Preparation fails as a unit if any entry cannot be retained. Later I/O remains subject to the provider and the lifetime of the grant.
+Host adapters negotiate `Copy` only. File targets use the existing [file backends](files.md) to create read-only references in source order. Children retain the access owner independently of the parent reference. Preparation fails as a unit if any entry cannot be retained. Later I/O remains subject to the provider and the lifetime of the grant.
 
 - **Windows** registers an OLE `IDropTarget` per host `HWND` and captures paths from `CF_HDROP`. The file worker determines each entry's type.
 - **macOS** captures access to AppKit file URLs before returning from the drag callback and retains it through the shared reference backend.

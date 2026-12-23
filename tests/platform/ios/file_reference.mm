@@ -10,6 +10,8 @@
 #include <huxerui/huxerui.h>
 #include <huxerui/testing/ui_test.h>
 
+#include "ios_file_internal.h"
+
 // Inspect the C++ value only after exercising the public native payload round trip.
 @interface HUXFileReference (Testing)
 - (huxerui::FileReference)referenceForHuxerUI;
@@ -55,6 +57,25 @@ NSSet<NSString*>* TemporaryCopies() {
 @end
 
 @implementation HuxerUIFileReferenceTests
+
+- (void)testContentProviderKeepsAlternativeRepresentationsTogether {
+  TransferItem item{
+      .text = "文档 📎",
+      .html = "<b>文档</b>",
+      .uri = Uri("https://example.org/guide"),
+      .custom_formats = {{"application/x-demo", Bytes{std::byte{7}}}},
+  };
+  NSItemProvider* provider = detail::IosContentProvider(item);
+  TransferFormats formats{.text = true, .html = true, .uri = true, .custom_mime_types = {"application/x-demo"}};
+  XCTAssertTrue(detail::IosItemMatches(provider, formats));
+  auto received = AwaitFileTask(detail::ReadIosTransferItem(provider, formats));
+  XCTAssertTrue(received.Succeeded());
+  if (!received.Succeeded()) return;
+  XCTAssertTrue(received.Value().text == item.text);
+  XCTAssertTrue(received.Value().html == item.html);
+  XCTAssertTrue(received.Value().uri == item.uri);
+  XCTAssertTrue(received.Value().custom_formats == item.custom_formats);
+}
 
 - (void)testCopiedFileSurvivesWrappersAndPendingOperations {
   using namespace huxerui;
