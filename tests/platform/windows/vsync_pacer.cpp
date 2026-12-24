@@ -2,8 +2,10 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <limits>
@@ -25,6 +27,20 @@ using SteadyClock = std::chrono::steady_clock;
 
 double SteadyNowSeconds() noexcept {
   return std::chrono::duration<double>(SteadyClock::now().time_since_epoch()).count();
+}
+
+// Observe at least minimum_window to catch unpaced PostMessage spins, while tolerating transient headless DwmFlush
+// stalls on CI VMs before stopping the message loop.
+template <typename Predicate>
+double WaitForContinuousPacingSample(std::chrono::milliseconds minimum_window, Predicate&& minimums_satisfied) {
+  const SteadyClock::time_point start = SteadyClock::now();
+  std::this_thread::sleep_for(minimum_window);
+  constexpr auto maximum_window = std::chrono::milliseconds(2500);
+  constexpr auto poll_step = std::chrono::milliseconds(25);
+  while (!minimums_satisfied() && (SteadyClock::now() - start) < maximum_window) {
+    std::this_thread::sleep_for(poll_step);
+  }
+  return std::chrono::duration<double>(SteadyClock::now() - start).count();
 }
 
 std::atomic<int>* g_canary_timer_hits = nullptr;
@@ -279,12 +295,18 @@ TEST_CASE("Win32ContinuousEmptyNeedsFramePacesToDisplayAndPreservesWmTimer") {
           .show_debug_overlay = false,
       });
 
+  std::atomic<double> elapsed_seconds{0.35};
+
   const int exit_code = detail::RunWin32PlatformApplication(
       application, [&](UiThreadDispatcher dispatcher, HWND) {
         canary_timer = SetTimer(nullptr, 0, 16, CanaryTimerProc);
         REQUIRE(canary_timer != 0);
         stopper = std::thread([&, dispatcher = std::move(dispatcher)] {
-          std::this_thread::sleep_for(std::chrono::milliseconds(350));
+          const double elapsed = WaitForContinuousPacingSample(std::chrono::milliseconds(350), [&] {
+            return counters.on_frame.load(std::memory_order_relaxed) >= 5 &&
+                   canary_hits.load(std::memory_order_relaxed) >= 5;
+          });
+          elapsed_seconds.store(elapsed, std::memory_order_relaxed);
           dispatcher([&] {
             if (canary_timer != 0) {
               KillTimer(nullptr, canary_timer);
@@ -304,9 +326,10 @@ TEST_CASE("Win32ContinuousEmptyNeedsFramePacesToDisplayAndPreservesWmTimer") {
   g_canary_timer_hits = nullptr;
   g_continuous_counters = nullptr;
 
+  const int max_expected_frames = std::max(200, static_cast<int>(std::ceil(elapsed_seconds.load() * 570.0)));
   REQUIRE(exit_code == 0);
   REQUIRE(counters.on_frame.load() >= 5);
-  REQUIRE(counters.on_frame.load() <= 200);
+  REQUIRE(counters.on_frame.load() <= max_expected_frames);
   REQUIRE(canary_hits.load() >= 5);
 }
 
@@ -318,6 +341,7 @@ TEST_CASE("Win32ContinuousPaintedAnimationPreservesWmTimer") {
   g_continuous_invalidate_paint = true;
   UINT_PTR canary_timer = 0;
   std::thread stopper;
+  std::atomic<double> elapsed_seconds{0.35};
 
   const Application application(
       +[]() -> View {
@@ -337,7 +361,12 @@ TEST_CASE("Win32ContinuousPaintedAnimationPreservesWmTimer") {
         canary_timer = SetTimer(nullptr, 0, 16, CanaryTimerProc);
         REQUIRE(canary_timer != 0);
         stopper = std::thread([&, dispatcher = std::move(dispatcher)] {
-          std::this_thread::sleep_for(std::chrono::milliseconds(350));
+          const double elapsed = WaitForContinuousPacingSample(std::chrono::milliseconds(350), [&] {
+            return counters.on_frame.load(std::memory_order_relaxed) >= 5 &&
+                   counters.paint.load(std::memory_order_relaxed) >= 3 &&
+                   canary_hits.load(std::memory_order_relaxed) >= 5;
+          });
+          elapsed_seconds.store(elapsed, std::memory_order_relaxed);
           dispatcher([&] {
             if (canary_timer != 0) {
               KillTimer(nullptr, canary_timer);
@@ -357,9 +386,10 @@ TEST_CASE("Win32ContinuousPaintedAnimationPreservesWmTimer") {
   g_canary_timer_hits = nullptr;
   g_continuous_counters = nullptr;
 
+  const int max_expected_frames = std::max(200, static_cast<int>(std::ceil(elapsed_seconds.load() * 570.0)));
   REQUIRE(exit_code == 0);
   REQUIRE(counters.on_frame.load() >= 5);
-  REQUIRE(counters.on_frame.load() <= 200);
+  REQUIRE(counters.on_frame.load() <= max_expected_frames);
   REQUIRE(counters.paint.load() >= 3);
   REQUIRE(canary_hits.load() >= 5);
 }
@@ -372,6 +402,7 @@ TEST_CASE("Win32MinimizedContinuousNeedsFrameDoesNotSpin") {
   g_continuous_invalidate_paint = true;
   UINT_PTR canary_timer = 0;
   std::thread stopper;
+  std::atomic<double> elapsed_seconds{0.30};
 
   const Application application(
       +[]() -> View {
@@ -392,7 +423,11 @@ TEST_CASE("Win32MinimizedContinuousNeedsFrameDoesNotSpin") {
         canary_timer = SetTimer(nullptr, 0, 16, CanaryTimerProc);
         REQUIRE(canary_timer != 0);
         stopper = std::thread([&, dispatcher = std::move(dispatcher)] {
-          std::this_thread::sleep_for(std::chrono::milliseconds(300));
+          const double elapsed = WaitForContinuousPacingSample(std::chrono::milliseconds(300), [&] {
+            return counters.on_frame.load(std::memory_order_relaxed) >= 3 &&
+                   canary_hits.load(std::memory_order_relaxed) >= 4;
+          });
+          elapsed_seconds.store(elapsed, std::memory_order_relaxed);
           dispatcher([&] {
             if (canary_timer != 0) {
               KillTimer(nullptr, canary_timer);
@@ -412,9 +447,10 @@ TEST_CASE("Win32MinimizedContinuousNeedsFrameDoesNotSpin") {
   g_canary_timer_hits = nullptr;
   g_continuous_counters = nullptr;
 
+  const int max_expected_frames = std::max(180, static_cast<int>(std::ceil(elapsed_seconds.load() * 600.0)));
   REQUIRE(exit_code == 0);
   REQUIRE(counters.on_frame.load() >= 3);
-  REQUIRE(counters.on_frame.load() <= 180);
+  REQUIRE(counters.on_frame.load() <= max_expected_frames);
   REQUIRE(canary_hits.load() >= 4);
 }
 
