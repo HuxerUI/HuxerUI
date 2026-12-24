@@ -357,7 +357,7 @@ bool NormalizeParagraphLineRanges(const AttributedText& text, std::vector<TextLi
       detail::DecodeCodePoint(source, byte, point);
       byte += point.byte_length;
       offset += point.value > 0xFFFFU ? 2 : 1;
-      if (point.value != '\r' && point.value != '\n' && point.value != 0x2028U && point.value != 0x2029U) {
+      if (!detail::IsMandatoryLineBreak(point.value)) {
         content_end = offset;
       }
     }
@@ -797,17 +797,12 @@ bool detail::InternalAccess::SameBody(const AttributedText& left, const Attribut
 namespace detail {
 
 void RequireSingleLineTextRun(std::string_view text) {
-  // Only two UTF-8 lead bytes can begin the non-ASCII mandatory breaks.
-  constexpr std::string_view candidates = "\r\n\v\f\xC2\xE2";
-  for (auto offset = text.find_first_of(candidates); offset != text.npos;
-       offset = text.find_first_of(candidates, offset + 1)) {
-    if (text[offset] == '\xC2' || text[offset] == '\xE2') {
-      const auto tail = text.substr(offset);
-      if (!tail.starts_with("\xC2\x85") && !tail.starts_with("\xE2\x80\xA8") && !tail.starts_with("\xE2\x80\xA9")) {
-        continue;
-      }
+  for (auto offset = text.find_first_of(mandatory_break_lead_bytes); offset != text.npos;
+       offset = text.find_first_of(mandatory_break_lead_bytes, offset + 1)) {
+    Utf8CodePoint point;
+    if (DecodeCodePoint(text, offset, point) && IsMandatoryLineBreak(point.value)) {
+      throw std::invalid_argument("HuxerUI text runs must not contain line breaks");
     }
-    throw std::invalid_argument("HuxerUI text runs must not contain line breaks");
   }
 }
 
@@ -1265,12 +1260,24 @@ bool ContinuesGrapheme(GraphemeBreak left, GraphemeProperties right, bool region
 
 TextOffset FirstHardBreak(const AttributedText& paragraph) {
   const std::string_view text = paragraph.PlainText();
-  const auto end = std::min({text.find_first_of("\r\n"), text.find("\xE2\x80\xA8"), text.find("\xE2\x80\xA9")});
-  return end == std::string_view::npos ? paragraph.Length() : Utf16Length(text.substr(0, end)).value();
+  for (auto offset = text.find_first_of(mandatory_break_lead_bytes); offset != text.npos;
+       offset = text.find_first_of(mandatory_break_lead_bytes, offset + 1)) {
+    Utf8CodePoint point;
+    if (DecodeCodePoint(text, offset, point) && IsMandatoryLineBreak(point.value)) {
+      return Utf16Length(text.substr(0, offset)).value();
+    }
+  }
+  return paragraph.Length();
 }
 
 bool IsHardBreak(std::string_view text) {
-  return text == "\n" || text == "\r" || text == "\r\n" || text == "\xE2\x80\xA8" || text == "\xE2\x80\xA9";
+  Utf8CodePoint point;
+  if (!DecodeCodePoint(text, 0, point) || !IsMandatoryLineBreak(point.value)) {
+    return false;
+  }
+  // UAX #29 keeps one CRLF pair in a single grapheme cluster, so one break can span two code units.
+  const bool crlf = point.value == '\r' && text.size() > point.byte_length && text[point.byte_length] == '\n';
+  return text.size() == point.byte_length + (crlf ? 1 : 0);
 }
 
 struct ParagraphCandidate {

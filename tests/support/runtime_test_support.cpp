@@ -436,8 +436,13 @@ TestPlatform::StubTextLayout::StubTextLayout(
     }
     index += length;
     const TextOffset code_units = code_point > 0xFFFFU ? 2 : 1;
-    if (code_point == '\n') {
+    // Mirror native engines: every Unicode mandatory break ends a line, and one CRLF pair is a single break.
+    if (huxerui::detail::IsMandatoryLineBreak(code_point)) {
       offset += code_units;
+      if (code_point == '\r' && index < text.size() && text[index] == '\n') {
+        ++index;
+        ++offset;
+      }
       offsets_.push_back(offset);
       lines_.back().hard_break = true;
       lines_.push_back({});

@@ -225,6 +225,41 @@ TEST_CASE("TextOverflowUsesNaturalLineHeightAndCompleteGraphemes") {
   }
 }
 
+TEST_CASE("TextLineLimitStopsAtEveryUnicodeMandatoryBreak") {
+  ParagraphPlatform platform;
+  metric_root = []() -> View {
+    return Column {
+      Text("lf\nrest").LineLimit(1).With(Frame{.width = 200.0F}),
+      Text("cr\rrest").LineLimit(1).With(Frame{.width = 200.0F}),
+      Text("vt\vrest").LineLimit(1).With(Frame{.width = 200.0F}),
+      Text("ff\frest").LineLimit(1).With(Frame{.width = 200.0F}),
+      Text("nel\u0085rest").LineLimit(1).With(Frame{.width = 200.0F}),
+      Text("ls\u2028rest").LineLimit(1).With(Frame{.width = 200.0F}),
+      Text("ps\u2029rest").LineLimit(1).With(Frame{.width = 200.0F}),
+      Text("end\f").LineLimit(1).With(Frame{.width = 200.0F}),
+    };
+  };
+  UiWindow window(MetricApp, platform);
+  window.SetWindowMetrics({.viewport = {220.0F, 200.0F}});
+  const auto& frame = window.BuildFrame();
+  for (const std::string_view visible : {"lf", "cr", "vt", "ff", "nel", "ls", "ps", "end"}) {
+    const auto* command = FindText(frame, visible);
+    REQUIRE(command);
+    REQUIRE(command->rect.height == 20.0F);
+  }
+}
+
+TEST_CASE("TextLineRangesExcludeEveryUnicodeMandatoryBreak") {
+  ParagraphPlatform platform;
+  UiWindow window{AttributedParagraphApp, platform};
+  const auto layout = platform.CreateTextLayout(AttributedText("a\fb\f"), TextStyle::Default(), 200.0F);
+  REQUIRE(layout.Lines().size() == 3);
+  REQUIRE(layout.Lines()[0].range == TextRange{0, 1});
+  REQUIRE(layout.Lines()[1].range == TextRange{2, 3});
+  // A trailing hard break still yields the empty line after it.
+  REQUIRE(layout.Lines()[2].range == TextRange{4, 4});
+}
+
 TEST_CASE("TextOverflowReusesTheMeasuredParagraphWhenTextFits") {
   ParagraphPlatform platform;
   metric_root = [] {
