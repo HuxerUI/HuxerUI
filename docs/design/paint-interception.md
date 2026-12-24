@@ -79,8 +79,8 @@ The [scene order](rendering.md#retained-render-scene-and-local-coordinates) stay
 
 | Operation | Result |
 |---|---|
-| `OriginalContent()` | Borrow the original background, behind-content extensions, border, and component drawing. |
-| `OriginalForeground()` | Borrow the original above-content extensions and focus ring. |
+| `OriginalContent()` | Borrow the original shadow, backdrop, background, behind-content extensions, and component drawing. |
+| `OriginalForeground()` | Borrow the original border, above-content extensions, and focus ring. |
 | `ReplaceContent()` | Record new content before the children. |
 | `ReplaceForeground()` | Record a new foreground after the children. An empty recording also removes the focus ring. |
 | `ReplaceSubtree()` | Record one replacement in target-local coordinates and omit the original content, children, and foreground from this scene. |

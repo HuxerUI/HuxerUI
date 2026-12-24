@@ -806,7 +806,8 @@ void RecordOriginal(MountedNode& node, PaintPhase phase, Drawing& drawing) {
     if (node.resolved_foreground) {
       text_style.foreground = *node.resolved_foreground;
     }
-    const auto& [border, radii, shadow] = node.resolved_surface;
+    const CornerRadii& radii = node.resolved_surface.corner_radii;
+    const std::optional<Shadow>& shadow = node.resolved_surface.shadow;
     if (shadow && shadow->color.alpha > 0.0F) {
       content.DrawShadow(bounds, shadow->color, shadow->offset, shadow->blur_radius, shadow->spread, radii);
     }
@@ -821,9 +822,6 @@ void RecordOriginal(MountedNode& node, PaintPhase phase, Drawing& drawing) {
       PaintVisualFill(content, node.kind == NodeKind::Divider ? node.ContentBounds() : bounds, *background, radii);
     }
     PaintNodeExtensionsBehindContent(node, content);
-    if (border && border->color.alpha > 0.0F && border->width > 0.0F) {
-      content.DrawBorder(bounds, border->color, StrokeStyle{.width = border->width}, radii);
-    }
     if (node.kind == NodeKind::Text) {
       if (node.image_properties.HasValue() || node.layout_values.contains(typeid(LabelContentMetrics))) {
         PaintLabelContent(node, content, text_style);
@@ -859,7 +857,13 @@ void RecordOriginal(MountedNode& node, PaintPhase phase, Drawing& drawing) {
   } else {
     HUXERUI_PROFILE_SCOPE(profile_foreground, PaintForeground, node.identity);
     HUXERUI_PROFILE_COUNT(PaintRecords);
-    PaintContext foreground{drawing, node.bounds};
+    const Rect bounds = node.bounds;
+    PaintContext foreground{drawing, bounds};
+    const std::optional<Border>& border = node.resolved_surface.border;
+    if (border && border->color.alpha > 0.0F && border->width > 0.0F) {
+      foreground.DrawBorder(bounds, border->color, StrokeStyle{.width = border->width},
+                            node.resolved_surface.corner_radii);
+    }
     PaintNodeExtensionsAboveContent(node, foreground);
     PaintFocusRing(node, foreground);
     foreground.Finish();

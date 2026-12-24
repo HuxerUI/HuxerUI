@@ -1157,4 +1157,138 @@ TEST_CASE("ShadowModifierRejectsInvalidValues") {
   rejects(Shadow{.color = Color::Black(), .spread = nan});
 }
 
+TEST_CASE("BorderPaintsInForegroundAfterClippedChildrenAndReusesContentOnBorderChange") {
+  static State<Color> border_color;
+  static constexpr Color card_background = Color::Rgb(248, 250, 252);
+  static constexpr Color header_background = Color::Rgb(30, 41, 59);
+  static constexpr Color initial_border = Color::Rgb(148, 163, 184);
+  static constexpr Color updated_border = Color::Rgb(37, 99, 235);
+  static constexpr Color overlay_color = Color::Rgb(16, 185, 129);
+  static constexpr Color focus_color = Color::Rgb(245, 158, 11);
+
+  TestPlatform platform;
+  UiWindow runtime(
+      []() -> View {
+        border_color = UseState(initial_border);
+        ThemeSpec spec = HuxerLightThemeSpec();
+        spec.interactions.focus_ring = FocusRing{focus_color, 2.0F, 3.0F};
+        return Theme {
+          ThemeDefinition{spec},
+          Stack {
+            Column {
+              Spacer().With(Frame{120.0F, 36.0F}, Background{header_background}),
+            }.With(
+                Frame{120.0F, 80.0F},
+                Background{card_background},
+                Border{border_color, 1.0F},
+                CornerRadius{12.0F},
+                ClipChildren{},
+                Focusable{},
+                OverflowPaint{overlay_color}
+            ),
+          },
+        };
+      },
+      platform
+  );
+  runtime.SetWindowMetrics({.viewport = {160.0F, 120.0F}});
+  runtime.BuildFrame();
+  runtime.HandleKeyEvent(KeyEvent{.type = KeyEventType::Down, .key = Key::Tab});
+  const FlattenedScene& focused = runtime.BuildFrame();
+
+  std::optional<std::size_t> card_fill_index;
+  std::optional<std::size_t> push_clip_index;
+  std::optional<std::size_t> header_fill_index;
+  std::optional<std::size_t> pop_clip_index;
+  std::optional<std::size_t> border_index;
+  std::optional<std::size_t> above_content_index;
+  std::optional<std::size_t> focus_ring_index;
+  const auto& commands = focused.Commands();
+  for (std::size_t i = 0; i < commands.size(); ++i) {
+    if (const auto* rect = std::get_if<DrawRectCommand>(&commands[i])) {
+      if (BrushIsColor(rect->brush, card_background)) {
+        card_fill_index = i;
+      } else if (BrushIsColor(rect->brush, header_background)) {
+        header_fill_index = i;
+      } else if (BrushIsColor(rect->brush, overlay_color)) {
+        above_content_index = i;
+      }
+    } else if (const auto* clip = std::get_if<PushClipCommand>(&commands[i]);
+               clip && clip->rect == Rect{0.0F, 0.0F, 120.0F, 80.0F} && clip->corner_radii == CornerRadii{12.0F}) {
+      push_clip_index = i;
+    } else if (std::holds_alternative<PopClipCommand>(commands[i]) && push_clip_index && !pop_clip_index) {
+      pop_clip_index = i;
+    } else if (const auto* border = std::get_if<DrawBorderCommand>(&commands[i])) {
+      if (border->color == initial_border) {
+        border_index = i;
+      } else if (border->color == focus_color) {
+        focus_ring_index = i;
+      }
+    }
+  }
+
+  REQUIRE(card_fill_index.has_value());
+  REQUIRE(push_clip_index.has_value());
+  REQUIRE(header_fill_index.has_value());
+  REQUIRE(pop_clip_index.has_value());
+  REQUIRE(border_index.has_value());
+  REQUIRE(above_content_index.has_value());
+  REQUIRE(focus_ring_index.has_value());
+  CHECK(*card_fill_index < *push_clip_index);
+  CHECK(*push_clip_index < *header_fill_index);
+  CHECK(*header_fill_index < *pop_clip_index);
+  CHECK(*pop_clip_index < *border_index);
+  CHECK(*border_index < *above_content_index);
+  CHECK(*above_content_index < *focus_ring_index);
+
+  const auto* stack_node = runtime.RootNode()->children.front().get();
+  REQUIRE(stack_node != nullptr);
+  REQUIRE_FALSE(stack_node->children.empty());
+  const auto* card_node = stack_node->children.front().get();
+  REQUIRE(card_node != nullptr);
+  const std::uint64_t content_revision = card_node->render_node.content.Revision();
+  const std::uint64_t foreground_revision = card_node->render_node.foreground.Revision();
+  CHECK_FALSE(std::ranges::any_of(card_node->render_node.content.Commands(), [](const PaintCommand& command) {
+    return std::holds_alternative<DrawBorderCommand>(command);
+  }));
+
+  border_color = updated_border;
+  const FlattenedScene& updated = runtime.BuildFrame();
+  CHECK(card_node->render_node.content.Revision() == content_revision);
+  CHECK(card_node->render_node.foreground.Revision() > foreground_revision);
+  CHECK(FindBorderWithColor(updated, updated_border) != nullptr);
+  CHECK(FindBorderWithColor(updated, initial_border) == nullptr);
+}
+
+TEST_CASE("ImageBorderPaintsAboveBitmapContent") {
+  static constexpr Color border_color = Color::Rgb(59, 130, 246);
+  TestPlatform platform;
+  UiWindow runtime(
+      []() -> View {
+        Bitmap bitmap = Bitmap::FromRgba8(2, 2, std::vector<std::byte>(16, std::byte{0xFF}));
+        return Image(std::move(bitmap))
+            .Fit(ImageFit::Cover)
+            .With(Frame{48.0F, 48.0F}, CornerRadius{10.0F}, Border{border_color, 1.0F});
+      },
+      platform
+  );
+  runtime.SetWindowMetrics({.viewport = {80.0F, 80.0F}});
+  const FlattenedScene& scene = runtime.BuildFrame();
+
+  std::optional<std::size_t> image_index;
+  std::optional<std::size_t> border_index;
+  const auto& commands = scene.Commands();
+  for (std::size_t i = 0; i < commands.size(); ++i) {
+    if (std::holds_alternative<DrawImageCommand>(commands[i])) {
+      image_index = i;
+    } else if (const auto* border = std::get_if<DrawBorderCommand>(&commands[i]);
+               border && border->color == border_color) {
+      border_index = i;
+    }
+  }
+  REQUIRE(image_index.has_value());
+  REQUIRE(border_index.has_value());
+  CHECK(*image_index < *border_index);
+}
+
 } // namespace huxerui::test

@@ -220,6 +220,41 @@ TEST_CASE("PaintInterceptionCanHideTheFocusRingWithoutLosingKeyboardFocus") {
   REQUIRE(FindBorderWithColor(window.BuildFrame(), color));
 }
 
+TEST_CASE("PaintInterceptionPlacesSurfaceBorderInOriginalForeground") {
+  const Color fill_color = Color::Rgb(241, 245, 249);
+  const Color border_color = Color::Rgb(100, 116, 139);
+  const Color replacement_color = Color::Rgb(203, 213, 225);
+  Probe probe;
+  probe.scope = PaintScope::Self;
+  paint_app = [&] {
+    return Column {
+      Text("body"),
+    }.With(Frame{96, 48}, Background{fill_color}, Border{border_color, 1}, CornerRadius{8}, Inspect{probe});
+  };
+  probe.intercept = [&](ViewNode& node, PaintInterceptContext& context) {
+    REQUIRE(context.OriginalContent().Commands().size() == 1);
+    REQUIRE(std::holds_alternative<DrawRectCommand>(context.OriginalContent().Commands().at(0)));
+    REQUIRE(context.OriginalForeground().Commands().size() == 1);
+    REQUIRE(std::holds_alternative<DrawBorderCommand>(context.OriginalForeground().Commands().at(0)));
+    context.ReplaceContent().DrawRect(node.Bounds(), replacement_color, node.ResolvedCornerRadii());
+  };
+  TestPlatform platform;
+  UiWindow window{PaintApp, platform};
+  window.SetWindowMetrics({.viewport = {120, 80}});
+  const FlattenedScene& content_replaced = window.BuildFrame();
+  REQUIRE(FindRectWithColor(content_replaced, replacement_color) != nullptr);
+  REQUIRE(FindBorderWithColor(content_replaced, border_color) != nullptr);
+
+  probe.refresh = true;
+  probe.intercept = [&](ViewNode& node, PaintInterceptContext& context) {
+    context.ReplaceSubtree().DrawRect(node.Bounds(), replacement_color, node.ResolvedCornerRadii());
+  };
+  const FlattenedScene& subtree_replaced = window.BuildFrame();
+  REQUIRE(FindRectWithColor(subtree_replaced, replacement_color) != nullptr);
+  REQUIRE(FindBorderWithColor(subtree_replaced, border_color) == nullptr);
+  REQUIRE_FALSE(FindText(subtree_replaced, "body"));
+}
+
 TEST_CASE("PaintInterceptionSchedulesOutsideFramesAndRejectsIncompleteOutput") {
   Probe probe;
   paint_app = [&] { return Text("source").With(Inspect{probe}); };

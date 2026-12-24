@@ -234,18 +234,34 @@ struct ViewProperties {
   }
 
   bool ContentPaintEquals(const ViewProperties& other) const {
-    const bool same_disabled = disabled_surface == other.disabled_surface ||
-        (disabled_surface && other.disabled_surface && *disabled_surface == *other.disabled_surface);
+    const bool same_disabled =
+        disabled_surface == other.disabled_surface ||
+        ((disabled_surface ? disabled_surface->background : std::nullopt) ==
+             (other.disabled_surface ? other.disabled_surface->background : std::nullopt) &&
+         (disabled_surface ? disabled_surface->foreground : std::nullopt) ==
+             (other.disabled_surface ? other.disabled_surface->foreground : std::nullopt) &&
+         (disabled_surface ? disabled_surface->corner_radii : std::nullopt) ==
+             (other.disabled_surface ? other.disabled_surface->corner_radii : std::nullopt) &&
+         (disabled_surface ? disabled_surface->shadow : std::nullopt) ==
+             (other.disabled_surface ? other.disabled_surface->shadow : std::nullopt) &&
+         (disabled_surface ? disabled_surface->backdrop : std::nullopt) ==
+             (other.disabled_surface ? other.disabled_surface->backdrop : std::nullopt));
     return padding == other.padding && safe_area_padding == other.safe_area_padding && backdrop == other.backdrop &&
-           background == other.background && same_disabled && border == other.border && shadow == other.shadow &&
-           text_style == other.text_style &&
-           text_layout_options == other.text_layout_options &&
+           background == other.background && same_disabled && shadow == other.shadow &&
+           text_style == other.text_style && text_layout_options == other.text_layout_options &&
            text_line_limit == other.text_line_limit && text_overflow == other.text_overflow &&
            corner_radii == other.corner_radii;
   }
 
   bool ForegroundPaintEquals(const ViewProperties& other) const {
-    return corner_radii == other.corner_radii && focus_ring == other.focus_ring;
+    const bool same_disabled =
+        disabled_surface == other.disabled_surface ||
+        ((disabled_surface ? disabled_surface->border : std::nullopt) ==
+             (other.disabled_surface ? other.disabled_surface->border : std::nullopt) &&
+         (disabled_surface ? disabled_surface->corner_radii : std::nullopt) ==
+             (other.disabled_surface ? other.disabled_surface->corner_radii : std::nullopt));
+    return border == other.border && corner_radii == other.corner_radii && focus_ring == other.focus_ring &&
+           same_disabled;
   }
 };
 

@@ -86,17 +86,17 @@ Content drawing:
   shadow
   normal background (resolved surface radii)
   BehindContent extensions (indication fill and ripple in indication geometry)
-  resolved border (resolved surface radii)
   node content
 
 Children (clipped to resolved surface radii when ClipChildren is set)
 
 Foreground drawing:
+  resolved border (resolved surface radii)
   AboveContent extensions (indication fill and ripple in indication geometry)
   focus ring (resolved surface radii)
 ```
 
-`IndicationExtension` owns animation controllers, active ripples, fill crossfades, and the presented border, corner radii and shadow. Backdrop overrides switch without interpolating filters and affect the surface before its background is painted. Changing a `BehindContent` visual, resolved border, or resolved surface radii dirties `Content`; changing an `AboveContent` visual dirties `Foreground`; cross-placement transitions or layers combining an `AboveContent` fill with a border dirty `Both`. Each active ripple captures its placement on `Press`, so later Theme or modifier updates affect only subsequent ripples. Changes to rounded descendant clips record damage for both previous and current transformed clip bounds.
+`IndicationExtension` owns animation controllers, active ripples, fill crossfades, and the presented border, corner radii and shadow. Backdrop overrides switch without interpolating filters and affect the surface before its background is painted. Changing a `BehindContent` visual dirties `Content`; changing an `AboveContent` visual or declarative border dirties `Foreground`; animated surface transitions (`border`, `corner_radii`, `shadow`) and cross-placement transitions dirty `Both`. Each active ripple captures its placement on `Press`, so later Theme or modifier updates affect only subsequent ripples. Changes to rounded descendant clips record damage for both previous and current transformed clip bounds.
 
 ## Custom indication and text selection overlay
 

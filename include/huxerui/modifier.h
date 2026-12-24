@@ -79,10 +79,10 @@ public:
   /// Check library-specific settings separately before reusing derived data in ViewNode::Cache().
   bool IsSourceDirty() const noexcept;
 
-  /// Returns the original content, including surface decorations and behind-content extensions.
+  /// Returns the original content, including background decorations and behind-content extensions.
   const Drawing& OriginalContent();
 
-  /// Returns the original foreground, including above-content extensions and the focus ring.
+  /// Returns the original foreground, including the surface border, above-content extensions, and focus ring.
   const Drawing& OriginalForeground();
 
   /// Returns displayed line rectangles in the command's coordinate system before surrounding transforms and clips.
@@ -321,10 +321,10 @@ public:
   /// Use the target's Cache() for derived geometry and InvalidateInterceptedPaint() for animation updates.
   virtual void InterceptPaint(ViewNode&, PaintInterceptContext&) const {}
 
-  /// Records node-local paint commands after the background and before the border, content, and descendants.
+  /// Records node-local paint commands after the background and before content, descendants, and the border.
   virtual void PaintBehindContent(const ViewNode&, PaintContext&) const {}
 
-  /// Records node-local paint commands after content and descendants and before the framework focus ring.
+  /// Records node-local paint commands after content, descendants, and the border, before the focus ring.
   virtual void PaintAboveContent(const ViewNode&, PaintContext&) const {}
 
 protected:

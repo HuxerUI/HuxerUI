@@ -33,7 +33,7 @@ Renderers composite each node's content, children, and foreground as one opacity
 
 `NodeExtension` calls protected `InvalidatePaint(PaintInvalidation)` (bound to its mounted owner for the extension's lifetime) to dirty content, foreground, or both drawings; outside `BuildFrame()` this also schedules a frame, while during `BuildFrame()` the current recording pass consumes it. `FrameResult` separately handles continuous/delayed wakeups and per-frame local presentation transforms (composed after earlier modifiers and before layout offset; a compatible extension keeps returning its final transform after stopping frame requests).
 
-`PaintBehindContent` records after background and before border/content; `PaintAboveContent` records after descendants and before the focus ring. `PrepareGeometry()` runs after layout and presentation resolution with a borrowed `TextMeasurer` and final resolved transform so geometry snapshots (such as text layout or anchored-layer coordinates) stay pure during paint.
+`PaintBehindContent` records after background and before content; `PaintAboveContent` records after descendants and the resolved border, before the focus ring. `PrepareGeometry()` runs after layout and presentation resolution with a borrowed `TextMeasurer` and final resolved transform so geometry snapshots (such as text layout or anchored-layer coordinates) stay pure during paint.
 
 `InvalidateInterceptedPaint()` advances the selected extension's output revision independently of the original drawings. See [Paint Interception](paint-interception.md) for scope selection, lazy recording, and reuse across frames.
 
