@@ -560,6 +560,13 @@ TEST_CASE("TestAnchoredPresentationRejectsInvalidGeometry") {
   REQUIRE_THROWS_AS(layer_menu->Show(*layer_menu_target, {MenuItem("", [] {})}), std::invalid_argument);
   REQUIRE_THROWS_AS(
       layer_menu->Show(*layer_menu_target, TestMenu("menu"), MenuOptions{.width = 0.0F}), std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      layer_menu->Show(*layer_menu_target, TestMenu("menu"), MenuOptions{.max_height = 0.0F}), std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      layer_menu->Show(*layer_menu_target, TestMenu("menu"), MenuOptions{.max_height = -10.0F}), std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      layer_menu->Show(*layer_menu_target, TestMenu("menu"), MenuOptions{.max_height = infinity}),
+      std::invalid_argument);
 }
 
 TEST_CASE("TestPresentationStylesRejectInvalidShadowsBeforeAttachingLayers") {
@@ -1051,6 +1058,176 @@ TEST_CASE("TestMenuVectorIconsUseThemedAndItemTint") {
   const ImageAsset raster = ImageAsset::FromEncoded(MakeTestPng(16, 16));
   layer_menu->Show(*layer_menu_target, {MenuItem(raster, "Raster icon", [] {}).IconTint(menu_icon_override)});
   REQUIRE_THROWS_AS(runtime.BuildFrame(), std::invalid_argument);
+}
+
+TEST_CASE("TestMenuCapsToViewportAndScrollsVerticallyWithoutAffectingShortMenus") {
+  layer_menu.reset();
+
+  TestPlatform platform;
+  platform.platform_resources = BuiltinTestResources();
+  UiWindow runtime{LayerApp, platform};
+  runtime.SetWindowMetrics({
+      .viewport = {320.0F, 200.0F},
+      .safe_area = {.top = 12.0F, .right = 0.0F, .bottom = 16.0F, .left = 0.0F},
+  });
+  runtime.BuildFrame();
+
+  layer_menu->Show(*layer_menu_target, {
+      MenuItem("Short A", [] {}),
+      MenuItem("Short B", [] {}),
+  }, MenuOptions{.viewport_margin = 10.0F});
+  const FlattenedScene& short_scene = BuildSettledFrame(platform, runtime);
+  const std::optional<Rect> short_surface =
+      FindPresentedRectWithColor(short_scene, *MenuStyle::Default().surface.background);
+  REQUIRE(short_surface.has_value());
+  CHECK(short_surface->height < 110.0F);
+
+  int activated = -1;
+  std::vector<MenuEntry> tall_entries;
+  for (int i = 0; i < 12; ++i) {
+    tall_entries.emplace_back(MenuItem("Entry " + std::to_string(i), [&, i] { activated = i; }));
+  }
+  layer_menu->Show(*layer_menu_target, std::move(tall_entries), MenuOptions{.viewport_margin = 10.0F});
+  const FlattenedScene& initial_tall = BuildSettledFrame(platform, runtime);
+  const std::optional<Rect> tall_surface =
+      FindPresentedRectWithColor(initial_tall, *MenuStyle::Default().surface.background);
+  REQUIRE(tall_surface.has_value());
+  CHECK(tall_surface->y == Catch::Approx(22.0F));
+  CHECK(tall_surface->height == Catch::Approx(152.0F));
+
+  // Wheel input outside the menu hits the root barrier and does not scroll the menu.
+  CHECK(runtime.HandleScrollInput({.position = {300.0F, 180.0F}, .delta_y = 120.0F}) == Point{});
+
+  const Point menu_center{
+      tall_surface->x + tall_surface->width * 0.5F,
+      tall_surface->y + tall_surface->height * 0.5F,
+  };
+  // Pointer press on a partially visible item does not auto-scroll the item away before release.
+  CHECK(runtime.HandleScrollInput({.position = menu_center, .delta_y = 20.0F}).y == Catch::Approx(20.0F));
+  const FlattenedScene& partially_scrolled = BuildSettledFrame(platform, runtime);
+  const std::optional<Rect> partial_item = FindPresentedTextRect(partially_scrolled, "Entry 4");
+  REQUIRE(partial_item.has_value());
+  const Point partial_press{menu_center.x, tall_surface->y + tall_surface->height - 6.0F};
+  runtime.HandlePointerEvent({
+      PointerEventType::Down, 239, partial_press, PointerDeviceKind::Mouse, PointerButton::Primary,
+      PointerButton::Primary,
+  });
+  const FlattenedScene& during_press = runtime.BuildFrame();
+  const std::optional<Rect> partial_during_press = FindPresentedTextRect(during_press, "Entry 4");
+  REQUIRE(partial_during_press.has_value());
+  CHECK(partial_during_press->y == Catch::Approx(partial_item->y));
+  runtime.HandlePointerEvent({PointerEventType::Cancel, 239, partial_press, PointerDeviceKind::Mouse});
+
+  CHECK(runtime.HandleScrollInput({.position = menu_center, .delta_y = 500.0F}).y > 0.0F);
+  const FlattenedScene& scrolled = BuildSettledFrame(platform, runtime);
+  const std::optional<Rect> last_item = FindPresentedTextRect(scrolled, "Entry 11");
+  REQUIRE(last_item.has_value());
+  CHECK(last_item->y >= tall_surface->y);
+  CHECK(last_item->y + last_item->height <= tall_surface->y + tall_surface->height);
+
+  ClickAt(runtime, {last_item->x + last_item->width * 0.5F, last_item->y + last_item->height * 0.5F}, 240);
+  const FlattenedScene& after_click = BuildSettledFrame(platform, runtime);
+  CHECK(activated == 11);
+  CHECK_FALSE(ContainsText(after_click, "Entry 11"));
+}
+
+TEST_CASE("TestMenuMaxHeightKeyboardNavigationAndSubmenuScrollDismissal") {
+  static std::optional<MenuHandle> themed_menu;
+  static std::optional<ViewHandle> themed_target;
+  static State<std::optional<float>> style_max_height;
+  themed_menu.reset();
+  themed_target.reset();
+
+  TestPlatform platform;
+  platform.platform_resources = BuiltinTestResources();
+  UiWindow runtime([]() -> View {
+    style_max_height = UseState<std::optional<float>>(110.0F);
+    MenuStyle style = MenuStyle::Default();
+    style.maximum_height = style_max_height.Get();
+    style.motion = std::nullopt;
+    return Theme {
+      ThemeDefinition{}.Set(style),
+      Scope([]() -> View {
+        themed_menu = UseMenu();
+        themed_target = UseViewHandle();
+        return Button("Menu trigger").With(Frame{80.0F, 28.0F}, *themed_target);
+      }),
+    };
+  }, platform);
+  runtime.SetWindowMetrics({.viewport = {420.0F, 300.0F}});
+  runtime.BuildFrame();
+
+  int activated = -1;
+  const auto make_entries = [&] {
+    std::vector<MenuEntry> sub_items;
+    for (int j = 0; j < 8; ++j) {
+      sub_items.emplace_back(MenuItem("Sub " + std::to_string(j), [&, j] { activated = 100 + j; }));
+    }
+    std::vector<MenuEntry> entries;
+    entries.emplace_back(MenuItem("Submenu", std::move(sub_items)));
+    for (int i = 1; i < 9; ++i) {
+      entries.emplace_back(MenuItem("Action " + std::to_string(i), [&, i] { activated = i; }));
+    }
+    return entries;
+  };
+
+  // Theme MenuStyle::maximum_height caps the surface when MenuOptions::max_height is unset.
+  themed_menu->Show(*themed_target, make_entries());
+  const std::optional<Rect> style_capped =
+      FindPresentedRectWithColor(runtime.BuildFrame(), *MenuStyle::Default().surface.background);
+  REQUIRE(style_capped.has_value());
+  CHECK(style_capped->height == Catch::Approx(110.0F));
+
+  // MenuOptions::max_height overrides MenuStyle::maximum_height for that request.
+  themed_menu->Show(*themed_target, make_entries(), MenuOptions{.max_height = 132.0F});
+  const FlattenedScene& options_scene = runtime.BuildFrame();
+  const std::optional<Rect> options_capped =
+      FindPresentedRectWithColor(options_scene, *MenuStyle::Default().surface.background);
+  REQUIRE(options_capped.has_value());
+  CHECK(options_capped->height == Catch::Approx(132.0F));
+
+  // ArrowRight opens the submenu; ArrowLeft closes the submenu without closing the root menu.
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::ArrowRight}));
+  const FlattenedScene& submenu_open = runtime.BuildFrame();
+  REQUIRE(ContainsText(submenu_open, "Sub 0"));
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::ArrowLeft}));
+  const FlattenedScene& submenu_closed = runtime.BuildFrame();
+  CHECK_FALSE(ContainsText(submenu_closed, "Sub 0"));
+  REQUIRE(ContainsText(submenu_closed, "Submenu"));
+
+  // Reopen the submenu, verify scrolling inside the submenu keeps it open, and scrolling the parent closes it.
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::ArrowRight}));
+  const FlattenedScene& submenu_reopened = runtime.BuildFrame();
+  const std::optional<Rect> sub_zero = FindPresentedTextRect(submenu_reopened, "Sub 0");
+  REQUIRE(sub_zero.has_value());
+  CHECK(runtime.HandleScrollInput({.position = {sub_zero->x + 10.0F, sub_zero->y + 10.0F}, .delta_y = 300.0F}).y >
+        0.0F);
+  CHECK(ContainsText(runtime.BuildFrame(), "Sub 7"));
+
+  const Point parent_point{options_capped->x + 16.0F, options_capped->y + options_capped->height - 16.0F};
+  CHECK(runtime.HandleScrollInput({.position = parent_point, .delta_y = 80.0F}).y > 0.0F);
+  const FlattenedScene& after_parent_scroll = runtime.BuildFrame();
+  CHECK_FALSE(ContainsText(after_parent_scroll, "Sub 7"));
+  CHECK(ContainsText(after_parent_scroll, "Action 3"));
+
+  // ArrowDown navigates to the offscreen bottom action, reveals it into view, and Enter activates it.
+  for (int step = 0; step < 8; ++step) {
+    REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::ArrowDown}));
+  }
+  const FlattenedScene& revealed = runtime.BuildFrame();
+  const std::optional<Rect> action_eight = FindPresentedTextRect(revealed, "Action 8");
+  REQUIRE(action_eight.has_value());
+  CHECK(action_eight->y >= options_capped->y);
+  CHECK(action_eight->y + action_eight->height <= options_capped->y + options_capped->height);
+
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::Enter}));
+  runtime.BuildFrame();
+  CHECK(activated == 8);
+
+  // Invalid MenuStyle::maximum_height throws std::invalid_argument.
+  style_max_height = 0.0F;
+  runtime.BuildFrame();
+  REQUIRE_THROWS_AS(themed_menu->Show(*themed_target, TestMenu("Invalid style max height")), std::invalid_argument);
 }
 
 TEST_CASE("TestBottomSheetPlacementContextAndBackDismissal") {

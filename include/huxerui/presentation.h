@@ -406,6 +406,8 @@ struct MenuStyle {
   float icon_size = 18.0F;
   /// Minimum Menu width in DIPs.
   float minimum_width = 180.0F;
+  /// Optional maximum Menu height in DIPs; std::nullopt bounds height only by the available viewport.
+  std::optional<float> maximum_height{};
   /// Minimum item height in DIPs.
   float minimum_item_height = 36.0F;
   /// Optional enter and exit motion; std::nullopt disables transitions.
@@ -809,7 +811,7 @@ struct PopupOptions {
   std::function<void()> on_dismiss_request;
 };
 
-/// Configures anchor placement, width, and dismissal for a Menu request.
+/// Configures anchor placement, sizing, and dismissal for a Menu request.
 struct MenuOptions {
   /// Preferred side and cross-axis alignment.
   AnchorPlacement placement;
@@ -823,6 +825,10 @@ struct MenuOptions {
   ///
   /// When omitted, the surface uses its widest item's natural width subject to the theme minimum and viewport limits.
   std::optional<float> width;
+  /// Maximum Menu height in DIPs.
+  ///
+  /// When omitted, height follows MenuStyle::maximum_height or the available viewport height, scrolling on overflow.
+  std::optional<float> max_height;
   /// Whether a pointer press outside content requests dismissal.
   bool dismiss_on_outside_press = true;
   /// Whether Escape, platform Back, or another cancel request requests dismissal.

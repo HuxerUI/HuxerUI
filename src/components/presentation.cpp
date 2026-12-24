@@ -1135,8 +1135,8 @@ TransformOrigin AnchorMotionOrigin(AnchorPlacement placement) noexcept {
   return {};
 }
 
-detail::LayerPlacement
-AnchoredPlacement(Rect anchor, AnchorPlacement placement, float gap, float viewport_margin, Point offset) {
+detail::LayerPlacement AnchoredPlacement(Rect anchor, AnchorPlacement placement, float gap, float viewport_margin,
+                                         Point offset, bool constrain_to_anchor_side = false) {
   return detail::LayerPlacement{
       .kind = detail::LayerPlacementKind::Anchored,
       .anchor = anchor,
@@ -1145,6 +1145,7 @@ AnchoredPlacement(Rect anchor, AnchorPlacement placement, float gap, float viewp
       .gap = gap,
       .viewport_margin = viewport_margin,
       .offset = offset,
+      .constrain_to_anchor_side = constrain_to_anchor_side,
   };
 }
 
@@ -1213,6 +1214,9 @@ void ValidateMenuStyle(const MenuStyle& style) {
       !ValidInsets(style.content_padding) || !ValidInsets(style.item_padding) ||
       !ValidSurfaceGeometry(style.surface) || !ValidCornerRadii(style.item_corner_radii)) {
     throw std::invalid_argument("HuxerUI menu geometry and shadow must be finite and non-negative");
+  }
+  if (style.maximum_height.has_value() && (!std::isfinite(*style.maximum_height) || *style.maximum_height <= 0.0F)) {
+    throw std::invalid_argument("HuxerUI menu maximum height must be finite and positive");
   }
 }
 
@@ -1988,23 +1992,17 @@ struct AnchoredPresentation : std::enable_shared_from_this<AnchoredPresentation>
     dismiss_handler = std::move(handler);
   }
 
-  LayerId AttachLayer(
-      LayerAnchorTarget target,
-      ViewFactory content,
-      AnchorPlacement preferred_placement,
-      float gap,
-      float viewport_margin,
-      Point offset,
-      bool retain_anchor_focus,
-      LayerOptions options,
-      std::shared_ptr<const Environment> environment,
-      std::shared_ptr<LayerTransitionState> transition = {},
-      std::shared_ptr<const SemanticModalGroupToken> semantic_modal_group = {}
-  ) {
+  LayerId AttachLayer(LayerAnchorTarget target, ViewFactory content, AnchorPlacement preferred_placement, float gap,
+                      float viewport_margin, Point offset, bool retain_anchor_focus, LayerOptions options,
+                      std::shared_ptr<const Environment> environment,
+                      std::shared_ptr<LayerTransitionState> transition = {},
+                      std::shared_ptr<const SemanticModalGroupToken> semantic_modal_group = {},
+                      bool constrain_to_anchor_side = false) {
     ValidateAnchoredOptions(gap, viewport_margin, offset);
     ValidateLayerAnchorTarget(target);
     const Rect anchor_bounds = ResolveTarget(target);
-    LayerPlacement placement = AnchoredPlacement(anchor_bounds, preferred_placement, gap, viewport_margin, offset);
+    LayerPlacement placement =
+        AnchoredPlacement(anchor_bounds, preferred_placement, gap, viewport_margin, offset, constrain_to_anchor_side);
     auto id = std::make_shared<LayerId>(0);
     if (!options.on_dismiss_request) {
       options.on_dismiss_request = [anchor = shared_from_this(), id] { anchor->Dismiss(*id); };
@@ -2085,13 +2083,22 @@ struct MenuChainSession : std::enable_shared_from_this<MenuChainSession> {
   }
 
   bool Navigate(const KeyEvent& event, std::size_t depth, const std::function<void()>& expand = {}) {
-    if (!navigate || event.modifiers != KeyModifiers{}) return false;
+    if (event.type != KeyEventType::Down || event.modifiers != KeyModifiers{}) return false;
+    if (event.key == Key::ArrowDown || event.key == Key::ArrowUp) {
+      if (const auto window = editing_window.lock()) {
+        window->MoveMenuFocus(event.key == Key::ArrowUp);
+        return true;
+      }
+      return false;
+    }
     if (event.key == Key::ArrowRight && expand) {
       if (!event.repeat) expand();
       return true;
     }
-    if (event.key == Key::ArrowLeft && depth != 0) return DismissFrom(depth);
-    return navigate(event);
+    if (event.key == Key::ArrowLeft && depth != 0) {
+      return !event.repeat ? DismissFrom(depth) : true;
+    }
+    return navigate && navigate(event);
   }
 
   // Layer semantics compare this token without depending on MenuChainSession or its operational menu state.
@@ -2169,6 +2176,98 @@ const ModifierDescriptor& MenuExpansionAction::Descriptor() {
   return ModifierDescriptorFor<MenuExpansionAction, MenuExpansionActionExtension>();
 }
 
+struct MenuScrollBehavior {
+  std::weak_ptr<MenuChainSession> chain;
+  std::size_t depth = 0;
+  EdgeInsets content_padding;
+
+  static const ModifierDescriptor& Descriptor();
+};
+
+class MenuScrollBehaviorExtension final : public NodeExtension {
+public:
+  MenuScrollBehaviorExtension(huxerui::ViewNode& node, const MenuScrollBehavior& modifier) {
+    Update(node, modifier);
+  }
+
+  void Update(huxerui::ViewNode&, const MenuScrollBehavior& modifier) {
+    chain_ = modifier.chain;
+    depth_ = modifier.depth;
+    content_padding_ = modifier.content_padding;
+  }
+
+  FrameResult OnFrame(huxerui::ViewNode& node, const FrameInfo&) override {
+    if (node.ChildCount() == 0) {
+      last_focused_identity_.reset();
+      return {};
+    }
+    const huxerui::ViewNode& column = node.ChildAt(0);
+    const huxerui::ViewNode* focused_item = nullptr;
+    for (std::size_t i = 0; i < column.ChildCount(); ++i) {
+      const huxerui::ViewNode& candidate = column.ChildAt(i);
+      if (candidate.Interaction().focused) {
+        focused_item = &candidate;
+        break;
+      }
+    }
+    if (!focused_item) {
+      last_focused_identity_.reset();
+      return {};
+    }
+    const std::uint64_t identity = static_cast<const MountedNode*>(focused_item)->identity;
+    const bool changed = last_focused_identity_ != identity;
+    last_focused_identity_ = identity;
+    if (!changed || !focused_item->Interaction().focus_visible) {
+      return {};
+    }
+
+    auto& mounted = static_cast<MountedNode&>(node);
+    const ScrollMetrics metrics = ResolveScrollMetrics(mounted, Axis::Vertical);
+    if (metrics.maximum_offset <= 0.0F || metrics.viewport_extent <= 0.0F) {
+      return {};
+    }
+    float top = focused_item->LayoutOffset().y;
+    float bottom = top + focused_item->LayoutSize().height;
+    if (top <= content_padding_.top + 0.5F) {
+      top = 0.0F;
+    }
+    if (bottom + content_padding_.bottom + 0.5F >= metrics.content_extent) {
+      bottom = metrics.content_extent;
+    }
+    float delta = 0.0F;
+    if (top < metrics.offset) {
+      delta = top - metrics.offset;
+    } else if (bottom > metrics.offset + metrics.viewport_extent) {
+      delta = bottom - (metrics.offset + metrics.viewport_extent);
+    }
+    if (delta != 0.0F) {
+      StopScrollNodeMotion(mounted, Axis::Vertical);
+      HUXERUI_DISCARD(ScrollNodeBy(mounted, Axis::Vertical, delta, ScrollSource::FocusReveal));
+      mounted.foreground_paint_dirty = true;
+    }
+    return {};
+  }
+
+  void OnScrollActivity(huxerui::ViewNode&, const ScrollActivity& activity) override {
+    if (activity.phase != ScrollPhase::Update || activity.delta == 0.0F) {
+      return;
+    }
+    if (const auto chain = chain_.lock(); chain && chain->levels.size() > depth_ + 1) {
+      chain->DismissFrom(depth_ + 1);
+    }
+  }
+
+private:
+  std::weak_ptr<MenuChainSession> chain_;
+  std::size_t depth_ = 0;
+  EdgeInsets content_padding_;
+  std::optional<std::uint64_t> last_focused_identity_;
+};
+
+const ModifierDescriptor& MenuScrollBehavior::Descriptor() {
+  return ModifierDescriptorFor<MenuScrollBehavior, MenuScrollBehaviorExtension>();
+}
+
 class BottomSheetService {
 public:
   explicit BottomSheetService(LayerController& layers) : layers_(layers) {}
@@ -2235,28 +2334,16 @@ public:
       std::shared_ptr<const Environment> environment
   );
 
-  LayerId Show(
-      const std::shared_ptr<AnchoredPresentation>& anchor,
-      LayerAnchorTarget target,
-      MenuEntries entries,
-      MenuOptions options,
-      std::shared_ptr<const Environment> environment,
-      std::function<bool(const KeyEvent&)> switch_heading,
-      std::optional<std::uint64_t> original_focus,
-      std::function<void()> on_close = {}
-  );
+  LayerId Show(const std::shared_ptr<AnchoredPresentation>& anchor, LayerAnchorTarget target, MenuEntries entries,
+               MenuOptions options, std::shared_ptr<const Environment> environment,
+               std::function<bool(const KeyEvent&)> switch_heading, std::optional<std::uint64_t> original_focus,
+               std::function<void()> on_close = {}, bool constrain_to_anchor_side = false);
 
 private:
-  LayerId ShowLevel(
-      const std::shared_ptr<AnchoredPresentation>& anchor,
-      LayerAnchorTarget target,
-      MenuEntries entries,
-      MenuOptions options,
-      std::shared_ptr<const Environment> environment,
-      const std::shared_ptr<MenuChainSession>& chain,
-      std::size_t depth,
-      bool submenu
-  );
+  LayerId ShowLevel(const std::shared_ptr<AnchoredPresentation>& anchor, LayerAnchorTarget target, MenuEntries entries,
+                    MenuOptions options, std::shared_ptr<const Environment> environment,
+                    const std::shared_ptr<MenuChainSession>& chain, std::size_t depth, bool submenu,
+                    bool constrain_to_anchor_side = false);
 
   static void ValidateEntries(std::span<const MenuEntry> entries);
 
@@ -2273,15 +2360,10 @@ private:
 
   static View SeparatorView(const MenuStyle& style);
 
-  static View Surface(
-      const MenuEntries& entries,
-      std::span<const MenuEntry> items,
-      MenuStyle style,
-      std::optional<float> width,
-      const std::shared_ptr<MenuChainSession>& chain,
-      std::size_t depth,
-      std::function<bool()> request_dismiss
-  );
+  static View Surface(const MenuEntries& entries, std::span<const MenuEntry> items, MenuStyle style,
+                      std::optional<float> width, std::optional<float> max_height,
+                      const std::shared_ptr<MenuChainSession>& chain, std::size_t depth,
+                      std::function<bool()> request_dismiss);
 
   LayerController layers_;
 };
@@ -2418,16 +2500,11 @@ LayerId MenuService::Show(
               std::move(options), std::move(environment), {}, std::nullopt);
 }
 
-LayerId MenuService::Show(
-    const std::shared_ptr<AnchoredPresentation>& anchor,
-    LayerAnchorTarget target,
-    MenuEntries entries,
-    MenuOptions options,
-    std::shared_ptr<const Environment> environment,
-    std::function<bool(const KeyEvent&)> switch_heading,
-    std::optional<std::uint64_t> original_focus,
-    std::function<void()> on_close
-) {
+LayerId MenuService::Show(const std::shared_ptr<AnchoredPresentation>& anchor, LayerAnchorTarget target,
+                          MenuEntries entries, MenuOptions options, std::shared_ptr<const Environment> environment,
+                          std::function<bool(const KeyEvent&)> switch_heading,
+                          std::optional<std::uint64_t> original_focus, std::function<void()> on_close,
+                          bool constrain_to_anchor_side) {
   auto chain = std::make_shared<MenuChainSession>();
   const auto* value = FindEnvironmentValue(environment, typeid(WindowService));
   if (const auto* window = std::any_cast<std::shared_ptr<WindowService>>(value)) {
@@ -2442,39 +2519,29 @@ LayerId MenuService::Show(
   }
   chain->navigate = std::move(switch_heading);
   chain->on_close = std::move(on_close);
-  return ShowLevel(
-      anchor,
-      target,
-      std::move(entries),
-      std::move(options),
-      std::move(environment),
-      std::move(chain),
-      0,
-      false
-  );
+  return ShowLevel(anchor, target, std::move(entries), std::move(options), std::move(environment), std::move(chain), 0,
+                   false, constrain_to_anchor_side);
 }
 
-LayerId MenuService::ShowLevel(
-    const std::shared_ptr<AnchoredPresentation>& anchor,
-    LayerAnchorTarget target,
-    MenuEntries entries,
-    MenuOptions options,
-    std::shared_ptr<const Environment> environment,
-    const std::shared_ptr<MenuChainSession>& chain,
-    std::size_t depth,
-    bool submenu
-) {
+LayerId MenuService::ShowLevel(const std::shared_ptr<AnchoredPresentation>& anchor, LayerAnchorTarget target,
+                               MenuEntries entries, MenuOptions options, std::shared_ptr<const Environment> environment,
+                               const std::shared_ptr<MenuChainSession>& chain, std::size_t depth, bool submenu,
+                               bool constrain_to_anchor_side) {
   ValidateEntries(entries());
   const MenuStyle style = ResolveMenuStyle(environment);
   ValidateMenuStyle(style);
   if (options.width.has_value() && (!std::isfinite(*options.width) || *options.width <= 0.0F)) {
     throw std::invalid_argument("HuxerUI menu width must be finite and positive");
   }
+  if (options.max_height.has_value() && (!std::isfinite(*options.max_height) || *options.max_height <= 0.0F)) {
+    throw std::invalid_argument("HuxerUI menu max height must be finite and positive");
+  }
   const AnchorPlacement preferred_placement = options.placement;
   const float gap = options.gap;
   const float viewport_margin = options.viewport_margin;
   const Point offset = options.offset;
   const std::optional<float> width = options.width;
+  const std::optional<float> max_height = options.max_height;
   const bool dismissible = options.dismiss_on_cancel;
   const std::shared_ptr<detail::LayerTransitionState> transition = PresentationTransition(style.motion);
   if (submenu) {
@@ -2482,13 +2549,7 @@ LayerId MenuService::ShowLevel(
   }
   const LayerId attached = anchor->AttachLayer(
       target,
-      [entries = std::move(entries),
-       width,
-       chain,
-       depth,
-       preferred_placement,
-       transition,
-       dismissible,
+      [entries = std::move(entries), width, max_height, chain, depth, preferred_placement, transition, dismissible,
        anchor = std::weak_ptr<AnchoredPresentation>(anchor)]() -> View {
         const auto items = entries();
         if (items.empty()) {
@@ -2505,8 +2566,9 @@ LayerId MenuService::ShowLevel(
             return locked && locked->RequestDismissActive();
           };
         }
+        const std::optional<float> effective_max_height = max_height.has_value() ? max_height : style.maximum_height;
         View result = Stack {
-          Surface(entries, items, style, width, chain, depth, std::move(request_dismiss)),
+          Surface(entries, items, style, width, effective_max_height, chain, depth, std::move(request_dismiss)),
         };
         if (transition) {
           result = std::move(result).With(PresentationContentMotion{
@@ -2516,16 +2578,8 @@ LayerId MenuService::ShowLevel(
         }
         return result;
       },
-      preferred_placement,
-      gap,
-      viewport_margin,
-      offset,
-      false,
-      MenuLayerOptions(std::move(options), submenu),
-      std::move(environment),
-      transition,
-      chain->semantic_modal_group
-  );
+      preferred_placement, gap, viewport_margin, offset, false, MenuLayerOptions(std::move(options), submenu),
+      std::move(environment), transition, chain->semantic_modal_group, constrain_to_anchor_side);
   chain->Register(depth, anchor, attached);
   return attached;
 }
@@ -2758,15 +2812,10 @@ View MenuService::SeparatorView(const MenuStyle& style) {
   }.With(Padding{style.separator_padding}, CrossAlign{CrossAxisAlignment::Stretch});
 }
 
-View MenuService::Surface(
-    const MenuEntries& entries,
-    std::span<const MenuEntry> items,
-    MenuStyle style,
-    std::optional<float> width,
-    const std::shared_ptr<MenuChainSession>& chain,
-    std::size_t depth,
-    std::function<bool()> request_dismiss
-) {
+View MenuService::Surface(const MenuEntries& entries, std::span<const MenuEntry> items, MenuStyle style,
+                          std::optional<float> width, std::optional<float> max_height,
+                          const std::shared_ptr<MenuChainSession>& chain, std::size_t depth,
+                          std::function<bool()> request_dismiss) {
   std::vector<View> children;
   std::size_t item_index = 0;
   bool has_enabled_item = false;
@@ -2805,18 +2854,23 @@ View MenuService::Surface(
   } else {
     surface_frame.min_width = style.minimum_width;
   }
-  View result = Column {std::move(children)}.With(
-      surface_frame,
-      Padding{style.content_padding},
-      CrossAlign{CrossAxisAlignment::Stretch},
-      style.surface,
-      ClipChildren{},
+  if (max_height.has_value()) {
+    surface_frame.max_height = *max_height;
+  }
+  // Keep content padding inside the scrolled Column so the ScrollView's content clip aligns with the rounded surface
+  // edges and item focus rings are not truncated by an inner rectangular padding clip.
+  View content = Column {std::move(children)}.With(
+      Padding{style.content_padding}, CrossAlign{CrossAxisAlignment::Stretch}
+  );
+  View result = ScrollView(std::move(content)).ScrollAxis(Axis::Vertical).With(
+      surface_frame, style.surface, ClipChildren{}, ScrollBar{},
+      MenuScrollBehavior{.chain = chain, .depth = depth, .content_padding = style.content_padding},
       detail::BuiltInSemantics{MenuContainerSemantics(item_index)}
   );
   if (request_dismiss) {
     result = std::move(result).With(DismissAction{std::move(request_dismiss)});
   }
-  if (chain->navigate && !has_enabled_item) {
+  if ((depth != 0 || chain->navigate) && !has_enabled_item) {
     // The menu still needs a keyboard target when every command is disabled.
     result = std::move(result).With(Focusable{}).On<ViewEvents::KeyDown>([chain, depth](const KeyEvent& event) {
       return chain->Navigate(event, depth);
@@ -2883,7 +2937,7 @@ public:
       return index < menus.size() ? MenuBarModel::Inspect(menus[index]).children : std::span<const MenuEntry>{};
     };
     service_->Show(presentation_, {.view = headings_[index]}, std::move(entries), std::move(options), environment_,
-                   std::move(navigate), original_focus_, [heading = open_heading_] { heading = std::nullopt; });
+                   std::move(navigate), original_focus_, [heading = open_heading_] { heading = std::nullopt; }, true);
     open_heading_ = index;
     return true;
   }

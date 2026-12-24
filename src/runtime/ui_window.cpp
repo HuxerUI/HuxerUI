@@ -679,7 +679,6 @@ public:
     case LayerPlacementKind::Anchored: {
       // Layer anchors are captured in host-view coordinates. Safe-area padding establishes this layout's local
       // coordinate space, so subtract only the padding that LayoutNode adds back after placement.
-      child_size = context.Measure(child, inset_constraints);
       LayerAnchorSide side = placement.preferred_side;
       Rect anchor = placement.anchor;
       anchor.x -= layer_padding.left;
@@ -691,6 +690,13 @@ public:
       const float above = anchor.y - vertical_margin - gap;
       const float right = viewport_width - horizontal_margin - anchor_right - gap;
       const float left = anchor.x - horizontal_margin - gap;
+      Constraints anchored_constraints = inset_constraints;
+      if (placement.constrain_to_anchor_side &&
+          (side == LayerAnchorSide::Below || side == LayerAnchorSide::Above)) {
+        anchored_constraints.max_height =
+            std::min(anchored_constraints.max_height, std::max(0.0F, std::max(below, above)));
+      }
+      child_size = context.Measure(child, anchored_constraints);
       if (side == LayerAnchorSide::Below && child_size.height > below && above > below) {
         side = LayerAnchorSide::Above;
       } else if (side == LayerAnchorSide::Above && child_size.height > above && below > above) {

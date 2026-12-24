@@ -1957,6 +1957,45 @@ TEST_CASE("In-window menu bar headings highlight while hovered or expanded") {
   invalid_spacing.SetWindowMetrics({.viewport = {320.0F, 180.0F}});
   invalid_spacing.BuildFrame();
   CHECK_THROWS_AS(invalid_spacing.HandleKeyEvent({KeyEventType::Down, Key::F10}), std::invalid_argument);
+
+  TestPlatform short_platform;
+  short_platform.platform_resources = BuiltinTestResources();
+  static constexpr Color dropdown_surface = Color::Rgb(242, 246, 250);
+  static int short_invoked = -1;
+  short_invoked = -1;
+  UiWindow short_menubar([]() -> View {
+    MenuStyle style = MenuStyle::Default();
+    style.surface.background = dropdown_surface;
+    style.motion = std::nullopt;
+    std::vector<MenuEntry> commands;
+    for (int i = 0; i < 10; ++i) {
+      commands.emplace_back(MenuItem("Cmd " + std::to_string(i), [i] { short_invoked = i; }));
+    }
+    return Theme {
+      ThemeDefinition{}.Set(style),
+      Column {
+        MenuBar({MenuItem("File", std::move(commands))}),
+        Spacer().With(Grow(1.0F)),
+      },
+    };
+  }, short_platform);
+  short_menubar.SetWindowMetrics({.viewport = {320.0F, 140.0F}});
+  short_menubar.BuildFrame();
+  REQUIRE(short_menubar.HandleKeyEvent({KeyEventType::Down, Key::F10}));
+  const FlattenedScene& short_open = short_menubar.BuildFrame();
+  const std::optional<Rect> file_text = FindPresentedTextRect(short_open, "File");
+  const std::optional<Rect> menu_rect = FindPresentedRectWithColor(short_open, dropdown_surface);
+  REQUIRE(file_text.has_value());
+  REQUIRE(menu_rect.has_value());
+  CHECK(menu_rect->y > file_text->y + file_text->height);
+  CHECK(menu_rect->y + menu_rect->height <= 132.0F);
+  for (int step = 0; step < 9; ++step) {
+    REQUIRE(short_menubar.HandleKeyEvent({KeyEventType::Down, Key::ArrowDown}));
+  }
+  short_menubar.BuildFrame();
+  REQUIRE(short_menubar.HandleKeyEvent({KeyEventType::Down, Key::Enter}));
+  short_menubar.BuildFrame();
+  CHECK(short_invoked == 9);
 }
 
 TEST_CASE("An open menu bar keeps focus and uses updated commands after recomposition") {

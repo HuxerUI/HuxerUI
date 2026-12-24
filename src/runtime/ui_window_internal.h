@@ -232,6 +232,7 @@ struct LayerPlacement {
   float viewport_margin = 0.0F;
   Point offset;
   LayerSafeAreaPolicy safe_area_policy = LayerSafeAreaPolicy::Constrain;
+  bool constrain_to_anchor_side = false;
 
   // BottomCenter uses these fields for surfaces that fill compact viewports but retain a desktop width limit.
   bool fill_cross_axis = false;
