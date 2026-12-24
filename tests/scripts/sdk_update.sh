@@ -10,6 +10,7 @@ export TEST_PREFIX="$test_root/SDK with spaces and 'quotes'"
 export TEST_PACKAGES="$test_root/packages"
 export TEST_CURL_LOG="$test_root/curl.log"
 export TEST_LATEST=0.2.0
+unset HUXERUI_MIRROR
 mkdir -p "$TEST_PACKAGES" "$test_root/bin"
 case "$(uname -s)" in
 Darwin) host=macos ;;
@@ -320,6 +321,7 @@ if sh "$installer" --archive "$TEST_PACKAGES/huxerui-sdk-0.1.0-$host-$arch.tar.g
 fi
 grep -q -- '--mirror and --archive cannot be combined' "$test_root/output"
 
+unset TEST_NETWORK_FAILURE
 env_only_home="$test_root/env-only-home"
 mkdir "$env_only_home"
 : >"$TEST_CURL_LOG"
@@ -342,7 +344,6 @@ mkdir "$mirror_home"
 mirror_prefix="$test_root/mirror-sdk"
 mirror_profile="$mirror_home/.bashrc"
 : >"$TEST_CURL_LOG"
-unset TEST_NETWORK_FAILURE
 HOME="$mirror_home" SHELL=/bin/bash sh "$installer" \
   --version 0.1.0 --prefix "$mirror_prefix" --profile "$mirror_profile" \
   --mirror https://cnb.cool/HuxerUI/HuxerUI/-/releases/ --yes >"$test_root/output"
