@@ -445,21 +445,31 @@ std::string RenderPrebuiltLibraryRootCMake(
       if (const std::size_t tag_pos = rest.rfind(tag_marker); tag_pos != std::string_view::npos) {
         const std::string_view url = rest.substr(0, tag_pos);
         const std::string_view tag = rest.substr(tag_pos + tag_marker.size());
-        cmake << "\nhuxerui_use_library(" << implementation_target << scope_suffix << "\n"
-              << "        TARGET " << dep.target << "\n"
-              << "        URL \"" << EscapeCMakeString(url) << "\"\n"
-              << "        TAG \"" << EscapeCMakeString(tag) << "\"\n"
-              << ")\n";
+        cmake << "\nif (TARGET " << dep.target << ")\n"
+              << "    huxerui_use_library(" << implementation_target << scope_suffix << " TARGET " << dep.target
+              << ")\n"
+              << "else ()\n"
+              << "    huxerui_use_library(" << implementation_target << scope_suffix << "\n"
+              << "            TARGET " << dep.target << "\n"
+              << "            URL \"" << EscapeCMakeString(url) << "\"\n"
+              << "            TAG \"" << EscapeCMakeString(tag) << "\"\n"
+              << "    )\n"
+              << "endif ()\n";
         continue;
       }
       if (const std::size_t commit_pos = rest.rfind(commit_marker); commit_pos != std::string_view::npos) {
         const std::string_view url = rest.substr(0, commit_pos);
         const std::string_view commit = rest.substr(commit_pos + commit_marker.size());
-        cmake << "\nhuxerui_use_library(" << implementation_target << scope_suffix << "\n"
-              << "        TARGET " << dep.target << "\n"
-              << "        URL \"" << EscapeCMakeString(url) << "\"\n"
-              << "        COMMIT \"" << EscapeCMakeString(commit) << "\"\n"
-              << ")\n";
+        cmake << "\nif (TARGET " << dep.target << ")\n"
+              << "    huxerui_use_library(" << implementation_target << scope_suffix << " TARGET " << dep.target
+              << ")\n"
+              << "else ()\n"
+              << "    huxerui_use_library(" << implementation_target << scope_suffix << "\n"
+              << "            TARGET " << dep.target << "\n"
+              << "            URL \"" << EscapeCMakeString(url) << "\"\n"
+              << "            COMMIT \"" << EscapeCMakeString(commit) << "\"\n"
+              << "    )\n"
+              << "endif ()\n";
         continue;
       }
     }

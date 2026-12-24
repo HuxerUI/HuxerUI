@@ -1133,22 +1133,30 @@ TEST_CASE("HuxerUICliStagesTransitiveHuxerUILibrariesAndBundledBinaries") {
   REQUIRE_THROWS(ParseBuiltLibraryMetadata("schema=1\ntarget=a\nartifact=b\nbundled_target=MODULE\tx\t0\tf\t\tf\n"));
   REQUIRE_THROWS(ParseBuiltLibraryMetadata("schema=1\ntarget=a\nartifact=b\nbundled_target=SHARED\tx\t2\tf\t\tf\n"));
 
-  // Root CMakeLists.txt renders URL+TAG, URL+COMMIT, and pre-declared local target checks after configure_library.
+  // Root CMakeLists.txt renders guarded URL reuse-or-fetch blocks and pre-declared local target checks.
   const std::string root_cmake =
       RenderPrebuiltLibraryRootCMake("media_suite", "Acme::MediaSuite", complex_meta.huxerui_libraries);
   const std::size_t configure_pos = root_cmake.find("huxerui_configure_library(media_suite)");
   const std::size_t open_ui_pos = root_cmake.find(
-      "huxerui_use_library(media_suite PUBLIC\n"
-      "        TARGET OpenUi::OpenUi\n"
-      "        URL \"https://github.com/acme/open-ui.git\"\n"
-      "        TAG \"v1.4.0\"\n"
-      ")");
+      "if (TARGET OpenUi::OpenUi)\n"
+      "    huxerui_use_library(media_suite PUBLIC TARGET OpenUi::OpenUi)\n"
+      "else ()\n"
+      "    huxerui_use_library(media_suite PUBLIC\n"
+      "            TARGET OpenUi::OpenUi\n"
+      "            URL \"https://github.com/acme/open-ui.git\"\n"
+      "            TAG \"v1.4.0\"\n"
+      "    )\n"
+      "endif ()");
   const std::size_t core_math_pos = root_cmake.find(
-      "huxerui_use_library(media_suite\n"
-      "        TARGET CoreMath::CoreMath\n"
-      "        URL \"https://github.com/acme/core-math.git\"\n"
-      "        COMMIT \"0123456789abcdef0123456789abcdef01234567\"\n"
-      ")");
+      "if (TARGET CoreMath::CoreMath)\n"
+      "    huxerui_use_library(media_suite TARGET CoreMath::CoreMath)\n"
+      "else ()\n"
+      "    huxerui_use_library(media_suite\n"
+      "            TARGET CoreMath::CoreMath\n"
+      "            URL \"https://github.com/acme/core-math.git\"\n"
+      "            COMMIT \"0123456789abcdef0123456789abcdef01234567\"\n"
+      "    )\n"
+      "endif ()");
   const std::size_t local_guard_pos = root_cmake.find("if (NOT TARGET LocalBase::LocalBase)");
   const std::size_t local_use_pos =
       root_cmake.find("huxerui_use_library(media_suite\n        TARGET LocalBase::LocalBase\n)");
