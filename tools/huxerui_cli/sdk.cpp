@@ -176,7 +176,7 @@ void ValidateManagedSdk(const SdkLocation& sdk, const std::filesystem::path& exe
 }
 
 int RunSdkInstaller(const SdkLocation& sdk, std::string_view sdk_command, std::string_view target_version,
-    bool check_only, bool assume_yes, std::ostream& output) {
+    bool check_only, bool assume_yes, std::ostream& output, std::string_view mirror) {
   ValidateManagedSdk(sdk, ExecutablePath({}));
   std::random_device random;
   std::filesystem::path directory;
@@ -211,6 +211,7 @@ int RunSdkInstaller(const SdkLocation& sdk, std::string_view sdk_command, std::s
     constexpr auto version_option = "-Version";
     constexpr auto check_option = "-Check";
     constexpr auto yes_option = "-Yes";
+    constexpr auto mirror_option = "-Mirror";
 #else
     constexpr std::string_view script_name = "install.sh";
     ProcessCommand command{"sh", {}, directory};
@@ -219,6 +220,7 @@ int RunSdkInstaller(const SdkLocation& sdk, std::string_view sdk_command, std::s
     constexpr auto version_option = "--version";
     constexpr auto check_option = "--check";
     constexpr auto yes_option = "--yes";
+    constexpr auto mirror_option = "--mirror";
 #endif
     const auto resource = cmrc::huxerui_cli_installers::get_filesystem().open(std::string(script_name));
     const auto script = directory / script_name;
@@ -241,6 +243,9 @@ int RunSdkInstaller(const SdkLocation& sdk, std::string_view sdk_command, std::s
     }
     if (!target_version.empty()) {
       command.arguments.insert(command.arguments.end(), {version_option, std::string(target_version)});
+    }
+    if (!mirror.empty()) {
+      command.arguments.insert(command.arguments.end(), {mirror_option, std::string(mirror)});
     }
     output.flush();
     const int result = RunProcess(command);

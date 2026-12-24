@@ -21,17 +21,45 @@ TEST_CASE("HuxerUICliValidatesSdkOptionsBeforeLocatingSdk") {
   const auto help = Invoke(temporary.Path(), {"sdk", "--help"});
   REQUIRE(help.result == 0);
   REQUIRE(help.output.find("huxerui sdk list") != std::string::npos);
-  REQUIRE(help.output.find("huxerui sdk use <version>") != std::string::npos);
-  for (const auto arguments : {std::initializer_list<std::string_view>{"sdk", "use"},
-                               {"sdk", "use", ""}, {"sdk", "use", "../0.4.0"}, {"sdk", "use", "0.4..0"},
-                               {"sdk", "use", "0.4.0", "--check"}, {"sdk", "list", "--yes"},
-                               {"sdk", "update", "--check", "--check"}, {"sdk", "update", "--yes", "--yes"},
-                               {"sdk", "update", "--version", "0.4.0"}, {"update", "--check"}}) {
+  REQUIRE(help.output.find("huxerui sdk use <version> [--mirror <url|default>] [--yes]") != std::string::npos);
+  REQUIRE(help.output.find("huxerui sdk update [--check] [--mirror <url|default>] [--yes]") != std::string::npos);
+  for (const auto arguments :
+       {std::initializer_list<std::string_view>{"sdk", "use"},
+        {"sdk", "use", ""},
+        {"sdk", "use", "../0.4.0"},
+        {"sdk", "use", "0.4..0"},
+        {"sdk", "use", "0.4.0", "--check"},
+        {"sdk", "use", "0.9.0", "--mirror"},
+        {"sdk", "use", "0.9.0", "--mirror", "cnb"},
+        {"sdk", "list", "--yes"},
+        {"sdk", "list", "--mirror", "default"},
+        {"sdk", "update", "--check", "--check"},
+        {"sdk", "update", "--yes", "--yes"},
+        {"sdk", "update", "--version", "0.4.0"},
+        {"sdk", "update", "--mirror"},
+        {"sdk", "update", "--mirror", ""},
+        {"sdk", "update", "--mirror", "cnb"},
+        {"sdk", "update", "--mirror", "http://cnb.cool/HuxerUI/HuxerUI/-/releases"},
+        {"sdk", "update", "--mirror", "https://user:pass@cnb.cool/HuxerUI/HuxerUI/-/releases"},
+        {"sdk", "update", "--mirror", "https://cnb.cool/HuxerUI/HuxerUI/../releases"},
+        {"sdk", "update", "--mirror", "https://cnb.cool/HuxerUI/HuxerUI//releases"},
+        {"sdk", "update", "--mirror", "https://cnb.cool/HuxerUI/HuxerUI/-/releases?x=1"},
+        {"sdk", "update", "--mirror", "https://cnb.cool/HuxerUI/HuxerUI/-/releases#frag"},
+        {"sdk", "update", "--mirror", "https://cnb.cool:0/HuxerUI/HuxerUI/-/releases"},
+        {"sdk", "update", "--mirror", "https://cnb.cool:70000/HuxerUI/HuxerUI/-/releases"},
+        {"sdk", "update", "--mirror", "default", "--mirror", "default"},
+        {"update", "--check"}}) {
     REQUIRE(Invoke(temporary.Path(), arguments).result == 2);
   }
-  const auto missing = Invoke(temporary.Path(), {"sdk", "update", "--check"});
-  REQUIRE(missing.result == 1);
-  REQUIRE(missing.error.find("require an installed SDK") != std::string::npos);
+  for (const auto arguments :
+       {std::initializer_list<std::string_view>{"sdk", "update", "--check"},
+        {"sdk", "update", "--check", "--mirror", "https://cnb.cool/HuxerUI/HuxerUI/-/releases/"},
+        {"sdk", "update", "--check", "--mirror", "DEFAULT"},
+        {"sdk", "use", "0.9.0", "--mirror", "https://releases.example.com:8443/huxerui"}}) {
+    const auto missing = Invoke(temporary.Path(), arguments);
+    REQUIRE(missing.result == 1);
+    REQUIRE(missing.error.find("require an installed SDK") != std::string::npos);
+  }
 }
 
 TEST_CASE("HuxerUICliSdkManagementRequiresTheSelectedInstallationsExecutable") {
@@ -220,4 +248,47 @@ TEST_CASE("HuxerUIWindowsInstallerVerifiesChecksumsAndIsolatesPSModulePath") {
     REQUIRE(matched.output.find("Get-FileHash") == std::string::npos);
   }
 }
+
+#if defined(HUXERUI_TEST_CLI_EXECUTABLE)
+TEST_CASE("HuxerUICliInvokesEmbeddedWindowsSdkInstaller") {
+  using namespace huxerui::cli;
+  TemporaryDirectory temporary;
+  const std::filesystem::path cli_binary(HUXERUI_TEST_CLI_EXECUTABLE);
+  REQUIRE(std::filesystem::exists(cli_binary));
+
+  const std::filesystem::path prefix_path = temporary.Path() / "installed-sdk";
+  for (const auto directory : {"bin", "include/huxerui", "lib/cmake/HuxerUI", "share/huxerui/tools/windows/x86_64",
+                               "share/huxerui/resources/huxerui", "share/huxerui/skills/huxerui-app-development"}) {
+    std::filesystem::create_directories(prefix_path / directory);
+  }
+  std::filesystem::copy_file(cli_binary, prefix_path / "bin/huxerui.exe");
+  for (const auto file : {"include/huxerui/huxerui.h", "lib/cmake/HuxerUI/HuxerUIConfig.cmake",
+                          "share/huxerui/resources/huxerui/resources.bin"}) {
+    std::ofstream(prefix_path / file) << "fixture";
+  }
+
+  const auto quote_ps = [](std::string_view value) {
+    std::string escaped = "'";
+    for (const char ch : value) {
+      if (ch == '\'') {
+        escaped.push_back('\'');
+      }
+      escaped.push_back(ch);
+    }
+    escaped.push_back('\'');
+    return escaped;
+  };
+  const std::filesystem::path mirror_file = prefix_path / "share/huxerui/sdk-mirror.txt";
+  std::ofstream(mirror_file, std::ios::binary) << "http://invalid-persisted-mirror.example.com/releases\n";
+  const std::string invoke_cli = "& " + quote_ps((prefix_path / "bin/huxerui.exe").string()) +
+                                 " sdk update --check 2>&1 | Out-String; exit $LASTEXITCODE";
+  const ProcessResult cli_check =
+      RunProcessCapture({"powershell.exe",
+                         {"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", invoke_cli},
+                         prefix_path,
+                         {{"HUXERUI_HOME", prefix_path.string()}, {"HUXERUI_MIRROR", ""}}});
+  REQUIRE(cli_check.exit_code != 0);
+  REQUIRE(cli_check.output.find("invalid SDK mirror in") != std::string::npos);
+}
+#endif
 #endif

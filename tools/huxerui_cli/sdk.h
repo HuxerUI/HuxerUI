@@ -64,9 +64,10 @@ void ValidateManagedSdk(const SdkLocation& sdk, const std::filesystem::path& exe
 /// @param check_only Query the latest release without selecting an SDK.
 /// @param assume_yes Skip the installer's interactive confirmation.
 /// @param output CLI stream to flush before the installer inherits standard streams.
+/// @param mirror Optional normalized HTTPS releases base URL or `"default"` override.
 /// @return Installer exit code.
 int RunSdkInstaller(const SdkLocation& sdk, std::string_view command, std::string_view target_version,
-    bool check_only, bool assume_yes, std::ostream& output);
+    bool check_only, bool assume_yes, std::ostream& output, std::string_view mirror = {});
 
 /// Locates the canonical application-development Skill in an SDK or source checkout.
 /// @param huxerui_home SDK prefix or repository root.

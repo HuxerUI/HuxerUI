@@ -38,7 +38,11 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 if [ "$latest" = true ]; then
-  printf 'https://github.com/HuxerUI/HuxerUI/releases/tag/v%s' "$TEST_LATEST"
+  if [ -n "${TEST_LATEST_REDIRECT_URL:-}" ]; then
+    printf '%s' "$TEST_LATEST_REDIRECT_URL"
+  else
+    printf 'https://github.com/HuxerUI/HuxerUI/releases/tag/v%s' "$TEST_LATEST"
+  fi
 else
   cp "$TEST_PACKAGES/${url##*/}" "$output"
 fi
@@ -293,5 +297,134 @@ HOME="$install_home" SHELL=/bin/zsh TEST_NETWORK_FAILURE=false sh "$installer" \
 test -f "$expected_install_profile"
 test ! -e "$unexpected_install_profile"
 grep -Fq "Restart the terminal, or run: . '$expected_install_profile' && hash -r" "$test_root/output"
+test ! -e "$test_root/fresh-install/share/huxerui/sdk-mirror.txt"
+
+if sh "$installer" --version 0.1.0 --prefix "$test_root/bad-mirror" \
+  --mirror http://cnb.cool/HuxerUI/HuxerUI/-/releases --yes >"$test_root/output" 2>&1; then
+  printf 'Installer accepted a non-HTTPS mirror\n' >&2
+  exit 1
+fi
+grep -q 'invalid SDK mirror' "$test_root/output"
+
+if sh "$installer" --uninstall --prefix "$test_root/fresh-install" \
+  --mirror default --yes >"$test_root/output" 2>&1; then
+  printf 'Installer accepted --mirror with --uninstall\n' >&2
+  exit 1
+fi
+grep -q -- '--uninstall cannot be combined' "$test_root/output"
+
+if sh "$installer" --archive "$TEST_PACKAGES/huxerui-sdk-0.1.0-$host-$arch.tar.gz" \
+  --prefix "$test_root/bad-archive-mirror" --mirror default --yes >"$test_root/output" 2>&1; then
+  printf 'Installer accepted --mirror with --archive\n' >&2
+  exit 1
+fi
+grep -q -- '--mirror and --archive cannot be combined' "$test_root/output"
+
+env_only_home="$test_root/env-only-home"
+mkdir "$env_only_home"
+: >"$TEST_CURL_LOG"
+HOME="$env_only_home" SHELL=/bin/bash HUXERUI_MIRROR=https://env.example.com:8443/releases \
+  sh "$installer" --version 0.1.0 --prefix "$test_root/env-only-sdk" \
+  --profile "$env_only_home/.bashrc" --yes >"$test_root/output"
+grep -Fq 'https://env.example.com:8443/releases/download/v0.1.0/' "$TEST_CURL_LOG"
+test ! -e "$test_root/env-only-sdk/share/huxerui/sdk-mirror.txt"
+
+mirror_cli_version=$("$cli" --version)
+mirror_cli_version=${mirror_cli_version#huxerui }
+real_cli_pkg="huxerui-sdk-$mirror_cli_version-$host-$arch"
+make_sdk "$test_root/$real_cli_pkg" "$mirror_cli_version"
+cp "$cli" "$test_root/$real_cli_pkg/bin/huxerui"
+tar -czf "$TEST_PACKAGES/$real_cli_pkg.tar.gz" -C "$test_root" "$real_cli_pkg"
+(cd "$TEST_PACKAGES" && shasum -a 256 "$real_cli_pkg.tar.gz" >"$real_cli_pkg.tar.gz.sha256")
+
+mirror_home="$test_root/mirror-home"
+mkdir "$mirror_home"
+mirror_prefix="$test_root/mirror-sdk"
+mirror_profile="$mirror_home/.bashrc"
+: >"$TEST_CURL_LOG"
+unset TEST_NETWORK_FAILURE
+HOME="$mirror_home" SHELL=/bin/bash sh "$installer" \
+  --version 0.1.0 --prefix "$mirror_prefix" --profile "$mirror_profile" \
+  --mirror https://cnb.cool/HuxerUI/HuxerUI/-/releases/ --yes >"$test_root/output"
+test "$(cat "$mirror_prefix/share/huxerui/sdk-mirror.txt")" = 'https://cnb.cool/HuxerUI/HuxerUI/-/releases'
+grep -Fq 'https://cnb.cool/HuxerUI/HuxerUI/-/releases/download/v0.1.0/' "$TEST_CURL_LOG"
+
+: >"$TEST_CURL_LOG"
+HOME="$mirror_home" SHELL=/bin/bash sh "$installer" \
+  --sdk use --prefix "$mirror_prefix" --version "$mirror_cli_version" --profile "$mirror_profile" \
+  --yes >"$test_root/output"
+mirror_selected="$mirror_prefix-versions/$mirror_cli_version"
+grep -Fq "https://cnb.cool/HuxerUI/HuxerUI/-/releases/download/v$mirror_cli_version/" "$TEST_CURL_LOG"
+test "$(cat "$mirror_selected/share/huxerui/sdk-mirror.txt")" = 'https://cnb.cool/HuxerUI/HuxerUI/-/releases'
+
+: >"$TEST_CURL_LOG"
+export TEST_LATEST=9.0.0
+HOME="$mirror_home" SHELL=/bin/bash HUXERUI_HOME="$mirror_selected" \
+  HUXERUI_MIRROR=https://env.example.com:8443/releases \
+  "$mirror_selected/bin/huxerui" sdk update --check >"$test_root/output"
+grep -Fq 'https://env.example.com:8443/releases/latest' "$TEST_CURL_LOG"
+test "$(cat "$mirror_selected/share/huxerui/sdk-mirror.txt")" = 'https://cnb.cool/HuxerUI/HuxerUI/-/releases'
+
+: >"$TEST_CURL_LOG"
+HOME="$mirror_home" SHELL=/bin/bash HUXERUI_HOME="$mirror_selected" \
+  "$mirror_selected/bin/huxerui" sdk update --check >"$test_root/output"
+grep -Fq 'https://cnb.cool/HuxerUI/HuxerUI/-/releases/latest' "$TEST_CURL_LOG"
+
+: >"$TEST_CURL_LOG"
+printf 'http://broken-mirror.example.com/releases\n' >"$mirror_selected/share/huxerui/sdk-mirror.txt"
+if HOME="$mirror_home" SHELL=/bin/bash HUXERUI_HOME="$mirror_selected" \
+  "$mirror_selected/bin/huxerui" sdk update --check >"$test_root/output" 2>&1; then
+  printf 'CLI accepted an invalid persisted sdk-mirror.txt\n' >&2
+  exit 1
+fi
+grep -q 'invalid SDK mirror' "$test_root/output"
+
+: >"$TEST_CURL_LOG"
+export TEST_LATEST="$mirror_cli_version"
+HOME="$mirror_home" SHELL=/bin/bash HUXERUI_HOME="$mirror_selected" \
+  "$mirror_selected/bin/huxerui" sdk update --mirror default --yes >"$test_root/output"
+grep -Fq 'https://github.com/HuxerUI/HuxerUI/releases/latest' "$TEST_CURL_LOG"
+test ! -e "$mirror_selected/share/huxerui/sdk-mirror.txt"
+
+: >"$TEST_CURL_LOG"
+HOME="$mirror_home" SHELL=/bin/bash HUXERUI_HOME="$mirror_selected" \
+  "$mirror_selected/bin/huxerui" sdk update --check >"$test_root/output"
+grep -Fq 'https://github.com/HuxerUI/HuxerUI/releases/latest' "$TEST_CURL_LOG"
+
+cnb_hosted_installer="$test_root/install-cnb.sh"
+sed 's|^default_releases_url="\$upstream_releases_url"|default_releases_url="https://cnb.cool/HuxerUI/HuxerUI/-/releases"|' \
+  "$installer" >"$cnb_hosted_installer"
+export TEST_LATEST=0.1.0
+export TEST_LATEST_REDIRECT_URL="https://cnb.cool/HuxerUI/HuxerUI/-/releases/tag/v0.1.0/"
+: >"$TEST_CURL_LOG"
+HOME="$mirror_home" SHELL=/bin/bash sh "$cnb_hosted_installer" \
+  --prefix "$test_root/cnb-hosted-sdk" --profile "$mirror_profile" --yes >"$test_root/output"
+unset TEST_LATEST_REDIRECT_URL
+grep -Fq 'https://cnb.cool/HuxerUI/HuxerUI/-/releases/latest' "$TEST_CURL_LOG"
+grep -Fq 'https://cnb.cool/HuxerUI/HuxerUI/-/releases/download/v0.1.0/' "$TEST_CURL_LOG"
+test "$(cat "$test_root/cnb-hosted-sdk/share/huxerui/sdk-mirror.txt")" = 'https://cnb.cool/HuxerUI/HuxerUI/-/releases'
+
+for bad_redirect in \
+  "http://cnb.cool/HuxerUI/HuxerUI/-/releases/tag/v0.1.0" \
+  "https://cnb.cool/HuxerUI/HuxerUI/-/releases" \
+  "https://cnb.cool/HuxerUI/HuxerUI/-/releases/tag/v0.1.0/extra"; do
+  export TEST_LATEST_REDIRECT_URL="$bad_redirect"
+  if HOME="$mirror_home" SHELL=/bin/bash sh "$installer" \
+    --prefix "$test_root/bad-redirect-sdk" --profile "$mirror_profile" --yes >"$test_root/output" 2>&1; then
+    printf 'Installer accepted invalid /latest redirect: %s\n' "$bad_redirect" >&2
+    exit 1
+  fi
+  grep -q 'did not redirect to a valid tag' "$test_root/output"
+done
+unset TEST_LATEST_REDIRECT_URL
+
+ln -s "$test_root/output" "$test_root/cnb-hosted-sdk/share/huxerui/sdk-mirror.txt.link"
+mv "$test_root/cnb-hosted-sdk/share/huxerui/sdk-mirror.txt.link" "$test_root/cnb-hosted-sdk/share/huxerui/sdk-mirror.txt"
+if HOME="$mirror_home" SHELL=/bin/bash sh "$installer" \
+  --update --prefix "$test_root/cnb-hosted-sdk" --profile "$mirror_profile" --check >"$test_root/output" 2>&1; then
+  printf 'Installer accepted a symlinked sdk-mirror.txt\n' >&2
+  exit 1
+fi
+grep -q 'must be a regular file' "$test_root/output"
 
 printf 'SDK update tests passed.\n'

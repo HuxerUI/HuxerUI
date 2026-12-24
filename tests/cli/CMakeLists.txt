@@ -48,6 +48,12 @@ huxerui_add_cli_test_suite(huxerui_cli_tests HuxerUICliTests
         LABELS tools cli
         SOURCES commands.cpp project.cpp prompt.cpp sdk.cpp process.cpp
 )
+if (WIN32 AND TARGET huxerui_cli)
+    add_dependencies(huxerui_cli_tests huxerui_cli)
+    target_compile_definitions(huxerui_cli_tests PRIVATE
+            HUXERUI_TEST_CLI_EXECUTABLE="$<TARGET_FILE:huxerui_cli>"
+    )
+endif ()
 huxerui_add_cli_test_suite(huxerui_cli_windows_tests HuxerUICliWindowsTests
         LABELS tools cli platform windows portable
         SOURCES platform/windows.cpp

@@ -20,6 +20,16 @@ if (WIN32)
                         -Help
         )
     endif ()
+    find_program(HUXERUI_WINDOWS_POWERSHELL_COMMAND NAMES powershell)
+    if (TARGET huxerui_cli AND HUXERUI_WINDOWS_POWERSHELL_COMMAND)
+        add_test(NAME HuxerUISdkUpdateTests
+                COMMAND "${HUXERUI_WINDOWS_POWERSHELL_COMMAND}"
+                        -NoProfile
+                        -ExecutionPolicy Bypass
+                        -File "${CMAKE_CURRENT_SOURCE_DIR}/sdk_update.ps1"
+                        "${HUXERUI_PROJECT_DIR}/install.ps1" "$<TARGET_FILE:huxerui_cli>"
+        )
+    endif ()
 elseif (UNIX)
     add_test(NAME HuxerUIToolBuildScriptTests
             COMMAND sh "${HUXERUI_PROJECT_DIR}/scripts/build_tools.sh" -h

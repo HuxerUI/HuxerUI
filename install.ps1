@@ -9,14 +9,17 @@ param(
     [switch]$Update,
     [switch]$Check,
     [switch]$Win7,
+    [string]$Mirror,
     [string]$Sdk
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$RepositoryUrl = "https://github.com/HuxerUI/HuxerUI"
+$UpstreamReleasesUrl = "https://github.com/HuxerUI/HuxerUI/releases"
+$DefaultReleasesUrl = $UpstreamReleasesUrl
 $ExplicitVersion = [bool]$Version
+$ExplicitMirror = $PSBoundParameters.ContainsKey("Mirror")
 
 function Fail([string]$Message) {
     throw "HuxerUI installer: $Message"
@@ -120,6 +123,72 @@ function Get-SdkPackagePlatform([string]$Root) {
     return "windows"
 }
 
+function Resolve-SdkReleasesUrl([string]$Value, [string]$SourceName) {
+    $Trimmed = if ($null -eq $Value) { "" } else { $Value.Trim() }
+    if ($Trimmed -ieq "default") {
+        return $UpstreamReleasesUrl
+    }
+    while ($Trimmed.Length -gt "https://".Length -and $Trimmed.EndsWith("/")) {
+        $Trimmed = $Trimmed.Substring(0, $Trimmed.Length - 1)
+    }
+    if ($Trimmed -cnotmatch '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*$') {
+        Fail "invalid SDK mirror in ${SourceName}: $Value (expected an HTTPS releases URL or 'default')"
+    }
+    $Rest = $Trimmed.Substring("https://".Length)
+    $SlashIndex = $Rest.IndexOf("/")
+    $Authority = if ($SlashIndex -ge 0) { $Rest.Substring(0, $SlashIndex) } else { $Rest }
+    $ColonIndex = $Authority.IndexOf(":")
+    if ($ColonIndex -ge 0) {
+        $PortValue = 0
+        if (-not [int]::TryParse($Authority.Substring($ColonIndex + 1), [ref]$PortValue) -or
+            $PortValue -lt 1 -or $PortValue -gt 65535) {
+            Fail "invalid SDK mirror port in ${SourceName}: $Value"
+        }
+    }
+    if ($SlashIndex -ge 0) {
+        foreach ($Segment in $Rest.Substring($SlashIndex + 1).Split("/")) {
+            if ($Segment -eq "." -or $Segment -eq "..") {
+                Fail "invalid SDK mirror path in ${SourceName}: $Value"
+            }
+        }
+    }
+    return $Trimmed
+}
+
+function Get-PersistedSdkMirror([string]$Root) {
+    if (-not $Root) {
+        return ""
+    }
+    $MirrorPath = Join-Path $Root "share/huxerui/sdk-mirror.txt"
+    if (-not (Test-Path -LiteralPath $MirrorPath)) {
+        return ""
+    }
+    if ((Test-SdkLink $MirrorPath) -or -not (Test-Path -LiteralPath $MirrorPath -PathType Leaf)) {
+        Fail "SDK mirror configuration must be a regular file: $MirrorPath"
+    }
+    $Raw = Get-Content -LiteralPath $MirrorPath -TotalCount 1
+    if ($null -eq $Raw -or [string]::IsNullOrWhiteSpace($Raw)) {
+        return ""
+    }
+    return Resolve-SdkReleasesUrl $Raw $MirrorPath
+}
+
+function Write-PersistedSdkMirror([string]$Root, [string]$MirrorUrl) {
+    $ShareDir = Join-Path $Root "share/huxerui"
+    $MirrorPath = Join-Path $ShareDir "sdk-mirror.txt"
+    if ((Test-SdkLink $ShareDir) -or (Test-SdkLink $MirrorPath)) {
+        Fail "SDK mirror configuration must not be a link: $MirrorPath"
+    }
+    if (-not $MirrorUrl -or $MirrorUrl -ceq $UpstreamReleasesUrl) {
+        if (Test-Path -LiteralPath $MirrorPath) {
+            Remove-Item -LiteralPath $MirrorPath -Force
+        }
+        return
+    }
+    New-Item -ItemType Directory -Path $ShareDir -Force | Out-Null
+    [IO.File]::WriteAllText($MirrorPath, "$MirrorUrl`n", [Text.UTF8Encoding]::new($false))
+}
+
 function Format-SdkVersionLabel([string]$Root, [string]$SdkVersion) {
     if ((Get-SdkPackagePlatform $Root) -eq "windows-win7") {
         return "$SdkVersion (win7)"
@@ -150,6 +219,19 @@ function Lock-Sdk {
             [IO.FileShare]::None)
     } catch {
         Fail "another installer may be using this SDK; inspect $Prefix.huxerui-lock before retrying"
+    }
+}
+
+function Save-ExplicitSdkMirror {
+    if (-not $ExplicitMirror -or $Check) {
+        return
+    }
+    $SdkLock = Lock-Sdk
+    try {
+        Write-PersistedSdkMirror $Prefix $PersistedMirrorUrl
+    } finally {
+        $SdkLock.Dispose()
+        Remove-Item -LiteralPath "$Prefix.huxerui-lock"
     }
 }
 
@@ -482,11 +564,15 @@ function Write-SdkSelection {
 
 function Select-Sdk {
     Assert-SdkSelection $Prefix $Version
+    Write-PersistedSdkMirror $Prefix $PersistedMirrorUrl
     Set-UserEnvironment $Prefix
 }
 
 if ($Sdk -and $Sdk -notin @("list", "use", "update")) {
     Fail "invalid SDK command '$Sdk'; expected list, use, or update"
+}
+if ($Sdk -eq "list" -and $ExplicitMirror) {
+    Fail "-Mirror cannot be combined with -Sdk list"
 }
 if ($Check -and -not $Update -and $Sdk -ne "update") {
     Fail "-Check requires an update"
@@ -497,14 +583,17 @@ if ($Update -and (-not $Prefix -or $Uninstall)) {
 if ($Sdk -and (-not $Prefix -or $Update -or $Uninstall -or $Archive)) {
     Fail "SDK management requires the current SDK prefix"
 }
-if ($Uninstall -and ($Version -or $Archive -or $Win7)) {
-    Fail "-Uninstall cannot be combined with -Version, -Archive, or -Win7"
+if ($Uninstall -and ($Version -or $Archive -or $Win7 -or $ExplicitMirror)) {
+    Fail "-Uninstall cannot be combined with -Version, -Archive, -Win7, or -Mirror"
 }
 if ($Win7 -and $Archive) {
     Fail "-Win7 cannot be combined with -Archive"
 }
 if ($Version -and $Archive) {
     Fail "-Version and -Archive cannot be combined"
+}
+if ($ExplicitMirror -and $Archive) {
+    Fail "-Mirror and -Archive cannot be combined"
 }
 if (-not $env:LOCALAPPDATA) {
     Fail "LOCALAPPDATA is not configured"
@@ -615,6 +704,36 @@ if (-not $Uninstall -and -not $Update -and -not $Sdk -and -not $Archive -and -no
     }
 }
 
+$DefaultMirrorUrl = Resolve-SdkReleasesUrl $DefaultReleasesUrl "DefaultReleasesUrl"
+$ExistingMirror = ""
+if (-not $ExplicitMirror) {
+    if ($Sdk) {
+        $ExistingMirror = Get-PersistedSdkMirror $CurrentPrefix
+    } elseif ((Test-Path -LiteralPath $Prefix) -and (Test-HuxerUISdk $Prefix)) {
+        $ExistingMirror = Get-PersistedSdkMirror $Prefix
+    }
+    if (-not $ExistingMirror -and $LocalSdkDir) {
+        $ExistingMirror = Get-PersistedSdkMirror $LocalSdkDir
+    }
+}
+
+if ($ExplicitMirror) {
+    $ReleasesUrl = Resolve-SdkReleasesUrl $Mirror "-Mirror"
+} elseif (-not [string]::IsNullOrEmpty($env:HUXERUI_MIRROR)) {
+    $ReleasesUrl = Resolve-SdkReleasesUrl $env:HUXERUI_MIRROR "HUXERUI_MIRROR"
+} elseif ($ExistingMirror) {
+    $ReleasesUrl = $ExistingMirror
+} else {
+    $ReleasesUrl = $DefaultMirrorUrl
+}
+$PersistedMirrorUrl = if ($ExplicitMirror) {
+    $ReleasesUrl
+} elseif ($ExistingMirror) {
+    $ExistingMirror
+} else {
+    $DefaultMirrorUrl
+}
+
 if ($LocalSdkDir) {
     if (-not (Test-Path -LiteralPath (Join-Path $LocalSdkDir "share/huxerui/tools/windows/$HostArchitecture") -PathType Container)) {
         Fail "SDK directory does not match this host (windows-$HostArchitecture): $LocalSdkDir"
@@ -638,6 +757,7 @@ if ($LocalSdkDir) {
         Get-SdkVersion $Prefix | Out-Null
         $SdkLock = Lock-Sdk
         try {
+            Write-PersistedSdkMirror $Prefix $PersistedMirrorUrl
             Set-UserEnvironment $Prefix
         } finally {
             $SdkLock.Dispose()
@@ -656,7 +776,7 @@ if ($LocalSdkDir) {
             $PreviousProgressPreference = $ProgressPreference
             $ProgressPreference = "SilentlyContinue"
             try {
-                $Response = (Invoke-WebRequest -Uri "$RepositoryUrl/releases/latest" -Method Head -UseBasicParsing).BaseResponse
+                $Response = (Invoke-WebRequest -Uri "$ReleasesUrl/latest" -Method Head -UseBasicParsing).BaseResponse
                 $ReleaseUri = if ($Response -is [System.Net.HttpWebResponse]) {
                     $Response.ResponseUri
                 } else {
@@ -668,8 +788,8 @@ if ($LocalSdkDir) {
                 $ProgressPreference = $PreviousProgressPreference
             }
 
-            $TagPrefix = [regex]::Escape("$RepositoryUrl/releases/tag/")
-            if (-not $ReleaseUri -or $ReleaseUri.AbsoluteUri -cnotmatch "^$TagPrefix(v[0-9A-Za-z._-]+)$") {
+            if (-not $ReleaseUri -or $ReleaseUri.Scheme -ne "https" -or
+                $ReleaseUri.AbsolutePath.TrimEnd('/') -cnotmatch '/tag/(v[0-9A-Za-z._-]+)$') {
                 Fail "latest HuxerUI release did not redirect to a valid tag: $ReleaseUri"
             }
             $ReleaseTag = $Matches[1]
@@ -683,7 +803,7 @@ if ($LocalSdkDir) {
         }
 
         $ArchiveName = "huxerui-sdk-$Version-$PackagePlatform-$HostArchitecture.zip"
-        $ArchiveSource = "$RepositoryUrl/releases/download/$ReleaseTag/$ArchiveName"
+        $ArchiveSource = "$ReleasesUrl/download/$ReleaseTag/$ArchiveName"
         $ArchiveDisplay = $ArchiveSource
     } else {
         $Archive = Get-AbsolutePath $Archive
@@ -710,10 +830,12 @@ if ($LocalSdkDir) {
         $PackagePlatform = $Matches[2]
         Write-Host "Update HuxerUI SDK`n  SDK: $Prefix`n  Current: $CurrentVersion ($CurrentPackagePlatform-$HostArchitecture)`n  Target: $Version ($PackagePlatform-$HostArchitecture)`n  Package: $PackagePlatform-$HostArchitecture"
         if ([version]$CurrentVersion -eq [version]$Version -and $CurrentPackagePlatform -eq $PackagePlatform) {
+            Save-ExplicitSdkMirror
             Write-Host "HuxerUI SDK is already at the requested version."
             exit 0
         }
         if (-not $ExplicitVersion -and -not $Archive -and $CurrentPackagePlatform -eq $PackagePlatform -and [version]$CurrentVersion -gt [version]$Version) {
+            Save-ExplicitSdkMirror
             Write-Host "The installed SDK is newer; use --version to explicitly downgrade."
             exit 0
         }
@@ -730,10 +852,12 @@ if ($LocalSdkDir) {
             Write-Host "Current HuxerUI SDK: $CurrentVersion"
             Write-Host "Latest stable SDK: $Version"
             if ([version]$CurrentVersion -gt [version]$Version) {
+                Save-ExplicitSdkMirror
                 Write-Host "The installed SDK is newer than the latest stable release."
                 exit 0
             }
             if ([version]$CurrentVersion -eq [version]$Version) {
+                Save-ExplicitSdkMirror
                 Write-Host "HuxerUI SDK is up to date."
                 exit 0
             }
@@ -797,6 +921,7 @@ try {
             Fail "staged HuxerUI SDK is incomplete"
         }
         Get-SdkVersion $StagingDirectory | Out-Null
+        Write-PersistedSdkMirror $StagingDirectory $PersistedMirrorUrl
     } else {
         if ($Update) {
             $SdkLock = Lock-Sdk
@@ -866,6 +991,7 @@ try {
         $StagingDirectory = Join-Path $Parent (".huxerui-install-" + [guid]::NewGuid())
         Move-Item -LiteralPath $ExtractedSdk -Destination $StagingDirectory
         Unblock-SdkFiles $StagingDirectory
+        Write-PersistedSdkMirror $StagingDirectory $PersistedMirrorUrl
     }
     if (Test-Path -LiteralPath $Prefix) {
         $BackupDirectory = Join-Path $Parent (".huxerui-backup-" + [guid]::NewGuid())

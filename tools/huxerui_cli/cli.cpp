@@ -79,8 +79,8 @@ constexpr std::string_view sdk_option_help =
     "--sdk <path> selects an installed SDK or a HuxerUI source checkout for this invocation.\n";
 constexpr std::string_view sdk_commands =
     "  huxerui sdk list\n"
-    "  huxerui sdk use <version> [--yes]\n"
-    "  huxerui sdk update [--check] [--yes]\n";
+    "  huxerui sdk use <version> [--mirror <url|default>] [--yes]\n"
+    "  huxerui sdk update [--check] [--mirror <url|default>] [--yes]\n";
 
 void PrintBuildOptions(std::ostream& output) {
   output << "A project that declares both build systems builds with cmake; --build-system mcpp selects mcpp.\n"
@@ -3315,6 +3315,89 @@ int RunOpen(std::span<const std::string_view> arguments, const std::filesystem::
   return 0;
 }
 
+std::string NormalizeSdkMirrorArgument(std::string_view raw) {
+  while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.front()))) {
+    raw.remove_prefix(1);
+  }
+  while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.back()))) {
+    raw.remove_suffix(1);
+  }
+  if (raw.size() == 7) {
+    bool is_default = true;
+    constexpr std::string_view keyword = "default";
+    for (std::size_t index = 0; index < keyword.size(); ++index) {
+      if (std::tolower(static_cast<unsigned char>(raw[index])) != keyword[index]) {
+        is_default = false;
+        break;
+      }
+    }
+    if (is_default) {
+      return "default";
+    }
+  }
+  constexpr std::string_view scheme = "https://";
+  if (!raw.starts_with(scheme)) {
+    throw UsageError("invalid --mirror value; expected an HTTPS releases URL or 'default'");
+  }
+  while (raw.size() > scheme.size() && raw.back() == '/') {
+    raw.remove_suffix(1);
+  }
+  const std::string_view rest = raw.substr(scheme.size());
+  if (rest.empty()) {
+    throw UsageError("invalid --mirror value; expected an HTTPS releases URL or 'default'");
+  }
+  const std::size_t slash = rest.find('/');
+  const std::string_view authority = slash == std::string_view::npos ? rest : rest.substr(0, slash);
+  const std::size_t colon = authority.find(':');
+  const std::string_view host = colon == std::string_view::npos ? authority : authority.substr(0, colon);
+  if (host.empty() || !std::isalnum(static_cast<unsigned char>(host.front())) ||
+      !std::isalnum(static_cast<unsigned char>(host.back()))) {
+    throw UsageError("invalid --mirror value; expected an HTTPS releases URL or 'default'");
+  }
+  for (const unsigned char ch : host) {
+    if (!std::isalnum(ch) && ch != '.' && ch != '-') {
+      throw UsageError("invalid --mirror value; expected an HTTPS releases URL or 'default'");
+    }
+  }
+  if (colon != std::string_view::npos) {
+    const std::string_view port = authority.substr(colon + 1);
+    if (port.empty() || port.size() > 5 ||
+        !std::ranges::all_of(port, [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
+      throw UsageError("invalid --mirror value; expected an HTTPS releases URL or 'default'");
+    }
+    unsigned long port_value = 0;
+    for (const char ch : port) {
+      port_value = port_value * 10 + static_cast<unsigned long>(ch - '0');
+    }
+    if (port_value < 1 || port_value > 65535) {
+      throw UsageError("invalid --mirror value; expected an HTTPS releases URL or 'default'");
+    }
+  }
+  if (slash != std::string_view::npos) {
+    std::string_view path = rest.substr(slash + 1);
+    if (path.empty()) {
+      throw UsageError("invalid --mirror value; expected an HTTPS releases URL or 'default'");
+    }
+    while (true) {
+      const std::size_t next_slash = path.find('/');
+      const std::string_view segment = next_slash == std::string_view::npos ? path : path.substr(0, next_slash);
+      if (segment.empty() || segment == "." || segment == "..") {
+        throw UsageError("invalid --mirror value; expected an HTTPS releases URL or 'default'");
+      }
+      for (const unsigned char ch : segment) {
+        if (!std::isalnum(ch) && ch != '.' && ch != '_' && ch != '~' && ch != '-') {
+          throw UsageError("invalid --mirror value; expected an HTTPS releases URL or 'default'");
+        }
+      }
+      if (next_slash == std::string_view::npos) {
+        break;
+      }
+      path.remove_prefix(next_slash + 1);
+    }
+  }
+  return std::string(raw);
+}
+
 int RunSdk(std::span<const std::string_view> arguments, const SdkLocation& sdk, std::ostream& output) {
   if (arguments.empty() || (arguments.size() == 1 && (arguments[0] == "--help" || arguments[0] == "-h"))) {
     output << "Manage installed HuxerUI SDK versions.\n\nUsage:\n" << sdk_commands;
@@ -3328,6 +3411,7 @@ int RunSdk(std::span<const std::string_view> arguments, const SdkLocation& sdk, 
   }
   bool check = false;
   bool yes = false;
+  std::optional<std::string> mirror;
   std::string_view target_version;
   if (command == "use") {
     if (arguments.empty()) {
@@ -3346,16 +3430,23 @@ int RunSdk(std::span<const std::string_view> arguments, const SdkLocation& sdk, 
   } else if (command != "update") {
     throw UsageError("expected sdk list, sdk use <version>, or sdk update");
   }
-  for (const auto argument : arguments) {
+  for (std::size_t index = 0; index < arguments.size(); ++index) {
+    const std::string_view argument = arguments[index];
     if (command == "update" && argument == "--check" && !check) {
       check = true;
     } else if (argument == "--yes" && !yes) {
       yes = true;
+    } else if (argument == "--mirror" && !mirror) {
+      if (index + 1 >= arguments.size()) {
+        throw UsageError("--mirror requires an HTTPS releases URL or 'default'");
+      }
+      mirror = NormalizeSdkMirrorArgument(arguments[++index]);
     } else {
       throw UsageError("unknown or repeated sdk option: " + std::string(argument));
     }
   }
-  return RunSdkInstaller(sdk, command, target_version, check, yes, output);
+  return RunSdkInstaller(sdk, command, target_version, check, yes, output,
+                         mirror ? std::string_view(*mirror) : std::string_view{});
 }
 
 } // namespace

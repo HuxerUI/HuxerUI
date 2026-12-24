@@ -2,7 +2,8 @@
 
 set -eu
 
-repository_url="https://github.com/HuxerUI/HuxerUI"
+upstream_releases_url="https://github.com/HuxerUI/HuxerUI/releases"
+default_releases_url="$upstream_releases_url"
 profile_begin="# huxerui-sdk environment begin"
 profile_end="# huxerui-sdk environment end"
 
@@ -13,6 +14,8 @@ positional_prefix=false
 profile=""
 explicit_profile=false
 archive=""
+mirror=""
+explicit_mirror=false
 local_sdk_dir=""
 in_place_install=false
 assume_yes=false
@@ -30,9 +33,9 @@ published_directory=""
 usage() {
   cat <<'EOF'
 Usage:
-  install.sh [<prefix>] [--version <version>] [--prefix <path>] [--profile <path>] [--archive <path>] [--yes]
+  install.sh [<prefix>] [--version <version>] [--prefix <path>] [--profile <path>] [--archive <path>] [--mirror <url|default>] [--yes]
   install.sh --uninstall [--prefix <path>] [--profile <path>] [--yes]
-  install.sh --update --prefix <path> [--version <version>] [--check] [--yes]
+  install.sh --update --prefix <path> [--version <version>] [--mirror <url|default>] [--check] [--yes]
 EOF
 }
 
@@ -99,6 +102,12 @@ while [ "$#" -gt 0 ]; do
     archive=$2
     shift 2
     ;;
+  --mirror)
+    require_value "$@"
+    mirror=$2
+    explicit_mirror=true
+    shift 2
+    ;;
   --yes)
     assume_yes=true
     shift
@@ -147,6 +156,9 @@ if [ "$check" = true ] && [ "$update" != true ] && [ "$sdk_command" != update ];
 fi
 if [ -n "$sdk_command" ]; then
   case "$sdk_command" in list | use | update) ;; *) fail "unknown SDK command: $sdk_command" ;; esac
+  if [ "$sdk_command" = list ] && [ "$explicit_mirror" = true ]; then
+    fail "--mirror cannot be combined with --sdk list"
+  fi
   [ -n "$prefix" ] && [ "$uninstall" = false ] && [ "$update" = false ] && [ -z "$archive" ] ||
     fail "SDK management requires the current SDK prefix"
 fi
@@ -155,11 +167,14 @@ if [ "$update" = true ]; then
   [ "$uninstall" = false ] || fail "--update cannot be combined with --uninstall"
 fi
 
-if [ "$uninstall" = true ] && { [ -n "$version" ] || [ -n "$archive" ]; }; then
-  fail "--uninstall cannot be combined with --version or --archive"
+if [ "$uninstall" = true ] && { [ -n "$version" ] || [ -n "$archive" ] || [ "$explicit_mirror" = true ]; }; then
+  fail "--uninstall cannot be combined with --version, --archive, or --mirror"
 fi
 if [ -n "$version" ] && [ -n "$archive" ]; then
   fail "--version and --archive cannot be combined"
+fi
+if [ "$explicit_mirror" = true ] && [ -n "$archive" ]; then
+  fail "--mirror and --archive cannot be combined"
 fi
 
 case "$(uname -s)" in
@@ -504,7 +519,92 @@ verify_sdk_selection() {
 
 select_sdk() {
   verify_sdk_selection "$prefix"
+  write_persisted_mirror "$prefix" "$persisted_mirror_url"
   rewrite_profile add || fail "profile contains an incomplete HuxerUI environment block: $profile"
+}
+
+resolve_releases_url() {
+  mirror_input=$(printf '%s' "$1" | awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); print }')
+  mirror_source=$2
+  case "$mirror_input" in
+  [Dd][Ee][Ff][Aa][Uu][Ll][Tt])
+    printf '%s\n' "$upstream_releases_url"
+    return
+    ;;
+  esac
+  while :; do
+    case "$mirror_input" in
+    https://?*/) mirror_input=${mirror_input%/} ;;
+    *) break ;;
+    esac
+  done
+  if ! printf '%s\n' "$mirror_input" | LC_ALL=C awk '
+    /^https:\/\/[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]+)?(\/[A-Za-z0-9._~-]+)*$/ {
+      rest = substr($0, 9)
+      slash = index(rest, "/")
+      hostport = slash ? substr(rest, 1, slash - 1) : rest
+      colon = index(hostport, ":")
+      if (colon) {
+        port = substr(hostport, colon + 1)
+        port_num = port + 0
+        if (length(port) < 1 || length(port) > 5 || port_num < 1 || port_num > 65535) exit 1
+      }
+      if (slash) {
+        n = split(substr(rest, slash + 1), segs, "/")
+        for (i = 1; i <= n; ++i) {
+          if (segs[i] == "." || segs[i] == "..") exit 1
+        }
+      }
+      valid = 1
+    }
+    END { exit !(NR == 1 && valid) }
+  '; then
+    fail "invalid SDK mirror in $mirror_source: $1 (expected an HTTPS releases URL or 'default')"
+  fi
+  printf '%s\n' "$mirror_input"
+}
+
+read_persisted_mirror() {
+  mirror_root=$1
+  [ -n "$mirror_root" ] || return 0
+  mirror_file="$mirror_root/share/huxerui/sdk-mirror.txt"
+  if [ ! -e "$mirror_file" ] && [ ! -L "$mirror_file" ]; then
+    return 0
+  fi
+  [ ! -L "$mirror_file" ] && [ -f "$mirror_file" ] ||
+    fail "SDK mirror configuration must be a regular file: $mirror_file"
+  raw_mirror=""
+  IFS= read -r raw_mirror <"$mirror_file" || true
+  case "$raw_mirror" in
+  *"$(printf '\r')") raw_mirror=${raw_mirror%?} ;;
+  esac
+  trimmed_mirror=$(printf '%s' "$raw_mirror" | awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); print }')
+  [ -n "$trimmed_mirror" ] || return 0
+  resolve_releases_url "$trimmed_mirror" "$mirror_file"
+}
+
+write_persisted_mirror() {
+  mirror_root=$1
+  mirror_value=$2
+  share_dir="$mirror_root/share/huxerui"
+  mirror_file="$share_dir/sdk-mirror.txt"
+  [ ! -L "$share_dir" ] && [ ! -L "$mirror_file" ] ||
+    fail "SDK mirror configuration must not be a symbolic link: $mirror_file"
+  if [ -z "$mirror_value" ] || [ "$mirror_value" = "$upstream_releases_url" ]; then
+    rm -f "$mirror_file"
+    return
+  fi
+  mkdir -p "$share_dir"
+  printf '%s\n' "$mirror_value" >"$mirror_file"
+}
+
+save_explicit_sdk_mirror() {
+  [ "$explicit_mirror" = true ] && [ "$check" != true ] || return 0
+  if [ "$1" = normalize ]; then
+    normalize_prefix
+  fi
+  acquire_lock
+  write_persisted_mirror "$prefix" "$persisted_mirror_url"
 }
 
 print_selection() {
@@ -601,6 +701,36 @@ if [ "$uninstall" = false ] && [ "$update" = false ] && [ -z "$sdk_command" ] &&
   local_sdk_dir=$script_dir
 fi
 
+default_mirror_url=$(resolve_releases_url "$default_releases_url" "default_releases_url")
+existing_mirror=""
+if [ "$explicit_mirror" != true ]; then
+  if [ -n "$sdk_command" ]; then
+    existing_mirror=$(read_persisted_mirror "$current_prefix")
+  elif [ -d "$prefix" ] && is_sdk "$prefix"; then
+    existing_mirror=$(read_persisted_mirror "$prefix")
+  fi
+  if [ -z "$existing_mirror" ] && [ -n "$local_sdk_dir" ]; then
+    existing_mirror=$(read_persisted_mirror "$local_sdk_dir")
+  fi
+fi
+
+if [ "$explicit_mirror" = true ]; then
+  releases_url=$(resolve_releases_url "$mirror" "--mirror")
+elif [ -n "${HUXERUI_MIRROR:-}" ]; then
+  releases_url=$(resolve_releases_url "$HUXERUI_MIRROR" "HUXERUI_MIRROR")
+elif [ -n "$existing_mirror" ]; then
+  releases_url=$existing_mirror
+else
+  releases_url=$default_mirror_url
+fi
+if [ "$explicit_mirror" = true ]; then
+  persisted_mirror_url=$releases_url
+elif [ -n "$existing_mirror" ]; then
+  persisted_mirror_url=$existing_mirror
+else
+  persisted_mirror_url=$default_mirror_url
+fi
+
 if [ -n "$local_sdk_dir" ]; then
   [ -d "$local_sdk_dir/share/huxerui/tools/$host_system/$host_architecture" ] ||
     fail "SDK directory does not match this host ($host_system-$host_architecture): $local_sdk_dir"
@@ -630,6 +760,7 @@ if [ -n "$local_sdk_dir" ]; then
     acquire_lock
     strip_macos_quarantine "$prefix"
     sdk_version "$prefix" >/dev/null
+    write_persisted_mirror "$prefix" "$persisted_mirror_url"
     rewrite_profile add || fail "profile contains an incomplete HuxerUI environment block: $profile"
     printf 'HuxerUI SDK installed at %s\n' "$prefix"
     printf 'Restart the terminal, or run: . %s && hash -r\n' "$(shell_quote "$profile")"
@@ -643,15 +774,21 @@ if [ -n "$local_sdk_dir" ]; then
   strip_macos_quarantine "$staging_directory"
   is_sdk "$staging_directory" || fail "staged HuxerUI SDK is incomplete"
   sdk_version "$staging_directory" >/dev/null
+  write_persisted_mirror "$staging_directory" "$persisted_mirror_url"
 else
   release_tag=""
   if [ -z "$archive" ]; then
     if [ -z "$version" ]; then
-      latest_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$repository_url/releases/latest") ||
+      latest_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$releases_url/latest") ||
         fail "failed to resolve the latest HuxerUI release"
+      latest_url=${latest_url%/}
       release_tag=${latest_url##*/}
+      case "$latest_url" in
+      https://*/tag/"$release_tag") ;;
+      *) fail "latest HuxerUI release did not redirect to a valid tag: $latest_url" ;;
+      esac
       case "$release_tag" in
-      v*) version=${release_tag#v} ;;
+      v?*) version=${release_tag#v} ;;
       *) fail "latest HuxerUI release has an invalid tag: $release_tag" ;;
       esac
     else
@@ -662,7 +799,7 @@ else
     "" | *[!0-9A-Za-z._-]*) fail "invalid version: $version" ;;
     esac
     archive_name="huxerui-sdk-$version-$host_system-$host_architecture.tar.gz"
-    archive_source="$repository_url/releases/download/$release_tag/$archive_name"
+    archive_source="$releases_url/download/$release_tag/$archive_name"
     archive_display="$archive_source"
   else
     case "$archive" in
@@ -686,10 +823,12 @@ else
     printf 'Update HuxerUI SDK\n  SDK: %s\n  Current: %s\n  Target: %s\n  Package: %s-%s\n' \
       "$prefix" "$current_version" "$version" "$host_system" "$host_architecture"
     if [ "$version" = "$current_version" ]; then
+      save_explicit_sdk_mirror normalize
       printf 'HuxerUI SDK is already at the requested version.\n'
       exit 0
     fi
     if [ "$explicit_version" = false ] && [ -z "$archive" ] && version_is_older "$version" "$current_version"; then
+      save_explicit_sdk_mirror normalize
       printf 'The installed SDK is newer; use --version to explicitly downgrade.\n'
       exit 0
     fi
@@ -703,10 +842,12 @@ else
     if [ "$sdk_command" = update ]; then
       printf 'Current HuxerUI SDK: %s\nLatest stable SDK: %s\n' "$current_version" "$version"
       if version_is_older "$version" "$current_version"; then
+        save_explicit_sdk_mirror keep
         printf 'The installed SDK is newer than the latest stable release.\n'
         exit 0
       fi
       if [ "$current_version" = "$version" ]; then
+        save_explicit_sdk_mirror keep
         printf 'HuxerUI SDK is up to date.\n'
         exit 0
       fi
@@ -811,6 +952,7 @@ else
   mv "$extracted_sdk" "$staging_directory"
   strip_macos_quarantine "$staging_directory"
   is_sdk "$staging_directory" || fail "staged HuxerUI SDK is incomplete"
+  write_persisted_mirror "$staging_directory" "$persisted_mirror_url"
 fi
 
 if [ -d "$prefix" ]; then
