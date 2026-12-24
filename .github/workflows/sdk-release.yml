@@ -208,15 +208,34 @@ jobs:
   ios-artifacts:
     name: Build iOS platform artifacts
     needs: validate
-    runs-on: macos-15
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+    runs-on: getmac
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.RELEASE_REF }}
-      - name: Show Apple toolchain
+      - name: Select Apple toolchain
         run: |
+          if [ -d /opt/homebrew/bin ] && ! printf '%s' ":$PATH:" | grep -q ':/opt/homebrew/bin:'; then
+            export PATH="/opt/homebrew/bin:$PATH"
+            echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          fi
+          developer_dir=""
+          if [ -d /Applications/Xcode_26.2.app/Contents/Developer ]; then
+            developer_dir="/Applications/Xcode_26.2.app/Contents/Developer"
+          else
+            for candidate in /Applications/Xcode_26*.app/Contents/Developer; do
+              if [ -d "$candidate" ]; then
+                developer_dir="$candidate"
+              fi
+            done
+          fi
+          if [ -n "$developer_dir" ]; then
+            export DEVELOPER_DIR="$developer_dir"
+            echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+          fi
+          if ! command -v cmake >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install cmake
+          fi
           xcodebuild -version
           xcrun clang++ --version
       - name: Build macOS host tools
@@ -651,26 +670,46 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: getmac
             architecture: arm64
-            parallel_jobs: 3
+            parallel_jobs: 4
           - runner: macos-15-intel
             architecture: x86_64
             parallel_jobs: 4
     runs-on: ${{ matrix.runner }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
       CMAKE_BUILD_PARALLEL_LEVEL: ${{ matrix.parallel_jobs }}
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.RELEASE_REF }}
-      - name: Show Apple toolchain
+      - name: Select Apple toolchain
         run: |
+          if [ -d /opt/homebrew/bin ] && ! printf '%s' ":$PATH:" | grep -q ':/opt/homebrew/bin:'; then
+            export PATH="/opt/homebrew/bin:$PATH"
+            echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          fi
+          developer_dir=""
+          if [ -d /Applications/Xcode_26.2.app/Contents/Developer ]; then
+            developer_dir="/Applications/Xcode_26.2.app/Contents/Developer"
+          else
+            for candidate in /Applications/Xcode_26*.app/Contents/Developer; do
+              if [ -d "$candidate" ]; then
+                developer_dir="$candidate"
+              fi
+            done
+          fi
+          if [ -n "$developer_dir" ]; then
+            export DEVELOPER_DIR="$developer_dir"
+            echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+          fi
           xcodebuild -version
           xcrun clang++ --version
       - name: Install build tools and configure compiler cache
         run: |
+          if ! command -v cmake >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install cmake
+          fi
           if ! command -v ninja >/dev/null 2>&1; then
             HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install ninja
           fi
