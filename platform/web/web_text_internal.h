@@ -6,11 +6,9 @@
 
 #include <huxerui/text.h>
 
-namespace huxerui::detail {
+#include "text/text_internal.h"
 
-inline bool IsWebHardLineBreak(std::string_view text) noexcept {
-  return text == "\n" || text == "\r" || text == "\r\n";
-}
+namespace huxerui::detail {
 
 inline bool DecodeWebCodePoint(std::string_view text, std::size_t& index, std::uint32_t& result) noexcept {
   if (index >= text.size()) {
@@ -59,6 +57,19 @@ inline bool DecodeWebCodePoint(std::string_view text, std::size_t& index, std::u
   index += length;
   result = value;
   return true;
+}
+
+// A cluster is one hard break when it is exactly one mandatory break; the scalar fallback can split a CRLF pair.
+inline bool IsWebHardLineBreak(std::string_view text) noexcept {
+  std::size_t index = 0;
+  std::uint32_t value = 0;
+  if (!DecodeWebCodePoint(text, index, value) || !IsMandatoryLineBreak(value)) {
+    return false;
+  }
+  if (value == '\r' && index < text.size() && text[index] == '\n') {
+    ++index;
+  }
+  return index == text.size();
 }
 
 inline bool IsWebTextNeutral(std::uint32_t value) noexcept {

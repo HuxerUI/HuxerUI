@@ -354,7 +354,9 @@ float TextAlignmentOffset(TextAlign align, TextDirection direction, float availa
 }
 
 NSCharacterSet* HardLineBreakCharacters() {
-  static NSCharacterSet* characters = [NSCharacterSet characterSetWithCharactersInString:@"\r\n\u2028\u2029"];
+  // Every Unicode mandatory break, matching detail::IsMandatoryLineBreak in text/text_internal.h.
+  static NSCharacterSet* characters =
+      [NSCharacterSet characterSetWithCharactersInString:@"\r\n\v\f\u0085\u2028\u2029"];
   return characters;
 }
 

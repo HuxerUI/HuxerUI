@@ -70,6 +70,16 @@ inline bool DecodeCodePoint(std::string_view text, std::size_t index, Utf8CodePo
   return true;
 }
 
+// Unicode mandatory line breaks (UAX #14 classes BK and NL, with CR and LF) end a line regardless of width.
+inline constexpr bool IsMandatoryLineBreak(std::uint32_t code_point) noexcept {
+  return code_point == '\n' || code_point == '\r' || code_point == 0x0BU || code_point == 0x0CU ||
+         code_point == 0x85U || code_point == 0x2028U || code_point == 0x2029U;
+}
+
+// Only these first bytes can begin a mandatory break: the ASCII breaks stand alone, and U+0085, U+2028, and
+// U+2029 start with one of the two remaining lead bytes.
+inline constexpr std::string_view mandatory_break_lead_bytes = "\n\v\f\r\xC2\xE2";
+
 // Keep UTF-16 ranges for platform text APIs and byte ranges for UTF-8 consumers without rescanning each run.
 struct ResolvedTextRun {
   TextRange range;

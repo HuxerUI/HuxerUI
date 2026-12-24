@@ -132,7 +132,7 @@ ui.Pump();
 
 Pass a `PlatformResources` implementation via `UiTestOptions::resource_provider` when tests need images, raw assets, localized catalogs, or built-in icons from your deployed resource package (`UiTestOptions::resources` overrides locale and density; call `UpdateResourceConfiguration()` or `SetWindowMetrics()` followed by `Pump()` to simulate changes).
 
-The deterministic reference text profile assigns each Unicode scalar advance `font.size * 0.6`, ascent `font.size`, and line height `font.size * 1.25` (annotated inline objects use their own dimensions), supporting hard line breaks, scalar wrapping (except `NoWrap`), and UTF-16 scalar-boundary hit/caret positions. It omits native fonts, bidi, ligatures, ellipsis, and complex grapheme navigation—use it for shared logic, not native typography goldens.
+The deterministic reference text profile assigns each Unicode scalar advance `font.size * 0.6`, ascent `font.size`, and line height `font.size * 1.25` (annotated inline objects use their own dimensions), supporting every Unicode mandatory line break (CR, LF, VT, FF, NEL, U+2028, and U+2029, with one CRLF pair counted once), scalar wrapping (except `NoWrap`), and UTF-16 scalar-boundary hit/caret positions. It omits native fonts, bidi, ligatures, ellipsis, and complex grapheme navigation—use it for shared logic, not native typography goldens.
 
 ## Structural captures
 

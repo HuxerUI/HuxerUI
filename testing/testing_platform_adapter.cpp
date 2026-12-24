@@ -31,9 +31,13 @@ public:
       Utf8CodePoint scalar;
       if (!DecodeCodePoint(text, index, scalar)) throw std::invalid_argument("HuxerUI testing text is invalid UTF-8");
       index += scalar.byte_length;
-      if (scalar.value == '\n') {
+      if (IsMandatoryLineBreak(scalar.value)) {
         lines_.back().hard_break = true;
         ++offset;
+        if (scalar.value == '\r' && index < text.size() && text[index] == '\n') {
+          ++index;
+          ++offset;
+        }
         offsets_.push_back(offset);
         append_line(offset);
         continue;
