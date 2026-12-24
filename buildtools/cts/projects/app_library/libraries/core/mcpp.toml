@@ -4,10 +4,11 @@ version  = "0.1.0"
 standard = "c++23"
 
 [package.metadata.huxerui]
-library   = "CtsKit::Core"
-resources = "resources"
+library            = "CtsKit::Core"
+resources          = "resources"
+resource_namespace = "cts_core"
 # The Android package its platform package is built under.
-id        = "org.huxerui.ctskit.core"
+id                 = "org.huxerui.ctskit.core"
 
 [dependencies]
 huxerui = { path = "../../../../../.." }

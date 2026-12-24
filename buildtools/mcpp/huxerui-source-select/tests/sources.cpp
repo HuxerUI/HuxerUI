@@ -32,6 +32,10 @@ using huxerui::rules::sources::package_module_name;
 using huxerui::rules::sources::reexported_modules;
 using huxerui::rules::sources::render_library_module;
 using huxerui::rules::sources::unexported_names;
+using huxerui::rules::sources::library_namespace;
+using huxerui::rules::sources::is_resource_namespace;
+using huxerui::rules::sources::resolve_library_resource_namespace;
+using huxerui::rules::sources::resolve_own_resources;
 
 void glob_single_star_stays_within_one_segment() {
     check(matches("src/*/*.cpp", "src/runtime/view.cpp"), "one directory matches src/*/*.cpp");
@@ -453,6 +457,60 @@ void macros_are_found_apart_from_the_include_guard() {
     check(macros.size() == 2 && macros[1].name == "ACME_CALL", "a function-like macro is found");
 }
 
+void library_resource_namespaces_stay_consistent_with_consumers() {
+    check(library_namespace("CameraKit::CameraKit") == "camerakit", "matching segments fold once");
+    check(library_namespace("HuxerUI::Charts") == "huxerui_charts", "distinct segments join with underscore");
+    check(library_namespace("scave") == "scave", "single segment lowers in place");
+
+    check(is_resource_namespace("charts"), "plain identifier is valid");
+    check(is_resource_namespace("_huxerui_charts_2"), "leading underscore and digits are valid");
+    check(!is_resource_namespace(""), "empty namespace is rejected");
+    check(!is_resource_namespace("2charts"), "leading digit is rejected");
+    check(!is_resource_namespace("huxerui-charts"), "hyphen is rejected");
+    check(!is_resource_namespace("huxerui::charts"), "scope separator is rejected");
+
+    check(resolve_library_resource_namespace("HuxerUI::Charts", "") == "huxerui_charts",
+          "omitted library resource_namespace projects the public identity");
+    check(resolve_library_resource_namespace("HuxerUI::Charts", "charts") == "charts",
+          "explicit library resource_namespace overrides the projection");
+
+    const auto projected = resolve_own_resources("HuxerUI::LiquidGlass", "resources", "", "", "");
+    check(projected.error.empty() && projected.root == "resources" &&
+              projected.resource_namespace == "huxerui_liquidglass",
+          "library without explicit resource_namespace uses projected identity");
+
+    const auto custom = resolve_own_resources("HuxerUI::Charts", "resources", "charts", "", "");
+    check(custom.error.empty() && custom.root == "resources" && custom.resource_namespace == "charts",
+          "library with manifest resource_namespace uses declared domain");
+
+    const auto matching_options = resolve_own_resources("HuxerUI::Charts", "resources", "charts", "resources", "charts");
+    check(matching_options.error.empty() && matching_options.resource_namespace == "charts",
+          "matching build.mcpp options are tolerated when manifest metadata agrees");
+
+    const auto hidden_ns = resolve_own_resources("HuxerUI::Charts", "resources", "", "resources", "charts");
+    check(!hidden_ns.error.empty() &&
+              hidden_ns.error.find("resource_namespace = \"charts\"") != std::string::npos,
+          "library build.mcpp resource_namespace mismatch is rejected");
+
+    const auto hidden_root = resolve_own_resources("HuxerUI::Charts", "", "", "resources", "");
+    check(!hidden_root.error.empty() &&
+              hidden_root.error.find("resources = \"resources\"") != std::string::npos,
+          "library build.mcpp resources root hidden from manifest is rejected");
+
+    const auto bad_manifest_ns = resolve_own_resources("HuxerUI::Charts", "resources", "bad-ns", "", "");
+    check(!bad_manifest_ns.error.empty(), "invalid manifest resource_namespace is rejected");
+
+    const auto app_default = resolve_own_resources("", "resources", "", "", "");
+    check(app_default.error.empty() && app_default.root == "resources" &&
+              app_default.resource_namespace == "app",
+          "application defaults to app namespace");
+
+    const auto app_override = resolve_own_resources("", "", "", "assets", "shell_res");
+    check(app_override.error.empty() && app_override.root == "assets" &&
+              app_override.resource_namespace == "shell_res",
+          "application build.mcpp options remain supported");
+}
+
 int main() {
     header_scan_reads_a_library_namespace();
     library_module_exports_the_scanned_names();
@@ -481,6 +539,7 @@ int main() {
     test_upgrade_code();
     test_name_uuid();
     test_render_at_tokens();
+    library_resource_namespaces_stay_consistent_with_consumers();
     if (failures != 0) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

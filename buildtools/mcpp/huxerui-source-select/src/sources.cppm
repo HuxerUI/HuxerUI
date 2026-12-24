@@ -888,4 +888,121 @@ inline std::vector<std::string> umbrella_includes(std::string_view umbrella) {
     return out;
 }
 
+// The resource namespace a library's public identity projects to, matching the
+// CLI and CMake helpers: each `::` segment lower-cased, joined by `_`, and
+// folded to one segment when both segments match (`CameraKit::CameraKit` ->
+// `camerakit`, `HuxerUI::Charts` -> `huxerui_charts`).
+inline std::string library_namespace(std::string_view identity) {
+    std::vector<std::string> segments;
+    std::string current;
+    for (std::size_t index = 0; index < identity.size(); ++index) {
+        if (identity[index] == ':') {
+            if (!current.empty()) segments.push_back(std::move(current));
+            current.clear();
+            continue;
+        }
+        current.push_back(static_cast<char>(
+            std::tolower(static_cast<unsigned char>(identity[index]))));
+    }
+    if (!current.empty()) segments.push_back(std::move(current));
+    if (segments.empty()) return {};
+    if (segments.size() == 2 && segments[0] == segments[1]) return segments[0];
+    std::string out = segments[0];
+    for (std::size_t index = 1; index < segments.size(); ++index) out += "_" + segments[index];
+    return out;
+}
+
+// Matches CMake's `^[A-Za-z_][A-Za-z0-9_]*$` resource-namespace check.
+inline bool is_resource_namespace(std::string_view value) {
+    if (value.empty()) return false;
+    const auto is_alpha = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    };
+    const auto is_digit = [](char c) {
+        return c >= '0' && c <= '9';
+    };
+    if (!is_alpha(value.front()) && value.front() != '_') return false;
+    for (std::size_t index = 1; index < value.size(); ++index) {
+        const char c = value[index];
+        if (!is_alpha(c) && !is_digit(c) && c != '_') return false;
+    }
+    return true;
+}
+
+// Resolves a library's resource namespace from `[package.metadata.huxerui]`:
+// explicit `resource_namespace` wins; omitting it projects `library`.
+inline std::string resolve_library_resource_namespace(std::string_view identity,
+                                                      std::string_view declared_namespace) {
+    return !declared_namespace.empty() ? std::string(declared_namespace) : library_namespace(identity);
+}
+
+struct own_resource_plan {
+    std::string root;
+    std::string resource_namespace;
+    std::string error;
+};
+
+// Resolves a package's own resource root and namespace while rejecting library
+// overrides in `build.mcpp` that would stay invisible to downstream `graph.json`
+// consumers during application resource merging.
+inline own_resource_plan resolve_own_resources(std::string_view own_identity,
+                                               std::string_view manifest_resources,
+                                               std::string_view manifest_namespace,
+                                               std::string_view option_resources,
+                                               std::string_view option_namespace) {
+    if (!own_identity.empty()) {
+        if (!manifest_namespace.empty() && !is_resource_namespace(manifest_namespace)) {
+            return {
+                .error = "library " + std::string(own_identity) +
+                         " has invalid [package.metadata.huxerui] resource_namespace '" +
+                         std::string(manifest_namespace) + "'; expected a C++ identifier",
+            };
+        }
+        if (!option_resources.empty() && option_resources != manifest_resources) {
+            return {
+                .error = "library " + std::string(own_identity) + " sets options.resources to '" +
+                         std::string(option_resources) +
+                         "', which consuming applications do not read from build.mcpp; declare resources = \"" +
+                         std::string(option_resources) + "\" under [package.metadata.huxerui] in mcpp.toml",
+            };
+        }
+        const std::string resolved_ns = resolve_library_resource_namespace(own_identity, manifest_namespace);
+        if (!option_namespace.empty() && option_namespace != resolved_ns) {
+            return {
+                .error = "library " + std::string(own_identity) + " sets options.resource_namespace to '" +
+                         std::string(option_namespace) + "', while [package.metadata.huxerui] resolves to '" +
+                         resolved_ns + "' for consuming applications; declare resource_namespace = \"" +
+                         std::string(option_namespace) + "\" under [package.metadata.huxerui] in mcpp.toml",
+            };
+        }
+        if (manifest_resources.empty()) return {};
+        if (!is_resource_namespace(resolved_ns)) {
+            return {
+                .error = "library " + std::string(own_identity) + " resolves to an invalid resource namespace '" +
+                         resolved_ns +
+                         "'; declare resource_namespace under [package.metadata.huxerui] in mcpp.toml",
+            };
+        }
+        return {
+            .root = std::string(manifest_resources),
+            .resource_namespace = resolved_ns,
+        };
+    }
+
+    const std::string_view root = !option_resources.empty() ? option_resources : manifest_resources;
+    if (root.empty()) return {};
+    const std::string_view resolved_ns = !option_namespace.empty()   ? option_namespace
+                                         : !manifest_namespace.empty() ? manifest_namespace
+                                                                       : std::string_view("app");
+    if (!is_resource_namespace(resolved_ns)) {
+        return {
+            .error = "resource_namespace '" + std::string(resolved_ns) + "' must be a C++ identifier",
+        };
+    }
+    return {
+        .root = std::string(root),
+        .resource_namespace = std::string(resolved_ns),
+    };
+}
+
 } // namespace huxerui::rules::sources

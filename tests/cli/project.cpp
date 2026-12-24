@@ -192,7 +192,8 @@ TEST_CASE("HuxerUICliCreatesLibrariesForEveryBuildSystemByDefault") {
   const std::string manifest = Read(project / "mcpp.toml");
   // The package is named after the project, whichever build systems the library declares.
   REQUIRE(manifest.find("name     = \"data-grid\"") != std::string::npos);
-  REQUIRE(manifest.find("library   = \"DataGrid::DataGrid\"") != std::string::npos);
+  REQUIRE(manifest.find("library            = \"DataGrid::DataGrid\"") != std::string::npos);
+  REQUIRE(manifest.find("resource_namespace = \"datagrid\"") != std::string::npos);
   REQUIRE(manifest.find("kind = \"lib\"") != std::string::npos);
   REQUIRE(manifest.find("include_dirs = [\"include\"]") != std::string::npos);
   // The headers are also a module named after the package, `data_grid` with the dash a module name cannot hold,
@@ -722,6 +723,7 @@ TEST_CASE("HuxerUICliAllowsHuxerUILibraryTargetPrefixes") {
     REQUIRE(std::filesystem::is_regular_file(library / "include/huxerui/camera.h"));
     REQUIRE(Read(library / "CMakeLists.txt").find(
                 "add_library(" + std::string(target) + " ALIAS huxerui_camera)") != std::string::npos);
+    REQUIRE(Read(library / "mcpp.toml").find("resource_namespace = \"huxerui_camera\"") != std::string::npos);
     const auto project_template = huxerui::cli::LoadProjectTemplate(huxerui::cli::DiscoverProject(library));
     const auto* identity = std::get_if<huxerui::cli::LibraryTemplateContext>(&project_template);
     REQUIRE(identity != nullptr);

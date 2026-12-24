@@ -454,35 +454,14 @@ inline std::string own_metadata(std::string_view key) {
 
 } // namespace detail
 
-// The resource namespace a library's public identity projects to, by the rule
-// the CLI and the CMake helpers use: each `::` segment lower-cased, the
-// segments joined by `_`, and one segment when both are the same token
-// (`CameraKit::CameraKit` is `camerakit`, `Scave::Camera` is `scave_camera`).
-inline std::string library_namespace(std::string_view identity) {
-    std::vector<std::string> segments;
-    std::string current;
-    for (std::size_t index = 0; index < identity.size(); ++index) {
-        if (identity[index] == ':') {
-            if (!current.empty()) segments.push_back(std::move(current));
-            current.clear();
-            continue;
-        }
-        current.push_back(static_cast<char>(
-            std::tolower(static_cast<unsigned char>(identity[index]))));
-    }
-    if (!current.empty()) segments.push_back(std::move(current));
-    if (segments.empty()) return {};
-    if (segments.size() == 2 && segments[0] == segments[1]) return segments[0];
-    std::string out = segments[0];
-    for (std::size_t index = 1; index < segments.size(); ++index) out += "_" + segments[index];
-    return out;
-}
+using huxerui::rules::sources::library_namespace;
 
 struct library {
-    std::string identity;    // the public identity, e.g. CameraKit::CameraKit
-    std::string root;        // the library's source root
-    std::string resources;   // its absolute resource root; empty when it has none
-    std::string id;          // its reverse-domain identifier, the Android package its Gradle module declares
+    std::string identity;            // the public identity, e.g. CameraKit::CameraKit
+    std::string root;                // the library's source root
+    std::string resources;           // its absolute resource root; empty when it has none
+    std::string resource_namespace;  // its resource domain; defaults to library_namespace(identity)
+    std::string id;                  // its reverse-domain identifier, the Android package its Gradle module declares
     // The package states `[package.metadata.dist-apk]`, which dist-apk reads itself in place of the inference.
     bool        states_dist_apk = false;
 };
@@ -575,6 +554,8 @@ inline project_graph load_graph() {
                 const std::string resources = huxerui->string_at("resources");
                 if (!resources.empty())
                     lib.resources = (std::filesystem::path(lib.root) / resources).string();
+                lib.resource_namespace = huxerui::rules::sources::resolve_library_resource_namespace(
+                    identity, huxerui->string_at("resource_namespace"));
                 graph.libraries.push_back(std::move(lib));
             }
             self(self, child);
@@ -706,7 +687,17 @@ inline void deploy_package(const std::string& final_package, const std::vector<s
 }
 
 inline std::vector<edge> plan_resources(const options& opt, const project_graph& graph,
-                                        bool resource_module) {
+                                        bool resource_module, bool* ok = nullptr) {
+    if (ok != nullptr) *ok = true;
+    const auto own_plan = huxerui::rules::sources::resolve_own_resources(
+        detail::own_metadata("library"), detail::own_metadata("resources"),
+        detail::own_metadata("resource_namespace"), opt.resources, opt.resource_namespace);
+    if (!own_plan.error.empty()) {
+        std::cerr << "huxerui.rules: " << own_plan.error << "\n";
+        if (ok != nullptr) *ok = false;
+        return {};
+    }
+
     std::vector<edge> out;
     const std::string hrc = host_tool("hrc");
     if (hrc.empty()) return out;
@@ -754,23 +745,23 @@ inline std::vector<edge> plan_resources(const options& opt, const project_graph&
     if (application) {
         for (const library& lib : graph.libraries) {
             if (lib.resources.empty() || !std::filesystem::is_directory(lib.resources)) continue;
-            add_root(lib.resources, library_namespace(lib.identity));
+            if (!huxerui::rules::sources::is_resource_namespace(lib.resource_namespace)) {
+                std::cerr << "huxerui.rules: library " << lib.identity
+                          << " has invalid [package.metadata.huxerui] resource_namespace '"
+                          << lib.resource_namespace << "'; expected a C++ identifier\n";
+                if (ok != nullptr) *ok = false;
+                return {};
+            }
+            add_root(lib.resources, lib.resource_namespace);
         }
     }
 
-    // This package's own root: an application's is the namespace `app` unless
-    // it states another; a library's is the one its public identity projects.
-    const std::string own_identity = detail::own_metadata("library");
-    std::string own_root = opt.resources.empty() ? detail::own_metadata("resources") : opt.resources;
-    if (!own_root.empty()) {
-        const std::string ns =
-            !opt.resource_namespace.empty() ? opt.resource_namespace
-            : !own_identity.empty()         ? library_namespace(own_identity)
-                                            : std::string("app");
+    if (!own_plan.root.empty()) {
+        const std::string& ns = own_plan.resource_namespace;
         // ABSOLUTE. An action's command runs with the BUILD directory as its
         // working directory, not the package root.
         const std::string source =
-            (std::filesystem::path(mcpp::manifest_dir()) / own_root).string();
+            (std::filesystem::path(mcpp::manifest_dir()) / own_plan.root).string();
         add_root(source, ns);
         merge.outputs.push_back(directory + "/include/" + ns + "_resources.h");
         mcpp::include_dir((directory + "/include").c_str());
@@ -788,7 +779,7 @@ inline std::vector<edge> plan_resources(const options& opt, const project_graph&
         }
     }
 
-    if (!application && own_root.empty()) return out;
+    if (!application && own_plan.root.empty()) return out;
     detail::track_resource_inputs(merge, directory);
     if (!application || !std::filesystem::is_directory(builtin_src))
         package_files.push_back("huxerui/resources.bin");
@@ -1617,7 +1608,9 @@ inline bool configure(options opt = {}) {
         write_framework_record();
     }
 
-    auto rs = plan_resources(opt, graph, has_module_interface);
+    bool resources_ok = true;
+    auto rs = plan_resources(opt, graph, has_module_interface, &resources_ok);
+    if (!resources_ok) return false;
     if (!rs.empty()) {
         mcpp::include_dir(
             (std::string(mcpp::out_dir()) + "/hrc/builtin/include").c_str());

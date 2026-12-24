@@ -683,7 +683,7 @@ TEST_CASE("HuxerUICliDoctorStatesWhatALibraryOffersImporters") {
           std::string::npos);
 
   // A headers library that declares mcpp without a module is told what it still lacks.
-  rewrite(meter / "mcpp.toml", "namespace = \"meter\"\n", "");
+  rewrite(meter / "mcpp.toml", "\nnamespace          = \"meter\"", "");
   rewrite(meter / "mcpp.toml", "[lib]\npath = \"modules/meter.cppm\"\n", "");
   const auto unnamed = Invoke(meter, {"doctor"}).output;
   REQUIRE(unnamed.find("C++ modules: not exported; name the C++ namespace to export") !=

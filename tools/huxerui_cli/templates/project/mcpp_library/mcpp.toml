@@ -3,15 +3,16 @@ name     = "@PROJECT_NAME@"
 version  = "0.1.0"
 standard = "c++23"
 
-# The library's public identity. huxerui.rules derives the resource namespace from it the way the CMake
-# declaration does, so both declarations project the same library. `name`, `id`, and `namespace` are the
-# identity `huxerui platform add` gives to the platform packages it writes.
+# The library's public identity. `resource_namespace` matches CMake's `huxerui_add_resources(... NAMESPACE ...)`
+# (defaulting to the `library` projection when omitted). `name`, `id`, and `namespace` are the identity
+# `huxerui platform add` gives to the platform packages it writes.
 [package.metadata.huxerui]
-library   = "@LIBRARY_PUBLIC_TARGET@"
-resources = "resources"
-name      = "@PROJECT_NAME@"
-id        = "@PROJECT_ID@"
-namespace = "@LIBRARY_NAMESPACE@"
+library            = "@LIBRARY_PUBLIC_TARGET@"
+resources          = "resources"
+resource_namespace = "@LIBRARY_RESOURCE_NAMESPACE@"
+name               = "@PROJECT_NAME@"
+id                 = "@PROJECT_ID@"
+namespace          = "@LIBRARY_NAMESPACE@"
 # The headers are exported as the module `@LIBRARY_MODULE_NAME@` too, named after the package: huxerui.rules
 # generates its interface, the [lib] path below, from the names they declare in `namespace`. Macros importers
 # need are mapped by hand in a `@LIBRARY_MODULE_NAME@.macros` unit, modules/macros.cppm. `cpp_modules_gen = false`

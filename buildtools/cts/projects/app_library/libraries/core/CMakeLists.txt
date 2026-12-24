@@ -9,5 +9,5 @@ add_library(CtsKit::Core ALIAS ctskit_core)
 
 huxerui_add_resources(ctskit_core
         ROOT resources
-        NAMESPACE ctskit_core
+        NAMESPACE cts_core
 )

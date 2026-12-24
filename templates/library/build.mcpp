@@ -4,8 +4,10 @@
 // so this file names no package of its own. configure() schedules the
 // composable transform (hcg) for every source it selects.
 //
-// A library has no resources of its own here; add `.resources = "resources"`
-// when it grows some, and the resource compiler joins the same build graph.
+// A library has no resources of its own here; declare `library = "<Namespace>::<Name>"`,
+// `resources = "resources"`, and optional `resource_namespace = "<ns>"` under
+// `[package.metadata.huxerui]` in `mcpp.toml` when it grows some so both the library
+// and consuming applications compile and merge them under the same domain.
 
 import mcpp;
 import huxerui.rules;
