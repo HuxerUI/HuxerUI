@@ -844,18 +844,85 @@ struct Background {
 
 /// Paints a border inside a View's resolved bounds and corner shape.
 ///
+/// Borders paint in the foreground above the View's content and clipped descendants, below any FocusRing, and do not
+/// inset child layout. Uniform widths stroke the resolved rounded outline; per-edge widths draw each positive edge
+/// inside the resolved corner shape.
 /// @code
-/// Text("Outlined").With(Border{.color = Color::Rgb(100, 110, 130), .width = 1.0F});
+/// Text("Outlined").With(Border(Color::Rgb(100, 110, 130), 1.0F));
+/// Column {Text("Quote")}.With(Border::Left(Color::Rgb(59, 130, 246), 3.0F), Padding(12.0F));
 /// @endcode
 struct Border {
+  /// Creates an empty border with zero width on every edge.
+  constexpr Border() noexcept = default;
+
+  /// Creates a 1-DIP uniform border on every edge.
+  constexpr explicit Border(Color border_color) noexcept
+      : color(border_color), widths(EdgeInsets::All(1.0F)) {}
+
+  /// Creates a uniform border on every edge.
+  constexpr Border(Color border_color, float border_width) noexcept
+      : color(border_color), widths(EdgeInsets::All(border_width)) {}
+
+  /// Creates a border with independently configured edge widths.
+  constexpr Border(Color border_color, EdgeInsets edge_widths) noexcept
+      : color(border_color), widths(edge_widths) {}
+
+  /// Creates a top-only border.
+  static constexpr Border Top(Color border_color, float border_width = 1.0F) noexcept {
+    return Border(border_color, EdgeInsets{.top = border_width});
+  }
+
+  /// Creates a right-only border.
+  static constexpr Border Right(Color border_color, float border_width = 1.0F) noexcept {
+    return Border(border_color, EdgeInsets{.right = border_width});
+  }
+
+  /// Creates a bottom-only border.
+  static constexpr Border Bottom(Color border_color, float border_width = 1.0F) noexcept {
+    return Border(border_color, EdgeInsets{.bottom = border_width});
+  }
+
+  /// Creates a left-only border.
+  static constexpr Border Left(Color border_color, float border_width = 1.0F) noexcept {
+    return Border(border_color, EdgeInsets{.left = border_width});
+  }
+
+  /// Creates equal left and right borders.
+  static constexpr Border Horizontal(Color border_color, float border_width = 1.0F) noexcept {
+    return Border(border_color, EdgeInsets{.right = border_width, .left = border_width});
+  }
+
+  /// Creates equal top and bottom borders.
+  static constexpr Border Vertical(Color border_color, float border_width = 1.0F) noexcept {
+    return Border(border_color, EdgeInsets{.top = border_width, .bottom = border_width});
+  }
+
   /// Returns the modifier descriptor used by View::With().
   static const detail::ModifierDescriptor& Descriptor();
 
-  /// Border color.
-  Color color;
+  /// Returns whether every edge uses the same width.
+  constexpr bool IsUniform() const noexcept {
+    return widths.top == widths.right && widths.top == widths.bottom && widths.top == widths.left;
+  }
 
-  /// Border width in logical pixels.
-  float width = 1.0F;
+  /// Returns whether at least one edge has a positive width and visible alpha.
+  constexpr bool IsVisible() const noexcept {
+    return color.alpha > 0.0F &&
+           (widths.top > 0.0F || widths.right > 0.0F || widths.bottom > 0.0F || widths.left > 0.0F);
+  }
+
+  /// Returns the largest configured edge width.
+  constexpr float MaxWidth() const noexcept {
+    const float horizontal = widths.left > widths.right ? widths.left : widths.right;
+    const float vertical = widths.top > widths.bottom ? widths.top : widths.bottom;
+    return horizontal > vertical ? horizontal : vertical;
+  }
+
+  /// Border color.
+  Color color{};
+
+  /// Per-edge border widths in logical pixels.
+  EdgeInsets widths{};
 
   bool operator==(const Border&) const = default;
 };

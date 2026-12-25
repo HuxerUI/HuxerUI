@@ -413,8 +413,10 @@ namespace detail {
 
 void ValidateBorder(const Border& border) {
   ValidateColor(border.color, "HuxerUI border color must be finite");
-  if (!std::isfinite(border.width) || border.width < 0.0F) {
-    throw std::invalid_argument("HuxerUI border width must be finite and non-negative");
+  const EdgeInsets& w = border.widths;
+  if (!std::isfinite(w.top) || w.top < 0.0F || !std::isfinite(w.right) || w.right < 0.0F ||
+      !std::isfinite(w.bottom) || w.bottom < 0.0F || !std::isfinite(w.left) || w.left < 0.0F) {
+    throw std::invalid_argument("HuxerUI border widths must be finite and non-negative");
   }
 }
 

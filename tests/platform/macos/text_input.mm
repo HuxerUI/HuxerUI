@@ -468,4 +468,59 @@ TEST_CASE("MacCustomFontsUseSelectedBytesInMetricsRichTextAndRetainedLayouts") {
   }
 }
 
+TEST_CASE("MacLineHeightHalfLeadingAndSpanFontFamilyMatchAcrossLayoutAndDrawing") {
+  @autoreleasepool {
+    NativeLayoutPlatform platform;
+    UiWindow window(MacTextFieldApp, platform);
+    const TextStyle natural_style{Font::System(16.0F).WithWeight(FontWeight::Bold), Color::Black()};
+    const TextStyle tall_style{
+        Font::System(16.0F).WithWeight(FontWeight::Bold),
+        Color::Black(),
+        TextDecoration::None,
+        LineHeight::Multiple(2.0F),
+    };
+    const auto rich = AttributedText::FromRanges(
+        "Title code\nNext line",
+        {{{6, 10}, {.font_family = FontFamily::Monospace()}}}
+    );
+
+    const auto natural = platform.CreateTextLayout(rich, natural_style, 240.0F);
+    const auto tall = platform.CreateTextLayout(rich, tall_style, 240.0F);
+    REQUIRE(natural.Lines().size() == 2);
+    REQUIRE(tall.Lines().size() == 2);
+    CHECK(tall.Lines()[0].bounds.height == Catch::Approx(32.0F));
+    CHECK(tall.Lines()[1].bounds.height == Catch::Approx(32.0F));
+    CHECK(tall.Lines()[1].bounds.y == Catch::Approx(32.0F));
+    const float natural_ascent = natural.Lines()[0].baseline - natural.Lines()[0].bounds.y;
+    const float tall_ascent = tall.Lines()[0].baseline - tall.Lines()[0].bounds.y;
+    const float expected_shift = (32.0F - natural.Lines()[0].bounds.height) * 0.5F;
+    CHECK(tall_ascent - natural_ascent == Catch::Approx(expected_shift).margin(0.05F));
+    CHECK(platform.MeasureText(rich, tall_style, 240.0F, {}) == tall.Metrics());
+    CHECK(tall.CaretRect({0}).height == Catch::Approx(32.0F));
+    CHECK(tall.CaretRect({11}).y == Catch::Approx(32.0F));
+    CHECK(tall.RangeRects({6, 10}).front().height == Catch::Approx(32.0F));
+    CHECK(tall.HitTest({8.0F, 48.0F}).offset >= 11);
+
+    // A taller inline object expands only its own line while preserving half-leading on other lines.
+    const auto with_tall_object = AttributedText("First\n\uFFFC second")
+        .WithInlineObjects({{.offset = 6, .width = 24.0F, .ascent = 30.0F, .descent = 14.0F}});
+    const auto mixed = platform.CreateTextLayout(with_tall_object, tall_style, 240.0F);
+    REQUIRE(mixed.Lines().size() == 2);
+    CHECK(mixed.Lines()[0].bounds.height == Catch::Approx(32.0F));
+    CHECK(mixed.Lines()[1].bounds.height >= 44.0F);
+    REQUIRE(mixed.InlineObjectRect(6).has_value());
+    CHECK(mixed.InlineObjectRect(6)->y + 30.0F == Catch::Approx(mixed.Lines()[1].baseline));
+
+    // Cold and warm drawing match with LineHeight active.
+    detail::AppKitRenderer cold_renderer;
+    detail::AppKitRenderer warm_renderer;
+    (void)warm_renderer.MeasureText(rich, tall_style, 240.0F, {});
+    const Rect bounds{0.0F, 0.0F, 240.0F, tall.Metrics().size.height};
+    const auto cold = RasterizeAppleText(cold_renderer, rich, tall_style, {}, bounds, {240.0F, bounds.height}, 1);
+    const auto warm = RasterizeAppleText(warm_renderer, rich, tall_style, {}, bounds, {240.0F, bounds.height}, 1);
+    REQUIRE_FALSE(cold.empty());
+    CHECK(cold == warm);
+  }
+}
+
 } // namespace huxerui::test

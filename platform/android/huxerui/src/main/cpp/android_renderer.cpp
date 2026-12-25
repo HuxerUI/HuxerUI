@@ -2597,8 +2597,8 @@ bool AndroidRenderer::CompleteBackdropCapture(
   return !environment->ExceptionCheck() && gpu_backdrop_->Draw(*atlas, texture, transform);
 }
 
-// Nonempty attributes start with an inline object count and its offset, width, ascent and descent records.
-// Each style record then contains ten little-endian 32-bit fields followed by UTF-8 font-family bytes.
+// Nonempty attributes start with the resolved minimum line height, inline object count, and inline object records.
+// Each style record then contains seventeen little-endian 32-bit fields followed by UTF-8 font-family bytes.
 // Text offsets use UTF-16 units, matching Java String indices.
 android::LocalRef<jbyteArray>
 AndroidTextAttributes(JNIEnv* environment, const AttributedText& text, const TextStyle& base) {
@@ -2611,7 +2611,9 @@ AndroidTextAttributes(JNIEnv* environment, const AttributedText& text, const Tex
       bytes.push_back(static_cast<std::byte>((value >> shift) & 0xFFU));
     }
   };
-  if (!text.StyleRanges().empty() || !text.InlineObjects().empty()) {
+  const float min_line_height = base.line_height.TargetHeight(base.font.Size());
+  if (min_line_height > 0.0F || !text.StyleRanges().empty() || !text.InlineObjects().empty()) {
+    append(std::bit_cast<std::uint32_t>(min_line_height));
     append(static_cast<std::uint32_t>(text.InlineObjects().size()));
     for (const auto& object : text.InlineObjects()) {
       const double height = std::ceil(static_cast<double>(object.ascent)) +
@@ -2635,8 +2637,15 @@ AndroidTextAttributes(JNIEnv* environment, const AttributedText& text, const Tex
       append(static_cast<std::uint32_t>(font.Weight()));
       append(static_cast<std::uint32_t>(font.Slant()));
       append(static_cast<std::uint32_t>(PackColor(run.style.foreground)));
-      append(static_cast<std::uint32_t>(PackColor(run.background)));
       append(static_cast<std::uint32_t>(run.style.decoration));
+      append(static_cast<std::uint32_t>(PackColor(run.background.color)));
+      append(static_cast<std::uint32_t>(PackColor(run.background.border_color)));
+      append(std::bit_cast<std::uint32_t>(run.background.border_width));
+      append(std::bit_cast<std::uint32_t>(run.background.corner_radius));
+      append(std::bit_cast<std::uint32_t>(run.background.outset.left));
+      append(std::bit_cast<std::uint32_t>(run.background.outset.top));
+      append(std::bit_cast<std::uint32_t>(run.background.outset.right));
+      append(std::bit_cast<std::uint32_t>(run.background.outset.bottom));
       const auto family = AndroidFontName(font);
       if (family.size() > static_cast<std::size_t>(std::numeric_limits<jint>::max())) {
         throw std::invalid_argument("HuxerUI Android font family exceeds the supported length");

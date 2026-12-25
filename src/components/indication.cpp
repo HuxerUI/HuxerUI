@@ -392,7 +392,12 @@ InterpolateBorder(const std::optional<Border>& from, const std::optional<Border>
   }
   return Border{
       detail::InterpolateColor(start.color, end.color, progress),
-      start.width + (end.width - start.width) * progress,
+      EdgeInsets{
+          start.widths.top + (end.widths.top - start.widths.top) * progress,
+          start.widths.right + (end.widths.right - start.widths.right) * progress,
+          start.widths.bottom + (end.widths.bottom - start.widths.bottom) * progress,
+          start.widths.left + (end.widths.left - start.widths.left) * progress,
+      },
   };
 }
 

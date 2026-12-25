@@ -1419,6 +1419,7 @@ struct Win32Renderer::Impl {
     AttributedText text;
     Font font;
     TextDecoration decoration = TextDecoration::None;
+    LineHeight line_height{};
     TextLayoutOptions options;
     Size size;
 
@@ -1429,6 +1430,7 @@ struct Win32Renderer::Impl {
     const AttributedText& text;
     const Font& font;
     TextDecoration decoration;
+    LineHeight line_height;
     const TextLayoutOptions& options;
     Size size;
   };
@@ -1437,19 +1439,21 @@ struct Win32Renderer::Impl {
     using is_transparent = void;
 
     std::size_t operator()(const ParagraphKey& key) const noexcept {
-      return Hash(key.text, key.font, key.decoration, key.options, key.size);
+      return Hash(key.text, key.font, key.decoration, key.line_height, key.options, key.size);
     }
 
     std::size_t operator()(const ParagraphKeyView& key) const noexcept {
-      return Hash(key.text, key.font, key.decoration, key.options, key.size);
+      return Hash(key.text, key.font, key.decoration, key.line_height, key.options, key.size);
     }
 
   private:
     static std::size_t Hash(const AttributedText& text, const Font& font, TextDecoration decoration,
-        const TextLayoutOptions& options, Size size) noexcept {
+        LineHeight line_height, const TextLayoutOptions& options, Size size) noexcept {
       std::size_t result = InternalAccess::BodyHash(text);
       CombineHash(result, HashFont(font));
       CombineHash(result, std::hash<TextDecoration>{}(decoration));
+      CombineHash(result, std::hash<LineHeightKind>{}(line_height.Kind()));
+      CombineHash(result, std::hash<float>{}(line_height.Value()));
       CombineHash(result, HashShaping(options.shaping));
       CombineHash(result, std::hash<TextAlign>{}(options.align));
       CombineHash(result, std::hash<TextVerticalAlign>{}(options.vertical_align));
@@ -1469,7 +1473,8 @@ struct Win32Renderer::Impl {
 
     bool operator()(const ParagraphKey& left, const ParagraphKeyView& right) const noexcept {
       return left.text == right.text && left.font == right.font &&
-             left.decoration == right.decoration && left.options == right.options && left.size == right.size;
+             left.decoration == right.decoration && left.line_height == right.line_height &&
+             left.options == right.options && left.size == right.size;
     }
 
     bool operator()(const ParagraphKeyView& left, const ParagraphKey& right) const noexcept {
@@ -1488,6 +1493,7 @@ struct Win32Renderer::Impl {
   struct ParagraphFontRun {
     DWRITE_TEXT_RANGE range;
     ResolvedFont font;
+    Font source_font;
     float size;
     TextDecoration decoration;
   };
@@ -1553,7 +1559,7 @@ struct Win32Renderer::Impl {
   std::shared_ptr<CachedParagraph> ParagraphInputsFor(
       const AttributedText& text, const TextStyle& style, const TextShapingOptions& shaping, bool drawing) {
     const TextLayoutOptions key_options{.shaping = shaping};
-    if (auto cached = paragraphs_.Find({text, style.font, style.decoration, key_options, {}})) {
+    if (auto cached = paragraphs_.Find({text, style.font, style.decoration, style.line_height, key_options, {}})) {
       return cached;
     }
     ValidateParagraphLength(text);
@@ -1567,7 +1573,7 @@ struct Win32Renderer::Impl {
     paragraph->cost = ParagraphCacheCost(text);
     // A draw without a preceding measurement retains only its drawable layout.
     if (!drawing) {
-      paragraphs_.Store({text, style.font, style.decoration, key_options, {}}, paragraph, false);
+      paragraphs_.Store({text, style.font, style.decoration, style.line_height, key_options, {}}, paragraph, false);
     }
     return paragraph;
   }
@@ -1592,6 +1598,7 @@ struct Win32Renderer::Impl {
     measurement_options.align =
         inputs.direction == TextDirection::RightToLeft ? TextAlign::Trailing : TextAlign::Leading;
     ConfigureTextFormat(*format.Get(), measurement_options, inputs.direction);
+    ConfigureLineSpacing(*format.Get(), text, style, inputs.runs);
 
     const float layout_width = constrained ? max_width : std::numeric_limits<float>::max();
     ComPtr<IDWriteTextLayout> layout;
@@ -1649,8 +1656,10 @@ struct Win32Renderer::Impl {
     std::wstring wide = Utf8ToWide(text.PlainText());
     FontRetentions fonts;
     ComPtr<IDWriteTextFormat> format = CreateTextFormat(style.font, fonts, options.shaping.locale);
+    const auto runs = ResolveParagraphFonts(text, style, fonts);
     const bool constrained = std::isfinite(max_width);
     ConfigureTextFormat(*format.Get(), options, ResolveParagraphDirection(text.PlainText(), options.shaping.direction));
+    ConfigureLineSpacing(*format.Get(), text, style, runs);
 
     ComPtr<IDWriteTextLayout> layout;
     ThrowIfFailed(
@@ -1666,7 +1675,7 @@ struct Win32Renderer::Impl {
     );
     // Font overrides may split DirectWrite glyph runs inside a grapheme; caret stops belong to the undecorated body.
     auto caret_offsets = Win32TextLayout::CaretOffsets(*layout.Get());
-    ApplyTextAttributes(*layout.Get(), text, ResolveParagraphFonts(text, style, fonts));
+    ApplyTextAttributes(*layout.Get(), text, runs);
     return std::make_unique<Win32TextLayout>(std::move(wide), std::move(layout), std::move(caret_offsets), std::move(fonts));
   }
 
@@ -1683,7 +1692,8 @@ struct Win32Renderer::Impl {
     runs.reserve(resolved.size());
     for (const auto& run : resolved) {
       runs.push_back({{static_cast<UINT32>(run.range.start), static_cast<UINT32>(run.range.Length())},
-                      ResolveFont(run.style.font, fonts), run.style.font.Size(), run.style.decoration});
+                      ResolveFont(run.style.font, fonts), run.style.font, run.style.font.Size(),
+                      run.style.decoration});
     }
     return runs;
   }
@@ -1867,6 +1877,68 @@ struct Win32Renderer::Impl {
     }
   }
 
+  void ConfigureLineSpacing(
+      IDWriteTextFormat& format, const AttributedText& text, const TextStyle& style,
+      std::span<const ParagraphFontRun> runs) {
+    const float target = style.line_height.TargetHeight(style.font.Size());
+    if (target <= 0.0F) {
+      return;
+    }
+    const FontMetrics base_metrics = Metrics(style.font);
+    const HalfLeadingMetrics base_strut =
+        ResolveHalfLeading(base_metrics.LineHeight(), base_metrics.ascent, style.line_height, style.font.Size());
+    if (runs.empty()) {
+      if (target > base_metrics.LineHeight()) {
+        ThrowIfFailed(
+            format.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, base_strut.height, base_strut.baseline_offset),
+            "HuxerUI could not configure DirectWrite line height"
+        );
+      }
+      return;
+    }
+
+    float min_item_height = std::numeric_limits<float>::infinity();
+    float max_above = 0.0F;
+    float max_below = 0.0F;
+    const auto objects = text.InlineObjects();
+    auto object = objects.begin();
+    for (const ParagraphFontRun& run : runs) {
+      while (object != objects.end() && static_cast<UINT32>(object->offset) < run.range.startPosition) {
+        ++object;
+      }
+      if (object != objects.end() && static_cast<UINT32>(object->offset) == run.range.startPosition &&
+          run.range.length == 1U) {
+        min_item_height = std::min(min_item_height, object->ascent + object->descent);
+        max_above = std::max(max_above, object->ascent);
+        max_below = std::max(max_below, object->descent);
+        ++object;
+        continue;
+      }
+      const FontMetrics run_metrics = Metrics(run.source_font);
+      min_item_height = std::min(min_item_height, run_metrics.LineHeight());
+      max_above = std::max(max_above, run_metrics.ascent);
+      max_below = std::max(max_below, run_metrics.descent + run_metrics.leading);
+    }
+    if (target <= min_item_height) {
+      return;
+    }
+    if (max_above + max_below <= target) {
+      const HalfLeadingMetrics resolved =
+          ResolveHalfLeading(max_above + max_below, max_above, style.line_height, style.font.Size());
+      ThrowIfFailed(
+          format.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, resolved.height, resolved.baseline_offset),
+          "HuxerUI could not configure DirectWrite line height"
+      );
+      return;
+    }
+    const float above = std::max(base_strut.baseline_offset, max_above);
+    const float below = std::max(base_strut.height - base_strut.baseline_offset, max_below);
+    ThrowIfFailed(
+        format.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, above + below, above),
+        "HuxerUI could not configure DirectWrite line height"
+    );
+  }
+
   CachedTextRun& TextRunFor(std::string_view text, const TextStyle& style, const TextShapingOptions& shaping) {
     const auto cached = text_runs_.find(TextRunKeyView{text, style.font, style.decoration, shaping});
     if (cached != text_runs_.end()) {
@@ -1969,7 +2041,8 @@ struct Win32Renderer::Impl {
     auto options = command.options;
     options.vertical_align = TextVerticalAlign::Top;
     ResolveDefaultLocale(options.shaping);
-    if (auto cached = paragraphs_.Find({command.text, command.style.font, command.style.decoration, options, size})) {
+    if (auto cached = paragraphs_.Find(
+            {command.text, command.style.font, command.style.decoration, command.style.line_height, options, size})) {
       return cached;
     }
 
@@ -1977,6 +2050,7 @@ struct Win32Renderer::Impl {
     const auto& inputs = *paragraph->inputs;
     auto format = CreateTextFormat(inputs.base_font, command.style.font.Size(), Utf8ToWide(options.shaping.locale));
     ConfigureTextFormat(*format.Get(), options, inputs.direction);
+    ConfigureLineSpacing(*format.Get(), command.text, command.style, inputs.runs);
     auto result = std::make_shared<CachedParagraph>();
     ThrowIfFailed(
         write_factory_->CreateTextLayout(
@@ -1995,7 +2069,9 @@ struct Win32Renderer::Impl {
     result->fonts = paragraph->fonts;
     result->cost = ParagraphCacheCost(command.text);
     paragraphs_.Store(
-        {command.text, command.style.font, command.style.decoration, std::move(options), size}, result, true);
+        {command.text, command.style.font, command.style.decoration, command.style.line_height, std::move(options),
+         size},
+        result, true);
     return result;
   }
 
@@ -2907,27 +2983,127 @@ struct Win32Renderer::Impl {
     }
     SetBrushColor(command.style.foreground);
     device_context_->PushAxisAlignedClip(ToD2DRect(command.rect), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    // DirectWrite range fragments preserve wrapping and bidi gaps; one enclosing rectangle would color unrelated text.
-    for (const auto& item : command.text.StyleRanges()) {
-      if (!item.style.background || item.style.background->alpha <= 0.0F) {
-        continue;
+    const float origin_x = command.rect.x + command.paragraph_offset.x;
+    const float origin_y = command.rect.y + vertical_offset + command.paragraph_offset.y;
+    const bool has_background = std::ranges::any_of(command.text.StyleRanges(), [](const auto& item) {
+      return item.style.background && item.style.background->IsVisible();
+    });
+    if (has_background) {
+      const auto runs = ResolveTextRuns(command.text, command.style);
+      UINT32 line_count = 0;
+      layout->GetLineMetrics(nullptr, 0, &line_count);
+      std::vector<DWRITE_LINE_METRICS> lines(line_count);
+      if (line_count > 0) {
+        ThrowIfFailed(layout->GetLineMetrics(lines.data(), line_count, &line_count),
+            "HuxerUI could not query DirectWrite line metrics");
       }
-      UINT32 count = 0;
-      layout->HitTestTextRange(static_cast<UINT32>(item.range.start), static_cast<UINT32>(item.range.Length()),
-          0.0F, 0.0F, nullptr, 0, &count);
-      std::vector<DWRITE_HIT_TEST_METRICS> fragments(count);
-      if (count > 0) {
-        ThrowIfFailed(
-            layout->HitTestTextRange(static_cast<UINT32>(item.range.start), static_cast<UINT32>(item.range.Length()),
-                command.rect.x + command.paragraph_offset.x,
-                command.rect.y + vertical_offset + command.paragraph_offset.y, fragments.data(), count, &count),
-            "HuxerUI could not resolve paragraph background"
-        );
-        SetBrushColor(*item.style.background);
-        for (const auto& fragment : fragments) {
-          device_context_->FillRectangle(ToD2DRect({fragment.left, fragment.top, fragment.width, fragment.height}),
-              brush_.Get());
+      TextOffset line_start = 0;
+      float line_top = metrics.top;
+      for (UINT32 line_index = 0; line_index < line_count; ++line_index) {
+        const DWRITE_LINE_METRICS& line = lines[line_index];
+        const TextOffset content_end =
+            line_start + static_cast<TextOffset>(line.length - line.newlineLength);
+        const float line_baseline = origin_y + line_top + line.baseline;
+        if (content_end > line_start) {
+          for (std::size_t index = 0; index < runs.size();) {
+            if (!runs[index].background.IsVisible()) {
+              ++index;
+              continue;
+            }
+            const TextSpanBackground& bg = runs[index].background;
+            std::size_t group_end = index + 1;
+            while (group_end < runs.size() && runs[group_end].background == bg) {
+              ++group_end;
+            }
+            const TextOffset seg_start = std::max(runs[index].range.start, line_start);
+            const TextOffset seg_end = std::min(runs[group_end - 1].range.end, content_end);
+            if (seg_start < seg_end) {
+              float max_ascent = 0.0F;
+              float max_descent = 0.0F;
+              for (std::size_t member = index; member < group_end; ++member) {
+                if (runs[member].range.end <= seg_start || runs[member].range.start >= seg_end) {
+                  continue;
+                }
+                if (runs[member].inline_object) {
+                  max_ascent = std::max(max_ascent, runs[member].inline_object->ascent);
+                  max_descent = std::max(max_descent, runs[member].inline_object->descent);
+                } else {
+                  const FontMetrics fm = Metrics(runs[member].style.font);
+                  max_ascent = std::max(max_ascent, fm.ascent);
+                  max_descent = std::max(max_descent, fm.descent);
+                }
+              }
+              UINT32 count = 0;
+              layout->HitTestTextRange(static_cast<UINT32>(seg_start), static_cast<UINT32>(seg_end - seg_start),
+                  0.0F, 0.0F, nullptr, 0, &count);
+              if (count > 0) {
+                std::vector<DWRITE_HIT_TEST_METRICS> fragments(count);
+                ThrowIfFailed(
+                    layout->HitTestTextRange(static_cast<UINT32>(seg_start), static_cast<UINT32>(seg_end - seg_start),
+                        origin_x, origin_y, fragments.data(), count, &count),
+                    "HuxerUI could not resolve paragraph background"
+                );
+                std::vector<std::pair<float, float>> intervals;
+                intervals.reserve(count);
+                for (UINT32 frag_index = 0; frag_index < count; ++frag_index) {
+                  const auto& fragment = fragments[frag_index];
+                  if (fragment.width > 0.0F) {
+                    intervals.emplace_back(fragment.left, fragment.left + fragment.width);
+                  }
+                }
+                // DirectWrite SetDrawingEffect splits adjacent foreground runs into separate hit-test fragments; merge
+                // touching intervals on the same line while keeping genuinely disjoint bidi fragments independent.
+                std::ranges::sort(intervals, {}, &std::pair<float, float>::first);
+                std::vector<std::pair<float, float>> merged;
+                for (const auto& interval : intervals) {
+                  if (!merged.empty() && interval.first <= merged.back().second + 0.5F) {
+                    merged.back().second = std::max(merged.back().second, interval.second);
+                  } else {
+                    merged.push_back(interval);
+                  }
+                }
+                for (const auto& [frag_left, frag_right] : merged) {
+                  const Rect box{
+                      frag_left - bg.outset.left,
+                      line_baseline - max_ascent - bg.outset.top,
+                      (frag_right - frag_left) + bg.outset.Horizontal(),
+                      (max_ascent + max_descent) + bg.outset.Vertical(),
+                  };
+                  if (box.IsEmpty()) {
+                    continue;
+                  }
+                  const float radius = std::min(bg.corner_radius, std::min(box.width, box.height) * 0.5F);
+                  if (bg.color.alpha > 0.0F) {
+                    SetBrushColor(bg.color);
+                    FillBrushRect(box, radius, brush_.Get());
+                  }
+                  if (bg.border_color.alpha > 0.0F && bg.border_width > 0.0F) {
+                    const float stroke = std::min(bg.border_width, std::min(box.width, box.height));
+                    const float inset = stroke * 0.5F;
+                    const Rect stroke_box{
+                        box.x + inset,
+                        box.y + inset,
+                        std::max(0.0F, box.width - stroke),
+                        std::max(0.0F, box.height - stroke),
+                    };
+                    const float stroke_radius = std::max(0.0F, radius - inset);
+                    SetBrushColor(bg.border_color);
+                    if (stroke_radius > 0.0F) {
+                      device_context_->DrawRoundedRectangle(
+                          D2D1::RoundedRect(ToD2DRect(stroke_box), stroke_radius, stroke_radius),
+                          brush_.Get(), stroke);
+                    } else {
+                      device_context_->DrawRectangle(ToD2DRect(stroke_box), brush_.Get(), stroke);
+                    }
+                  }
+                }
+              }
+            }
+            index = group_end;
+          }
         }
+        line_start += static_cast<TextOffset>(line.length);
+        line_top += line.height;
       }
     }
     SetBrushColor(command.style.foreground);

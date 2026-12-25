@@ -10,6 +10,7 @@
 
 #include <huxerui/app.h>
 #include <huxerui/file.h>
+#include <huxerui/layout.h>
 #include <huxerui/paint.h>
 #include <huxerui/resource.h>
 
@@ -110,14 +111,32 @@ TextSpanStyle NormalizeStyle(TextSpanStyle style) {
     detail::ValidateColor(*style.foreground, "HuxerUI text span foreground must be finite");
   }
   if (style.background) {
-    detail::ValidateColor(*style.background, "HuxerUI text span background must be finite");
+    const auto& bg = *style.background;
+    detail::ValidateColor(bg.color, "HuxerUI text span background must be finite");
+    detail::ValidateColor(bg.border_color, "HuxerUI text span background border color must be finite");
+    if (!std::isfinite(bg.border_width) || bg.border_width < 0.0F) {
+      throw std::invalid_argument("HuxerUI text span background border width must be finite and non-negative");
+    }
+    if (!std::isfinite(bg.corner_radius) || bg.corner_radius < 0.0F) {
+      throw std::invalid_argument("HuxerUI text span background corner radius must be finite and non-negative");
+    }
+    if (!std::isfinite(bg.outset.top) || bg.outset.top < 0.0F ||
+        !std::isfinite(bg.outset.right) || bg.outset.right < 0.0F ||
+        !std::isfinite(bg.outset.bottom) || bg.outset.bottom < 0.0F ||
+        !std::isfinite(bg.outset.left) || bg.outset.left < 0.0F) {
+      throw std::invalid_argument("HuxerUI text span background outsets must be finite and non-negative");
+    }
   }
   if (style.decoration && static_cast<unsigned>(*style.decoration) > 3) {
     throw std::invalid_argument("HuxerUI text span decoration must contain known flags");
   }
   // Fold partial overrides into a supplied complete font so equivalent requests have one normalized representation.
   if (style.font) {
-    style.font = style.font->WithSize(style.font_size.value_or(style.font->Size())).WithWeight(weight).WithSlant(slant);
+    style.font = style.font->WithFamily(style.font_family.value_or(style.font->Family()))
+                     .WithSize(style.font_size.value_or(style.font->Size()))
+                     .WithWeight(weight)
+                     .WithSlant(slant);
+    style.font_family.reset();
     style.font_size.reset();
     style.font_weight.reset();
     style.font_slant.reset();
@@ -223,6 +242,20 @@ Font Font::WithSlant(FontSlant slant) const {
   return result;
 }
 
+LineHeight LineHeight::Multiple(float factor) {
+  if (!std::isfinite(factor) || factor <= 0.0F) {
+    throw std::invalid_argument("HuxerUI line height multiple must be finite and greater than zero");
+  }
+  return LineHeight{LineHeightKind::Multiple, factor};
+}
+
+LineHeight LineHeight::AtLeast(float height) {
+  if (!std::isfinite(height) || height <= 0.0F) {
+    throw std::invalid_argument("HuxerUI minimum line height must be finite and greater than zero");
+  }
+  return LineHeight{LineHeightKind::AtLeast, height};
+}
+
 TextMeasurer& UseTextMeasurer() {
   const std::shared_ptr<detail::TextMeasurerService> service = UseService<detail::TextMeasurerService>();
   if (service->measurer == nullptr) {
@@ -254,11 +287,14 @@ TextLayout TextLayout::Data::FromBackend(TextMeasurer& measurer, std::unique_ptr
   const bool trailing_break = data->NormalizeLineRanges();
   if (data->lines.empty() || (trailing_break && data->lines.back().range.start != length)) {
     const FontMetrics font = measurer.Metrics(style.font);
+    const auto resolved_line =
+        detail::ResolveHalfLeading(font.LineHeight(), font.ascent, style.line_height, style.font.Size());
     const float top = data->lines.empty() ? 0.0F : data->backend->Measure().height;
     const bool rtl = data->options.shaping.direction == TextDirection::RightToLeft;
     const bool right = rtl ? data->options.align == TextAlign::Leading : data->options.align == TextAlign::Trailing;
     const float x = data->options.align == TextAlign::Center ? width * 0.5F : right ? width : 0.0F;
-    data->lines.push_back({{length, length}, {x, top, 0.0F, font.LineHeight()}, top + font.ascent});
+    data->lines.push_back(
+        {{length, length}, {x, top, 0.0F, resolved_line.height}, top + resolved_line.baseline_offset});
     data->synthesized_last_line = true;
   }
   if (!text.InlineObjects().empty()) {
@@ -308,7 +344,9 @@ std::span<const TextLineMetrics> TextLayout::Lines() const {
   return data_->lines;
 }
 
-bool TextLayout::Data::NormalizeLineRanges() {
+namespace {
+
+bool NormalizeParagraphLineRanges(const AttributedText& text, std::vector<TextLineMetrics>& lines) {
   const std::string_view source = text.PlainText();
   std::size_t byte = 0;
   TextOffset offset = 0;
@@ -335,6 +373,54 @@ bool TextLayout::Data::NormalizeLineRanges() {
   return content_end < offset;
 }
 
+Rect ResolveInlineObjectBox(const TextInlineObject& object, const detail::InlineObjectPlacement& placement) noexcept {
+  const float x = placement.leading <= placement.trailing ? placement.leading : placement.leading - object.width;
+  return {x, placement.baseline - object.ascent, object.width, object.ascent + object.descent};
+}
+
+std::optional<TextPosition> HitTestInlineObjects(
+    std::span<const TextInlineObject> objects,
+    std::span<const detail::InlineObjectPlacement> placements,
+    Point point) noexcept {
+  const std::size_t count = std::min(objects.size(), placements.size());
+  for (std::size_t index = 0; index < count; ++index) {
+    const Rect box = ResolveInlineObjectBox(objects[index], placements[index]);
+    if (box.Contains(point)) {
+      const auto& placement = placements[index];
+      const bool right_half = point.x >= box.x + box.width * 0.5F;
+      const bool trailing = right_half == (placement.leading <= placement.trailing);
+      return TextPosition{
+          objects[index].offset + (trailing ? 1 : 0),
+          trailing ? TextAffinity::Upstream : TextAffinity::Downstream,
+      };
+    }
+  }
+  return std::nullopt;
+}
+
+TextOffset PreviousInlineAwareCaretOffset(
+    const detail::TextLayoutBackend& backend, std::span<const TextInlineObject> objects, TextOffset offset) {
+  const TextOffset previous = backend.PreviousCaretOffset(offset);
+  const auto object = std::ranges::lower_bound(objects, offset, {}, &TextInlineObject::offset);
+  if (object == objects.begin()) {
+    return previous;
+  }
+  return std::max(previous, std::min(offset - 1, std::prev(object)->offset + 1));
+}
+
+TextOffset NextInlineAwareCaretOffset(
+    const detail::TextLayoutBackend& backend, std::span<const TextInlineObject> objects, TextOffset offset) {
+  const TextOffset next = backend.NextCaretOffset(offset);
+  const auto object = std::ranges::lower_bound(objects, offset, {}, &TextInlineObject::offset);
+  return object == objects.end() ? next : std::min(next, std::max(offset + 1, object->offset));
+}
+
+} // namespace
+
+bool TextLayout::Data::NormalizeLineRanges() {
+  return NormalizeParagraphLineRanges(text, lines);
+}
+
 std::size_t TextLayout::Data::InlineObjectIndex(TextOffset offset) const {
   const auto objects = text.InlineObjects();
   const auto object = std::ranges::lower_bound(objects, offset, {}, &TextInlineObject::offset);
@@ -343,27 +429,15 @@ std::size_t TextLayout::Data::InlineObjectIndex(TextOffset offset) const {
 }
 
 Rect TextLayout::Data::InlineObjectRect(std::size_t index) const {
-  const auto& object = text.InlineObjects()[index];
-  const auto& placement = inline_objects[index];
-  const float x = placement.leading <= placement.trailing ? placement.leading : placement.leading - object.width;
-  return {x, placement.baseline - object.ascent, object.width, object.ascent + object.descent};
+  return ResolveInlineObjectBox(text.InlineObjects()[index], inline_objects[index]);
 }
 
 TextOffset TextLayout::Data::PreviousCaretOffset(TextOffset offset) const {
-  const TextOffset previous = backend->PreviousCaretOffset(offset);
-  const auto objects = text.InlineObjects();
-  const auto object = std::ranges::lower_bound(objects, offset, {}, &TextInlineObject::offset);
-  if (object == objects.begin()) {
-    return previous;
-  }
-  return std::max(previous, std::min(offset - 1, std::prev(object)->offset + 1));
+  return PreviousInlineAwareCaretOffset(*backend, text.InlineObjects(), offset);
 }
 
 TextOffset TextLayout::Data::NextCaretOffset(TextOffset offset) const {
-  const TextOffset next = backend->NextCaretOffset(offset);
-  const auto objects = text.InlineObjects();
-  const auto object = std::ranges::lower_bound(objects, offset, {}, &TextInlineObject::offset);
-  return object == objects.end() ? next : std::min(next, std::max(offset + 1, object->offset));
+  return NextInlineAwareCaretOffset(*backend, text.InlineObjects(), offset);
 }
 
 TextPosition TextLayout::SnapCaret(TextPosition position) const {
@@ -398,15 +472,8 @@ TextPosition TextLayout::HitTest(Point point) const {
     throw std::invalid_argument("HuxerUI text layout hit-test point must be finite");
   }
   // A wrapped object's trailing edge can belong to the next line in native hit testing.
-  const auto objects = data_->text.InlineObjects();
-  for (std::size_t index = 0; index < objects.size(); ++index) {
-    const Rect box = data_->InlineObjectRect(index);
-    if (box.Contains(point)) {
-      const auto& placement = data_->inline_objects[index];
-      const bool right_half = point.x >= box.x + box.width * 0.5F;
-      const bool trailing = right_half == (placement.leading <= placement.trailing);
-      return {objects[index].offset + (trailing ? 1 : 0), trailing ? TextAffinity::Upstream : TextAffinity::Downstream};
-    }
+  if (const auto inline_hit = HitTestInlineObjects(data_->text.InlineObjects(), data_->inline_objects, point)) {
+    return *inline_hit;
   }
   if (data_->synthesized_last_line && (data_->lines.size() == 1 || point.y >= data_->lines.back().bounds.y)) {
     return {data_->text.Length(), TextAffinity::Downstream};
@@ -463,6 +530,82 @@ TextOffset TextLayout::PreviousCaretOffset(TextOffset offset) const {
 TextOffset TextLayout::NextCaretOffset(TextOffset offset) const {
   HUXERUI_DISCARD(data_->text.TextInRange({offset, offset}));
   return data_->NextCaretOffset(offset);
+}
+
+bool TextParagraphGeometry::IsElided() const noexcept {
+  return layout_ && layout_->elision != nullptr;
+}
+
+std::vector<TextLineMetrics> TextParagraphGeometry::Lines() const {
+  if (!layout_ || !layout_->layout) {
+    return {};
+  }
+  auto lines = layout_->layout->LineMetrics();
+  HUXERUI_DISCARD(NormalizeParagraphLineRanges(layout_->DisplayText(), lines));
+  for (auto& line : lines) {
+    line.bounds.x += origin_.x;
+    line.bounds.y += origin_.y;
+    line.baseline += origin_.y;
+  }
+  return lines;
+}
+
+std::vector<Rect> TextParagraphGeometry::RangeRects(TextRange range) const {
+  if (!layout_) {
+    return {};
+  }
+  HUXERUI_DISCARD(layout_->source.TextInRange({range.start, range.start}));
+  HUXERUI_DISCARD(layout_->source.TextInRange({range.end, range.end}));
+  if (range.end < range.start) {
+    throw std::invalid_argument("HuxerUI text geometry range must be ordered");
+  }
+  if (range.IsCollapsed()) {
+    return {};
+  }
+  auto rects = layout_->RangeRects(range);
+  for (auto& rect : rects) {
+    rect.x += origin_.x;
+    rect.y += origin_.y;
+  }
+  return rects;
+}
+
+std::optional<Rect> TextParagraphGeometry::InlineObjectRect(TextOffset offset) const {
+  if (!layout_) {
+    return std::nullopt;
+  }
+  HUXERUI_DISCARD(layout_->source.TextInRange({offset, offset}));
+  auto rect = layout_->InlineObjectRect(offset);
+  if (rect) {
+    rect->x += origin_.x;
+    rect->y += origin_.y;
+  }
+  return rect;
+}
+
+TextPosition TextParagraphGeometry::HitTest(Point local_point) const {
+  if (!std::isfinite(local_point.x) || !std::isfinite(local_point.y)) {
+    throw std::invalid_argument("HuxerUI text geometry hit-test point must be finite");
+  }
+  if (!layout_) {
+    return {};
+  }
+  return layout_->HitTest({local_point.x - origin_.x, local_point.y - origin_.y});
+}
+
+Rect TextParagraphGeometry::CaretRect(TextPosition position) const {
+  if (!layout_) {
+    return {};
+  }
+  HUXERUI_DISCARD(layout_->source.TextInRange({position.offset, position.offset}));
+  Rect caret = layout_->CaretRect(position.offset, position.affinity);
+  caret.x += origin_.x;
+  caret.y += origin_.y;
+  return caret;
+}
+
+std::optional<TextParagraphGeometry> ViewNode::TextGeometry() const {
+  return std::nullopt;
 }
 
 // Attribute replacement shares the immutable body, its UTF-16 index, and its comparison hash.
@@ -570,6 +713,13 @@ AttributedText AttributedText::WithInlineObjects(std::vector<TextInlineObject> o
         object.ascent < 0.0F || object.descent < 0.0F) {
       throw std::invalid_argument("HuxerUI inline object size must be finite and positive, with nonnegative extents");
     }
+    for (std::size_t idx = 0; idx < object.plain_text.size();) {
+      detail::Utf8CodePoint point;
+      if (!detail::DecodeCodePoint(object.plain_text, idx, point)) {
+        throw std::invalid_argument("HuxerUI inline object plain text must be valid UTF-8");
+      }
+      idx += point.byte_length;
+    }
     previous = object.offset;
   }
   if (objects == storage_->inline_objects) {
@@ -593,6 +743,34 @@ std::string AttributedText::TextInRange(TextRange range) const {
   storage_->body->ValidateRange(range);
   const auto start = storage_->body->ByteOffset(range.start);
   return storage_->body->text.substr(start, storage_->body->ByteOffset(range.end) - start);
+}
+
+std::string AttributedText::CopyText(TextRange range) const {
+  storage_->body->ValidateRange(range);
+  if (range.IsCollapsed()) {
+    return {};
+  }
+  const auto objects = InlineObjects();
+  if (objects.empty()) {
+    return TextInRange(range);
+  }
+  auto object = std::ranges::lower_bound(objects, range.start, {}, &TextInlineObject::offset);
+  if (object == objects.end() || object->offset >= range.end) {
+    return TextInRange(range);
+  }
+  std::string result;
+  TextOffset cursor = range.start;
+  for (; object != objects.end() && object->offset < range.end; ++object) {
+    if (cursor < object->offset) {
+      result += TextInRange({cursor, object->offset});
+    }
+    result += object->plain_text;
+    cursor = object->offset + 1;
+  }
+  if (cursor < range.end) {
+    result += TextInRange({cursor, range.end});
+  }
+  return result;
 }
 
 bool AttributedText::operator==(const AttributedText& other) const noexcept {
@@ -659,8 +837,11 @@ std::size_t ParagraphCacheCost(const AttributedText& text) noexcept {
   }
   std::size_t cost = 256 + bytes * 64 + ranges * 256;
   for (const auto& item : text.StyleRanges()) {
-    if (item.style.font) {
-      const auto length = item.style.font->FamilyName().size();
+    const std::string_view family_name = item.style.font_family ? item.style.font_family->Name()
+                                       : item.style.font        ? item.style.font->FamilyName()
+                                                                : std::string_view{};
+    if (!family_name.empty()) {
+      const auto length = family_name.size();
       if (length > paragraph_cache_budget || cost > paragraph_cache_budget - length) {
         return paragraph_cache_budget + 1;
       }
@@ -705,6 +886,9 @@ private:
 
 Font ResolveFont(const Font& base, const TextSpanStyle& overrides) {
   Font font = overrides.font.value_or(base);
+  if (overrides.font_family) {
+    font = font.WithFamily(*overrides.font_family);
+  }
   if (overrides.font_size) {
     font = font.WithSize(*overrides.font_size);
   }
@@ -739,7 +923,7 @@ bool EqualProjections(const AttributedText& left, const AttributedText& right, E
 
 TextStyle ResolveTextStyle(const TextStyle& base, const TextSpanStyle& overrides) {
   return {ResolveFont(base.font, overrides), overrides.foreground.value_or(base.foreground),
-          overrides.decoration.value_or(base.decoration)};
+          overrides.decoration.value_or(base.decoration), base.line_height};
 }
 
 std::vector<ResolvedTextRun> ResolveTextRuns(const AttributedText& text, const TextStyle& base) {
@@ -764,7 +948,7 @@ std::vector<ResolvedTextRun> ResolveTextRuns(const AttributedText& text, const T
       offset += point.value > 0xFFFFU ? 2 : 1;
     }
     auto style = ResolveTextStyle(base, overrides);
-    const Color background = overrides.background.value_or(Color::Transparent());
+    const TextSpanBackground background = overrides.background.value_or(TextSpanBackground{});
     if (is_object) {
       runs.push_back({{start, end}, byte_start, byte, std::move(style), background, *object++});
     } else if (!runs.empty() && !runs.back().inline_object &&
@@ -793,14 +977,23 @@ bool TextLayoutInputsEqual(const AttributedText& left, const Font& left_base, co
   });
 }
 
+bool TextLayoutInputsEqual(const AttributedText& left, const TextStyle& left_base, const AttributedText& right,
+    const TextStyle& right_base) {
+  return left_base.line_height == right_base.line_height &&
+         TextLayoutInputsEqual(left, left_base.font, right, right_base.font);
+}
+
 bool TextPaintInputsEqual(const AttributedText& left, const TextStyle& left_base, const AttributedText& right,
     const TextStyle& right_base) {
   if (left_base == right_base && left == right) {
     return true;
   }
+  if (left_base.line_height != right_base.line_height) {
+    return false;
+  }
   return EqualProjections(left, right, [&](const TextSpanStyle& a, const TextSpanStyle& b) {
     return ResolveTextStyle(left_base, a) == ResolveTextStyle(right_base, b) &&
-           a.background.value_or(Color::Transparent()) == b.background.value_or(Color::Transparent());
+           a.background.value_or(TextSpanBackground{}) == b.background.value_or(TextSpanBackground{});
   });
 }
 
@@ -846,6 +1039,27 @@ bool CachedParagraphLayout::HasOverflowPolicy() const noexcept {
   return line_limit != 0 || overflow != TextOverflow::Clip;
 }
 
+bool CachedParagraphLayout::CanDraw(
+    const UiWindow& window, float content_width, const AttributedText& current_text,
+    const TextStyle& current_style, TextLayoutOptions current_options) const {
+  if (!layout) {
+    return false;
+  }
+#if defined(__EMSCRIPTEN__) || (defined(__linux__) && !defined(__ANDROID__))
+  if (revision != InternalAccess::TextMetricsRevision(window)) {
+    return false;
+  }
+#else
+  HUXERUI_UNUSED(window);
+#endif
+  if (HasOverflowPolicy()) {
+    return true;
+  }
+  current_options.vertical_align = TextVerticalAlign::Top;
+  return min_width == 0.0F && max_width == content_width && options == current_options &&
+         TextLayoutInputsEqual(source, style, current_text, current_style);
+}
+
 bool CachedParagraphLayout::RetainsSourceRange(TextRange range) const noexcept {
   return !elision || range.start < std::min(range.end, elision->prefix_end) ||
          std::max(range.start, elision->suffix.start) < std::min(range.end, elision->suffix.end);
@@ -859,15 +1073,26 @@ Point CachedParagraphLayout::Origin(Rect content, TextVerticalAlign align) const
 }
 
 TextPosition CachedParagraphLayout::HitTest(Point point) const {
-  auto hit = layout->HitTest(point);
-  const TextOffset display_length = DisplayText().Length();
-  hit.offset = std::clamp(hit.offset, TextOffset{0}, display_length);
-  // Style boundaries can introduce positions inside a shaped cluster.
-  if (hit.offset > 0 && hit.offset < display_length) {
-    const auto previous = layout->PreviousCaretOffset(hit.offset);
-    const auto next = layout->NextCaretOffset(previous);
-    if (next != hit.offset) {
-      hit.offset = hit.affinity == TextAffinity::Upstream ? next : previous;
+  const auto display_objects = DisplayText().InlineObjects();
+  std::optional<TextPosition> inline_hit;
+  if (!display_objects.empty()) {
+    const auto placements = layout->InlineObjectPlacements(display_objects, layout->LineMetrics());
+    inline_hit = HitTestInlineObjects(display_objects, placements, point);
+  }
+  TextPosition hit;
+  if (inline_hit) {
+    hit = *inline_hit;
+  } else {
+    hit = layout->HitTest(point);
+    const TextOffset display_length = DisplayText().Length();
+    hit.offset = std::clamp(hit.offset, TextOffset{0}, display_length);
+    // Style boundaries can introduce positions inside a shaped cluster.
+    if (hit.offset > 0 && hit.offset < display_length) {
+      const auto previous = PreviousInlineAwareCaretOffset(*layout, display_objects, hit.offset);
+      const auto next = NextInlineAwareCaretOffset(*layout, display_objects, previous);
+      if (next != hit.offset) {
+        hit.offset = hit.affinity == TextAffinity::Upstream ? next : previous;
+      }
     }
   }
   if (!elision) {
@@ -920,6 +1145,36 @@ std::vector<Rect> CachedParagraphLayout::RangeRects(TextRange range) const {
   return result;
 }
 
+std::optional<Rect> CachedParagraphLayout::InlineObjectRect(TextOffset offset) const {
+  const auto source_objects = source.InlineObjects();
+  const auto found = std::ranges::lower_bound(source_objects, offset, {}, &TextInlineObject::offset);
+  if (found == source_objects.end() || found->offset != offset) {
+    return std::nullopt;
+  }
+  TextOffset display_offset = offset;
+  if (elision) {
+    if (offset < elision->prefix_end) {
+      display_offset = offset;
+    } else if (!elision->suffix.IsCollapsed() && elision->suffix.start <= offset && offset < elision->suffix.end) {
+      display_offset = elision->DisplaySuffixStart() + (offset - elision->suffix.start);
+    } else {
+      return std::nullopt;
+    }
+  }
+  const auto display_objects = DisplayText().InlineObjects();
+  const auto display_found = std::ranges::lower_bound(display_objects, display_offset, {}, &TextInlineObject::offset);
+  if (display_found == display_objects.end() || display_found->offset != display_offset) {
+    return std::nullopt;
+  }
+  const auto lines = layout->LineMetrics();
+  const auto placements = layout->InlineObjectPlacements(display_objects, lines);
+  const auto index = static_cast<std::size_t>(display_found - display_objects.begin());
+  if (index >= placements.size()) {
+    return std::nullopt;
+  }
+  return ResolveInlineObjectBox(*found, placements[index]);
+}
+
 void CachedParagraphLayout::Draw(UiWindow& window, PaintContext& paint, Rect content,
     const AttributedText& current_text, const TextStyle& current_style, TextVerticalAlign vertical_align) {
   if (content.IsEmpty() || DisplayText().Length() == 0) {
@@ -930,7 +1185,8 @@ void CachedParagraphLayout::Draw(UiWindow& window, PaintContext& paint, Rect con
     auto display = elision ? elision->Apply(current_text) : current_text;
     if (!TextPaintInputsEqual(DisplayText(), style, display, current_style)) {
       // Some backends store colors and decorations in the shaped paragraph. Keep the resolved cuts when repainting.
-      auto updated_layout = window.CreatePlatformTextLayout(display, current_style, size.width, display_options);
+      const float layout_width = HasOverflowPolicy() && size.width > 0.0F ? size.width : content.width;
+      auto updated_layout = window.CreatePlatformTextLayout(display, current_style, layout_width, display_options);
       if (!updated_layout) {
         throw std::logic_error("HuxerUI Text requires a paragraph layout service");
       }
@@ -1172,7 +1428,7 @@ std::shared_ptr<CachedParagraphLayout> EnsureParagraphLayout(
 #if defined(__EMSCRIPTEN__) || (defined(__linux__) && !defined(__ANDROID__))
       previous->revision == revision &&
 #endif
-      TextLayoutInputsEqual(previous->source, previous->style.font, node.text, style.font)) {
+      TextLayoutInputsEqual(previous->source, previous->style, node.text, style)) {
     return previous;
   }
   auto next = std::make_shared<CachedParagraphLayout>();
@@ -1288,7 +1544,10 @@ Size MeasureTextParagraph(MountedNode& node, UiWindow& window, const Constraints
   if (node.properties.text_line_limit || node.properties.text_overflow != TextOverflow::Clip) {
     return EnsureParagraphLayout(node, window, constraints, true)->size;
   }
-  if (node.cached_paragraph_layout && node.cached_paragraph_layout->HasOverflowPolicy()) {
+  if (const auto& cached = node.cached_paragraph_layout;
+      cached && (cached->HasOverflowPolicy() ||
+                 !cached->CanDraw(window, cached->max_width, node.text, node.properties.text_style,
+                                  node.properties.text_layout_options))) {
     node.cached_paragraph_layout.reset();
   }
   return window.MeasureText(node.text, node.properties.text_style, constraints.max_width,
@@ -1303,6 +1562,19 @@ std::shared_ptr<const CachedParagraphLayout> GetParagraphLayout(MountedNode& nod
   return paragraph->layout ? paragraph : nullptr;
 }
 
-} // namespace detail
+std::optional<TextParagraphGeometry> MountedNode::TextGeometry() const {
+  if (kind != NodeKind::Text || ui_window == nullptr || image_properties.HasValue() ||
+      layout_values.contains(typeid(LabelContentMetrics))) {
+    return std::nullopt;
+  }
+  auto paragraph = GetParagraphLayout(const_cast<MountedNode&>(*this), *ui_window);
+  if (!paragraph) {
+    return std::nullopt;
+  }
+  const Rect content = ContentBounds();
+  const Point origin = paragraph->Origin(content, properties.text_layout_options.vertical_align);
+  return TextParagraphGeometry{std::move(paragraph), content, origin};
+}
 
+} // namespace detail
 } // namespace huxerui

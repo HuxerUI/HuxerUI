@@ -16,6 +16,7 @@
 #include <huxerui/render_scene.h>
 
 #include "appkit_renderer.h"
+#include "text/text_internal.h"
 
 namespace huxerui::test {
 namespace {
@@ -262,6 +263,70 @@ TEST_CASE("MacAppKitRendererBackdropPoolHandlesManyDistinctCaptureSizes") {
     const Bitmap second = renderer.Rasterize(frame, {0.0F, 0.0F, 400.0F, 320.0F}, 1.0F);
     REQUIRE(first.HasValue());
     REQUIRE(std::ranges::equal(first.Pixels(), second.Pixels()));
+  }
+}
+
+TEST_CASE("MacAppKitRendererCoalescesInlineSpanBackgroundCapsulesWithinLeading") {
+  @autoreleasepool {
+    detail::AppKitRenderer renderer;
+    const Color canvas_bg = Color::White();
+    const Color capsule_fill = Color::Rgb(220, 238, 255);
+    const Color capsule_border = Color::Rgb(220, 38, 38);
+    const TextSpanBackground capsule{
+        .color = capsule_fill,
+        .border_color = capsule_border,
+        .border_width = 2.0F,
+        .corner_radius = 4.0F,
+        .outset = EdgeInsets::Symmetric(2.0F, 1.0F),
+    };
+    const TextStyle style{
+        Font::Monospace(16.0F),
+        Color::Black(),
+        TextDecoration::None,
+        LineHeight::AtLeast(48.0F),
+    };
+    // Split "abcd" into two syntax-colored runs sharing the same capsule background.
+    const auto split = AttributedText::FromRanges(
+        "abcd",
+        {
+            {{0, 2}, {.foreground = Color::Rgb(15, 23, 42), .background = capsule}},
+            {{2, 4}, {.foreground = Color::Rgb(30, 64, 175), .background = capsule}},
+        }
+    );
+    const auto layout = renderer.CreatePlatformTextLayout(split, style, 160.0F, {});
+    const auto lines = layout->LineMetrics();
+    REQUIRE(lines.size() == 1);
+    const Rect join = layout->CaretRect(2, TextAffinity::Downstream);
+
+    RenderNode root;
+    {
+      PaintContext paint(root.content, {0.0F, 0.0F, 160.0F, 48.0F});
+      paint.DrawRect({0.0F, 0.0F, 160.0F, 48.0F}, canvas_bg);
+      paint.DrawText({10.0F, 0.0F, 140.0F, 48.0F}, split, style, {});
+      paint.Finish();
+    }
+    RenderFrame frame;
+    frame.scene.root = &root;
+    const Bitmap bitmap = renderer.Rasterize(frame, {0.0F, 0.0F, 160.0F, 48.0F}, 1.0F);
+    REQUIRE(bitmap.HasValue());
+    const auto pixel_at = [&](int x, int y) {
+      const auto* row = reinterpret_cast<const std::uint8_t*>(bitmap.Pixels().data()) + y * bitmap.PixelWidth() * 4;
+      return std::array<std::uint8_t, 4>{row[x * 4], row[x * 4 + 1], row[x * 4 + 2], row[x * 4 + 3]};
+    };
+    // Half-leading leaves the top of the 48px line box unpainted white (capsule hugs font ascent/descent, not 48px).
+    const auto top_leading = pixel_at(20, 1);
+    CHECK(top_leading[0] == 255);
+    CHECK(top_leading[1] == 255);
+    CHECK(top_leading[2] == 255);
+
+    // At the run boundary x = 10 + join.x, there must be no red vertical border seam cutting through the capsule body.
+    const int seam_x =
+        std::clamp(static_cast<int>(std::lround(10.0F + join.x)), 0, static_cast<int>(bitmap.PixelWidth()) - 1);
+    const int mid_y = std::clamp(
+        static_cast<int>(std::lround(lines[0].baseline - 4.0F)), 0, static_cast<int>(bitmap.PixelHeight()) - 1);
+    const auto seam_pixel = pixel_at(seam_x, mid_y);
+    const bool is_red_border_seam = seam_pixel[0] > 190 && seam_pixel[1] < 80 && seam_pixel[2] < 80;
+    CHECK_FALSE(is_red_border_seam);
   }
 }
 

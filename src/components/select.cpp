@@ -20,6 +20,7 @@
 #include <huxerui/state.h>
 #include <huxerui/theme.h>
 
+#include "graphics/paint_internal.h"
 #include "huxerui_builtin_resources.h"
 #include "runtime/mounted_node_internal.h"
 #include "indication_internal.h"
@@ -121,7 +122,10 @@ void ValidateSelectStyle(const SelectStyle& style) {
                      std::isfinite(style.validation_spacing) && style.validation_spacing >= 0.0F &&
                      valid_radii(style.corner_radii) && valid_radii(style.item_corner_radii) &&
                      (!style.popup_surface.corner_radii || valid_radii(*style.popup_surface.corner_radii)) &&
-                     std::isfinite(style.border.width) && style.border.width >= 0.0F;
+                     std::isfinite(style.border.widths.top) && style.border.widths.top >= 0.0F &&
+                     std::isfinite(style.border.widths.right) && style.border.widths.right >= 0.0F &&
+                     std::isfinite(style.border.widths.bottom) && style.border.widths.bottom >= 0.0F &&
+                     std::isfinite(style.border.widths.left) && style.border.widths.left >= 0.0F;
   if (!valid) {
     throw std::invalid_argument(
         "HuxerUI Select geometry and shadow must be finite with positive popup height and non-negative extents"
@@ -663,9 +667,7 @@ public:
     const bool focused = node.IsEnabled() && node.Interaction().focus_visible;
     const Border& border = focused ? *style_.focused_border : style_.border;
     const Color color = invalid_ ? style_.validation_error : border.color;
-    if (border.width > 0.0F && color.alpha > 0.0F) {
-      context.DrawBorder(node.Bounds(), color, StrokeStyle{.width = border.width}, surface.corner_radii);
-    }
+    detail::PaintSurfaceBorder(context, node.Bounds(), Border{color, border.widths}, surface.corner_radii);
   }
 
   void BuildSemantics(SemanticBuilder& builder) const override {
@@ -861,7 +863,7 @@ std::function<View()> MakeSelectScopeFactory(SelectConfiguration configuration) 
     );
     if (!style.focused_border) {
       const Color color = configuration.validation.IsInvalid() ? style.validation_error : style.border.color;
-      trigger = std::move(trigger).With(Border{color, style.border.width});
+      trigger = std::move(trigger).With(Border{color, style.border.widths});
     }
     if (style.trigger_shadow.has_value()) {
       trigger = std::move(trigger).With(*style.trigger_shadow);

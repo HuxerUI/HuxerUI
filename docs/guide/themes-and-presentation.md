@@ -81,7 +81,7 @@ Use `HuxerDarkThemeSpec()` for dark colors. The option affects the generated Hux
 
 ## Component styles
 
-Built-in components resolve typed styles (geometry, colors, typography, indication, motion) from the closest `Theme`. Surface fills use `VisualFill` (solid color, gradient, image asset, or image resource), rectangular outlines use `Border` (or `std::optional<Border>` when omitted by default), and shapes use `CornerRadii` (including asymmetric forms like `CornerRadii::Top(16.0F)`, applied on Views via the `CornerRadius` modifier):
+Built-in components resolve typed styles (geometry, colors, typography, indication, motion) from the closest `Theme`. Surface fills use `VisualFill` (solid color, gradient, image asset, or image resource), rectangular outlines use `Border` (uniform `Border(color, width)`, per-edge `Border(color, EdgeInsets)`, `Border::Left/Bottom/...`, or `std::optional<Border>` when omitted by default), and shapes use `CornerRadii` (including asymmetric forms like `CornerRadii::Top(16.0F)`, applied on Views via the `CornerRadius` modifier):
 
 ```cpp
 ButtonStyle style = ButtonStyle::Default();

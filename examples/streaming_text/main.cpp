@@ -442,7 +442,7 @@ std::vector<MessageBlock> ResponseContent(const ColorScheme& colors, const std::
       TextSpan("In this simulated Atlas project, Copy loses earlier messages once they leave the viewport. "
                "I'll trace the boundary, reproduce the failure, and verify a focused fix. The key distinction is "),
       TextSpan("document lifetime versus visible geometry")
-          .Style({.foreground = colors.on_surface, .background = colors.surface_container_high}),
+          .Style({.foreground = colors.on_surface, .background = TextSpanBackground{colors.surface_container_high}}),
       TextSpan(": unmounting a row must not erase the text available to Copy."),
     }, "\n\n"}}},
     {0, BlockKind::List, {

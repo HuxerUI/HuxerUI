@@ -662,7 +662,7 @@ TEST_CASE("TestMaterialChipGeometryAndColors") {
   const bool paints_outline = std::ranges::any_of(scene.Commands(), [&style](const PaintCommand& command) {
     const auto* border = std::get_if<DrawBorderCommand>(&command);
     return border != nullptr && border->color == style.normal.border->color &&
-           border->style.width == style.normal.border->width;
+           style.normal.border->IsUniform() && border->style.width == style.normal.border->widths.top;
   });
   REQUIRE(paints_outline);
 }
@@ -690,7 +690,7 @@ TEST_CASE("TestMaterialSelectableChipTransitionsBetweenPresentAndAbsentBorders")
   chip = FindMountedKind(*runtime.RootNode(), detail::NodeKind::Chip);
   REQUIRE(chip != nullptr);
   REQUIRE(chip->resolved_surface.border.has_value());
-  REQUIRE(chip->resolved_surface.border->width < style.normal.border->width);
+  REQUIRE(chip->resolved_surface.border->MaxWidth() < style.normal.border->MaxWidth());
   platform.AdvanceTime(MaterialLightThemeSpec().motion.fast);
   runtime.BuildFrame();
   chip = FindMountedKind(*runtime.RootNode(), detail::NodeKind::Chip);
@@ -705,7 +705,7 @@ TEST_CASE("TestMaterialSelectableChipTransitionsBetweenPresentAndAbsentBorders")
   chip = FindMountedKind(*runtime.RootNode(), detail::NodeKind::Chip);
   REQUIRE(chip != nullptr);
   REQUIRE(chip->resolved_surface.border.has_value());
-  REQUIRE(chip->resolved_surface.border->width < style.normal.border->width);
+  REQUIRE(chip->resolved_surface.border->MaxWidth() < style.normal.border->MaxWidth());
   platform.AdvanceTime(MaterialLightThemeSpec().motion.fast);
   runtime.BuildFrame();
   chip = FindMountedKind(*runtime.RootNode(), detail::NodeKind::Chip);

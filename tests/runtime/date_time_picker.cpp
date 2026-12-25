@@ -691,7 +691,7 @@ TEST_CASE("DateAndTimePickerStylesFollowHuxerAndMaterialThemes") {
     REQUIRE(huxer_time.dial_size < material_time.dial_size);
     REQUIRE(huxer_time.header_height < material_time.header_height);
     REQUIRE(huxer_time.border.has_value());
-    REQUIRE(huxer_time.border->width > 0.0F);
+    REQUIRE(huxer_time.border->MaxWidth() > 0.0F);
     REQUIRE(SolidFillColor(huxer_time.selected_field_background) != nullptr);
   REQUIRE(SolidFillColor(huxer_time.selected_field_background)->alpha == (dark ? 0.18F : 0.10F));
     REQUIRE(huxer_time.selected_field_foreground == huxer_spec.colors.on_primary_container);
@@ -833,7 +833,8 @@ TEST_CASE("TimePickerPaintsIndependentFieldsAndOnePeriodGroup") {
     }
     REQUIRE(group != nullptr);
     REQUIRE(group->color == style.period_border.color);
-    REQUIRE(group->style.width == style.period_border.width);
+    REQUIRE(style.period_border.IsUniform());
+    REQUIRE(group->style.width == style.period_border.widths.top);
     REQUIRE(group->rect.x == minute->rect.x + minute->rect.width + style.period_spacing);
     const auto frame = runtime.LastCommit().semantic_frame;
     const Rect minute_bounds = FindNode(*frame, SemanticRole::Button, "Minute").bounds;

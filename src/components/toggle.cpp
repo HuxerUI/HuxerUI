@@ -203,12 +203,7 @@ private:
     }
     const Border& border =
         disabled ? checkbox_style_.disabled_unchecked_border : checkbox_style_.unchecked_border;
-    context.DrawBorder(
-        frame,
-        border.color,
-        StrokeStyle{.width = std::max(0.0F, border.width)},
-        checkbox_style_.corner_radii
-    );
+    detail::PaintSurfaceBorder(context, frame, border, checkbox_style_.corner_radii);
   }
 
   void PaintRadioButton(const ViewNode& node, PaintContext& context) const {
@@ -305,10 +300,8 @@ private:
       context.DrawShadow(thumb_rect, s.color, s.offset, s.blur_radius, s.spread, thumb_radii);
     }
     context.DrawRect(thumb_rect, thumb, thumb_radii);
-    if (switch_style_.thumb_border.has_value() && switch_style_.thumb_border->width > 0.0F &&
-        switch_style_.thumb_border->color.alpha > 0.0F) {
-      context.DrawBorder(thumb_rect, switch_style_.thumb_border->color,
-                         StrokeStyle{.width = switch_style_.thumb_border->width}, thumb_radii);
+    if (switch_style_.thumb_border.has_value()) {
+      detail::PaintSurfaceBorder(context, thumb_rect, *switch_style_.thumb_border, thumb_radii);
     }
   }
 

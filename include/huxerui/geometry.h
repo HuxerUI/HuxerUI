@@ -171,19 +171,19 @@ struct EdgeInsets {
 
   bool operator==(const EdgeInsets&) const = default;
 
-  static EdgeInsets All(float value) noexcept {
+  static constexpr EdgeInsets All(float value) noexcept {
     return {value, value, value, value};
   }
 
-  static EdgeInsets Symmetric(float horizontal, float vertical) noexcept {
+  static constexpr EdgeInsets Symmetric(float horizontal, float vertical) noexcept {
     return {vertical, horizontal, vertical, horizontal};
   }
 
-  float Horizontal() const noexcept {
+  constexpr float Horizontal() const noexcept {
     return left + right;
   }
 
-  float Vertical() const noexcept {
+  constexpr float Vertical() const noexcept {
     return top + bottom;
   }
 };

@@ -1880,15 +1880,20 @@ public final class HuxerUIView extends ViewGroup {
     }
 
 
-    private CharSequence attributedText(String text, byte[] attributes) {
+    private HuxerUITextLayout.AttributedParagraph attributedText(String text, byte[] attributes) {
         if (attributes.length == 0) {
-            return text;
+            return new HuxerUITextLayout.AttributedParagraph(text, HuxerUITextLayout.EMPTY_BACKGROUNDS);
         }
         SpannableString result = new SpannableString(text);
         // Decode the AndroidTextAttributes record layout; start/end are UTF-16 indices, not UTF-8 byte positions.
         ByteBuffer data = ByteBuffer.wrap(attributes).order(ByteOrder.LITTLE_ENDIAN);
-        if (data.remaining() < Integer.BYTES) {
+        if (data.remaining() < 8) {
             throw new IllegalArgumentException("HuxerUI received malformed paragraph attributes");
+        }
+        float minLineHeight = data.getFloat();
+        if (minLineHeight > 0.0F) {
+            result.setSpan(new HuxerUITextLayout.ParagraphLineHeightSpan(minLineHeight), 0, result.length(),
+                    Spanned.SPAN_INCLUSIVE_INCLUSIVE);
         }
         int objectCount = data.getInt();
         if (objectCount < 0 || objectCount > data.remaining() / 16) {
@@ -1905,8 +1910,10 @@ public final class HuxerUIView extends ViewGroup {
             result.setSpan(new HuxerUITextLayout.InlineObjectSpan(width, ascent, descent),
                     offset, offset + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
+        ArrayList<HuxerUITextLayout.SpanBackground> backgrounds = null;
+        TextPaint metricPaint = null;
         while (data.hasRemaining()) {
-            if (data.remaining() < 40) {
+            if (data.remaining() < 68) {
                 throw new IllegalArgumentException("HuxerUI received malformed paragraph attributes");
             }
             int start = data.getInt();
@@ -1916,8 +1923,15 @@ public final class HuxerUIView extends ViewGroup {
             int weight = data.getInt();
             int slant = data.getInt();
             int foreground = data.getInt();
-            int background = data.getInt();
             int decoration = data.getInt();
+            int backgroundColor = data.getInt();
+            int borderColor = data.getInt();
+            float borderWidth = data.getFloat();
+            float cornerRadius = data.getFloat();
+            float outsetLeft = data.getFloat();
+            float outsetTop = data.getFloat();
+            float outsetRight = data.getFloat();
+            float outsetBottom = data.getFloat();
             int familyLength = data.getInt();
             if (start < 0 || end < start || end > text.length() || familyLength < 0 || familyLength > data.remaining()) {
                 throw new IllegalArgumentException("HuxerUI received malformed paragraph attribute range");
@@ -1926,10 +1940,48 @@ public final class HuxerUIView extends ViewGroup {
             data.get(name);
             Typeface font = resolveTypeface(family, new String(name, StandardCharsets.UTF_8), weight, slant);
             result.setSpan(new ParagraphFontSpan(font, size), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            result.setSpan(new ParagraphPaintSpan(foreground, background, decoration), start, end,
+            result.setSpan(new ParagraphPaintSpan(foreground, decoration), start, end,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (start < end && ((backgroundColor >>> 24) != 0 || ((borderColor >>> 24) != 0 && borderWidth > 0.0F))) {
+                float runAscent;
+                float runDescent;
+                HuxerUITextLayout.InlineObjectSpan[] inlineObjects =
+                        (end == start + 1 && text.charAt(start) == '\uFFFC')
+                        ? result.getSpans(start, end, HuxerUITextLayout.InlineObjectSpan.class)
+                        : null;
+                if (inlineObjects != null && inlineObjects.length == 1) {
+                    runAscent = inlineObjects[0].rawAscent();
+                    runDescent = inlineObjects[0].rawDescent();
+                } else {
+                    if (metricPaint == null) {
+                        metricPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+                    }
+                    metricPaint.setTypeface(font);
+                    metricPaint.setTextSize(size);
+                    Paint.FontMetrics fm = metricPaint.getFontMetrics();
+                    runAscent = -fm.ascent;
+                    runDescent = fm.descent;
+                }
+                if (backgrounds == null) {
+                    backgrounds = new ArrayList<>();
+                }
+                HuxerUITextLayout.SpanBackground previous = backgrounds.isEmpty()
+                        ? null : backgrounds.get(backgrounds.size() - 1);
+                if (previous != null && previous.end == start
+                        && previous.sameAppearance(backgroundColor, borderColor, borderWidth, cornerRadius,
+                                outsetLeft, outsetTop, outsetRight, outsetBottom)) {
+                    previous.extend(end, runAscent, runDescent);
+                } else {
+                    backgrounds.add(new HuxerUITextLayout.SpanBackground(start, end, backgroundColor, borderColor,
+                            borderWidth, cornerRadius, outsetLeft, outsetTop, outsetRight, outsetBottom,
+                            runAscent, runDescent));
+                }
+            }
         }
-        return result;
+        HuxerUITextLayout.SpanBackground[] resolvedBackgrounds = backgrounds == null
+                ? HuxerUITextLayout.EMPTY_BACKGROUNDS
+                : backgrounds.toArray(new HuxerUITextLayout.SpanBackground[0]);
+        return new HuxerUITextLayout.AttributedParagraph(result, resolvedBackgrounds);
     }
 
     // Keep font metrics separate from paint-only overrides so appearance does not create metric-affecting spans.
@@ -1956,19 +2008,16 @@ public final class HuxerUIView extends ViewGroup {
 
     private static final class ParagraphPaintSpan extends CharacterStyle {
         private final int foreground;
-        private final int background;
         private final int decoration;
 
-        ParagraphPaintSpan(int foreground, int background, int decoration) {
+        ParagraphPaintSpan(int foreground, int decoration) {
             this.foreground = foreground;
-            this.background = background;
             this.decoration = decoration;
         }
 
         @Override
         public void updateDrawState(TextPaint paint) {
             paint.setColor(foreground);
-            paint.bgColor = background;
             paint.setUnderlineText((decoration & TEXT_DECORATION_UNDERLINE) != 0);
             paint.setStrikeThruText((decoration & TEXT_DECORATION_STRIKE_THROUGH) != 0);
         }

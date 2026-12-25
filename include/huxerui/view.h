@@ -745,6 +745,9 @@ public:
   /// Replaces the resolved typography for this Text declaration.
   Text Style(TextStyle style) &&;
 
+  /// Sets the paragraph minimum line-box height policy without replacing other typography fields.
+  Text LineHeight(huxerui::LineHeight height) &&;
+
   /// Configures text direction and an optional locale override for this Text declaration.
   Text Shaping(TextShapingOptions shaping) &&;
 

@@ -840,8 +840,8 @@ bool ForegroundPaintInputsEqual(const MountedNode& mounted, const ViewSpec& inco
 }
 
 bool LayoutInputsEqual(const MountedNode& mounted, const ViewSpec& incoming) {
-  return TextLayoutInputsEqual(mounted.text, mounted.properties.text_style.font,
-                               std::get<AttributedText>(incoming.text), incoming.properties.text_style.font) &&
+  return TextLayoutInputsEqual(mounted.text, mounted.properties.text_style,
+                               std::get<AttributedText>(incoming.text), incoming.properties.text_style) &&
          mounted.image_properties.LayoutEquals(incoming.image_properties) &&
          mounted.properties.LayoutEquals(incoming.properties) &&
          LayoutValuesEquivalent(mounted.layout_values, incoming.layout_values);

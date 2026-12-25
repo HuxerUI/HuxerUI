@@ -1000,10 +1000,10 @@ public:
     mutable std::vector<CaretStop> carets;
   };
 
-  WebTextLayout(val context, const AttributedText& text, Font font, float max_width, TextLayoutOptions options,
-      bool caret_geometry = true)
-      : context_(std::move(context)), text_(text), font_(std::move(font)), options_(std::move(options)),
-        max_width_(max_width) {
+  WebTextLayout(val context, const AttributedText& text, Font font, LineHeight line_height, float max_width,
+      TextLayoutOptions options, bool caret_geometry = true)
+      : context_(std::move(context)), text_(text), font_(std::move(font)), line_height_(line_height),
+        options_(std::move(options)), max_width_(max_width) {
     direction_ = ResolveWebTextDirection(text_.PlainText(), options_.shaping.direction);
     ConfigureContext(context_);
     font_metrics_ = ResolveWebFontMetrics(context_, font_);
@@ -1022,9 +1022,10 @@ public:
     context_ = val::undefined();
   }
 
-  bool
-  Matches(const AttributedText& text, const Font& font, float max_width, const TextLayoutOptions& options) const noexcept {
-    return options_ == options && max_width_ == max_width && TextLayoutInputsEqual(text_, font_, text, font);
+  bool Matches(const AttributedText& text, const Font& font, LineHeight line_height, float max_width,
+               const TextLayoutOptions& options) const noexcept {
+    return options_ == options && max_width_ == max_width && line_height_ == line_height &&
+           TextLayoutInputsEqual(text_, font_, text, font);
   }
 
   Size Measure() const override {
@@ -1229,8 +1230,10 @@ private:
       ascent = std::max(ascent, metrics.ascent + metrics.leading * 0.5F);
       descent = std::max(descent, metrics.descent + metrics.leading * 0.5F);
     }
+    const float natural_height = std::max(1.0F, ascent + descent);
+    const auto resolved_line = ResolveHalfLeading(natural_height, ascent, line_height_, font_.Size());
     const float top = lines_.empty() ? 0.0F : lines_.back().top + lines_.back().height;
-    lines_.push_back({start, end, width, top + ascent, top, std::max(1.0F, ascent + descent), {}});
+    lines_.push_back({start, end, width, top + resolved_line.baseline_offset, top, resolved_line.height, {}});
     Line& line = lines_.back();
     line.carets.push_back({start, 0.0F});
     if (caret_geometry) {
@@ -1378,6 +1381,7 @@ private:
   AttributedText text_;
   std::vector<ResolvedTextRun> font_runs_;
   Font font_;
+  LineHeight line_height_{};
   TextLayoutOptions options_;
   TextDirection direction_ = TextDirection::LeftToRight;
   FontMetrics font_metrics_;
@@ -1499,7 +1503,9 @@ std::shared_ptr<WebTextLayout> WebRenderer::ParagraphFor(const AttributedText& t
     float max_width, const TextLayoutOptions& options, bool drawing) {
   auto shaping = options;
   shaping.vertical_align = TextVerticalAlign::Top;
-  const auto matches = [&](const auto& layout) { return layout->Matches(text, style.font, max_width, shaping); };
+  const auto matches = [&](const auto& layout) {
+    return layout->Matches(text, style.font, style.line_height, max_width, shaping);
+  };
   const auto drawn = std::find_if(drawn_paragraphs_.begin(), drawn_paragraphs_.end(), matches);
   if (drawn != drawn_paragraphs_.end()) {
     return *drawn;
@@ -1515,7 +1521,8 @@ std::shared_ptr<WebTextLayout> WebRenderer::ParagraphFor(const AttributedText& t
     return paragraph;
   }
 
-  auto paragraph = std::make_shared<WebTextLayout>(context_, text, style.font, max_width, std::move(shaping), false);
+  auto paragraph = std::make_shared<WebTextLayout>(
+      context_, text, style.font, style.line_height, max_width, std::move(shaping), false);
   constexpr std::size_t maximum_paragraphs = 256;
   const auto bytes = paragraph->RetainedBytes();
   if (bytes > paragraph_cache_budget || (!drawing &&
@@ -1590,7 +1597,7 @@ TextLayoutMetrics WebRenderer::MeasureText(const AttributedText& text, const Tex
 
 std::unique_ptr<TextLayoutBackend> WebRenderer::CreatePlatformTextLayout(
     const AttributedText& text, const TextStyle& style, float max_width, const TextLayoutOptions& options) {
-  return std::make_unique<WebTextLayout>(context_, text, style.font, max_width, options);
+  return std::make_unique<WebTextLayout>(context_, text, style.font, style.line_height, max_width, options);
 }
 
 struct WebRenderer::CommandRange {
@@ -1728,27 +1735,108 @@ void WebRenderer::RenderCommand(const DrawTextCommand& command, const TextLayout
       command.options.shaping.locale.empty() ? std::string("inherit") : command.options.shaping.locale);
   // Cached geometry ignores paint-only changes, so replay resolves appearance from the current command.
   const auto runs = ResolveTextRuns(command.text, command.style);
+  const float origin_x = command.rect.x + command.paragraph_offset.x;
+  const float origin_y = command.rect.y + command.paragraph_offset.y + vertical_offset;
+  const auto draw_capsule = [&](float left, float right, float ascent, float descent, float baseline_y,
+                                const TextSpanBackground& bg) {
+    const Rect box{
+        left - bg.outset.left,
+        baseline_y - ascent - bg.outset.top,
+        (right - left) + bg.outset.Horizontal(),
+        (ascent + descent) + bg.outset.Vertical(),
+    };
+    if (box.width <= 0.0F || box.height <= 0.0F) {
+      return;
+    }
+    const float radius = std::clamp(bg.corner_radius, 0.0F, 0.5F * std::min(box.width, box.height));
+    if (bg.color.alpha > 0.0F) {
+      context_.set("fillStyle", CssColor(bg.color));
+      if (radius > 0.0F) {
+        context_.call<void>("beginPath");
+        AddRoundedRect(context_, box, radius);
+        context_.call<void>("fill");
+      } else {
+        context_.call<void>("fillRect", box.x, box.y, box.width, box.height);
+      }
+    }
+    if (bg.border_color.alpha > 0.0F && bg.border_width > 0.0F) {
+      const float stroke_w = std::min({bg.border_width, box.width, box.height});
+      const float inset = stroke_w * 0.5F;
+      const Rect stroke_box{box.x + inset, box.y + inset,
+                            std::max(0.0F, box.width - stroke_w), std::max(0.0F, box.height - stroke_w)};
+      const float stroke_r =
+          std::clamp(radius - inset, 0.0F, 0.5F * std::min(stroke_box.width, stroke_box.height));
+      context_.call<void>("save");
+      context_.call<void>("beginPath");
+      AddRoundedRect(context_, stroke_box, stroke_r);
+      context_.set("strokeStyle", CssColor(bg.border_color));
+      context_.set("lineWidth", stroke_w);
+      context_.call<void>("stroke");
+      context_.call<void>("restore");
+    }
+  };
   for (const WebTextLayout::Line& line : layout.Lines()) {
+    const float baseline_y = origin_y + line.baseline;
+    struct PendingCapsule {
+      TextSpanBackground bg{};
+      float left = 0.0F;
+      float right = 0.0F;
+      float ascent = 0.0F;
+      float descent = 0.0F;
+      bool active = false;
+    } pending;
+    const auto flush_pending = [&] {
+      if (pending.active) {
+        draw_capsule(pending.left, pending.right, pending.ascent, pending.descent, baseline_y, pending.bg);
+        pending.active = false;
+      }
+    };
+    auto bg_run = std::lower_bound(runs.begin(), runs.end(), line.start, [](const auto& item, TextOffset offset) {
+      return item.range.end <= offset;
+    });
+    for (; bg_run != runs.end() && bg_run->range.start < line.end; ++bg_run) {
+      if (!bg_run->background.IsVisible()) {
+        flush_pending();
+        continue;
+      }
+      const TextRange range{std::max(line.start, bg_run->range.start), std::min(line.end, bg_run->range.end)};
+      const Rect fragment =
+          resolved ? layout.FragmentRect(line, range) : layout.PaintFragmentRect(context_, line, range);
+      const float frag_left = origin_x + fragment.x;
+      const float frag_right = frag_left + fragment.width;
+      const auto metrics = ResolveWebFontMetrics(context_, bg_run->style.font);
+      const float run_ascent = bg_run->inline_object ? bg_run->inline_object->ascent
+                                                     : metrics.ascent + metrics.leading * 0.5F;
+      const float run_descent = bg_run->inline_object ? bg_run->inline_object->descent
+                                                      : metrics.descent + metrics.leading * 0.5F;
+      if (pending.active && pending.bg == bg_run->background &&
+          (std::abs(frag_left - pending.right) <= 0.5F || std::abs(pending.left - frag_right) <= 0.5F)) {
+        pending.left = std::min(pending.left, frag_left);
+        pending.right = std::max(pending.right, frag_right);
+        pending.ascent = std::max(pending.ascent, run_ascent);
+        pending.descent = std::max(pending.descent, run_descent);
+      } else {
+        flush_pending();
+        pending = {bg_run->background, frag_left, frag_right, run_ascent, run_descent, true};
+      }
+    }
+    flush_pending();
+
     auto run = std::lower_bound(runs.begin(), runs.end(), line.start, [](const auto& item, TextOffset offset) {
       return item.range.end <= offset;
     });
     for (; run != runs.end() && run->range.start < line.end; ++run) {
-      const TextRange range{std::max(line.start, run->range.start), std::min(line.end, run->range.end)};
-      const Rect fragment =
-          resolved ? layout.FragmentRect(line, range) : layout.PaintFragmentRect(context_, line, range);
-      const float x = command.rect.x + command.paragraph_offset.x + fragment.x;
-      const float y = command.rect.y + command.paragraph_offset.y + vertical_offset;
-      if (run->background.alpha > 0.0F) {
-        context_.set("fillStyle", CssColor(run->background));
-        context_.call<void>("fillRect", x, y + fragment.y, fragment.width, fragment.height);
-      }
       if (run->inline_object) {
         continue;
       }
+      const TextRange range{std::max(line.start, run->range.start), std::min(line.end, run->range.end)};
+      const Rect fragment =
+          resolved ? layout.FragmentRect(line, range) : layout.PaintFragmentRect(context_, line, range);
+      const float x = origin_x + fragment.x;
       context_.set("font", CssFont(run->style.font));
       context_.set("fillStyle", CssColor(run->style.foreground));
-      context_.call<void>("fillText", command.text.TextInRange(range), x, y + line.baseline);
-      DrawTextDecorations(context_, x, y + line.baseline, fragment.width, run->style,
+      context_.call<void>("fillText", command.text.TextInRange(range), x, baseline_y);
+      DrawTextDecorations(context_, x, baseline_y, fragment.width, run->style,
           ResolveWebFontMetrics(context_, run->style.font));
     }
   }

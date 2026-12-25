@@ -55,6 +55,7 @@ Use `ViewNode` geometry in custom layouts and `NodeExtension`s (all in logical D
 | `PresentationBounds()` | Axis-aligned full-node bounds in window DIPs after transforms (unclipped). |
 | `LocalToWindow(pt)` / `WindowToLocal(pt)` | Transform point; inverse returns empty optional if singular. |
 | `LocalToWindowBounds(rect)` | Window-axis-aligned bounds of all 4 transformed corners (unclipped). |
+| `TextGeometry()` | Mounted `Text` node's `std::optional<TextParagraphGeometry>` (node-local `Origin`, `ContentBounds`, `IsElided`, `Lines`, `RangeRects`, `InlineObjectRect`, `HitTest`, `CaretRect`, mapping source offsets across `Padding`, `TextVerticalAlign`, and `LineLimit`/ellipsis). |
 
 The current frame's final transform is ready in `NodeExtension::PrepareGeometry`. Paint commands stay node-local. `Layout` already receives content constraints and places children relative to the content origin—do not reapply the owning node's `Padding`.
 

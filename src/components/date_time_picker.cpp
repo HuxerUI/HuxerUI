@@ -241,7 +241,7 @@ bool IsFiniteNonNegative(const CornerRadii& value) {
 }
 
 bool IsFiniteNonNegative(const Border& value) {
-  return IsFiniteNonNegative(value.width);
+  return IsFiniteNonNegative(value.widths);
 }
 
 void ValidateDatePickerStyle(const DatePickerStyle& style) {
@@ -1075,7 +1075,11 @@ std::optional<Border> PickerBorder(std::optional<Border> border, Color validatio
   }
   Border result = border.value_or(Border{});
   result.color = validation_error;
-  result.width = std::max(1.0F, result.width);
+  if (!result.IsVisible()) {
+    result.widths = EdgeInsets::All(1.0F);
+  } else if (result.IsUniform()) {
+    result.widths = EdgeInsets::All(std::max(1.0F, result.widths.top));
+  }
   return result;
 }
 
@@ -1564,11 +1568,13 @@ private:
           context, Hour() < 12 ? geometry.am : geometry.pm, style_.selected_period_background, {}
       );
       context.PopClip();
-      if (style_.period_border.width > 0.0F) {
-        const StrokeStyle stroke{.width = style_.period_border.width};
-        context.DrawBorder(geometry.period, style_.period_border.color, stroke, style_.period_corner_radii);
-        context.DrawLine({geometry.pm.x, geometry.pm.y},
-                         {geometry.pm.x + geometry.pm.width, geometry.pm.y}, style_.period_border.color, stroke);
+      if (style_.period_border.IsVisible()) {
+        detail::PaintSurfaceBorder(context, geometry.period, style_.period_border, style_.period_corner_radii);
+        const float divider_width = style_.period_border.MaxWidth();
+        if (divider_width > 0.0F) {
+          context.DrawLine({geometry.pm.x, geometry.pm.y}, {geometry.pm.x + geometry.pm.width, geometry.pm.y},
+                           style_.period_border.color, StrokeStyle{.width = divider_width});
+        }
       }
       TextStyle period_style = style_.period_style;
       if (!CandidateForPeriod(false)) {

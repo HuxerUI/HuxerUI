@@ -267,7 +267,33 @@ PangoFontDescription* CreateFontDescription(const Font& font, PangoContext* cont
   return description;
 }
 
-PangoAttrList* CreateTextAttributes(const TextStyle& style, const TextShapingOptions& shaping) {
+int TargetPangoLineHeight(PangoContext* context, const TextStyle& style) {
+  const double text_scale = pango_cairo_context_get_resolution(context) / 96.0;
+  const float effective_font_size = static_cast<float>(std::max(0.0F, style.font.Size()) * text_scale);
+  const float target = style.line_height.TargetHeight(effective_font_size);
+  if (target <= 0.0F) {
+    return 0;
+  }
+  const double scaled = std::lround(static_cast<double>(target) * PANGO_SCALE);
+  if (scaled <= 0.0 || scaled > std::numeric_limits<int>::max()) {
+    return 0;
+  }
+  return static_cast<int>(scaled);
+}
+
+int NaturalPangoFontHeight(PangoContext* context, const PangoFontDescription* description) {
+  PangoFontMetrics* metrics = pango_context_get_metrics(context, description, nullptr);
+  const int height = pango_font_metrics_get_height(metrics);
+  pango_font_metrics_unref(metrics);
+  return height;
+}
+
+PangoAttrList* CreateTextAttributes(
+    PangoContext* context,
+    const PangoFontDescription* description,
+    const TextStyle& style,
+    const TextShapingOptions& shaping
+) {
   PangoAttrList* attributes = pango_attr_list_new();
   if (HasTextDecoration(style.decoration, TextDecoration::Underline)) {
     pango_attr_list_insert(attributes, pango_attr_underline_new(PANGO_UNDERLINE_SINGLE));
@@ -277,6 +303,10 @@ PangoAttrList* CreateTextAttributes(const TextStyle& style, const TextShapingOpt
   }
   if (!shaping.locale.empty()) {
     pango_attr_list_insert(attributes, pango_attr_language_new(pango_language_from_string(shaping.locale.c_str())));
+  }
+  const int target_height = TargetPangoLineHeight(context, style);
+  if (target_height > 0 && target_height > NaturalPangoFontHeight(context, description)) {
+    pango_attr_list_insert(attributes, pango_attr_line_height_new_absolute(target_height));
   }
   return attributes;
 }
@@ -292,16 +322,16 @@ void ConfigureLayout(
     throw std::invalid_argument("HuxerUI Linux text is too large");
   }
   pango_layout_set_text(layout, text.data(), static_cast<int>(text.size()));
-  PangoFontDescription* description = CreateFontDescription(style.font, pango_layout_get_context(layout));
+  PangoContext* context = pango_layout_get_context(layout);
+  PangoFontDescription* description = CreateFontDescription(style.font, context);
   pango_layout_set_font_description(layout, description);
+  PangoAttrList* attributes = CreateTextAttributes(context, description, style, options.shaping);
   pango_font_description_free(description);
-  PangoAttrList* attributes = CreateTextAttributes(style, options.shaping);
   pango_layout_set_attributes(layout, attributes);
   pango_attr_list_unref(attributes);
 
   const PangoDirection direction = PangoTextDirection(options.shaping.direction);
   pango_layout_set_auto_dir(layout, direction == PANGO_DIRECTION_NEUTRAL);
-  PangoContext* context = pango_layout_get_context(layout);
   pango_context_set_base_dir(context, direction == PANGO_DIRECTION_NEUTRAL ? PANGO_DIRECTION_LTR : direction);
 
   const bool constrained = std::isfinite(max_width) && max_width > 0.0F;
@@ -330,6 +360,8 @@ void ConfigureLayout(
 void ConfigureLayout(PangoLayout* layout, const AttributedText& text, const TextStyle& style, float max_width,
     const TextLayoutOptions& options) {
   ConfigureLayout(layout, text.PlainText(), style, max_width, options);
+  PangoContext* context = pango_layout_get_context(layout);
+  const int target_height = TargetPangoLineHeight(context, style);
   // Copy the paragraph attributes before adding resolved overrides; range indices below are UTF-8 byte offsets.
   const std::unique_ptr<PangoAttrList, decltype(&pango_attr_list_unref)> attributes(
       pango_attr_list_copy(pango_layout_get_attributes(layout)), pango_attr_list_unref);
@@ -339,7 +371,8 @@ void ConfigureLayout(PangoLayout* layout, const AttributedText& text, const Text
       attribute->end_index = static_cast<guint>(run.byte_end);
       pango_attr_list_change(attributes.get(), attribute);
     };
-    PangoFontDescription* font = CreateFontDescription(run.style.font, pango_layout_get_context(layout));
+    PangoFontDescription* font = CreateFontDescription(run.style.font, context);
+    const int natural_font_height = target_height > 0 ? NaturalPangoFontHeight(context, font) : 0;
     insert(pango_attr_font_desc_new(font));
     pango_font_description_free(font);
     insert(pango_attr_underline_new(
@@ -351,11 +384,6 @@ void ConfigureLayout(PangoLayout* layout, const AttributedText& text, const Text
     const Color foreground = run.style.foreground;
     insert(pango_attr_foreground_new(channel(foreground.red), channel(foreground.green), channel(foreground.blue)));
     insert(pango_attr_foreground_alpha_new(channel(foreground.alpha)));
-    if (run.background.alpha > 0.0F) {
-      const Color background = run.background;
-      insert(pango_attr_background_new(channel(background.red), channel(background.green), channel(background.blue)));
-      insert(pango_attr_background_alpha_new(channel(background.alpha)));
-    }
     if (run.inline_object) {
       const auto& object = *run.inline_object;
       const double width = std::ceil(static_cast<double>(object.width) * PANGO_SCALE);
@@ -370,6 +398,15 @@ void ConfigureLayout(PangoLayout* layout, const AttributedText& text, const Text
       // Keep the UTF-16 offset with the shape as Pango itemizes and visually reorders its byte ranges.
       insert(pango_attr_shape_new_with_data(&ink, &logical, GINT_TO_POINTER(static_cast<int>(object.offset)),
                                           nullptr, nullptr));
+      // Reset inherited absolute line height on runs whose natural metrics already exceed the paragraph strut so Pango
+      // expands those lines rather than clamping tall inline objects or larger spans down to target_height.
+      if (target_height > 0) {
+        insert(logical.height < target_height ? pango_attr_line_height_new_absolute(target_height)
+                                              : pango_attr_line_height_new(0.0));
+      }
+    } else if (target_height > 0) {
+      insert(natural_font_height < target_height ? pango_attr_line_height_new_absolute(target_height)
+                                                 : pango_attr_line_height_new(0.0));
     }
   }
   pango_layout_set_attributes(layout, attributes.get());
@@ -664,7 +701,8 @@ public:
         pango_layout_iter_get_run_extents(iterator, nullptr, &logical);
         const float left = PangoUnits(logical.x);
         const float right = left + PangoUnits(logical.width);
-        const float baseline = PangoUnits(logical.y) - PangoUnits(shape->logical_rect.y);
+        // Half-leading shifts run logical.y; read the iterator's line baseline directly to keep object placement exact.
+        const float baseline = PangoUnits(pango_layout_iter_get_baseline(iterator));
         const bool rtl = (run->item->analysis.level & 1) != 0;
         placements[static_cast<std::size_t>(object - objects.begin())] = {
             rtl ? right : left, rtl ? left : right, baseline};
@@ -1692,6 +1730,34 @@ struct LinuxRenderer::Impl {
     font_metrics.clear();
   }
 
+  FontMetrics Metrics(const Font& font) {
+    // Registering a custom face can change font selection without changing the text DPI.
+    const guint serial = pango_font_map_get_serial(pango_context_get_font_map(context));
+    if (std::exchange(font_map_serial, serial) != serial) font_metrics.clear();
+    const auto hit = std::ranges::find(font_metrics, font, &std::pair<Font, FontMetrics>::first);
+    if (hit != font_metrics.end()) return hit->second;
+    PangoFontDescription* description = CreateFontDescription(font, context);
+    PangoFontMetrics* metrics = pango_context_get_metrics(context, description, nullptr);
+    pango_font_description_free(description);
+    const float ascent = PangoUnits(pango_font_metrics_get_ascent(metrics));
+    const float descent = PangoUnits(pango_font_metrics_get_descent(metrics));
+    const float height = PangoUnits(pango_font_metrics_get_height(metrics));
+    FontMetrics result{
+        .ascent = ascent,
+        .descent = descent,
+        .leading = std::max(0.0F, height - ascent - descent),
+        .underline_position = std::abs(PangoUnits(pango_font_metrics_get_underline_position(metrics))),
+        .underline_thickness = std::max(1.0F, PangoUnits(pango_font_metrics_get_underline_thickness(metrics))),
+        .strike_through_position = PangoUnits(pango_font_metrics_get_strikethrough_position(metrics)),
+        .strike_through_thickness =
+            std::max(1.0F, PangoUnits(pango_font_metrics_get_strikethrough_thickness(metrics))),
+    };
+    pango_font_metrics_unref(metrics);
+    if (font_metrics.size() == kMaxFontMetrics) font_metrics.erase(font_metrics.begin());
+    font_metrics.emplace_back(font, result);
+    return result;
+  }
+
   cairo_surface_t* ImageSurfaceFor(const RasterImage& image) {
     const auto identity = RasterImageIdentity(image);
     if (identity == 0) return nullptr;
@@ -2088,16 +2154,125 @@ private:
     } else if (command.options.vertical_align == TextVerticalAlign::Bottom) {
       vertical_offset = remaining_height;
     }
+    const float origin_x = command.rect.x + command.paragraph_offset.x;
+    const float origin_y = command.rect.y + vertical_offset + command.paragraph_offset.y;
     cairo_save(context_);
     cairo_new_path(context_);
     cairo_rectangle(context_, command.rect.x, command.rect.y, command.rect.width, command.rect.height);
     cairo_clip(context_);
+    const bool has_background = std::ranges::any_of(command.text.StyleRanges(), [](const auto& item) {
+      return item.style.background && item.style.background->IsVisible();
+    });
+    if (has_background) {
+      const auto runs = ResolveTextRuns(command.text, command.style);
+      PangoLayoutIter* iterator = pango_layout_get_iter(layout);
+      if (iterator != nullptr) {
+        do {
+          PangoLayoutLine* line = pango_layout_iter_get_line_readonly(iterator);
+          if (line == nullptr || line->length <= 0) {
+            continue;
+          }
+          const auto line_start = static_cast<std::size_t>(line->start_index);
+          const auto line_end = line_start + static_cast<std::size_t>(line->length);
+          const float line_baseline = origin_y + PangoUnits(pango_layout_iter_get_baseline(iterator));
+          for (std::size_t index = 0; index < runs.size();) {
+            if (!runs[index].background.IsVisible()) {
+              ++index;
+              continue;
+            }
+            const TextSpanBackground& bg = runs[index].background;
+            std::size_t group_end = index + 1;
+            while (group_end < runs.size() && runs[group_end].background == bg) {
+              ++group_end;
+            }
+            const std::size_t seg_start = std::max(runs[index].byte_start, line_start);
+            const std::size_t seg_end = std::min(runs[group_end - 1].byte_end, line_end);
+            if (seg_start < seg_end) {
+              float max_ascent = 0.0F;
+              float max_descent = 0.0F;
+              for (std::size_t member = index; member < group_end; ++member) {
+                if (runs[member].byte_end <= seg_start || runs[member].byte_start >= seg_end) {
+                  continue;
+                }
+                if (runs[member].inline_object) {
+                  max_ascent = std::max(max_ascent, runs[member].inline_object->ascent);
+                  max_descent = std::max(max_descent, runs[member].inline_object->descent);
+                } else {
+                  const FontMetrics fm = impl_.Metrics(runs[member].style.font);
+                  max_ascent = std::max(max_ascent, fm.ascent);
+                  max_descent = std::max(max_descent, fm.descent);
+                }
+              }
+              int* x_ranges = nullptr;
+              int range_count = 0;
+              pango_layout_line_get_x_ranges(
+                  line, static_cast<int>(seg_start), static_cast<int>(seg_end), &x_ranges, &range_count);
+              std::vector<std::pair<float, float>> intervals;
+              intervals.reserve(static_cast<std::size_t>(range_count));
+              for (int range_index = 0; range_index < range_count; ++range_index) {
+                const int first_x = x_ranges[range_index * 2];
+                const int last_x = x_ranges[range_index * 2 + 1];
+                if (first_x != last_x) {
+                  intervals.emplace_back(
+                      origin_x + PangoUnits(std::min(first_x, last_x)),
+                      origin_x + PangoUnits(std::max(first_x, last_x))
+                  );
+                }
+              }
+              g_free(x_ranges);
+              std::ranges::sort(intervals, {}, &std::pair<float, float>::first);
+              std::vector<std::pair<float, float>> merged;
+              for (const auto& interval : intervals) {
+                if (!merged.empty() && interval.first <= merged.back().second + 0.5F) {
+                  merged.back().second = std::max(merged.back().second, interval.second);
+                } else {
+                  merged.push_back(interval);
+                }
+              }
+              for (const auto& [frag_left, frag_right] : merged) {
+                const Rect box{
+                    frag_left - bg.outset.left,
+                    line_baseline - max_ascent - bg.outset.top,
+                    (frag_right - frag_left) + bg.outset.Horizontal(),
+                    (max_ascent + max_descent) + bg.outset.Vertical(),
+                };
+                if (box.IsEmpty()) {
+                  continue;
+                }
+                const float radius = std::min(bg.corner_radius, std::min(box.width, box.height) * 0.5F);
+                if (bg.color.alpha > 0.0F) {
+                  SetSourceColor(context_, bg.color);
+                  cairo_new_path(context_);
+                  AddRoundedRect(context_, box, CornerRadii::Uniform(radius));
+                  cairo_fill(context_);
+                }
+                if (bg.border_color.alpha > 0.0F && bg.border_width > 0.0F) {
+                  const float stroke = std::min(bg.border_width, std::min(box.width, box.height));
+                  const float inset = stroke * 0.5F;
+                  const Rect stroke_box{
+                      box.x + inset,
+                      box.y + inset,
+                      std::max(0.0F, box.width - stroke),
+                      std::max(0.0F, box.height - stroke),
+                  };
+                  const float stroke_radius = std::max(0.0F, radius - inset);
+                  SetSourceColor(context_, bg.border_color);
+                  cairo_set_line_width(context_, stroke);
+                  cairo_set_dash(context_, nullptr, 0, 0.0);
+                  cairo_new_path(context_);
+                  AddRoundedRect(context_, stroke_box, CornerRadii::Uniform(stroke_radius));
+                  cairo_stroke(context_);
+                }
+              }
+            }
+            index = group_end;
+          }
+        } while (pango_layout_iter_next_line(iterator));
+        pango_layout_iter_free(iterator);
+      }
+    }
     SetSourceColor(context_, command.style.foreground);
-    cairo_move_to(
-        context_,
-        command.rect.x + command.paragraph_offset.x,
-        command.rect.y + vertical_offset + command.paragraph_offset.y
-    );
+    cairo_move_to(context_, origin_x, origin_y);
     pango_cairo_show_layout(context_, layout);
     cairo_restore(context_);
     // Cached layouts stay owned by the text layout cache; oversized layouts are
@@ -3029,32 +3204,7 @@ bool LinuxRenderer::UpdateTextDpi(double dpi) {
 }
 
 FontMetrics LinuxRenderer::Metrics(const Font& font) {
-  auto& cache = impl_->font_metrics;
-  // Registering a custom face can change font selection without changing the text DPI.
-  const guint serial = pango_font_map_get_serial(pango_context_get_font_map(impl_->context));
-  if (std::exchange(impl_->font_map_serial, serial) != serial) cache.clear();
-  const auto hit = std::ranges::find(cache, font, &std::pair<Font, FontMetrics>::first);
-  if (hit != cache.end()) return hit->second;
-  PangoFontDescription* description = CreateFontDescription(font, impl_->context);
-  PangoFontMetrics* metrics = pango_context_get_metrics(impl_->context, description, nullptr);
-  pango_font_description_free(description);
-  const float ascent = PangoUnits(pango_font_metrics_get_ascent(metrics));
-  const float descent = PangoUnits(pango_font_metrics_get_descent(metrics));
-  const float height = PangoUnits(pango_font_metrics_get_height(metrics));
-  FontMetrics result{
-      .ascent = ascent,
-      .descent = descent,
-      .leading = std::max(0.0F, height - ascent - descent),
-      .underline_position = std::abs(PangoUnits(pango_font_metrics_get_underline_position(metrics))),
-      .underline_thickness = std::max(1.0F, PangoUnits(pango_font_metrics_get_underline_thickness(metrics))),
-      .strike_through_position = PangoUnits(pango_font_metrics_get_strikethrough_position(metrics)),
-      .strike_through_thickness =
-          std::max(1.0F, PangoUnits(pango_font_metrics_get_strikethrough_thickness(metrics))),
-  };
-  pango_font_metrics_unref(metrics);
-  if (cache.size() == Impl::kMaxFontMetrics) cache.erase(cache.begin());
-  cache.emplace_back(font, result);
-  return result;
+  return impl_->Metrics(font);
 }
 
 TextRunMetrics LinuxRenderer::MeasureRun(

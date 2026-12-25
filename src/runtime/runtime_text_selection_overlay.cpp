@@ -414,7 +414,7 @@ void detail::TextInteraction::PaintTextSelectionOverlay() {
       detail::PaintVisualFill(context, bounds, *surface.background, radii);
     }
     if (const auto& border = surface.border) {
-      context.DrawBorder(bounds, border->color, StrokeStyle{.width = border->width}, radii);
+      detail::PaintSurfaceBorder(context, bounds, *border, radii);
     }
     context.PushClip(bounds, radii);
     for (std::size_t index = 0; index < overlay.action_rects.size(); ++index) {

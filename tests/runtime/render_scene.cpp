@@ -1291,4 +1291,103 @@ TEST_CASE("ImageBorderPaintsAboveBitmapContent") {
   CHECK(*image_index < *border_index);
 }
 
+TEST_CASE("PerEdgeBordersPaintExpectedPrimitivesAndInterpolateInIndication") {
+  static constexpr Color accent = Color::Rgb(59, 130, 246);
+  static constexpr Color bottom_color = Color::Rgb(220, 38, 38);
+
+  CHECK(Border(accent, 2.0F).IsUniform());
+  CHECK_FALSE(Border::Left(accent, 3.0F).IsUniform());
+  CHECK(Border::Horizontal(accent, 2.0F).widths == EdgeInsets{.right = 2.0F, .left = 2.0F});
+  CHECK(Border::Vertical(accent, 2.0F).widths == EdgeInsets{.top = 2.0F, .bottom = 2.0F});
+  CHECK_FALSE(Border(accent, 0.0F).IsVisible());
+  {
+    TestPlatform invalid_platform;
+    REQUIRE_THROWS_AS(
+        (UiWindow{[]() -> View { return Column {}.With(Border::Left(accent, -1.0F)); }, invalid_platform}.BuildFrame()),
+        std::invalid_argument
+    );
+  }
+  {
+    TestPlatform invalid_platform;
+    REQUIRE_THROWS_AS(
+        (UiWindow{
+             []() -> View {
+               return Column {}.With(
+                   Border(accent, EdgeInsets{0.0F, std::numeric_limits<float>::quiet_NaN(), 0.0F, 0.0F})
+               );
+             },
+             invalid_platform}
+             .BuildFrame()),
+        std::invalid_argument
+    );
+  }
+
+  TestPlatform platform;
+  UiWindow runtime(
+      []() -> View {
+        return Stack {
+          Column {
+            // Single straight left edge -> unclipped DrawRectCommand.
+            Column {}.With(Frame{80.0F, 24.0F}, Border::Left(accent, 3.0F)),
+            // Single rounded bottom edge -> PushClipCommand + DrawRectCommand + PopClipCommand.
+            Column {}.With(Frame{80.0F, 24.0F}, CornerRadius{8.0F}, Border::Bottom(bottom_color, 2.0F)),
+            // Multi-edge rounded border -> EvenOdd FillPathCommand.
+            Column {}.With(
+                Frame{80.0F, 24.0F},
+                CornerRadius{8.0F},
+                Border(Color::Rgb(16, 185, 129), EdgeInsets{.top = 1.0F, .left = 4.0F})
+            ),
+            // Interactive View animating from left border to bottom border on press.
+            Column {}
+                .OnClick([] {})
+                .With(
+                    Frame{80.0F, 24.0F},
+                    Border::Left(accent, 4.0F),
+                    Indication{
+                        .press = IndicationLayer{
+                            .border = Border::Bottom(bottom_color, 2.0F),
+                            .enter = TweenSpec{0.2, Easing::Linear},
+                        },
+                    }
+                ),
+          }.With(Spacing(4.0F)),
+        }.With(Align(HorizontalAlignment::Start, VerticalAlignment::Start));
+      },
+      platform
+  );
+  runtime.SetWindowMetrics({.viewport = {160.0F, 160.0F}});
+  const FlattenedScene& scene = runtime.BuildFrame();
+
+  const DrawRectCommand* left_bar = FindRectWithColor(scene, accent);
+  REQUIRE(left_bar != nullptr);
+  CHECK(left_bar->rect == Rect{0.0F, 0.0F, 3.0F, 24.0F});
+
+  const DrawRectCommand* bottom_bar = FindRectWithColor(scene, bottom_color);
+  REQUIRE(bottom_bar != nullptr);
+  CHECK(bottom_bar->rect == Rect{0.0F, 22.0F, 80.0F, 2.0F});
+
+  const bool has_multi_edge_ring = std::ranges::any_of(scene.Commands(), [](const PaintCommand& command) {
+    const auto* fill = std::get_if<FillPathCommand>(&command);
+    return fill != nullptr && fill->fill_rule == PathFillRule::EvenOdd &&
+           BrushIsColor(fill->brush, Color::Rgb(16, 185, 129));
+  });
+  CHECK(has_multi_edge_ring);
+
+  // Press the 4th item (y = 3 * 28 = 84..108) and advance halfway through its 0.2s linear transition.
+  runtime.HandlePointerEvent(PointerEvent{PointerEventType::Down, 1, {20.0F, 96.0F}});
+  runtime.BuildFrame();
+  platform.AdvanceTime(0.1);
+  runtime.BuildFrame();
+
+  REQUIRE_FALSE(runtime.RootNode()->children.empty());
+  const auto* column_node = runtime.RootNode()->children.front().get();
+  REQUIRE(column_node->children.size() == 4);
+  const auto& animated_border = column_node->children[3]->resolved_surface.border;
+  REQUIRE(animated_border.has_value());
+  CHECK(animated_border->widths.left == Catch::Approx(2.0F));
+  CHECK(animated_border->widths.bottom == Catch::Approx(1.0F));
+  CHECK(animated_border->widths.top == Catch::Approx(0.0F));
+  CHECK(animated_border->widths.right == Catch::Approx(0.0F));
+}
+
 } // namespace huxerui::test

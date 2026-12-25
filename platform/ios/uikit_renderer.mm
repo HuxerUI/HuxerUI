@@ -459,10 +459,11 @@ CFAttributedStringRef CreateAttributedString(const AttributedText& text, const T
     CFAttributedStringSetAttribute(attributed, range, kCTUnderlineStyleAttributeName, underline_value.Get());
     CFAttributedStringSetAttribute(attributed, range, (__bridge CFStringRef)NSStrikethroughStyleAttributeName,
         strike_value.Get());
-    if (run.background.alpha > 0.0F) {
-      const Color color = run.background;
-      CFRef<CGColorRef> background{CGColorCreateSRGB(color.red, color.green, color.blue, color.alpha)};
-      CFAttributedStringSetAttribute(attributed, range, CFSTR("HuxerUIBackgroundColor"), background.Get());
+    if (run.background.IsVisible()) {
+      // CoreText attribute dictionaries retain CFTypeRef values; pack the trivially copyable capsule record as CFData.
+      CFRef<CFDataRef> background{CFDataCreate(kCFAllocatorDefault,
+          reinterpret_cast<const UInt8*>(&run.background), sizeof(TextSpanBackground))};
+      CFAttributedStringSetAttribute(attributed, range, CFSTR("HuxerUISpanBackground"), background.Get());
     }
   }
   for (const auto& item : text.StyleRanges()) {
@@ -498,27 +499,93 @@ CFAttributedStringRef CreateAttributedString(const AttributedText& text, const T
   return static_cast<CFAttributedStringRef>(CFRetain(attributed));
 }
 
+void DrawSpanBackgroundCapsule(CGContextRef context, CGPoint origin, CGFloat left, CGFloat right,
+                               CGFloat ascent, CGFloat descent, const TextSpanBackground& bg) {
+  const CGFloat box_x = origin.x + left - bg.outset.left;
+  const CGFloat box_y = origin.y - descent - bg.outset.bottom;
+  const CGFloat box_w = (right - left) + bg.outset.Horizontal();
+  const CGFloat box_h = (ascent + descent) + bg.outset.Vertical();
+  if (box_w <= 0.0 || box_h <= 0.0) {
+    return;
+  }
+  const CGFloat max_radius = 0.5 * std::min(box_w, box_h);
+  const CGFloat radius = std::clamp<CGFloat>(bg.corner_radius, 0.0, max_radius);
+  CGContextSaveGState(context);
+  if (bg.color.alpha > 0.0F) {
+    CGContextSetRGBFillColor(context, bg.color.red, bg.color.green, bg.color.blue, bg.color.alpha);
+    const CGRect fill_rect = CGRectMake(box_x, box_y, box_w, box_h);
+    if (radius > 0.0) {
+      CFRef<CGPathRef> path{CGPathCreateWithRoundedRect(fill_rect, radius, radius, nullptr)};
+      CGContextAddPath(context, path.Get());
+      CGContextFillPath(context);
+    } else {
+      CGContextFillRect(context, fill_rect);
+    }
+  }
+  if (bg.border_color.alpha > 0.0F && bg.border_width > 0.0F) {
+    const CGFloat stroke_w = std::min<CGFloat>({bg.border_width, box_w, box_h});
+    const CGFloat inset = stroke_w * 0.5;
+    const CGRect stroke_rect = CGRectMake(box_x + inset, box_y + inset,
+                                          std::max<CGFloat>(0.0, box_w - stroke_w),
+                                          std::max<CGFloat>(0.0, box_h - stroke_w));
+    const CGFloat stroke_r = std::clamp<CGFloat>(radius - inset, 0.0,
+                                                 0.5 * std::min(stroke_rect.size.width, stroke_rect.size.height));
+    CGContextSetRGBStrokeColor(context, bg.border_color.red, bg.border_color.green, bg.border_color.blue,
+                               bg.border_color.alpha);
+    CGContextSetLineWidth(context, stroke_w);
+    if (stroke_r > 0.0) {
+      CFRef<CGPathRef> path{CGPathCreateWithRoundedRect(stroke_rect, stroke_r, stroke_r, nullptr)};
+      CGContextAddPath(context, path.Get());
+      CGContextStrokePath(context);
+    } else {
+      CGContextStrokeRect(context, stroke_rect);
+    }
+  }
+  CGContextRestoreGState(context);
+}
+
 // Use the shaped glyph runs to paint backgrounds before the glyphs and strikethrough after them.
 // Logical ranges can cross bidi runs, so decoration widths come from visual glyph positions rather than text offsets.
 void DrawLineDecorations(CGContextRef context, CTLineRef line, CGPoint origin, Color foreground,
                          bool backgrounds) {
   CFArrayRef runs = CTLineGetGlyphRuns(line);
+  struct PendingCapsule {
+    TextSpanBackground bg{};
+    CGFloat left = 0.0;
+    CGFloat right = 0.0;
+    CGFloat ascent = 0.0;
+    CGFloat descent = 0.0;
+    bool active = false;
+  } pending;
+  const auto flush_pending = [&] {
+    if (pending.active) {
+      DrawSpanBackgroundCapsule(context, origin, pending.left, pending.right, pending.ascent, pending.descent,
+                                pending.bg);
+      pending.active = false;
+    }
+  };
+
   for (CFIndex run_index = 0; run_index < CFArrayGetCount(runs); ++run_index) {
     CTRunRef run = static_cast<CTRunRef>(CFArrayGetValueAtIndex(runs, run_index));
     CFDictionaryRef attributes = CTRunGetAttributes(run);
-    CGColorRef background = static_cast<CGColorRef>(
-        const_cast<void*>(CFDictionaryGetValue(attributes, CFSTR("HuxerUIBackgroundColor"))));
+    CFDataRef bg_data = static_cast<CFDataRef>(CFDictionaryGetValue(attributes, CFSTR("HuxerUISpanBackground")));
     CFNumberRef strike = static_cast<CFNumberRef>(
         CFDictionaryGetValue(attributes, (__bridge CFStringRef)NSStrikethroughStyleAttributeName));
     int strike_style = 0;
     if (strike != nullptr) {
       CFNumberGetValue(strike, kCFNumberIntType, &strike_style);
     }
-    if ((backgrounds && background == nullptr) || (!backgrounds && strike_style == 0)) {
+    if (backgrounds) {
+      if (bg_data == nullptr || CFDataGetLength(bg_data) != sizeof(TextSpanBackground)) {
+        flush_pending();
+        continue;
+      }
+    } else if (strike_style == 0) {
       continue;
     }
     const CFIndex glyph_count = CTRunGetGlyphCount(run);
     if (glyph_count == 0) {
+      if (backgrounds) flush_pending();
       continue;
     }
     std::vector<CGPoint> positions(static_cast<std::size_t>(glyph_count));
@@ -533,16 +600,29 @@ void DrawLineDecorations(CGContextRef context, CTLineRef line, CGPoint origin, C
       right = std::max(right, positions[position].x + advances[position].width);
     }
     CTFontRef font = static_cast<CTFontRef>(CFDictionaryGetValue(attributes, kCTFontAttributeName));
-    CGContextSaveGState(context);
     if (backgrounds) {
-      CGFloat ascent = 0.0;
-      CGFloat descent = 0.0;
-      CGFloat leading = 0.0;
-      CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
-      CGContextSetFillColorWithColor(context, background);
-      CGContextFillRect(context,
-          CGRectMake(origin.x + left, origin.y - descent, right - left, ascent + descent + leading));
+      TextSpanBackground bg{};
+      std::memcpy(&bg, CFDataGetBytePtr(bg_data), sizeof(bg));
+      CGFloat run_ascent = font != nullptr ? CTFontGetAscent(font) + CTFontGetLeading(font) * 0.5 : 0.0;
+      CGFloat run_descent = font != nullptr ? CTFontGetDescent(font) + CTFontGetLeading(font) * 0.5 : 0.0;
+      if (font == nullptr) {
+        CGFloat leading = 0.0;
+        CTLineGetTypographicBounds(line, &run_ascent, &run_descent, &leading);
+        run_ascent += leading * 0.5;
+        run_descent += leading * 0.5;
+      }
+      if (pending.active && pending.bg == bg &&
+          (std::abs(left - pending.right) <= 0.5 || std::abs(pending.left - right) <= 0.5)) {
+        pending.left = std::min(pending.left, left);
+        pending.right = std::max(pending.right, right);
+        pending.ascent = std::max(pending.ascent, run_ascent);
+        pending.descent = std::max(pending.descent, run_descent);
+      } else {
+        flush_pending();
+        pending = {bg, left, right, run_ascent, run_descent, true};
+      }
     } else {
+      CGContextSaveGState(context);
       CGColorRef color = static_cast<CGColorRef>(
           const_cast<void*>(CFDictionaryGetValue(attributes, kCTForegroundColorAttributeName)));
       if (color != nullptr) {
@@ -553,8 +633,11 @@ void DrawLineDecorations(CGContextRef context, CTLineRef line, CGPoint origin, C
       const CGFloat thickness = std::max<CGFloat>(1.0, CTFontGetUnderlineThickness(font));
       CGContextFillRect(context,
           CGRectMake(origin.x + left, origin.y + CTFontGetXHeight(font) * 0.5, right - left, thickness));
+      CGContextRestoreGState(context);
     }
-    CGContextRestoreGState(context);
+  }
+  if (backgrounds) {
+    flush_pending();
   }
 }
 
@@ -1330,6 +1413,8 @@ struct UIKitRenderer::Impl {
       CombineHash(result, std::hash<float>{}(style.foreground.blue));
       CombineHash(result, std::hash<float>{}(style.foreground.alpha));
       CombineHash(result, std::hash<TextDecoration>{}(style.decoration));
+      CombineHash(result, std::hash<LineHeightKind>{}(style.line_height.Kind()));
+      CombineHash(result, std::hash<float>{}(style.line_height.Value()));
       CombineHash(result, HashShaping(options.shaping));
       CombineHash(result, std::hash<TextAlign>{}(options.align));
       CombineHash(result, std::hash<TextVerticalAlign>{}(options.vertical_align));
@@ -1364,9 +1449,10 @@ struct UIKitRenderer::Impl {
     std::size_t cost = 0;
     CFRef<CFAttributedStringRef> attributed{};
     TextLayoutMetrics metrics;
+    std::vector<CGPoint> custom_origins{};
 
     bool CanDrawAtHeight(float height) const noexcept {
-      return frame.Get() && frame_height == height;
+      return frame.Get() && (frame_height == height || !custom_origins.empty());
     }
   };
 
@@ -1539,16 +1625,55 @@ struct UIKitRenderer::Impl {
         CGSizeMake(size.width, CGFLOAT_MAX),
         nullptr
     );
+    const bool custom_lh = command.style.line_height.Kind() != LineHeightKind::Normal;
     // A paragraph shaped with fallback fonts can be shorter than the base font's line height.
-    const float content_height = suggested.height > 0.0
+    const float natural_content_height = suggested.height > 0.0
         ? std::ceil(static_cast<float>(suggested.height)) : font.metrics.LineHeight();
-    const float frame_height = options.wrap == TextWrap::NoWrap ? std::max(size.height, content_height) : size.height;
-    CFRef<CGPathRef> path{CGPathCreateWithRect(CGRectMake(0.0, 0.0, size.width, frame_height), nullptr)};
+    const float ct_path_height = (custom_lh || options.wrap == TextWrap::NoWrap)
+        ? std::max(size.height, natural_content_height)
+        : size.height;
+    CFRef<CGPathRef> path{CGPathCreateWithRect(CGRectMake(0.0, 0.0, size.width, ct_path_height), nullptr)};
     CFRef<CTFrameRef> frame{CTFramesetterCreateFrame(framesetter.Get(), CFRangeMake(0, 0), path.Get(), nullptr)};
+
+    float content_height = natural_content_height;
+    float frame_height = ct_path_height;
+    std::vector<CGPoint> custom_origins;
+    if (custom_lh) {
+      CFArrayRef lines = CTFrameGetLines(frame.Get());
+      const CFIndex count = CFArrayGetCount(lines);
+      std::vector<CGPoint> origins(static_cast<std::size_t>(count));
+      if (count > 0) {
+        CTFrameGetLineOrigins(frame.Get(), CFRangeMake(0, count), origins.data());
+      }
+      std::vector<float> baselines;
+      baselines.reserve(static_cast<std::size_t>(count));
+      float running_top = 0.0F;
+      for (CFIndex index = 0; index < count; ++index) {
+        CTLineRef line = static_cast<CTLineRef>(CFArrayGetValueAtIndex(lines, index));
+        CGFloat ascent = 0.0, descent = 0.0, leading = 0.0;
+        HUXERUI_DISCARD(CTLineGetTypographicBounds(line, &ascent, &descent, &leading));
+        const float shaped = static_cast<float>(ascent + descent + leading);
+        const float natural_h = shaped > 0.0F ? shaped : font.metrics.LineHeight();
+        const float natural_a = shaped > 0.0F ? static_cast<float>(ascent) : font.metrics.ascent;
+        const auto hl = ResolveHalfLeading(natural_h, natural_a, command.style.line_height, command.style.font.Size());
+        baselines.push_back(running_top + hl.baseline_offset);
+        running_top += hl.height;
+      }
+      content_height = count > 0
+          ? std::ceil(running_top)
+          : std::ceil(ResolveHalfLeading(font.metrics.LineHeight(), font.metrics.ascent,
+                                         command.style.line_height, command.style.font.Size()).height);
+      frame_height = content_height;
+      custom_origins.reserve(static_cast<std::size_t>(count));
+      for (CFIndex index = 0; index < count; ++index) {
+        custom_origins.push_back(CGPointMake(origins[static_cast<std::size_t>(index)].x,
+                                             frame_height - baselines[static_cast<std::size_t>(index)]));
+      }
+    }
 
     auto paragraph = std::make_shared<CachedParagraph>(
         CachedParagraph{std::move(frame), frame_height, content_height, ParagraphCacheCost(command.text),
-                        CFRef<CFAttributedStringRef>{}, {}});
+                        CFRef<CFAttributedStringRef>{}, {}, std::move(custom_origins)});
     paragraphs.Store({command.text, command.style, std::move(options), size}, paragraph, true);
     return paragraph;
   }
@@ -1692,7 +1817,11 @@ public:
     const auto& text = paragraph.PlainText();
     string_ = [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding];
     CTFontRef font = CreateFont(style.font);
-    line_height_ = static_cast<float>(CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font));
+    const float base_natural_height =
+        static_cast<float>(CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font));
+    const float base_ascent = static_cast<float>(CTFontGetAscent(font));
+    const auto base_hl = ResolveHalfLeading(base_natural_height, base_ascent, style.line_height, style.font.Size());
+    line_height_ = base_hl.height;
     const TextDirection direction = ResolveTextDirection(text, options.shaping.direction, font);
     CFRelease(font);
 
@@ -1710,7 +1839,10 @@ public:
       CGFloat leading = 0.0;
       const double width = CTLineGetTypographicBounds(line_, &ascent, &descent, &leading);
       const float shaped_height = static_cast<float>(ascent + descent + leading);
-      line_height_ = std::ceil(shaped_height > 0.0F ? shaped_height : line_height_);
+      const float natural_h = shaped_height > 0.0F ? shaped_height : base_natural_height;
+      const float natural_a = shaped_height > 0.0F ? static_cast<float>(ascent) : base_ascent;
+      const auto hl = ResolveHalfLeading(natural_h, natural_a, style.line_height, style.font.Size());
+      line_height_ = std::ceil(hl.height);
       size_ = {
           std::ceil(static_cast<float>(width)),
           line_height_,
@@ -1718,8 +1850,8 @@ public:
       horizontal_offset_ = TextAlignmentOffset(options.align, direction, max_width, static_cast<float>(width));
       metrics_ = {
           size_,
-          static_cast<float>(ascent),
-          static_cast<float>(ascent),
+          hl.baseline_offset,
+          hl.baseline_offset,
           1,
       };
       return;
@@ -1738,45 +1870,78 @@ public:
         nullptr
     );
     const float width = soft_wrap ? suggested_width : std::max(1.0F, std::ceil(static_cast<float>(suggested.width)));
-    const float height = suggested.height > 0.0
-        ? std::ceil(static_cast<float>(suggested.height)) : line_height_;
+    const float ct_height =
+        suggested.height > 0.0 ? std::ceil(static_cast<float>(suggested.height)) : base_natural_height;
     // NoWrap measures at natural width; translate explicit lines to match drawing within the available width.
     horizontal_offset_ = soft_wrap ? 0.0F : TextAlignmentOffset(options.align, direction, max_width, width);
-    CGPathRef path = CGPathCreateWithRect(CGRectMake(0.0, 0.0, width, height), nullptr);
+    CGPathRef path = CGPathCreateWithRect(CGRectMake(0.0, 0.0, width, ct_height), nullptr);
     frame_ = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0), path, nullptr);
     const float measured_width = std::ceil(static_cast<float>(suggested.width));
-    size_ = {soft_wrap ? std::min(max_width, measured_width) : measured_width, height};
 
     CFArrayRef lines = CTFrameGetLines(frame_);
     const CFIndex count = CFArrayGetCount(lines);
-    std::vector<CGPoint> origins(static_cast<std::size_t>(count));
+    std::vector<CGPoint> raw_origins(static_cast<std::size_t>(count));
     if (count > 0) {
-      CTFrameGetLineOrigins(frame_, CFRangeMake(0, count), origins.data());
-      for (CGPoint& origin : origins) {
-        origin.x += horizontal_offset_;
+      CTFrameGetLineOrigins(frame_, CFRangeMake(0, count), raw_origins.data());
+    }
+    const bool custom_lh = style.line_height.Kind() != LineHeightKind::Normal;
+    float height = ct_height;
+    line_records_.reserve(static_cast<std::size_t>(count));
+    if (custom_lh) {
+      struct TempLine {
+        CTLineRef line;
+        CGFloat raw_x;
+        CFRange range;
+        float top;
+        float height;
+        float baseline;
+      };
+      std::vector<TempLine> temp;
+      temp.reserve(static_cast<std::size_t>(count));
+      float running_top = 0.0F;
+      for (CFIndex index = 0; index < count; ++index) {
+        CTLineRef line = static_cast<CTLineRef>(const_cast<void*>(CFArrayGetValueAtIndex(lines, index)));
+        CGFloat ascent = 0.0, descent = 0.0, leading = 0.0;
+        HUXERUI_DISCARD(CTLineGetTypographicBounds(line, &ascent, &descent, &leading));
+        const float shaped = static_cast<float>(ascent + descent + leading);
+        const float natural_h = shaped > 0.0F ? shaped : base_natural_height;
+        const float natural_a = shaped > 0.0F ? static_cast<float>(ascent) : base_ascent;
+        const auto hl = ResolveHalfLeading(natural_h, natural_a, style.line_height, style.font.Size());
+        temp.push_back({line, raw_origins[static_cast<std::size_t>(index)].x, CTLineGetStringRange(line),
+                        running_top, hl.height, running_top + hl.baseline_offset});
+        running_top += hl.height;
+      }
+      height = count > 0 ? std::ceil(running_top) : std::ceil(line_height_);
+      custom_origins_.reserve(temp.size());
+      for (const auto& item : temp) {
+        const CGPoint draw_origin = CGPointMake(item.raw_x, height - item.baseline);
+        custom_origins_.push_back(draw_origin);
+        line_records_.push_back({item.line, CGPointMake(item.raw_x + horizontal_offset_, draw_origin.y),
+                                 item.range, item.top, item.height});
+      }
+    } else {
+      for (CFIndex index = 0; index < count; ++index) {
+        CTLineRef line = static_cast<CTLineRef>(const_cast<void*>(CFArrayGetValueAtIndex(lines, index)));
+        CGFloat ascent = 0.0, descent = 0.0, leading = 0.0;
+        HUXERUI_DISCARD(CTLineGetTypographicBounds(line, &ascent, &descent, &leading));
+        const float shaped_height = static_cast<float>(ascent + descent + leading);
+        CGPoint shifted = raw_origins[static_cast<std::size_t>(index)];
+        shifted.x += horizontal_offset_;
+        line_records_.push_back({
+            line,
+            shifted,
+            CTLineGetStringRange(line),
+            height - static_cast<float>(shifted.y) - static_cast<float>(ascent),
+            shaped_height > 0.0F ? shaped_height : line_height_,
+        });
       }
     }
-    // Line references are borrowed from frame_, which stays owned for the lifetime of this geometry layout.
-    line_records_.reserve(static_cast<std::size_t>(count));
-    for (CFIndex index = 0; index < count; ++index) {
-      CTLineRef line = static_cast<CTLineRef>(const_cast<void*>(CFArrayGetValueAtIndex(lines, index)));
-      CGFloat ascent = 0.0;
-      CGFloat descent = 0.0;
-      CGFloat leading = 0.0;
-      HUXERUI_DISCARD(CTLineGetTypographicBounds(line, &ascent, &descent, &leading));
-      const float shaped_height = static_cast<float>(ascent + descent + leading);
-      line_records_.push_back({
-          line,
-          origins[static_cast<std::size_t>(index)],
-          CTLineGetStringRange(line),
-          height - static_cast<float>(origins[static_cast<std::size_t>(index)].y) - static_cast<float>(ascent),
-          shaped_height > 0.0F ? shaped_height : line_height_,
-      });
-    }
+    size_ = {soft_wrap ? std::min(max_width, measured_width) : measured_width, height};
     if (line_records_.empty()) {
       line_ = CTLineCreateWithAttributedString(prepared ? prepared : attributed.Get());
     }
-    const float first_baseline = line_records_.empty() ? line_height_ : height - line_records_.front().origin.y;
+    const float first_baseline =
+        line_records_.empty() ? base_hl.baseline_offset : height - line_records_.front().origin.y;
     const float last_baseline = line_records_.empty() ? first_baseline : height - line_records_.back().origin.y;
     metrics_ = {
         size_,
@@ -1832,6 +1997,10 @@ public:
 
   const TextLayoutMetrics& MetricsValue() const noexcept {
     return metrics_;
+  }
+
+  const std::vector<CGPoint>& CustomLineOrigins() const noexcept {
+    return custom_origins_;
   }
 
   TextPosition HitTest(Point point) const override {
@@ -2063,6 +2232,7 @@ private:
   CTLineRef line_ = nullptr;
   CTFrameRef frame_ = nullptr;
   std::vector<LineRecord> line_records_;
+  std::vector<CGPoint> custom_origins_;
   Size size_;
   TextLayoutMetrics metrics_;
   float line_height_ = 0.0F;
@@ -2121,6 +2291,7 @@ TextLayoutMetrics UIKitRenderer::MeasureText(const AttributedText& text, const T
     paragraph->frame = CFRef<CTFrameRef>{static_cast<CTFrameRef>(CFRetain(layout.Frame()))};
     paragraph->frame_height = paragraph->metrics.size.height;
     paragraph->content_height = paragraph->metrics.size.height;
+    paragraph->custom_origins = layout.CustomLineOrigins();
   }
   paragraph->cost = ParagraphCacheCost(text);
   impl_->paragraphs.Store({text, style, std::move(shaping), key_size}, paragraph, false);
@@ -2354,9 +2525,23 @@ void UIKitRenderer::RenderCommand(CGContextRef context, const DrawTextCommand& c
     CTLineDraw(line, context);
     DrawLineDecorations(context, line, origin, command.style.foreground, false);
   } else if (const CTFrameRef frame = resolved ? resolved->Frame() : paragraph->frame.Get()) {
-    DrawParagraphDecorations(context, frame, command.style.foreground, true);
-    CTFrameDraw(frame, context);
-    DrawParagraphDecorations(context, frame, command.style.foreground, false);
+    const auto& custom_origins = resolved ? resolved->CustomLineOrigins() : paragraph->custom_origins;
+    if (!custom_origins.empty()) {
+      CFArrayRef lines = CTFrameGetLines(frame);
+      const CFIndex count = std::min<CFIndex>(CFArrayGetCount(lines), static_cast<CFIndex>(custom_origins.size()));
+      for (CFIndex i = 0; i < count; ++i) {
+        CTLineRef ct_line = static_cast<CTLineRef>(CFArrayGetValueAtIndex(lines, i));
+        const CGPoint origin = custom_origins[static_cast<std::size_t>(i)];
+        DrawLineDecorations(context, ct_line, origin, command.style.foreground, true);
+        CGContextSetTextPosition(context, origin.x, origin.y);
+        CTLineDraw(ct_line, context);
+        DrawLineDecorations(context, ct_line, origin, command.style.foreground, false);
+      }
+    } else {
+      DrawParagraphDecorations(context, frame, command.style.foreground, true);
+      CTFrameDraw(frame, context);
+      DrawParagraphDecorations(context, frame, command.style.foreground, false);
+    }
   }
   CGContextRestoreGState(context);
 }

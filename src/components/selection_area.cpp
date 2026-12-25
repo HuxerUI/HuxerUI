@@ -186,7 +186,7 @@ std::optional<std::string> LogicalTextSelection::Copy() const {
     const auto block = source_->BlockAt(index);
     const auto start = index == range->start_index ? range->start.position.offset : 0;
     const auto end = index == range->end_index ? range->end.position.offset : block.text.Length();
-    result += block.text.TextInRange({start, end});
+    result += block.text.CopyText({start, end});
     if (index != range->end_index) {
       if (!Utf16Length(block.separator)) {
         throw std::invalid_argument("HuxerUI text selection separator must be valid UTF-8");

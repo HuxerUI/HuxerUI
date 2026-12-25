@@ -265,10 +265,8 @@ public:
         context.DrawShadow(thumb_rect, s.color, s.offset, s.blur_radius, s.spread, thumb_radii);
       }
       context.DrawRect(thumb_rect, thumb, thumb_radii);
-      if (!disabled && style_.thumb_border.has_value() && style_.thumb_border->width > 0.0F &&
-          style_.thumb_border->color.alpha > 0.0F) {
-        context.DrawBorder(thumb_rect, style_.thumb_border->color, StrokeStyle{.width = style_.thumb_border->width},
-                           thumb_radii);
+      if (!disabled && style_.thumb_border.has_value()) {
+        detail::PaintSurfaceBorder(context, thumb_rect, *style_.thumb_border, thumb_radii);
       }
     }
   }

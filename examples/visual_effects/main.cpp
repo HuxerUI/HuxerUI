@@ -205,7 +205,7 @@ View ParticlePreview() {
                   {1.0F, Color::Rgb(24, 29, 52)},
               },
           }),
-          Border{.color = Color::Rgb(255, 255, 255, 0.12F)},
+          Border(Color::Rgb(255, 255, 255, 0.12F)),
           CornerRadius(18.0F),
           Align(HorizontalAlignment::Center, VerticalAlignment::Center)
       )
@@ -218,7 +218,7 @@ View OrbitPreview() {
   }.With(
       Frame{.height = 132.0F},
       Background(Color::Rgb(16, 20, 32)),
-      Border{.color = Color::Rgb(255, 255, 255, 0.08F)},
+      Border(Color::Rgb(255, 255, 255, 0.08F)),
       CornerRadius(18.0F),
       Align(HorizontalAlignment::Center, VerticalAlignment::Center)
   );
@@ -237,7 +237,7 @@ View AuroraPreview() {
           Padding(EdgeInsets::All(20.0F)),
           Frame{.height = 150.0F},
           Background(Color::Rgb(14, 17, 30)),
-          Border{.color = Color::Rgb(255, 255, 255, 0.1F)},
+          Border(Color::Rgb(255, 255, 255, 0.1F)),
           CornerRadius(18.0F),
           Align(HorizontalAlignment::Center, VerticalAlignment::Center)
       )

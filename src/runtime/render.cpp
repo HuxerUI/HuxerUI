@@ -825,10 +825,16 @@ void RecordOriginal(MountedNode& node, PaintPhase phase, Drawing& drawing) {
     if (node.kind == NodeKind::Text) {
       if (node.image_properties.HasValue() || node.layout_values.contains(typeid(LabelContentMetrics))) {
         PaintLabelContent(node, content, text_style);
-      } else if (const auto& paragraph = node.cached_paragraph_layout; paragraph && paragraph->HasOverflowPolicy()) {
+      } else if (const auto& paragraph = node.cached_paragraph_layout;
+                 paragraph && node.ui_window != nullptr &&
+                 paragraph->CanDraw(*node.ui_window, node.ContentBounds().width, node.text, text_style,
+                                    node.properties.text_layout_options)) {
         paragraph->Draw(*node.ui_window, content, node.ContentBounds(), node.text, text_style,
                         node.properties.text_layout_options.vertical_align);
       } else {
+        if (node.cached_paragraph_layout && !node.cached_paragraph_layout->HasOverflowPolicy()) {
+          node.cached_paragraph_layout.reset();
+        }
         content.DrawText(node.ContentBounds(), node.text, text_style, node.properties.text_layout_options);
       }
     } else if (node.kind == NodeKind::IconButton || (node.kind == NodeKind::Chip && node.image_properties.HasValue())) {
@@ -859,10 +865,8 @@ void RecordOriginal(MountedNode& node, PaintPhase phase, Drawing& drawing) {
     HUXERUI_PROFILE_COUNT(PaintRecords);
     const Rect bounds = node.bounds;
     PaintContext foreground{drawing, bounds};
-    const std::optional<Border>& border = node.resolved_surface.border;
-    if (border && border->color.alpha > 0.0F && border->width > 0.0F) {
-      foreground.DrawBorder(bounds, border->color, StrokeStyle{.width = border->width},
-                            node.resolved_surface.corner_radii);
+    if (const std::optional<Border>& border = node.resolved_surface.border) {
+      PaintSurfaceBorder(foreground, bounds, *border, node.resolved_surface.corner_radii);
     }
     PaintNodeExtensionsAboveContent(node, foreground);
     PaintFocusRing(node, foreground);
@@ -1161,6 +1165,72 @@ void PaintVisualFill(PaintContext& context, Rect bounds, const VisualFill& fill,
       },
       fill.Get()
   );
+}
+
+void PaintSurfaceBorder(PaintContext& context, Rect bounds, const Border& border, CornerRadii corner_radii) {
+  if (!border.IsVisible() || bounds.IsEmpty()) {
+    return;
+  }
+  if (border.IsUniform()) {
+    if (border.widths.top > 0.0F) {
+      context.DrawBorder(bounds, border.color, StrokeStyle{.width = border.widths.top}, corner_radii);
+    }
+    return;
+  }
+  const float top = std::max(0.0F, border.widths.top);
+  const float right = std::max(0.0F, border.widths.right);
+  const float bottom = std::max(0.0F, border.widths.bottom);
+  const float left = std::max(0.0F, border.widths.left);
+  const CornerRadii outer = NormalizeCornerRadii(bounds, corner_radii);
+  const bool has_radii = outer != CornerRadii{};
+  const float inner_width = bounds.width - left - right;
+  const float inner_height = bounds.height - top - bottom;
+  if (inner_width <= 0.0F || inner_height <= 0.0F) {
+    context.DrawRect(bounds, border.color, outer);
+    return;
+  }
+  const int active_edges =
+      (top > 0.0F ? 1 : 0) + (right > 0.0F ? 1 : 0) + (bottom > 0.0F ? 1 : 0) + (left > 0.0F ? 1 : 0);
+  if (active_edges == 1) {
+    if (has_radii) {
+      context.PushClip(bounds, outer);
+    }
+    if (top > 0.0F) {
+      context.DrawRect({bounds.x, bounds.y, bounds.width, std::min(top, bounds.height)}, border.color);
+    } else if (right > 0.0F) {
+      const float w = std::min(right, bounds.width);
+      context.DrawRect({bounds.x + bounds.width - w, bounds.y, w, bounds.height}, border.color);
+    } else if (bottom > 0.0F) {
+      const float h = std::min(bottom, bounds.height);
+      context.DrawRect({bounds.x, bounds.y + bounds.height - h, bounds.width, h}, border.color);
+    } else {
+      context.DrawRect({bounds.x, bounds.y, std::min(left, bounds.width), bounds.height}, border.color);
+    }
+    if (has_radii) {
+      context.PopClip();
+    }
+    return;
+  }
+  const Rect inner{bounds.x + left, bounds.y + top, inner_width, inner_height};
+  const CornerRadii inner_radii{
+      (left > 0.0F && top > 0.0F) ? std::max(0.0F, outer.top_left - std::max(left, top)) : 0.0F,
+      (right > 0.0F && top > 0.0F) ? std::max(0.0F, outer.top_right - std::max(right, top)) : 0.0F,
+      (right > 0.0F && bottom > 0.0F) ? std::max(0.0F, outer.bottom_right - std::max(right, bottom)) : 0.0F,
+      (left > 0.0F && bottom > 0.0F) ? std::max(0.0F, outer.bottom_left - std::max(left, bottom)) : 0.0F,
+  };
+  Path ring = Path::RoundedRect(inner, inner_radii);
+  ring.MoveTo({bounds.x, bounds.y})
+      .LineTo({bounds.x + bounds.width, bounds.y})
+      .LineTo({bounds.x + bounds.width, bounds.y + bounds.height})
+      .LineTo({bounds.x, bounds.y + bounds.height})
+      .Close();
+  if (has_radii) {
+    context.PushClip(bounds, outer);
+  }
+  context.FillPath(std::move(ring), border.color, PathFillRule::EvenOdd);
+  if (has_radii) {
+    context.PopClip();
+  }
 }
 
 std::shared_ptr<FrozenScene> FreezeRenderScene(const RenderNode* root) {

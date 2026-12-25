@@ -4,7 +4,7 @@ Components are controlled declarations that emit typed events: application state
 
 ## Text, images, and drawing
 
-`Text` accepts string literals, `StringResource`, formatted values, `AttributedText`, and `State<T>`. Use `TextRole` for theme typography or pass a `TextStyle`, `Align(TextAlign::...)` for horizontal alignment, and `VerticalAlign(TextVerticalAlign::...)` to place the paragraph inside extra frame height without changing intrinsic measurement. `Text`, built-in labels, and `TextField` inherit `Locale` for shaping; call `Shaping(TextShapingOptions{...})` to override direction or shaping locale locally without affecting resource lookup:
+`Text` accepts string literals, `StringResource`, formatted values, `AttributedText`, and `State<T>`. Use `TextRole` for theme typography or pass a `TextStyle`, `LineHeight(LineHeight::Multiple(1.5F))` (or `LineHeight::AtLeast(height)`) for half-leading paragraph spacing, `Align(TextAlign::...)` for horizontal alignment, and `VerticalAlign(TextVerticalAlign::...)` to place the paragraph inside extra frame height without changing intrinsic measurement. `Text`, built-in labels, and `TextField` inherit `Locale` for shaping; call `Shaping(TextShapingOptions{...})` to override direction or shaping locale locally without affecting resource lookup:
 
 ```cpp
 return Text("مرحبا")
@@ -42,7 +42,7 @@ return Text(paragraph).On<TextEvents::LinkActivated>([](const TextLinkActivation
 });
 ```
 
-`TextSpanStyle` optionally overrides font, size, weight, slant, foreground, background, and decoration (`TextDecoration::None` clears inherited decoration); alignment, wrapping, direction, and shaping locale stay paragraph-wide, and backgrounds follow visual fragments without adding padding. For pre-assembled text, `AttributedText::FromRanges(body, styles, links)` accepts ordered, non-overlapping UTF-16 ranges (invalid UTF-8, out-of-bounds ranges, and split surrogate pairs throw `std::invalid_argument`), and `WithStyles(styles)` swaps visual ranges while sharing the body and links. Localize complete sentences before assembling attributed text instead of translating isolated fragments.
+`TextSpanStyle` optionally overrides `font`, `font_family` (preserving effective size, weight, and slant), `font_size`, `font_weight`, `font_slant`, `foreground`, `background` (`TextSpanBackground`, initialized as `TextSpanBackground{color}` or configured with `border_color`, `border_width`, `corner_radius`, and visual `outset`), and `decoration` (`TextDecoration::None` clears inherited decoration); alignment, wrapping, line height, direction, and shaping locale stay paragraph-wide. Inline capsule backgrounds hug the span's typographic ascent and descent around each line's baseline and merge across adjacent spans sharing the same `TextSpanBackground` without changing glyph advances. For pre-assembled text, `AttributedText::FromRanges(body, styles, links)` accepts ordered, non-overlapping UTF-16 ranges (invalid UTF-8, out-of-bounds ranges, and split surrogate pairs throw `std::invalid_argument`), and `WithStyles(styles)` swaps visual ranges while sharing the body and links. Localize complete sentences before assembling attributed text instead of translating isolated fragments.
 
 Links inherit Theme primary color and underline unless overridden, and activate through pointer click, Tab/Shift-Tab + Enter, or platform accessibility actions via `TextEvents::LinkActivated` (HuxerUI never opens URIs automatically). Dragging, long press, scrolling, cancellation, and disabled input suppress activation, and focus indication uses the Theme focus ring.
 
@@ -73,10 +73,11 @@ Use `FontFamily` when bundling multiple faces or sharing a font through [theme t
 
 Call `UseTextMeasurer().CreateTextLayout(text, style, width, options)` on the UI thread when custom drawing and hit testing need shared paragraph geometry, recreating it during composition or `NodeExtension::PrepareGeometry()` when inputs change (pass the effective shaping locale directly when needed). `Lines()`, `HitTest()`, `CaretRect()`, `RangeRects()`, `LineIndex()`, `PreviousCaretOffset()`, and `NextCaretOffset()` operate in origin-relative coordinates and UTF-16 offsets; pass the same origin to `PaintContext::DrawText(origin, layout)`.
 
-To reserve space for an inline formula or graphic, insert `U+FFFC` and annotate its UTF-16 offset with `AttributedText::WithInlineObjects()` (width, ascent, and descent in logical units). The placeholder participates in line breaking and baseline alignment, `DrawText` leaves it blank, and `layout.InlineObjectRect(offset)` gives its drawing and hit-test box:
+To reserve space for an inline formula or graphic, insert `U+FFFC` and annotate its UTF-16 offset with `AttributedText::WithInlineObjects()` (`width`, `ascent`, `descent`, and optional `plain_text` used by `AttributedText::CopyText()` and `SelectionArea` copy, omitting raw `U+FFFC` when empty). The placeholder participates in line breaking and baseline alignment, `DrawText` leaves it blank, and `layout.InlineObjectRect(offset)` (or `node.TextGeometry()->InlineObjectRect(offset)` inside a `NodeExtension::PrepareGeometry()` attached directly to a `Text` View) gives its drawing and hit-test box:
 
 ```cpp
-const auto paragraph = AttributedText("中文👩‍💻\uFFFC继续").WithInlineObjects({{7, 36.0F, 24.0F, 12.0F}});
+const auto paragraph = AttributedText("中文👩‍💻\uFFFC继续")
+    .WithInlineObjects({{.offset = 7, .width = 36.0F, .ascent = 24.0F, .descent = 12.0F, .plain_text = "1/2"}});
 const auto layout = measurer.CreateTextLayout(paragraph, style, width);
 ```
 

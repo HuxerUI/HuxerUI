@@ -205,9 +205,12 @@ TEST_CASE("AttributedTextValidatesAttributesAndPreservesExplicitClearing") {
       std::invalid_argument);
   const Color invalid{std::numeric_limits<float>::quiet_NaN(), 0.0F, 0.0F, 1.0F};
   REQUIRE_THROWS_AS(AttributedText::FromRanges("a", {{{0, 1}, {.foreground = invalid}}}), std::invalid_argument);
-  REQUIRE_THROWS_AS(AttributedText::FromRanges("a", {{{0, 1}, {.background = invalid}}}), std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      AttributedText::FromRanges("a", {{{0, 1}, {.background = TextSpanBackground{invalid}}}}),
+      std::invalid_argument
+  );
   const auto cleared = AttributedText::FromRanges("a",
-      {{{0, 1}, {.background = Color::Transparent(), .decoration = TextDecoration::None}}});
+      {{{0, 1}, {.background = TextSpanBackground{Color::Transparent()}, .decoration = TextDecoration::None}}});
   REQUIRE(cleared.StyleRanges().size() == 1);
   REQUIRE(cleared.StyleRanges()[0].style.decoration == TextDecoration::None);
 }
@@ -278,7 +281,8 @@ TEST_CASE("AttributedTextInlineObjectsPreserveIndependentAttributesAndInvalidate
 TEST_CASE("AttributedTextResolvesByteAndUtf16RunsWithoutSplittingLogicalLinks") {
   const TextStyle base{Font::System(16.0F), Color::Black(), TextDecoration::Underline};
   const auto text = AttributedText::FromRanges("a😀中b",
-      {{{1, 3}, {.font_size = 20.0F, .decoration = TextDecoration::None}}, {{3, 4}, {.background = Color::White()}}},
+      {{{1, 3}, {.font_size = 20.0F, .decoration = TextDecoration::None}},
+       {{3, 4}, {.background = TextSpanBackground{Color::White()}}}},
       {{{0, 5}, Uri("https://huxerui.org")}});
   const auto runs = detail::ResolveTextRuns(text, base);
   REQUIRE(runs.size() == 4);
@@ -290,7 +294,7 @@ TEST_CASE("AttributedTextResolvesByteAndUtf16RunsWithoutSplittingLogicalLinks") 
   REQUIRE(runs[1].style.decoration == TextDecoration::None);
   REQUIRE(runs[2].range == TextRange{3, 4});
   REQUIRE(runs[2].byte_end == 8);
-  REQUIRE(runs[2].background == Color::White());
+  REQUIRE(runs[2].background == TextSpanBackground{Color::White()});
   REQUIRE(runs[3].byte_end == text.PlainText().size());
   REQUIRE(text.LinkRanges().size() == 1);
 }
@@ -303,6 +307,149 @@ TEST_CASE("AttributedParagraphCacheChargesBoundRetainedBodiesAndAttributes") {
   REQUIRE(detail::ParagraphCacheCost(large) > detail::paragraph_cache_budget);
   const auto linked = AttributedText::FromRanges("label", {}, {{{0, 5}, Uri("https://example.com/guide")}});
   REQUIRE(detail::ParagraphCacheCost(linked) > detail::ParagraphCacheCost(small));
+  const auto named_family =
+      AttributedText::FromRanges("label", {{{0, 5}, {.font_family = FontFamily::Named("JetBrains Mono")}}});
+  REQUIRE(detail::ParagraphCacheCost(named_family) > detail::ParagraphCacheCost(small));
+}
+
+TEST_CASE("LineHeightValidatesParametersAndDistributesHalfLeading") {
+  static_assert(std::equality_comparable<LineHeight>);
+  const LineHeight normal = LineHeight::Normal();
+  REQUIRE(normal == LineHeight{});
+  REQUIRE(normal.IsNormal());
+  REQUIRE(normal.Kind() == LineHeightKind::Normal);
+  REQUIRE(normal.TargetHeight(16.0F) == 0.0F);
+
+  const LineHeight multiple = LineHeight::Multiple(1.5F);
+  REQUIRE_FALSE(multiple.IsNormal());
+  REQUIRE(multiple.Kind() == LineHeightKind::Multiple);
+  REQUIRE(multiple.Value() == 1.5F);
+  REQUIRE(multiple.TargetHeight(16.0F) == Catch::Approx(24.0F));
+
+  const LineHeight minimum = LineHeight::AtLeast(28.0F);
+  REQUIRE_FALSE(minimum.IsNormal());
+  REQUIRE(minimum.Kind() == LineHeightKind::AtLeast);
+  REQUIRE(minimum.Value() == 28.0F);
+  REQUIRE(minimum.TargetHeight(12.0F) == 28.0F);
+
+  for (const float invalid :
+       {0.0F, -1.0F, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+    REQUIRE_THROWS_AS(LineHeight::Multiple(invalid), std::invalid_argument);
+    REQUIRE_THROWS_AS(LineHeight::AtLeast(invalid), std::invalid_argument);
+  }
+
+  const auto unchanged = detail::ResolveHalfLeading(22.0F, 17.0F, LineHeight::AtLeast(18.0F), 16.0F);
+  REQUIRE(unchanged.height == 22.0F);
+  REQUIRE(unchanged.baseline_offset == 17.0F);
+
+  const auto expanded = detail::ResolveHalfLeading(20.0F, 15.0F, LineHeight::Multiple(1.75F), 16.0F);
+  REQUIRE(expanded.height == Catch::Approx(28.0F));
+  REQUIRE(expanded.baseline_offset == Catch::Approx(19.0F));
+
+  const AttributedText plain("paragraph");
+  const TextStyle base{Font::System(16.0F), Color::Black()};
+  const TextStyle roomy{Font::System(16.0F), Color::Black(), TextDecoration::None, LineHeight::Multiple(1.6F)};
+  REQUIRE_FALSE(detail::TextLayoutInputsEqual(plain, base, plain, roomy));
+  REQUIRE_FALSE(detail::TextPaintInputsEqual(plain, base, plain, roomy));
+}
+
+TEST_CASE("TextSpanStyleFontFamilyAndCapsuleBackgroundNormalizeAndResolve") {
+  static_assert(std::equality_comparable<TextSpanBackground>);
+  const TextStyle heading{
+      Font::System(24.0F).WithWeight(FontWeight::Bold).WithSlant(FontSlant::Italic),
+      Color::Black(),
+  };
+  const TextSpanBackground capsule{
+      .color = Color::Rgb(240, 244, 248),
+      .border_color = Color::Rgb(200, 210, 224),
+      .border_width = 1.0F,
+      .corner_radius = 4.0F,
+      .outset = EdgeInsets::Symmetric(2.0F, 1.0F),
+  };
+  const auto rich = AttributedText::FromRanges(
+      "fn foo()",
+      {
+          {{3, 6},
+           {.font_family = FontFamily::Monospace(), .foreground = Color::Rgb(20, 80, 180), .background = capsule}},
+          {{6, 8},
+           {.font_family = FontFamily::Monospace(), .foreground = Color::Rgb(90, 96, 110), .background = capsule}},
+      }
+  );
+  const auto runs = detail::ResolveTextRuns(rich, heading);
+  REQUIRE(runs.size() == 3);
+  REQUIRE(runs[1].style.font == Font::Monospace(24.0F).WithWeight(FontWeight::Bold).WithSlant(FontSlant::Italic));
+  REQUIRE(runs[1].background == capsule);
+  REQUIRE(runs[2].background == capsule);
+
+  // Changing only capsule decoration invalidates paint without invalidating paragraph layout.
+  const auto plain_family = AttributedText::FromRanges(
+      "fn foo()",
+      {{{3, 8}, {.font_family = FontFamily::Monospace()}}}
+  );
+  REQUIRE(detail::TextLayoutInputsEqual(rich, heading, plain_family, heading));
+  REQUIRE_FALSE(detail::TextPaintInputsEqual(rich, heading, plain_family, heading));
+  REQUIRE_FALSE(detail::TextLayoutInputsEqual(AttributedText("fn foo()"), heading, plain_family, heading));
+
+  // Complete font overrides normalize together with a subsequent font_family override.
+  const auto normalized = AttributedText::FromRanges(
+      "code",
+      {{{0, 4}, {.font = Font::System(18.0F).WithWeight(FontWeight::SemiBold), .font_family = FontFamily::Monospace()}}}
+  );
+  REQUIRE(normalized.StyleRanges().size() == 1);
+  REQUIRE(normalized.StyleRanges()[0].style.font == Font::Monospace(18.0F).WithWeight(FontWeight::SemiBold));
+  REQUIRE_FALSE(normalized.StyleRanges()[0].style.font_family.has_value());
+
+  // Border-only capsules remain visible, while completely invisible capsules normalize away.
+  const TextSpanBackground outline_only{
+      .border_color = Color::Black(),
+      .border_width = 1.0F,
+      .corner_radius = 3.0F,
+  };
+  REQUIRE(outline_only.IsVisible());
+  const auto outlined = AttributedText::FromRanges("x", {{{0, 1}, {.background = outline_only}}});
+  REQUIRE(outlined.StyleRanges().size() == 1);
+  const auto invisible = AttributedText::FromRanges(
+      "x",
+      {{{0, 1}, {.background = TextSpanBackground{.border_color = Color::Black(), .border_width = 0.0F}}}}
+  );
+  REQUIRE(invisible.StyleRanges().size() == 1);
+  REQUIRE_FALSE(detail::ResolveTextRuns(invisible, heading).front().background.IsVisible());
+
+  REQUIRE_THROWS_AS(
+      AttributedText::FromRanges("x", {{{0, 1}, {.background = TextSpanBackground{.border_width = -0.5F}}}}),
+      std::invalid_argument
+  );
+  REQUIRE_THROWS_AS(
+      AttributedText::FromRanges("x", {{{0, 1}, {.background = TextSpanBackground{.corner_radius = -1.0F}}}}),
+      std::invalid_argument
+  );
+  REQUIRE_THROWS_AS(
+      AttributedText::FromRanges(
+          "x",
+          {{{0, 1}, {.background = TextSpanBackground{.color = Color::White(), .outset = {-1.0F, 0.0F, 0.0F, 0.0F}}}}}
+      ),
+      std::invalid_argument
+  );
+}
+
+TEST_CASE("AttributedTextCopyTextSubstitutesOrOmitsInlineObjectPlaceholders") {
+  const auto text = AttributedText("See \uFFFC and \uFFFC😀!")
+      .WithInlineObjects({
+          {.offset = 4, .width = 16.0F, .ascent = 12.0F, .descent = 4.0F},
+          {.offset = 10, .width = 42.0F, .ascent = 16.0F, .descent = 6.0F, .plain_text = "$x^2$"},
+      });
+  REQUIRE(text.PlainText() == "See \uFFFC and \uFFFC😀!");
+  REQUIRE(text.CopyText() == "See  and $x^2$😀!");
+  REQUIRE(text.CopyText({0, 5}) == "See ");
+  REQUIRE(text.CopyText({4, 11}) == " and $x^2$");
+  REQUIRE(text.CopyText({10, 13}) == "$x^2$😀");
+  REQUIRE(text.CopyText({4, 4}).empty());
+  REQUIRE_THROWS_AS(text.CopyText({12, 13}), std::invalid_argument);
+  REQUIRE_THROWS_AS(text.CopyText({6, 3}), std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      AttributedText("\uFFFC").WithInlineObjects({{0, 10.0F, 8.0F, 2.0F, "\xFF"}}),
+      std::invalid_argument
+  );
 }
 
 } // namespace huxerui::test

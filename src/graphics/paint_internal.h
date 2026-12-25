@@ -11,6 +11,7 @@
 #include <huxerui/paint.h>
 
 namespace huxerui {
+struct Border;
 struct RenderFrame;
 struct RenderNode;
 }
@@ -211,5 +212,7 @@ Transform2D ResolveGradientTransform(Rect rect, const RadialGradient& gradient) 
 
 void PaintVisualFill(PaintContext& context, Rect bounds, const VisualFill& fill, CornerRadii corner_radii,
                      float opacity = 1.0F);
+
+void PaintSurfaceBorder(PaintContext& context, Rect bounds, const Border& border, CornerRadii corner_radii = {});
 
 } // namespace huxerui::detail

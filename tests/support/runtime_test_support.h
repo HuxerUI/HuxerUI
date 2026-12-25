@@ -421,7 +421,7 @@ public:
 
   class StubTextLayout final : public huxerui::detail::TextLayoutBackend {
   public:
-    StubTextLayout(std::string_view text, float max_width);
+    StubTextLayout(const huxerui::AttributedText& paragraph, const TextStyle& style, float max_width);
 
     Size Measure() const override;
 
@@ -445,6 +445,11 @@ public:
 
     struct Line {
       std::vector<Boundary> boundaries;
+      float ascent = 15.0F;
+      float descent = 5.0F;
+      float y = 0.0F;
+      float height = 20.0F;
+      float baseline = 15.0F;
       bool hard_break = false;
     };
 
@@ -454,6 +459,7 @@ public:
 
     std::vector<TextOffset> offsets_;
     std::vector<Line> lines_;
+    float total_height_ = 20.0F;
   };
 
   using huxerui::UiWindow::UpdateFullscreen;

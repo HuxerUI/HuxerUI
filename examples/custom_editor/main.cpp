@@ -540,7 +540,7 @@ public:
   void SetTextBackground(std::optional<Color> color) {
     FormatSelection([color](std::span<StyledRange> runs, SelectionFormat) {
       for (auto& run : runs) {
-        run.style.background = color;
+        run.style.background = color ? std::optional<TextSpanBackground>(TextSpanBackground{*color}) : std::nullopt;
       }
     });
   }
@@ -623,7 +623,7 @@ public:
         if (run.inline_code) {
           // Resolve the complete font here so the editable run keeps its individual overrides.
           run.style.font = Font::Monospace(base.font.Size());
-          const Color color = run.style.background.value_or(code_background);
+          const Color color = run.style.background ? run.style.background->color : code_background;
           run.style.background.reset();
           if (!code_ranges.empty() && code_ranges.back().first.end == run.range.start &&
               code_ranges.back().second == color) {
@@ -1021,7 +1021,7 @@ View EditorCanvas(std::shared_ptr<EditorClient> editor, std::shared_ptr<const Ed
   return Canvas([](PaintContext&, Size) {}).With(
       Frame{.width = layout->preferred_width, .height = layout->height},
       Background(Color::White()),
-      Border{.color = surface_border},
+      Border(surface_border),
       CornerRadius(16.0F),
       ClipChildren(),
       Focusable{},
@@ -1086,7 +1086,7 @@ View ColorPalette(PopupContext popup, const char* label, std::span<const Swatch>
       Spacing(8.0F),
       Background(Color::White()),
       CornerRadius(10.0F),
-      Border{.color = surface_border},
+      Border(surface_border),
       Shadow{.color = Color::Rgb(29, 40, 61, 0.16F), .offset = {0.0F, 4.0F}, .blur_radius = 12.0F}
   );
 }
@@ -1157,7 +1157,7 @@ View EditorToolbar(std::shared_ptr<EditorClient> editor, State<std::uint64_t> ch
     }.With(Padding(EdgeInsets::Symmetric(8.0F, 5.0F)), Spacing(3.0F), CrossAlign(CrossAxisAlignment::Center)),
   }.ScrollAxis(Axis::Horizontal).With(
       Background(Color::White()),
-      Border{.color = surface_border},
+      Border(surface_border),
       CornerRadius(12.0F),
       ClipChildren(),
       ScrollBar(),

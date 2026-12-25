@@ -408,7 +408,11 @@ void TestPlatform::RunPlatformModuleTasks() {
   }
 }
 
-TestPlatform::StubTextLayout::StubTextLayout(std::string_view text, float max_width) {
+TestPlatform::StubTextLayout::StubTextLayout(
+    const huxerui::AttributedText& paragraph, const TextStyle& style, float max_width) {
+  const std::string_view text = paragraph.PlainText();
+  const auto inline_objects = paragraph.InlineObjects();
+  auto object = inline_objects.begin();
   lines_.push_back({});
   offsets_.push_back(0);
   lines_.back().boundaries.push_back({0, 0.0F});
@@ -441,13 +445,23 @@ TestPlatform::StubTextLayout::StubTextLayout(std::string_view text, float max_wi
       continue;
     }
 
-    const bool combining = code_point >= 0x0300U && code_point <= 0x036FU;
-    const float width = code_point > 0xFFFFU ? 20.0F : 10.0F;
+    while (object != inline_objects.end() && object->offset < offset) {
+      ++object;
+    }
+    const huxerui::TextInlineObject* matched_object =
+        (object != inline_objects.end() && object->offset == offset) ? &*object : nullptr;
+    const bool combining = matched_object == nullptr && code_point >= 0x0300U && code_point <= 0x036FU;
+    const float width = matched_object != nullptr ? matched_object->width : (code_point > 0xFFFFU ? 20.0F : 10.0F);
     Line& line = lines_.back();
     const float position = line.boundaries.back().x;
     if (!combining && std::isfinite(max_width) && position > 0.0F && position + width > max_width) {
       lines_.push_back({});
       lines_.back().boundaries.push_back({offset, 0.0F});
+    }
+    if (matched_object != nullptr) {
+      lines_.back().ascent = std::max(lines_.back().ascent, matched_object->ascent);
+      lines_.back().descent = std::max(lines_.back().descent, matched_object->descent);
+      ++object;
     }
     offset += code_units;
     if (!combining) {
@@ -459,6 +473,16 @@ TestPlatform::StubTextLayout::StubTextLayout(std::string_view text, float max_wi
       lines_.back().boundaries.back().offset = offset;
     }
   }
+  float current_y = 0.0F;
+  for (Line& line : lines_) {
+    const auto resolved = detail::ResolveHalfLeading(
+        line.ascent + line.descent, line.ascent, style.line_height, style.font.Size());
+    line.y = current_y;
+    line.height = resolved.height;
+    line.baseline = current_y + resolved.baseline_offset;
+    current_y += line.height;
+  }
+  total_height_ = current_y;
 }
 
 Size TestPlatform::StubTextLayout::Measure() const {
@@ -466,25 +490,28 @@ Size TestPlatform::StubTextLayout::Measure() const {
   for (const Line& line : lines_) {
     width = std::max(width, line.boundaries.back().x);
   }
-  return {width, static_cast<float>(lines_.size()) * 20.0F};
+  return {width, total_height_};
 }
 
 std::vector<huxerui::TextLineMetrics> TestPlatform::StubTextLayout::LineMetrics() const {
   std::vector<huxerui::TextLineMetrics> result;
+  result.reserve(lines_.size());
   for (const Line& line : lines_) {
-    const float y = static_cast<float>(result.size()) * 20.0F;
     result.push_back({{line.boundaries.front().offset, line.boundaries.back().offset},
-                      {0.0F, y, line.boundaries.back().x, 20.0F},
-                      y + 15.0F});
+                      {0.0F, line.y, line.boundaries.back().x, line.height},
+                      line.baseline});
   }
   return result;
 }
 
 TextPosition TestPlatform::StubTextLayout::HitTest(Point point) const {
-  const std::size_t line_index = std::min(
-      lines_.size() - 1,
-      static_cast<std::size_t>(std::max(0.0F, std::floor(point.y / 20.0F)))
-  );
+  std::size_t line_index = lines_.size() - 1;
+  for (std::size_t index = 0; index < lines_.size(); ++index) {
+    if (point.y < lines_[index].y + lines_[index].height) {
+      line_index = index;
+      break;
+    }
+  }
   const Line& line = lines_[line_index];
   for (std::size_t index = 1; index < line.boundaries.size(); ++index) {
     if (point.x < (line.boundaries[index - 1].x + line.boundaries[index].x) * 0.5F) {
@@ -505,7 +532,8 @@ TextPosition TestPlatform::StubTextLayout::HitTest(Point point) const {
 
 Rect TestPlatform::StubTextLayout::CaretRect(TextOffset offset, huxerui::TextAffinity affinity) const {
   const std::size_t line_index = LineIndex(offset, affinity);
-  return {Position(lines_[line_index], offset), static_cast<float>(line_index) * 20.0F, 1.0F, 20.0F};
+  const Line& line = lines_[line_index];
+  return {Position(line, offset), line.y, 1.0F, line.height};
 }
 
 std::vector<Rect> TestPlatform::StubTextLayout::RangeRects(huxerui::TextRange range) const {
@@ -523,9 +551,9 @@ std::vector<Rect> TestPlatform::StubTextLayout::RangeRects(huxerui::TextRange ra
       const float x = Position(line, start);
       rects.push_back({
           x,
-          static_cast<float>(index) * 20.0F,
+          line.y,
           Position(line, end) - x,
-          20.0F,
+          line.height,
       });
     }
   }
@@ -617,13 +645,23 @@ TextRunMetrics TestPlatform::MeasureRun(
 
 TextLayoutMetrics TestPlatform::MeasureText(
     const huxerui::AttributedText& paragraph,
-    const TextStyle&,
+    const TextStyle& style,
     float max_width,
     const TextLayoutOptions& options
 ) {
   const auto& text = paragraph.PlainText();
   if (max_width <= 0.0F) {
     return {};
+  }
+  if (!paragraph.InlineObjects().empty()) {
+    const StubTextLayout layout(
+        paragraph, style, options.wrap == TextWrap::NoWrap ? std::numeric_limits<float>::infinity() : max_width);
+    Size size = layout.Measure();
+    if (std::isfinite(max_width)) {
+      size.width = std::min(size.width, max_width);
+    }
+    const auto lines = layout.LineMetrics();
+    return {size, lines.front().baseline, lines.back().baseline, lines.size()};
   }
 
   std::vector<std::size_t> hard_lines{0};
@@ -645,20 +683,22 @@ TextLayoutMetrics TestPlatform::MeasureText(
       line_count += static_cast<std::size_t>(std::max(1.0F, std::ceil(width / max_width)));
     }
   }
+  const auto resolved_line = detail::ResolveHalfLeading(20.0F, 15.0F, style.line_height, style.font.Size());
   const float measured_width = std::isfinite(max_width) ? std::min(natural_width, max_width) : natural_width;
-  const Size size{measured_width, static_cast<float>(line_count) * 20.0F};
-  return {size, 15.0F, size.height - 5.0F, line_count};
+  const Size size{measured_width, static_cast<float>(line_count) * resolved_line.height};
+  const float last_baseline = size.height - resolved_line.height + resolved_line.baseline_offset;
+  return {size, resolved_line.baseline_offset, last_baseline, line_count};
 }
 
 std::unique_ptr<huxerui::detail::TextLayoutBackend> TestPlatform::CreatePlatformTextLayout(
     const huxerui::AttributedText& paragraph,
-    const TextStyle&,
+    const TextStyle& style,
     float max_width,
     const TextLayoutOptions& options
 ) {
-  const auto& text = paragraph.PlainText();
   return std::make_unique<StubTextLayout>(
-      text,
+      paragraph,
+      style,
       options.wrap == TextWrap::NoWrap ? std::numeric_limits<float>::infinity() : max_width
   );
 }

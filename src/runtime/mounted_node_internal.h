@@ -472,6 +472,8 @@ struct MountedNode final : public huxerui::ViewNode {
     return NormalizeCornerRadii(bounds, resolved_surface.corner_radii);
   }
 
+  std::optional<TextParagraphGeometry> TextGeometry() const override;
+
   Point LayoutOffset() const noexcept override {
     return layout_offset;
   }

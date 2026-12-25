@@ -267,6 +267,8 @@ export namespace huxerui {
     using huxerui::LayoutPriority;
     using huxerui::LayoutResult;
     using huxerui::Lifecycle;
+    using huxerui::LineHeight;
+    using huxerui::LineHeightKind;
     using huxerui::LinearGradient;
     using huxerui::LocalNotification;
     using huxerui::LocalNotificationCapabilities;
@@ -563,6 +565,7 @@ export namespace huxerui {
     using huxerui::TextMeasurer;
     using huxerui::TextOffset;
     using huxerui::TextOverflow;
+    using huxerui::TextParagraphGeometry;
     using huxerui::TextPosition;
     using huxerui::TextRange;
     using huxerui::TextRole;
@@ -576,6 +579,7 @@ export namespace huxerui {
     using huxerui::TextSelectionSource;
     using huxerui::TextShapingOptions;
     using huxerui::TextSpan;
+    using huxerui::TextSpanBackground;
     using huxerui::TextSpanStyle;
     using huxerui::TextStyle;
     using huxerui::TextStyleRange;

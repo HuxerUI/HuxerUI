@@ -46,8 +46,9 @@ return Column {
 - Logical focus is separate from software-keyboard visibility: under `SoftwareKeyboardPolicy::Manual`, call `UseWindow().ShowKeyboard()` after a successful request.
 - Pass the same `ViewHandle` to [anchored Popup/Menu, Dialog initial focus, or SceneTransition](theme-animation-presentation.md).
 
-## Corner radii and shadows
+## Borders, corner radii, and shadows
 
+- `Border` has constructors and per-edge factories (not an aggregate): `Border(color)` (1dp all sides), `Border(color, width)`, `Border(color, EdgeInsets)`, and `Border::Top` / `Right` / `Bottom` / `Left` / `Horizontal` / `Vertical(color, width = 1.0F)`. Borders paint in the foreground above content and clipped children without insetting layout.
 - `CornerRadius` is a View modifier with constructors (not an aggregate): `CornerRadius(12.0F)`, `CornerRadius(tl, tr, br, bl)`, or `CornerRadius(CornerRadii::Top(16.0F))`.
 - `CornerRadii` is plain geometry used in component styles, not a modifier.
 - Leave `Shadow::offset` at its zero default unless the design calls for a directional shadow.

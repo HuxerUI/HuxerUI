@@ -168,13 +168,27 @@ public:
                   v.offset, v.maximum_offset, v.viewport_extent, v.content_extent);
   }
 
+  SnapshotNode Value(std::string name, const FontFamily& v) {
+    return Fields(std::move(name), {"kind", "name"}, v.Kind(), v.Name());
+  }
+
   SnapshotNode Value(std::string name, const Font& v) {
     return Fields(std::move(name), {"family_kind", "family", "size", "weight", "slant"}, v.FamilyKind(), v.FamilyName(),
                   v.Size(), v.Weight(), v.Slant());
   }
 
+  SnapshotNode Value(std::string name, const LineHeight& v) {
+    return Fields(std::move(name), {"kind", "value"}, v.Kind(), v.Value());
+  }
+
+  SnapshotNode Value(std::string name, const TextSpanBackground& v) {
+    return Fields(std::move(name), {"color", "border_color", "border_width", "corner_radius", "outset"}, v.color,
+                  v.border_color, v.border_width, v.corner_radius, v.outset);
+  }
+
   SnapshotNode Value(std::string name, const TextStyle& v) {
-    return Fields(std::move(name), {"font", "foreground", "decoration"}, v.font, v.foreground, v.decoration);
+    return Fields(std::move(name), {"font", "foreground", "decoration", "line_height"}, v.font, v.foreground,
+                  v.decoration, v.line_height);
   }
 
   SnapshotNode Value(std::string name, const TextShapingOptions& v) {
@@ -194,8 +208,10 @@ public:
       const auto& s = range.style;
       styles.children.push_back(Fields(
           "style",
-          {"range", "font", "font_size", "font_weight", "font_slant", "foreground", "background", "decoration"},
-          range.range, s.font, s.font_size, s.font_weight, s.font_slant, s.foreground, s.background, s.decoration));
+          {"range", "font", "font_family", "font_size", "font_weight", "font_slant", "foreground", "background",
+           "decoration"},
+          range.range, s.font, s.font_family, s.font_size, s.font_weight, s.font_slant, s.foreground, s.background,
+          s.decoration));
     }
     for (const auto& link : v.LinkRanges())
       links.children.push_back(Fields("link", {"range", "target"}, link.range, link.target.ToString()));

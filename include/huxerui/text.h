@@ -24,9 +24,11 @@ class RawResource;
 class UiWindow;
 
 namespace detail {
+struct CachedParagraphLayout;
 class OffscreenRenderer;
 struct InternalAccess;
 struct FontFamilyData;
+struct MountedNode;
 }
 
 /// An offset measured in UTF-16 code units, not UTF-8 bytes or grapheme clusters.
@@ -335,6 +337,66 @@ constexpr bool HasTextDecoration(TextDecoration value, TextDecoration decoration
   return (value & decoration) != TextDecoration::None;
 }
 
+/// Selects how a paragraph resolves its minimum line-box height.
+enum class LineHeightKind : std::uint8_t {
+  /// Uses resolved font ascent, descent, and leading without an additional strut.
+  Normal,
+  /// Enforces a minimum line-box height proportional to the paragraph's base font size.
+  Multiple,
+  /// Enforces an explicit minimum line-box height in logical units.
+  AtLeast,
+};
+
+/// Paragraph line-box height policy; extra vertical space above a line's natural metrics is split as half-leading.
+///
+/// Taller inline spans or inline objects on a line still expand that line's box rather than colliding with adjacent
+/// lines.
+/// @code
+/// const auto readable = LineHeight::Multiple(1.5F);
+/// @endcode
+class LineHeight {
+public:
+  /// Constructs the natural font-driven line height policy.
+  constexpr LineHeight() noexcept = default;
+
+  /// Uses the platform font's natural metrics without an extra minimum strut.
+  static constexpr LineHeight Normal() noexcept { return {}; }
+
+  /// Enforces a minimum line-box height of `base_font.Size() * factor`, distributing extra height as half-leading.
+  /// @param factor Finite, positive multiplier applied to the paragraph's base font size.
+  /// @throws std::invalid_argument If factor is not finite and positive.
+  static LineHeight Multiple(float factor);
+
+  /// Enforces a minimum line-box height in logical units, distributing extra height as half-leading.
+  /// @param height Finite, positive minimum line height in logical units.
+  /// @throws std::invalid_argument If height is not finite and positive.
+  static LineHeight AtLeast(float height);
+
+  /// @return Which rule this line-height policy applies.
+  constexpr LineHeightKind Kind() const noexcept { return kind_; }
+
+  /// @return Whether this policy uses natural font metrics without an extra minimum strut.
+  constexpr bool IsNormal() const noexcept { return kind_ == LineHeightKind::Normal; }
+
+  /// @return The multiplier for Multiple, the logical height for AtLeast, or zero for Normal.
+  constexpr float Value() const noexcept { return value_; }
+
+  /// Resolves the target minimum line-box height for a paragraph's base font size, or zero for Normal.
+  constexpr float TargetHeight(float base_font_size) const noexcept {
+    if (kind_ == LineHeightKind::Multiple) return base_font_size * value_;
+    if (kind_ == LineHeightKind::AtLeast) return value_;
+    return 0.0F;
+  }
+
+  bool operator==(const LineHeight&) const = default;
+
+private:
+  constexpr LineHeight(LineHeightKind kind, float value) noexcept : kind_(kind), value_(value) {}
+
+  LineHeightKind kind_ = LineHeightKind::Normal;
+  float value_ = 0.0F;
+};
+
 /// A complete text style, separate from paragraph alignment, wrapping, and shaping.
 ///
 /// Text::Style() replaces the complete base style; use TextSpanStyle for partial character overrides.
@@ -345,6 +407,8 @@ struct TextStyle {
   Color foreground = Color::Rgb(31, 35, 40);
   /// Underline and strike-through flags.
   TextDecoration decoration = TextDecoration::None;
+  /// Minimum paragraph line-box height policy, ignored by single baseline-positioned run primitives.
+  LineHeight line_height{};
 
   /// @return The text style from ThemeSpec::Default(), not the active composition's inherited Theme.
   static TextStyle Default();
@@ -352,18 +416,48 @@ struct TextStyle {
   bool operator==(const TextStyle&) const = default;
 };
 
+/// Inline background capsule painted behind the visual fragments of a styled text range.
+///
+/// Vertical bounds hug the span's resolved font ascent and descent around each line's baseline rather than the
+/// paragraph's expanded line-height box. Visual outsets expand the painted box without altering glyph advances or line
+/// breaking. Adjacent fragments on the same visual line with equal TextSpanBackground values merge into one box.
+struct TextSpanBackground {
+  /// Fill color painted behind the glyphs.
+  Color color = Color::Transparent();
+  /// Outline color stroked around the painted capsule when border_width is positive.
+  Color border_color = Color::Transparent();
+  /// Outline stroke width in logical units.
+  float border_width = 0.0F;
+  /// Corner radius in logical units, clamped to half of each painted box dimension.
+  float corner_radius = 0.0F;
+  /// Visual-only expansion around the span's typographic ascent and descent box in logical units.
+  EdgeInsets outset{};
+
+  /// Constructs a solid rectangular fill without border, corner radius, or outset.
+  static constexpr TextSpanBackground Solid(Color fill) noexcept { return {.color = fill}; }
+
+  /// Returns whether this background paints a visible fill or outline.
+  constexpr bool IsVisible() const noexcept {
+    return color.alpha > 0.0F || (border_color.alpha > 0.0F && border_width > 0.0F);
+  }
+
+  bool operator==(const TextSpanBackground&) const = default;
+};
+
 /// Character overrides applied after the paragraph's base TextStyle.
-/// A complete font is applied before size, weight, and slant overrides; omitted fields inherit.
+/// A complete font is applied before family, size, weight, and slant overrides; omitted fields inherit.
 ///
 /// Use a partial font property to preserve the paragraph's other font properties, rather than replacing its Font.
-/// Alignment, wrapping, direction, and shaping locale remain paragraph-wide.
+/// Alignment, wrapping, line height, direction, and shaping locale remain paragraph-wide.
 /// @code
 /// const TextSpanStyle emphasis{.font_weight = FontWeight::Bold};
-/// const TextSpanStyle plain{.decoration = TextDecoration::None};
+/// const TextSpanStyle code{.font_family = FontFamily::Monospace()};
 /// @endcode
 struct TextSpanStyle {
   /// Optional complete font replacement, applied before the individual font overrides.
   std::optional<Font> font{};
+  /// Family override that preserves the effective size, weight, and slant.
+  std::optional<FontFamily> font_family{};
   /// Finite, positive logical size; preserves the effective family, weight, and slant.
   std::optional<float> font_size{};
   /// Weight override that preserves the other effective font properties.
@@ -372,8 +466,8 @@ struct TextSpanStyle {
   std::optional<FontSlant> font_slant{};
   /// Text and decoration color override.
   std::optional<Color> foreground{};
-  /// Background behind visual text fragments, without padding; transparent means no visible background.
-  std::optional<Color> background{};
+  /// Inline background fill, rounded capsule, and visual outset behind text fragments.
+  std::optional<TextSpanBackground> background{};
   /// Complete decoration replacement; None clears decorations rather than inheriting them.
   std::optional<TextDecoration> decoration{};
 
@@ -426,13 +520,15 @@ private:
 /// An atomic inline object occupying one U+FFFC in an attributed paragraph.
 struct TextInlineObject {
   /// Paragraph-local UTF-16 offset of the replacement character.
-  TextOffset offset;
+  TextOffset offset = 0;
   /// Positive width in logical units.
-  float width;
+  float width = 0.0F;
   /// Distance above the object's baseline in logical units.
-  float ascent;
+  float ascent = 0.0F;
   /// Distance below the object's baseline in logical units.
-  float descent;
+  float descent = 0.0F;
+  /// Valid UTF-8 substituted when copying across this placeholder; empty omits the U+FFFC placeholder.
+  std::string plain_text{};
 
   bool operator==(const TextInlineObject&) const = default;
 };
@@ -507,6 +603,16 @@ public:
   /// @return An owning UTF-8 substring, or an empty string for a collapsed range.
   /// @throws std::invalid_argument For invalid range boundaries.
   std::string TextInRange(TextRange range) const;
+
+  /// Produces clipboard-ready UTF-8 for a source UTF-16 range, substituting each inline object's plain_text and
+  /// omitting raw U+FFFC object placeholders whose plain_text is empty.
+  /// @param range In-bounds range whose endpoints do not split surrogate pairs.
+  /// @return Resolved UTF-8 text suitable for Copy, or an empty string for a collapsed range.
+  /// @throws std::invalid_argument For invalid range boundaries.
+  std::string CopyText(TextRange range) const;
+
+  /// Produces clipboard-ready UTF-8 for the entire paragraph.
+  std::string CopyText() const { return CopyText({0, Length()}); }
 
   bool operator==(const AttributedText& other) const noexcept;
 
@@ -707,6 +813,8 @@ struct TextLineMetrics {
   Rect bounds;
   /// Distance from the top of the paragraph to the line's baseline, in logical units.
   float baseline = 0.0F;
+
+  bool operator==(const TextLineMetrics&) const = default;
 };
 
 /// An immutable, copyable paragraph layout created by TextMeasurer::CreateTextLayout().
@@ -776,6 +884,56 @@ private:
   friend class UiWindow;
   friend class PaintContext;
   friend class detail::OffscreenRenderer;
+};
+
+/// Node-local paragraph geometry snapshot for a mounted Text View, queried during NodeExtension::PrepareGeometry().
+///
+/// Returned coordinates already include the node's resolved Padding and TextVerticalAlign offset, so rectangles can be
+/// drawn directly in PaintBehindContent() or PaintAboveContent(). Offsets refer to the Text View's original source
+/// AttributedText and map transparently across any active LineLimit or ellipsis truncation.
+class TextParagraphGeometry final {
+public:
+  /// @return Top-left origin of the laid-out paragraph in node-local logical coordinates.
+  Point Origin() const noexcept { return origin_; }
+
+  /// @return Padding-inset content rectangle of the owning Text View in node-local logical coordinates.
+  Rect ContentBounds() const noexcept { return content_bounds_; }
+
+  /// @return Whether an active LineLimit or ellipsis policy truncated or ellipsized the source paragraph.
+  bool IsElided() const noexcept;
+
+  /// @return Visual lines in top-to-bottom order, with bounds and baseline in node-local logical coordinates.
+  /// When elided, line ranges reflect the displayed paragraph; use RangeRects() or InlineObjectRect() for source
+  /// mapping.
+  std::vector<TextLineMetrics> Lines() const;
+
+  /// Resolves node-local visual fragments for a source UTF-16 range, omitting elided portions.
+  /// @throws std::invalid_argument If range is reversed, out of source bounds, or splits a surrogate pair.
+  std::vector<Rect> RangeRects(TextRange range) const;
+
+  /// Resolves the node-local drawing rectangle for an annotated TextInlineObject at a source UTF-16 offset.
+  /// @return The object's node-local box, or std::nullopt if offset is unannotated or elided by overflow truncation.
+  /// @throws std::invalid_argument If offset is out of source bounds or splits a surrogate pair.
+  std::optional<Rect> InlineObjectRect(TextOffset offset) const;
+
+  /// Finds the source insertion position nearest a node-local point.
+  /// @throws std::invalid_argument If either coordinate is non-finite.
+  TextPosition HitTest(Point local_point) const;
+
+  /// Resolves the node-local visual caret rectangle for a source UTF-16 position.
+  /// @throws std::invalid_argument If position.offset is out of source bounds or splits a surrogate pair.
+  Rect CaretRect(TextPosition position) const;
+
+private:
+  TextParagraphGeometry(std::shared_ptr<const detail::CachedParagraphLayout> layout, Rect content_bounds, Point origin)
+      : layout_(std::move(layout)), content_bounds_(content_bounds), origin_(origin) {}
+
+  std::shared_ptr<const detail::CachedParagraphLayout> layout_;
+  Rect content_bounds_;
+  Point origin_;
+
+  friend struct detail::InternalAccess;
+  friend struct detail::MountedNode;
 };
 
 /// Identifies a link requested by pointer, keyboard, or accessibility activation.

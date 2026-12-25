@@ -125,7 +125,7 @@ View App() {
                   colors.surface_container_highest)
         .Controller(Axis::Horizontal, horizontal)
         .Controller(Axis::Vertical, vertical)
-        .With(Grow(1.0F), ScrollBar(), Border{.color = colors.outline}, CornerRadius(8.0F)),
+        .With(Grow(1.0F), ScrollBar(), Border(colors.outline), CornerRadius(8.0F)),
   }.With(Padding(12.0F), Spacing(8.0F));
 }
 

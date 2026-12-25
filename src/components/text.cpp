@@ -385,6 +385,25 @@ std::shared_ptr<detail::ViewSpec> MakeTextSpec(detail::ViewText value, TextRole 
   return spec;
 }
 
+struct TextLineHeightProperty {
+  static const detail::ModifierDescriptor& Descriptor() {
+    static const detail::ModifierDescriptor descriptor{
+        [](detail::ViewSpec& spec,
+           detail::ModifierSpec& modifier,
+           const std::shared_ptr<const Environment>&,
+           detail::AppResources&) {
+          spec.properties.text_style.line_height =
+              static_cast<const TextLineHeightProperty*>(modifier.value.get())->value;
+        },
+        nullptr,
+        nullptr,
+    };
+    return descriptor;
+  }
+
+  LineHeight value;
+};
+
 } // namespace
 
 Text::Text(StringVariant value, TextRole role) : View(MakeTextSpec(std::move(value), role)) {}
@@ -392,6 +411,11 @@ Text::Text(AttributedText value, TextRole role) : View(MakeTextSpec(std::move(va
 
 Text Text::Style(TextStyle style) && {
   SetTextStyle(std::move(style));
+  return std::move(*this);
+}
+
+Text Text::LineHeight(huxerui::LineHeight height) && {
+  AddModifier(detail::MakeModifierSpec(TextLineHeightProperty{height}));
   return std::move(*this);
 }
 

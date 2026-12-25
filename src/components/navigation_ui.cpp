@@ -485,8 +485,8 @@ public:
       context.DrawShadow(pill, s.color, s.offset, s.blur_radius, s.spread, radii);
     }
     context.DrawRect(pill, indicator_color_, radii);
-    if (indicator_border_.has_value() && indicator_border_->width > 0.0F && indicator_border_->color.alpha > 0.0F) {
-      context.DrawBorder(pill, indicator_border_->color, StrokeStyle{.width = indicator_border_->width}, radii);
+    if (indicator_border_.has_value()) {
+      detail::PaintSurfaceBorder(context, pill, *indicator_border_, radii);
     }
     if (axis_ == Axis::Vertical && indicator_accent_bar_ && pill.height >= 12.0F &&
         detail::BrushIsVisible(*indicator_accent_bar_)) {

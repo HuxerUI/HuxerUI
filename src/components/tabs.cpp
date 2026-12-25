@@ -322,10 +322,8 @@ public:
       context.DrawShadow(pill, s.color, s.offset, s.blur_radius, s.spread, radii);
     }
     context.DrawRect(pill, indicator_fill, radii);
-    if (style_.indicator_border.has_value() && style_.indicator_border->width > 0.0F &&
-        style_.indicator_border->color.alpha > 0.0F) {
-      context.DrawBorder(pill, style_.indicator_border->color, StrokeStyle{.width = style_.indicator_border->width},
-                         radii);
+    if (style_.indicator_border.has_value()) {
+      detail::PaintSurfaceBorder(context, pill, *style_.indicator_border, radii);
     }
   }
 

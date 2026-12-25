@@ -16,6 +16,7 @@
 
 namespace huxerui {
 
+class TextParagraphGeometry;
 struct WindowTitleBarMetrics;
 
 /// Distributes children and remaining space along a layout's main axis.
@@ -236,6 +237,12 @@ public:
 
   /// Returns the current outer surface radii fitted to Bounds(), including size-dependent corners.
   virtual CornerRadii ResolvedCornerRadii() const noexcept = 0;
+
+  /// Returns resolved node-local paragraph geometry when this node is a laid-out Text View, or std::nullopt.
+  ///
+  /// Query during NodeExtension::PrepareGeometry() after layout has settled to inspect visual lines, source-mapped
+  /// range fragments, or TextInlineObject slots without duplicating paragraph shaping.
+  virtual std::optional<TextParagraphGeometry> TextGeometry() const;
 
   /// Returns the node's layout origin in its parent's local DIPs, before presentation transforms.
   virtual Point LayoutOffset() const noexcept = 0;

@@ -25,6 +25,7 @@ public:
   std::unique_ptr<detail::TextLayoutBackend> CreatePlatformTextLayout(
       const AttributedText& text, const TextStyle& style, float width, const TextLayoutOptions& options) override {
     ++layouts;
+    last_layout_width = width;
     return TestPlatform::CreatePlatformTextLayout(text, style, width, options);
   }
 
@@ -35,6 +36,7 @@ public:
   }
   int measurements = 0;
   int layouts = 0;
+  float last_layout_width = 0.0F;
 };
 
 class ChangingTextPlatform final : public TestPlatform {
@@ -691,6 +693,303 @@ TEST_CASE("TextFontChangesRefreshObservationSelectionAndTextFieldWithoutResettin
 #endif
   REQUIRE(window.HandleKeyEvent({.type = KeyEventType::Down, .key = Key::ArrowRight}));
   REQUIRE(value.Get().selection.active == editing.selection.active + 1);
+}
+
+namespace {
+
+struct TextGeometryProbe {
+  struct Snapshot {
+    std::optional<Point> origin;
+    std::optional<Rect> content_bounds;
+    bool elided = false;
+    std::vector<TextLineMetrics> lines;
+    std::optional<Rect> first_object;
+    std::optional<Rect> second_object;
+    std::vector<Rect> prefix_rects;
+    std::vector<Rect> suffix_rects;
+    TextPosition hit{};
+    Rect caret{};
+  };
+
+  struct Extension;
+
+  std::shared_ptr<Snapshot> snapshot;
+  TextOffset first_offset = 0;
+  TextOffset second_offset = 0;
+  TextRange prefix_range{};
+  TextRange suffix_range{};
+  Point hit_point{};
+
+  bool operator==(const TextGeometryProbe&) const = default;
+};
+
+struct TextGeometryProbe::Extension final : NodeExtension {
+  Extension(ViewNode&, const TextGeometryProbe& spec) : spec_(spec) {}
+
+  void Update(ViewNode&, const TextGeometryProbe& spec) { spec_ = spec; }
+
+  PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
+    auto geometry = node.TextGeometry();
+    if (!spec_.snapshot) {
+      return PaintInvalidation::None;
+    }
+    if (!geometry) {
+      *spec_.snapshot = {};
+      return PaintInvalidation::None;
+    }
+    spec_.snapshot->origin = geometry->Origin();
+    spec_.snapshot->content_bounds = geometry->ContentBounds();
+    spec_.snapshot->elided = geometry->IsElided();
+    spec_.snapshot->lines = geometry->Lines();
+    spec_.snapshot->first_object = geometry->InlineObjectRect(spec_.first_offset);
+    if (spec_.second_offset > 0) {
+      spec_.snapshot->second_object = geometry->InlineObjectRect(spec_.second_offset);
+    }
+    if (!spec_.prefix_range.IsCollapsed()) {
+      spec_.snapshot->prefix_rects = geometry->RangeRects(spec_.prefix_range);
+    }
+    if (!spec_.suffix_range.IsCollapsed()) {
+      spec_.snapshot->suffix_rects = geometry->RangeRects(spec_.suffix_range);
+    }
+    spec_.snapshot->hit = geometry->HitTest(spec_.hit_point);
+    spec_.snapshot->caret = geometry->CaretRect({spec_.first_offset, TextAffinity::Downstream});
+    return PaintInvalidation::Content;
+  }
+
+  void PaintAboveContent(const ViewNode&, PaintContext& paint) const override {
+    if (spec_.snapshot && spec_.snapshot->first_object) {
+      paint.DrawRect(*spec_.snapshot->first_object, Color::Rgb(30, 140, 240));
+    }
+  }
+
+private:
+  TextGeometryProbe spec_;
+};
+
+} // namespace
+
+TEST_CASE("TextLineHeightHalfLeadingUpdatesMeasurementAndRecomposition") {
+  ParagraphPlatform platform;
+  State<LineHeight> line_height;
+  metric_root = [&]() -> View {
+    auto state = UseState(LineHeight::Normal());
+    line_height = state;
+    return Stack {
+      Text("one\ntwo")
+          .Style(TextStyle{Font::System(16.0F), Color::Black(), TextDecoration::None, LineHeight::AtLeast(24.0F)})
+          .LineHeight(state.Get()),
+    }.With(Align(HorizontalAlignment::Start, VerticalAlignment::Start));
+  };
+  UiWindow window(MetricApp, platform);
+  window.SetWindowMetrics({.viewport = {240.0F, 160.0F}});
+
+  TextLayout empty_layout = platform.CreateTextLayout(
+      AttributedText{},
+      TextStyle{Font::System(16.0F), Color::Black(), TextDecoration::None, LineHeight::Multiple(2.0F)},
+      120.0F
+  );
+  REQUIRE(empty_layout.Lines().size() == 1);
+  REQUIRE(empty_layout.Lines()[0].bounds.height == Catch::Approx(32.0F));
+  REQUIRE(empty_layout.Lines()[0].baseline == Catch::Approx(21.0F));
+
+  const auto& initial = window.BuildFrame();
+  const auto* initial_cmd = FindText(initial, "one\ntwo");
+  REQUIRE(initial_cmd != nullptr);
+  // Explicit .LineHeight(Normal()) after .Style(...) overrides the style's AtLeast(24.0F).
+  REQUIRE(initial_cmd->rect.height == Catch::Approx(40.0F));
+
+  line_height = LineHeight::Multiple(2.0F);
+  const auto& expanded = window.BuildFrame();
+  const auto* expanded_cmd = FindText(expanded, "one\ntwo");
+  REQUIRE(expanded_cmd != nullptr);
+  REQUIRE(expanded_cmd->style.line_height == LineHeight::Multiple(2.0F));
+  REQUIRE(expanded_cmd->rect.height == Catch::Approx(64.0F));
+}
+
+TEST_CASE("ViewNodeTextGeometryResolvesPaddedAlignedInlineObjectsAndElision") {
+  TestPlatform platform;
+  auto full_snapshot = std::make_shared<TextGeometryProbe::Snapshot>();
+  auto elided_snapshot = std::make_shared<TextGeometryProbe::Snapshot>();
+  auto box_snapshot = std::make_shared<TextGeometryProbe::Snapshot>();
+
+  const auto rich = AttributedText("ab\uFFFCcd\nef")
+      .WithInlineObjects({{.offset = 2, .width = 24.0F, .ascent = 18.0F, .descent = 6.0F, .plain_text = "x"}});
+  const auto middle_elided = AttributedText("\uFFFCabcdefghij\uFFFCklmn\uFFFC")
+      .WithInlineObjects({
+          {.offset = 0, .width = 16.0F, .ascent = 14.0F, .descent = 4.0F},
+          {.offset = 11, .width = 16.0F, .ascent = 14.0F, .descent = 4.0F},
+          {.offset = 16, .width = 16.0F, .ascent = 14.0F, .descent = 4.0F},
+      });
+
+  metric_root = [&]() -> View {
+    return Column {
+      Text(rich)
+          .Style(TextStyle{Font::System(16.0F), Color::Black()})
+          .LineHeight(LineHeight::AtLeast(28.0F))
+          .VerticalAlign(TextVerticalAlign::Center)
+          .With(
+              Padding(EdgeInsets::Symmetric(10.0F, 6.0F)),
+              Frame{.width = 140.0F, .height = 100.0F},
+              TextGeometryProbe{
+                  .snapshot = full_snapshot,
+                  .first_offset = 2,
+                  .prefix_range = {0, 2},
+                  .suffix_range = {6, 8},
+                  .hit_point = {50.0F, 30.0F},
+              }
+          ),
+      Text(middle_elided)
+          .LineLimit(1)
+          .Overflow(TextOverflow::MiddleEllipsis)
+          .With(
+              Frame{.width = 90.0F},
+              TextGeometryProbe{
+                  .snapshot = elided_snapshot,
+                  .first_offset = 0,
+                  .second_offset = 11,
+                  .prefix_range = {0, 2},
+                  .suffix_range = {15, 17},
+                  .hit_point = {4.0F, 10.0F},
+              }
+          ),
+      Column {}.With(
+          Frame{.width = 40.0F, .height = 20.0F},
+          TextGeometryProbe{.snapshot = box_snapshot}
+      ),
+    };
+  };
+
+  UiWindow window(MetricApp, platform);
+  window.SetWindowMetrics({.viewport = {240.0F, 260.0F}});
+  const auto& scene = window.BuildFrame();
+
+  // Non-Text nodes report no paragraph geometry.
+  REQUIRE_FALSE(box_snapshot->origin.has_value());
+
+  // Full paragraph includes Padding(10, 6) and vertical centering inside height 100 (content height 88, 2 * 28 = 56).
+  REQUIRE(full_snapshot->content_bounds == Rect{10.0F, 6.0F, 120.0F, 88.0F});
+  REQUIRE(full_snapshot->origin == Point{10.0F, 22.0F});
+  REQUIRE_FALSE(full_snapshot->elided);
+  REQUIRE(full_snapshot->lines.size() == 2);
+  // Hard break '\n' at offset 5 is stripped from line 0's range.
+  CHECK(full_snapshot->lines[0].range == TextRange{0, 5});
+  CHECK(full_snapshot->lines[1].range == TextRange{6, 8});
+  CHECK(full_snapshot->lines[0].bounds.y == Catch::Approx(22.0F));
+  CHECK(full_snapshot->lines[0].bounds.height == Catch::Approx(28.0F));
+  REQUIRE(full_snapshot->first_object.has_value());
+  CHECK(full_snapshot->first_object->x == Catch::Approx(30.0F));
+  CHECK(full_snapshot->first_object->width == Catch::Approx(24.0F));
+  CHECK(full_snapshot->first_object->height == Catch::Approx(24.0F));
+  CHECK(full_snapshot->first_object->y + 18.0F == Catch::Approx(full_snapshot->lines[0].baseline));
+  CHECK(full_snapshot->caret.x == Catch::Approx(30.0F));
+  // Node-local x=50 falls in the trailing half [42, 54) of the 24dp inline object at offset 2.
+  CHECK(full_snapshot->hit == TextPosition{3, TextAffinity::Upstream});
+  REQUIRE(full_snapshot->prefix_rects.size() == 1);
+  CHECK(full_snapshot->prefix_rects[0].x == Catch::Approx(10.0F));
+  CHECK(full_snapshot->prefix_rects[0].width == Catch::Approx(20.0F));
+  REQUIRE(full_snapshot->suffix_rects.size() == 1);
+  CHECK(full_snapshot->suffix_rects[0].y == Catch::Approx(50.0F));
+  // PaintAboveContent drew the inline object rectangle from PrepareGeometry.
+  CHECK(FindRectWithColor(scene, Color::Rgb(30, 140, 240)) != nullptr);
+
+  // Middle-ellipsized paragraph retains prefix object (0) and suffix range, while eliding middle object (11).
+  REQUIRE(elided_snapshot->elided);
+  REQUIRE(elided_snapshot->first_object.has_value());
+  CHECK(elided_snapshot->first_object->width == Catch::Approx(16.0F));
+  CHECK(elided_snapshot->hit == TextPosition{0, TextAffinity::Downstream});
+  CHECK_FALSE(elided_snapshot->second_object.has_value());
+  CHECK_FALSE(elided_snapshot->prefix_rects.empty());
+  CHECK_FALSE(elided_snapshot->suffix_rects.empty());
+}
+
+TEST_CASE("PlainTextCachedParagraphLayoutPreservesAlignmentAndDropsWhenStale") {
+  ParagraphPlatform platform;
+  auto snapshot = std::make_shared<TextGeometryProbe::Snapshot>();
+  State<bool> probe_attached;
+  State<std::string> content;
+  State<Color> color;
+  State<float> box_width;
+
+  metric_root = [&]() -> View {
+    auto attached = UseState(true);
+    auto text_state = UseState(std::string("alpha"));
+    auto color_state = UseState(Color::Black());
+    auto width_state = UseState(120.0F);
+    probe_attached = attached;
+    content = text_state;
+    color = color_state;
+    box_width = width_state;
+
+    View label = Text(text_state.Get())
+                     .Align(TextAlign::Center)
+                     .Style(TextStyle{Font::System(16.0F), color_state.Get()})
+                     .With(Frame{.width = width_state.Get()});
+    if (attached.Get()) {
+      label = std::move(label).With(TextGeometryProbe{.snapshot = snapshot});
+    }
+    return Column {
+      std::move(label),
+    };
+  };
+
+  UiWindow window(MetricApp, platform);
+  window.SetWindowMetrics({.viewport = {240.0F, 120.0F}});
+
+  const Color accent = Color::Rgb(220, 40, 40);
+  const auto find_node_text = [](const auto& self, const RenderNode& node, std::string_view expected)
+      -> std::pair<const DrawTextCommand*, const detail::TextLayoutBackend*> {
+    for (const auto& command : node.content.Commands()) {
+      if (const auto* text = std::get_if<DrawTextCommand>(&command); text && text->text.PlainText() == expected) {
+        return {text, detail::InternalAccess::TextLayoutForPaint(node.content, command)};
+      }
+    }
+    for (const auto* child : node.children) {
+      if (const auto found = self(self, *child, expected); found.first != nullptr) {
+        return found;
+      }
+    }
+    return {nullptr, nullptr};
+  };
+
+  // Frame 1: TextGeometryProbe populates cached_paragraph_layout on a plain Text node (no LineLimit / Overflow).
+  const auto& first = window.BuildCommit().render_frame;
+  const auto [first_cmd, first_layout] = find_node_text(find_node_text, *first.scene.root, "alpha");
+  REQUIRE(first_cmd != nullptr);
+  CHECK(first_cmd->rect.width == Catch::Approx(120.0F));
+  REQUIRE(first_layout != nullptr);
+  CHECK(platform.layouts == 1);
+  CHECK(platform.last_layout_width == Catch::Approx(120.0F));
+
+  // Frame 2: Detach probe and recolor only; repaint must keep the 120dp alignment width instead of shrinking to 50dp.
+  probe_attached = false;
+  color = accent;
+  const auto& recolored = window.BuildCommit().render_frame;
+  const auto [recolored_cmd, recolored_layout] = find_node_text(find_node_text, *recolored.scene.root, "alpha");
+  REQUIRE(recolored_cmd != nullptr);
+  CHECK(recolored_cmd->style.foreground == accent);
+  CHECK(recolored_cmd->rect.width == Catch::Approx(120.0F));
+  REQUIRE(recolored_layout != nullptr);
+  CHECK(recolored_layout != first_layout);
+  CHECK(platform.layouts == 2);
+  CHECK(platform.last_layout_width == Catch::Approx(120.0F));
+
+  // Frame 3: Resize width without probe; stale 120dp cached_paragraph_layout must drop instead of replaying at 120dp.
+  box_width = 200.0F;
+  const auto& resized = window.BuildCommit().render_frame;
+  const auto [resized_cmd, resized_layout] = find_node_text(find_node_text, *resized.scene.root, "alpha");
+  REQUIRE(resized_cmd != nullptr);
+  CHECK(resized_cmd->rect.width == Catch::Approx(200.0F));
+  CHECK(resized_layout == nullptr);
+
+  // Frame 4 & 5: Re-attach probe, then detach probe while changing text content; stale text must never be replayed.
+  probe_attached = true;
+  (void)window.BuildCommit();
+  probe_attached = false;
+  content = "alpha beta";
+  const auto& updated = window.BuildCommit().render_frame;
+  const auto [updated_cmd, updated_layout] = find_node_text(find_node_text, *updated.scene.root, "alpha beta");
+  CHECK(updated_cmd != nullptr);
+  CHECK(updated_layout == nullptr);
 }
 
 #if defined(__EMSCRIPTEN__) || (defined(__linux__) && !defined(__ANDROID__))

@@ -321,7 +321,22 @@ void ApplyCss(TextSpanStyle& style, std::string_view properties) {
     const auto value = Lower(Trim(property.substr(colon + 1)));
     if (name == "color" || name == "background-color") {
       if (auto color = CssColor(value)) {
-        (name == "color" ? style.foreground : style.background) = *color;
+        if (name == "color") {
+          style.foreground = *color;
+        } else {
+          style.background = TextSpanBackground{*color};
+        }
+      }
+    } else if (name == "font-family") {
+      auto family = Trim(value);
+      if (family.size() >= 2 && ((family.front() == '"' && family.back() == '"') ||
+                                 (family.front() == '\'' && family.back() == '\''))) {
+        family = Trim(family.substr(1, family.size() - 2));
+      }
+      if (family == "monospace" || family.starts_with("monospace,")) {
+        style.font_family = FontFamily::Monospace();
+      } else if (family == "system-ui" || family == "sans-serif") {
+        style.font_family = FontFamily::System();
       }
     } else if (name == "font-weight") {
       int weight = 0;
@@ -388,8 +403,15 @@ std::string InlineCss(const TextSpanStyle& style) {
     const auto slant = style.font_slant.value_or(style.font ? style.font->Slant() : FontSlant::Normal);
     css += slant == FontSlant::Italic ? "font-style:italic;" : "font-style:normal;";
   }
+  if (const auto* family = style.font_family ? &*style.font_family : (style.font ? &style.font->Family() : nullptr)) {
+    if (family->Kind() == FontFamilyKind::Monospace) {
+      css += "font-family:monospace;";
+    }
+  }
   if (style.foreground) css += "color:" + CssColorValue(*style.foreground) + ";";
-  if (style.background) css += "background-color:" + CssColorValue(*style.background) + ";";
+  if (style.background && style.background->color.alpha > 0.0F) {
+    css += "background-color:" + CssColorValue(style.background->color) + ";";
+  }
   if (style.decoration) {
     css += "text-decoration:";
     if (*style.decoration == TextDecoration::None) css += "none";

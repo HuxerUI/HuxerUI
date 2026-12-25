@@ -226,7 +226,8 @@ struct ViewProperties {
   // New property fields must participate in every projection whose stage reads them.
   bool LayoutEquals(const ViewProperties& other) const {
     return padding == other.padding && safe_area_padding == other.safe_area_padding && frame == other.frame &&
-           text_style.font == other.text_style.font && text_layout_options == other.text_layout_options &&
+           text_style.font == other.text_style.font && text_style.line_height == other.text_style.line_height &&
+           text_layout_options == other.text_layout_options &&
            text_line_limit == other.text_line_limit && text_overflow == other.text_overflow &&
            spacing == other.spacing && main_axis_alignment == other.main_axis_alignment &&
            cross_axis_alignment == other.cross_axis_alignment && horizontal_alignment == other.horizontal_alignment &&
