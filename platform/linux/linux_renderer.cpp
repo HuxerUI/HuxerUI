@@ -2243,7 +2243,7 @@ private:
                 if (bg.color.alpha > 0.0F) {
                   SetSourceColor(context_, bg.color);
                   cairo_new_path(context_);
-                  AddRoundedRect(context_, box, CornerRadii::Uniform(radius));
+                  AddRoundedRect(context_, box, CornerRadii{radius});
                   cairo_fill(context_);
                 }
                 if (bg.border_color.alpha > 0.0F && bg.border_width > 0.0F) {
@@ -2260,7 +2260,7 @@ private:
                   cairo_set_line_width(context_, stroke);
                   cairo_set_dash(context_, nullptr, 0, 0.0);
                   cairo_new_path(context_);
-                  AddRoundedRect(context_, stroke_box, CornerRadii::Uniform(stroke_radius));
+                  AddRoundedRect(context_, stroke_box, CornerRadii{stroke_radius});
                   cairo_stroke(context_);
                 }
               }
