@@ -89,6 +89,7 @@ function(huxerui_configure_platform_app target_name install_component)
     huxerui_add_windows_installer(${target_name}_installer
             SOURCES
                 ${HUXERUI_WINDOWS_INSTALLER_SOURCES}
+                "${HUXERUI_WINDOWS_MANIFEST}"
                 "${HUXERUI_WINDOWS_RESOURCE}"
             RESOURCES
                 "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/package/resources"

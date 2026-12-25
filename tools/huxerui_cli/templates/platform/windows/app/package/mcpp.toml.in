@@ -16,3 +16,6 @@ windows_entry = "wWinMain"
 [build]
 sources = []
 defines = ["UNICODE", "_UNICODE", "NOMINMAX", "WIN32_LEAN_AND_MEAN"]
+
+[resources]
+icon = "app.ico"

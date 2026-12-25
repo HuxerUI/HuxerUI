@@ -36,3 +36,27 @@ target_compile_definitions(huxerui_windows_tests PRIVATE
 if (HUXERUI_WINDOWS_7_COMPAT)
     target_compile_definitions(huxerui_windows_tests PRIVATE HUXERUI_WINDOWS_7_COMPAT=1)
 endif ()
+
+# Compile the shipped Windows installer UI template through hrc and hcg so public API regressions fail the test build.
+add_library(huxerui_windows_installer_template_check OBJECT
+        "${HUXERUI_PROJECT_DIR}/tools/huxerui_cli/templates/platform/windows/app/package/src/app.cpp"
+        "${HUXERUI_PROJECT_DIR}/tools/huxerui_cli/templates/platform/windows/app/package/src/main.cpp"
+)
+target_compile_features(huxerui_windows_installer_template_check PRIVATE cxx_std_20)
+target_compile_options(huxerui_windows_installer_template_check PRIVATE
+        "$<$<CXX_COMPILER_ID:MSVC>:/W4;/permissive-;/utf-8>"
+        "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall;-Wextra;-Wpedantic>"
+)
+target_compile_definitions(huxerui_windows_installer_template_check PRIVATE
+        UNICODE
+        _UNICODE
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+)
+target_link_libraries(huxerui_windows_installer_template_check PRIVATE ${HUXERUI_TEST_LIBRARY})
+huxerui_add_resources(huxerui_windows_installer_template_check
+        ROOT "${HUXERUI_PROJECT_DIR}/tools/huxerui_cli/templates/platform/windows/app/package/resources"
+        NAMESPACE "installer"
+)
+huxerui_enable_codegen(huxerui_windows_installer_template_check)
+add_dependencies(huxerui_windows_tests huxerui_windows_installer_template_check)

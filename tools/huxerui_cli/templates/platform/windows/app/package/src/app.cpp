@@ -45,7 +45,7 @@ View InstallerBadge(const ThemeSpec& theme) {
   }).With(
       Frame{.width = 44.0F, .height = 44.0F},
       Background(tile),
-      Border{.color = ring},
+      Border(ring),
       CornerRadius(12.0F)
   );
 }
@@ -219,13 +219,13 @@ View InstallerContent() {
   } else if (status.phase == InstallerPhase::Ready &&
              (status.product == InstallerProductState::Absent || status.product == InstallerProductState::Present)) {
     const bool is_update = status.product == InstallerProductState::Present;
-    const TextEditingValue destination_value = destination.Get().value_or(
+    const TextEditingValue destination_value = destination->value_or(
         TextEditingValue::FromText(InstallPathText(status.default_destination))
     );
     const std::optional<std::filesystem::path> destination_path = ParseInstallPath(destination_value.text);
     const std::filesystem::path browse_initial = destination_path.value_or(status.default_destination);
     const bool create_desktop_shortcut =
-        desktop_shortcut.Get().value_or(status.default_create_desktop_shortcut);
+        desktop_shortcut->value_or(status.default_create_desktop_shortcut);
     eyebrow = is_update ? installer_strings::update_stage : installer_strings::installation;
     heading = is_update ? installer_strings::ready_to_update : installer_strings::ready_to_install;
     details.push_back(

@@ -1212,8 +1212,10 @@ inline bool plan_windows_installer(mcpp::dist::wix::options& installer, const st
 
     // Resolve the installer's SDK from the application graph, including registry and local path dependencies.
     const fs::path build = shell / "build.mcpp";
+    const fs::path icon = shell.parent_path() / "app.ico";
     mcpp::rerun_if_changed(manifest.string().c_str());
     mcpp::rerun_if_changed(build.string().c_str());
+    mcpp::rerun_if_changed(icon.string().c_str());
     std::string error;
     const auto dependency = detail::json_escape(fs::weakly_canonical(sdk_root()).generic_string());
     const auto package = sources::render_at_tokens(detail::read_text(manifest),
@@ -1224,6 +1226,13 @@ inline bool plan_windows_installer(mcpp::dist::wix::options& installer, const st
     }
     detail::write_if_changed(project / "mcpp.toml", package);
     detail::write_if_changed(project / "build.mcpp", detail::read_text(build));
+    if (fs::is_regular_file(icon)) {
+        detail::write_if_changed(project / "app.ico", detail::read_text(icon));
+        mcpp::rerun_if_changed((project / "app.ico").string().c_str());
+    } else if (package.find("icon = \"app.ico\"") != std::string::npos) {
+        std::cerr << "HuxerUI Windows setup is missing " << icon << "\n";
+        return false;
+    }
     mcpp::rerun_if_changed((project / "mcpp.toml").string().c_str());
     mcpp::rerun_if_changed((project / "build.mcpp").string().c_str());
     return mcpp::dist::wix::generate(installer);

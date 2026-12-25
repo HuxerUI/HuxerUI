@@ -43,10 +43,19 @@ TEST_CASE("HuxerUICliCreatesWindowsPlatformShell") {
   REQUIRE(installer_app.find("InstallerPromptChoice::TryAgain") != std::string::npos);
   REQUIRE(installer_app.find("\"Ready to install\"") == std::string::npos);
   REQUIRE(installer_app.find("TextFieldVariant::Outlined") != std::string::npos);
+  REQUIRE(installer_app.find("Border(ring)") != std::string::npos);
+  REQUIRE(installer_app.find(".Get()") == std::string::npos);
+  const std::string windows_cmake = Read(project / "platform/windows/huxerui.cmake");
+  const std::size_t installer_block = windows_cmake.find("huxerui_add_windows_installer(");
+  REQUIRE(installer_block != std::string::npos);
+  REQUIRE(windows_cmake.find("\"${HUXERUI_WINDOWS_MANIFEST}\"", installer_block) != std::string::npos);
+  REQUIRE(windows_cmake.find("\"${HUXERUI_WINDOWS_RESOURCE}\"", installer_block) != std::string::npos);
   const std::string default_installer_strings = Read(installer_resources / "strings/common.properties");
   REQUIRE(default_installer_strings.find("ready_to_install = Ready to install") != std::string::npos);
   REQUIRE(default_installer_strings.find("application_setup = APPLICATION SETUP") != std::string::npos);
   REQUIRE(default_installer_strings.find("files_in_use = Close applications") != std::string::npos);
+  REQUIRE(default_installer_strings.find("guided_setup") == std::string::npos);
+  REQUIRE(default_installer_strings.find("platform_windows") == std::string::npos);
   const std::string installer_bundle = Read(project / "platform/windows/package/Bundle.wxs.in");
   REQUIRE(installer_bundle.find("IconSourceFile=\"!(bindpath.Project)\\app.ico\"") != std::string::npos);
   REQUIRE(installer_bundle.find("Name=\"InstallFolder\" Type=\"formatted\"") != std::string::npos);
@@ -80,6 +89,7 @@ TEST_CASE("HuxerUICliAddsTheSameWindowsInstallerToNewAndExistingMcppApps") {
     REQUIRE(bundle.find("!(bindpath.Installer)\\sample_app-Installer.exe") != std::string::npos);
     REQUIRE(Read(package / "Package.wxs.in").find("[INSTALLFOLDER]sample_app.exe") != std::string::npos);
     REQUIRE(manifest.find("features = [\"windows-installer\"]") != std::string::npos);
+    REQUIRE(manifest.find("icon = \"app.ico\"") != std::string::npos);
     REQUIRE(Read(project / "mcpp.toml").find("windows-installer") == std::string::npos);
   }
 }
