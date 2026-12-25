@@ -719,38 +719,10 @@ std::string CssFont(const Font& font) {
     WebFontOwners().insert_or_assign(face->identity, face);
     const auto name = "huxerui_font_" + std::to_string(face->identity);
     if (PrepareWebFont(name.c_str(), face->bytes.data(), face->bytes.size())) {
-      // Each alias already selects one face; neutral CSS descriptors avoid synthetic weight or slant.
-      return "normal 400 " + std::to_string(font.Size()) + "px \"" + name + "\"";
+      return FormatWebCssFont(font, name);
     }
   }
-  std::string family;
-  switch (font.FamilyKind()) {
-  case FontFamilyKind::Custom:
-  case FontFamilyKind::System:
-    family = "system-ui, sans-serif";
-    break;
-  case FontFamilyKind::Monospace:
-    family = "ui-monospace, monospace";
-    break;
-  case FontFamilyKind::Named:
-    family.reserve(font.FamilyName().size() + 2);
-    family.push_back('"');
-    for (const char value : font.FamilyName()) {
-      if (value == '"' || value == '\\') {
-        family.push_back('\\');
-      }
-      family.push_back(value);
-    }
-    family.push_back('"');
-    break;
-  }
-
-  std::ostringstream result;
-  if (font.Slant() == FontSlant::Italic) {
-    result << "italic ";
-  }
-  result << static_cast<unsigned int>(font.Weight()) << ' ' << font.Size() << "px " << family;
-  return result.str();
+  return FormatWebCssFont(font);
 }
 
 const char* CssDirection(TextDirection direction) noexcept {
