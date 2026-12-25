@@ -126,6 +126,7 @@ Visual Studio Code, CLion, Android Studio용 공식 플러그인은 [IDE-Plugins
 | [Lib-Diagram](https://github.com/HuxerUI/Lib-Diagram) | Mermaid와 PlantUML 다이어그램을 네이티브로 렌더링하고 SVG, PNG, JPEG 형식으로 내보냅니다 |
 | [Lib-Formula](https://github.com/HuxerUI/Lib-Formula) | TeX/LaTeX 수식을 파싱하고 OpenType MATH 메트릭으로 네이티브 벡터 수식을 렌더링합니다 |
 | [Lib-Icons](https://github.com/HuxerUI/Lib-Icons) | 링크 타임 데드 스트리핑과 테마 통합을 지원하는 Lucide 벡터 아이콘 라이브러리를 제공합니다 |
+| [Lib-IDE](https://github.com/HuxerUI/Lib-IDE) | 도킹 패널, 가상 파일 시스템, 언어·프로젝트 확장 포인트, DAP 디버깅 및 플러그인 호스팅을 갖춘 크로스 플랫폼 IDE 워크벤치를 제공합니다 |
 | [Lib-Markdown](https://github.com/HuxerUI/Lib-Markdown) | GFM 확장을 포함한 CommonMark를 파싱하고 테마가 적용된 Markdown 뷰를 렌더링합니다 |
 | [Lib-MVC](https://github.com/HuxerUI/Lib-MVC) | 객체 지향 방식의 명령형 뷰, 뷰 컨트롤러, 내비게이션을 제공하며 선언형 UI와 양방향으로 연동됩니다 |
 | [Lib-NodeEditor](https://github.com/HuxerUI/Lib-NodeEditor) | 라우팅 에지, 포트, 영역 선택, 미니맵을 지원하는 무한 캔버스 제어형 노드 그래프 에디터를 제공합니다 |

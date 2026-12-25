@@ -126,6 +126,7 @@ Visual Studio Code、CLion、Android Studio 向けの公式プラグインは [I
 | [Lib-Diagram](https://github.com/HuxerUI/Lib-Diagram) | Mermaid と PlantUML の図をネイティブに描画し、SVG、PNG、JPEG 形式で書き出せます |
 | [Lib-Formula](https://github.com/HuxerUI/Lib-Formula) | TeX/LaTeX 数式を解析し、OpenType MATH メトリクスを用いてネイティブベクター数式を描画します |
 | [Lib-Icons](https://github.com/HuxerUI/Lib-Icons) | リンク時デッドストリッピングとテーマ統合を備えた Lucide ベクターアイコン集を提供します |
+| [Lib-IDE](https://github.com/HuxerUI/Lib-IDE) | ドッキングパネル、仮想ファイルシステム、言語・プロジェクト拡張ポイント、DAP デバッグ、プラグインホスティングを備えたクロスプラットフォーム IDE ワークベンチを提供します |
 | [Lib-Markdown](https://github.com/HuxerUI/Lib-Markdown) | GFM 拡張を含む CommonMark を解析し、テーマ対応の Markdown ビューを描画します |
 | [Lib-MVC](https://github.com/HuxerUI/Lib-MVC) | オブジェクト指向の命令型ビュー、ビューコントローラー、ナビゲーションを提供し、宣言型 UI と双方向に連携できます |
 | [Lib-NodeEditor](https://github.com/HuxerUI/Lib-NodeEditor) | ルーティングエッジ、ポート、範囲選択、ミニマップを備えた無限キャンバス型ノードグラフエディターを提供します |

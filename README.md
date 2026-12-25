@@ -126,6 +126,7 @@ Official plugins for Visual Studio Code, CLion, and Android Studio live in [IDE-
 | [Lib-Diagram](https://github.com/HuxerUI/Lib-Diagram) | Renders Mermaid and PlantUML diagrams natively and exports them as SVG, PNG, or JPEG. |
 | [Lib-Formula](https://github.com/HuxerUI/Lib-Formula) | Parses TeX/LaTeX mathematical expressions and renders native vector formulas with OpenType MATH metrics. |
 | [Lib-Icons](https://github.com/HuxerUI/Lib-Icons) | Provides out-of-the-box Lucide vector icons with link-time dead-stripping and theme integration. |
+| [Lib-IDE](https://github.com/HuxerUI/Lib-IDE) | Provides an extensible cross-platform IDE workbench with docking panels, virtual files, language and project services, DAP debugging, and plugin hosting. |
 | [Lib-Markdown](https://github.com/HuxerUI/Lib-Markdown) | Parses CommonMark with GFM extensions and renders themed Markdown views. |
 | [Lib-MVC](https://github.com/HuxerUI/Lib-MVC) | Offers an imperative, object-oriented UI model with view controllers, navigation, and two-way integration with declarative UI. |
 | [Lib-NodeEditor](https://github.com/HuxerUI/Lib-NodeEditor) | Provides an infinite-canvas controlled node graph editor with routed edges, ports, selection, and minimap. |

@@ -126,6 +126,7 @@ Visual Studio Code、CLion 與 Android Studio 的官方外掛維護於 [IDE-Plug
 | [Lib-Diagram](https://github.com/HuxerUI/Lib-Diagram) | 原生算繪 Mermaid 與 PlantUML 圖表，支援匯出為 SVG、PNG 或 JPEG |
 | [Lib-Formula](https://github.com/HuxerUI/Lib-Formula) | 解析 TeX/LaTeX 數學運算式並以 OpenType MATH 度量進行原生向量公式排版與算繪 |
 | [Lib-Icons](https://github.com/HuxerUI/Lib-Icons) | 開箱即用的 Lucide 向量圖示庫，支援連結期死碼移除與佈景主題整合 |
+| [Lib-IDE](https://github.com/HuxerUI/Lib-IDE) | 提供可擴充的跨平台 IDE 工作台，支援停靠面板、虛擬檔案系統、語言與專案擴充點、DAP 偵錯及外掛宿主 |
 | [Lib-Markdown](https://github.com/HuxerUI/Lib-Markdown) | 解析 CommonMark 與 GFM 擴充語法並算繪主題化 Markdown 檢視 |
 | [Lib-MVC](https://github.com/HuxerUI/Lib-MVC) | 提供物件導向的命令式檢視、檢視控制器與導覽，支援與宣告式 UI 雙向互通 |
 | [Lib-NodeEditor](https://github.com/HuxerUI/Lib-NodeEditor) | 提供無限畫布受控節點圖編輯器，支援連線路由、連接埠錨點、框選與小地圖 |
