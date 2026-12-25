@@ -96,9 +96,9 @@ Rect VisibleBounds(const PlatformViewPlacement& placement) {
   return placement.clip.has_value() ? placement.world_bounds.Intersection(*placement.clip) : placement.world_bounds;
 }
 
-void ConfigureCanvas(val& canvas, Size viewport, float display_scale) {
-  canvas.set("width", static_cast<unsigned int>(std::ceil(viewport.width * display_scale)));
-  canvas.set("height", static_cast<unsigned int>(std::ceil(viewport.height * display_scale)));
+void ConfigureCanvas(val& canvas, std::uint32_t pixel_width, std::uint32_t pixel_height) {
+  canvas.set("width", pixel_width);
+  canvas.set("height", pixel_height);
   canvas.call<void>("setAttribute", std::string("aria-hidden"), std::string("true"));
   SetStyle(canvas, "position", "absolute");
   SetStyle(canvas, "inset", "0");
@@ -323,7 +323,7 @@ struct WebPlatformViews::Impl {
       return found->second;
     }
     val canvas = val::global("document").call<val>("createElement", std::string("canvas"));
-    ConfigureCanvas(canvas, viewport, display_scale);
+    ConfigureCanvas(canvas, viewport_metrics.pixel_width, viewport_metrics.pixel_height);
     auto [inserted, was_inserted] = slices.emplace(key, CanvasSlice(std::move(canvas)));
     inserted->second.range = range;
     composition_changed = true;
@@ -340,8 +340,7 @@ struct WebPlatformViews::Impl {
   UiWindow* ui_window;
   val root;
   val base_canvas;
-  Size viewport;
-  float display_scale = 1.0F;
+  WebViewportMetrics viewport_metrics{};
   std::uint32_t next_token = 0;
   std::optional<RenderSlice> base_slice;
   std::unordered_map<std::uint64_t, std::unique_ptr<HostedPlatformView>> hosted;
@@ -358,12 +357,10 @@ WebPlatformViews::~WebPlatformViews() {
   Shutdown();
 }
 
-void WebPlatformViews::SetViewport(Size viewport, float display_scale) {
-  impl_->viewport = viewport;
-  impl_->display_scale = std::max(1.0F, display_scale);
-  for (auto& [key, slice] : impl_->slices) {
-    ConfigureCanvas(slice.canvas, impl_->viewport, impl_->display_scale);
-  }
+void WebPlatformViews::SetViewport(Size viewport, float display_scale, std::uint32_t pixel_width,
+                                   std::uint32_t pixel_height) {
+  // Existing slice canvases resize inside DrawSlice right before painting so ResizeObserver does not clear them early.
+  impl_->viewport_metrics = ResolveWebViewportMetrics(viewport, display_scale, pixel_width, pixel_height);
 }
 
 void WebPlatformViews::Commit(const RenderFrame& frame) {

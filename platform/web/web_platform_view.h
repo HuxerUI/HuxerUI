@@ -25,7 +25,7 @@ public:
   WebPlatformViews(const WebPlatformViews&) = delete;
   WebPlatformViews& operator=(const WebPlatformViews&) = delete;
 
-  void SetViewport(Size viewport, float display_scale);
+  void SetViewport(Size viewport, float display_scale, std::uint32_t pixel_width = 0, std::uint32_t pixel_height = 0);
 
   void Commit(const RenderFrame& frame);
 

@@ -367,6 +367,12 @@ EM_JS(void, CompositeBackdropGroup,
   try {
     context.resetTransform();
     context.globalAlpha *= opacity;
+    if (context.getContextAttributes && context.getContextAttributes()?.alpha === false) {
+      // An opaque target already has alpha 1 everywhere, so source-over interpolates the captured backdrop directly.
+      context.globalCompositeOperation = "source-over";
+      context.drawImage(canvas, 0, 0);
+      return;
+    }
     // The inherited pixels already contain the parent. Interpolate both color and alpha there.
     context.globalCompositeOperation = "destination-out";
     context.fillStyle = "black";
@@ -953,6 +959,32 @@ std::vector<TextOffset> BrowserGraphemeBoundaries(std::string_view text, std::st
   return GraphemeBoundaries(text);
 }
 
+std::uint32_t RoundWebBackingExtent(float logical_extent, float display_scale) noexcept {
+  const double scaled = static_cast<double>(logical_extent) * static_cast<double>(display_scale);
+  if (!std::isfinite(scaled) || scaled <= 1.0) {
+    return 1U;
+  }
+  constexpr double max_extent = static_cast<double>(std::numeric_limits<std::uint32_t>::max());
+  if (scaled >= max_extent) {
+    return std::numeric_limits<std::uint32_t>::max();
+  }
+  return static_cast<std::uint32_t>(std::llround(scaled));
+}
+
+// Only the live window's base canvas fills an opaque background every frame; offscreen snapshots and PlatformView
+// overlay slices must retain an alpha channel. An opaque surface enables LCD subpixel text antialiasing on Windows.
+val AcquireCanvas2DContext(const val& canvas, bool opaque) {
+  if (opaque) {
+    val options = val::object();
+    options.set("alpha", false);
+    val context = canvas.call<val>("getContext", std::string("2d"), options);
+    if (!context.isNull() && !context.isUndefined()) {
+      return context;
+    }
+  }
+  return canvas.call<val>("getContext", std::string("2d"));
+}
+
 } // namespace
 
 class WebTextLayout final : public TextLayoutBackend {
@@ -1376,16 +1408,6 @@ struct WebRenderer::CachedExternalTexture {
   std::uint64_t draw_epoch = std::numeric_limits<std::uint64_t>::max();
 };
 
-WebRenderer::WebRenderer(std::uintptr_t session_id, val canvas)
-    : canvas_(std::move(canvas)), context_(canvas_.call<val>("getContext", std::string("2d"))),
-      session_id_(session_id) {
-  if (context_.isNull() || context_.isUndefined()) {
-    throw std::runtime_error("HuxerUI Web Canvas 2D context is unavailable");
-  }
-}
-
-WebRenderer::~WebRenderer() = default;
-
 void ResetWebFonts() {
   EM_ASM({
     const fonts = Module.huxerUIFontFaces;
@@ -1397,11 +1419,56 @@ void ResetWebFonts() {
   WebFontOwners().clear();
 }
 
-void WebRenderer::SetViewport(Size viewport, float display_scale) {
-  viewport_ = viewport;
-  display_scale_ = std::max(1.0F, display_scale);
-  canvas_.set("width", static_cast<unsigned int>(std::ceil(viewport.width * display_scale_)));
-  canvas_.set("height", static_cast<unsigned int>(std::ceil(viewport.height * display_scale_)));
+WebViewportMetrics ResolveWebViewportMetrics(Size viewport, float display_scale, std::uint32_t device_pixel_width,
+                                             std::uint32_t device_pixel_height) noexcept {
+  const float width = std::isfinite(viewport.width) ? std::max(0.0F, viewport.width) : 0.0F;
+  const float height = std::isfinite(viewport.height) ? std::max(0.0F, viewport.height) : 0.0F;
+  const float scale = std::isfinite(display_scale) ? std::max(1.0F, display_scale) : 1.0F;
+  if (width <= 0.0F || height <= 0.0F) {
+    return {
+        .viewport = {width, height},
+        .display_scale = scale,
+        .pixel_width = 0,
+        .pixel_height = 0,
+        .scale_x = static_cast<double>(scale),
+        .scale_y = static_cast<double>(scale),
+    };
+  }
+  const std::uint32_t resolved_width =
+      device_pixel_width > 0 ? device_pixel_width : RoundWebBackingExtent(width, scale);
+  const std::uint32_t resolved_height =
+      device_pixel_height > 0 ? device_pixel_height : RoundWebBackingExtent(height, scale);
+  return {
+      .viewport = {width, height},
+      .display_scale = scale,
+      .pixel_width = resolved_width,
+      .pixel_height = resolved_height,
+      .scale_x = static_cast<double>(resolved_width) / static_cast<double>(width),
+      .scale_y = static_cast<double>(resolved_height) / static_cast<double>(height),
+  };
+}
+
+WebRenderer::WebRenderer(std::uintptr_t session_id, val canvas)
+    : canvas_(std::move(canvas)), base_context_(AcquireCanvas2DContext(canvas_, session_id != 0)),
+      context_(base_context_), session_id_(session_id) {
+  if (context_.isNull() || context_.isUndefined()) {
+    throw std::runtime_error("HuxerUI Web Canvas 2D context is unavailable");
+  }
+}
+WebRenderer::~WebRenderer() = default;
+
+void WebRenderer::SetViewport(Size viewport, float display_scale, std::uint32_t pixel_width,
+                              std::uint32_t pixel_height) {
+  const WebViewportMetrics resolved = ResolveWebViewportMetrics(viewport, display_scale, pixel_width, pixel_height);
+  viewport_ = resolved.viewport;
+  display_scale_ = resolved.display_scale;
+  pixel_width_ = resolved.pixel_width;
+  pixel_height_ = resolved.pixel_height;
+  scale_x_ = resolved.scale_x;
+  scale_y_ = resolved.scale_y;
+  // ResizeObserver fires after requestAnimationFrame and before browser compositing; deferring canvas.width/height
+  // updates until DrawTarget paints prevents an {alpha: false} canvas from flashing opaque black until the next rAF.
+  has_viewport_size_ = true;
   force_redraw_ = true;
 }
 
@@ -1614,7 +1681,25 @@ void WebRenderer::RenderSceneNode(const RenderNode& node, CommandRange* range, b
 
   Rect sample;
   if (apply_opacity && opacity < 1.0F && range != nullptr) {
-    sample = BackdropGroupBounds(node, std::span{range->batches}.subspan(range->batch_index), display_scale_);
+    const auto remaining = std::span{range->batches}.subspan(range->batch_index);
+    sample = BackdropGroupBounds(node, remaining, static_cast<float>(scale_x_));
+    if (scale_y_ != scale_x_) {
+      const Rect sample_y = BackdropGroupBounds(node, remaining, static_cast<float>(scale_y_));
+      if (!sample_y.IsEmpty()) {
+        if (sample.IsEmpty()) {
+          sample = sample_y;
+        } else {
+          const float left = std::min(sample.x, sample_y.x);
+          const float top = std::min(sample.y, sample_y.y);
+          const float right = std::max(sample.x + sample.width, sample_y.x + sample_y.width);
+          const float bottom = std::max(sample.y + sample.height, sample_y.y + sample_y.height);
+          sample = {left, top, right - left, bottom - top};
+        }
+      }
+    }
+    const float target_width = static_cast<float>(context_["canvas"]["width"].as<unsigned int>());
+    const float target_height = static_cast<float>(context_["canvas"]["height"].as<unsigned int>());
+    sample = sample.Intersection({0.0F, 0.0F, target_width, target_height});
   }
   if (!sample.IsEmpty()) {
     val canvas = val::global("document").call<val>("createElement", std::string("canvas"));
@@ -2149,6 +2234,11 @@ Bitmap WebRenderer::Rasterize(const RenderFrame& frame, Rect bounds, float scale
   const auto height = static_cast<unsigned int>(pixels.height);
   viewport_ = {bounds.width, bounds.height};
   display_scale_ = scale;
+  pixel_width_ = width;
+  pixel_height_ = height;
+  scale_x_ = static_cast<double>(scale);
+  scale_y_ = static_cast<double>(scale);
+  has_viewport_size_ = false;
   canvas_.set("width", width);
   canvas_.set("height", height);
   offscreen_image_unavailable_ = false;
@@ -2185,16 +2275,36 @@ void WebRenderer::DrawTarget(
     const val& canvas, const RenderFrame& frame, CommandRange* range, bool draw_background, bool force_redraw
 ) {
   val previous_context = context_;
-  context_ = canvas.call<val>("getContext", std::string("2d"));
+  context_ = canvas.strictlyEquals(canvas_) ? base_context_ : canvas.call<val>("getContext", std::string("2d"));
   if (context_.isNull() || context_.isUndefined()) {
     context_ = std::move(previous_context);
     throw std::runtime_error("HuxerUI Web Canvas 2D context is unavailable");
+  }
+
+  if (has_viewport_size_) {
+    const val current_width = canvas["width"];
+    const val current_height = canvas["height"];
+    const bool width_matches =
+        !current_width.isUndefined() && !current_width.isNull() && current_width.as<unsigned int>() == pixel_width_;
+    const bool height_matches =
+        !current_height.isUndefined() && !current_height.isNull() && current_height.as<unsigned int>() == pixel_height_;
+    if (!width_matches || !height_matches) {
+      val target_canvas = canvas;
+      target_canvas.set("width", pixel_width_);
+      target_canvas.set("height", pixel_height_);
+      force_redraw = true;
+    }
+    if (pixel_width_ == 0 || pixel_height_ == 0) {
+      context_ = std::move(previous_context);
+      return;
+    }
   }
 
   if (!force_redraw && !frame.damage.full && frame.damage.rects.empty()) {
     context_ = std::move(previous_context);
     return;
   }
+  const float min_scale = static_cast<float>(std::max(1e-4, std::min(scale_x_, scale_y_)));
   // Pixels outside a dirty region still include last frame's foreground and cannot serve as the backdrop unless the
   // dirty region is expanded across every overlapping backdrop batch's sample bounds.
   CommandRange whole{0, std::numeric_limits<std::size_t>::max(), 0};
@@ -2202,8 +2312,7 @@ void WebRenderer::DrawTarget(
     if (range == nullptr) {
       range = &whole;
     }
-    range->batches = PlanBackdropBatches(*frame.scene.root, range->first, range->end - range->first,
-        1.0F / display_scale_);
+    range->batches = PlanBackdropBatches(*frame.scene.root, range->first, range->end - range->first, 1.0F / min_scale);
   }
   const Rect viewport_bounds{0.0F, 0.0F, viewport_.width, viewport_.height};
   const bool full_redraw = force_redraw || frame.damage.full;
@@ -2229,7 +2338,7 @@ void WebRenderer::DrawTarget(
     if (!damage_union.has_value()) {
       range->batches.clear();
     } else if (const auto repaint =
-                   PlanBackdropRepaint(range->batches, *damage_union, viewport_bounds, display_scale_)) {
+                   PlanBackdropRepaint(range->batches, *damage_union, viewport_bounds, min_scale)) {
       regions = {*repaint};
     }
   }
@@ -2243,27 +2352,28 @@ void WebRenderer::DrawTarget(
     context_.call<void>("save");
     context_.call<void>("setTransform", 1.0, 0.0, 0.0, 1.0, 0.0, 0.0);
     context_.call<void>("beginPath");
-    const double display_scale = display_scale_;
     for (const Rect& region : regions) {
-      const double left = std::floor(static_cast<double>(region.x) * display_scale);
-      const double top = std::floor(static_cast<double>(region.y) * display_scale);
-      const double right = std::ceil(static_cast<double>(region.x + region.width) * display_scale);
-      const double bottom = std::ceil(static_cast<double>(region.y + region.height) * display_scale);
-      context_.call<void>("clearRect", left, top, right - left, bottom - top);
+      const double left = std::floor(static_cast<double>(region.x) * scale_x_);
+      const double top = std::floor(static_cast<double>(region.y) * scale_y_);
+      const double right = std::ceil(static_cast<double>(region.x + region.width) * scale_x_);
+      const double bottom = std::ceil(static_cast<double>(region.y + region.height) * scale_y_);
+      if (!draw_background) {
+        context_.call<void>("clearRect", left, top, right - left, bottom - top);
+      }
       context_.call<void>("rect", left, top, right - left, bottom - top);
     }
     context_.call<void>("clip");
     if (draw_background) {
+      const double fill_width =
+          pixel_width_ > 0 ? static_cast<double>(pixel_width_)
+                           : std::ceil(static_cast<double>(viewport_.width) * scale_x_);
+      const double fill_height =
+          pixel_height_ > 0 ? static_cast<double>(pixel_height_)
+                            : std::ceil(static_cast<double>(viewport_.height) * scale_y_);
       context_.set("fillStyle", CssColor(Color::Rgb(247, 248, 250)));
-      context_.call<void>(
-          "fillRect",
-          0.0,
-          0.0,
-          std::ceil(static_cast<double>(viewport_.width) * display_scale),
-          std::ceil(static_cast<double>(viewport_.height) * display_scale)
-      );
+      context_.call<void>("fillRect", 0.0, 0.0, fill_width, fill_height);
     }
-    context_.call<void>("setTransform", display_scale, 0.0, 0.0, display_scale, 0.0, 0.0);
+    context_.call<void>("setTransform", scale_x_, 0.0, 0.0, scale_y_, 0.0, 0.0);
     if (frame.scene.root != nullptr) {
       RenderSceneNode(*frame.scene.root, range);
     }

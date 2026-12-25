@@ -159,6 +159,8 @@ EM_JS(emscripten::EM_VAL, CreateWebSurface, (const char* selector, float fallbac
   root.style.contain = "layout paint style";
   root.style.outline = "none";
   root.style.touchAction = "none";
+  // Keep ResizeObserver's inlineSize/blockSize mapped to physical width/height inside vertical writing-mode hosts.
+  root.style.writingMode = "horizontal-tb";
 
   const canvas = document.createElement("canvas");
   canvas.setAttribute("aria-hidden", "true");
@@ -224,6 +226,8 @@ EM_JS(
           suppressedKeyUps : new Set(),
           resizeObserver : null,
           resolutionQuery : null,
+          logicalWidth : 0,
+          logicalHeight : 0,
           frameTimer : 0,
           frameDeadline : Infinity,
           animationFrame : 0,
@@ -274,8 +278,10 @@ EM_JS(
         };
         const position = (event) => {
           const bounds = root.getBoundingClientRect();
-          const scaleX = bounds.width > 0 ? root.clientWidth / bounds.width : 1;
-          const scaleY = bounds.height > 0 ? root.clientHeight / bounds.height : 1;
+          const logicalWidth = session.logicalWidth > 0 ? session.logicalWidth : root.clientWidth;
+          const logicalHeight = session.logicalHeight > 0 ? session.logicalHeight : root.clientHeight;
+          const scaleX = bounds.width > 0 ? (logicalWidth > 0 ? logicalWidth / bounds.width : 1) : 1;
+          const scaleY = bounds.height > 0 ? (logicalHeight > 0 ? logicalHeight / bounds.height : 1) : 1;
           return [ (event.clientX - bounds.left) * scaleX, (event.clientY - bounds.top) * scaleY ];
         };
         const platformToken = (target) => {
@@ -852,20 +858,81 @@ EM_JS(
           });
         }, true);
 
+        const readBoxSize = (box) => {
+          const item = Array.isArray(box) ? box[0] : box;
+          if (!item) {
+            return null;
+          }
+          const width = Number(item.inlineSize);
+          const height = Number(item.blockSize);
+          return Number.isFinite(width) && Number.isFinite(height) ? [ Math.max(0, width), Math.max(0, height) ] : null;
+        };
+        let hasObservedSize = false;
+        let observedCssWidth = 0;
+        let observedCssHeight = 0;
+        let observedDeviceWidth = 0;
+        let observedDeviceHeight = 0;
+        let observedBoundsWidth = 0;
+        let observedBoundsHeight = 0;
+        let observedDpr = 0;
         const resize = () => {
           if (!root.isConnected) {
             return;
           }
           const bounds = root.getBoundingClientRect();
-          Module._huxerui_web_resize(
-              session_id,
-              Math.max(0, bounds.width),
-              Math.max(0, bounds.height),
-              Math.max(1, window.devicePixelRatio || 1)
-          );
+          const boundsWidth = Math.max(0, bounds.width);
+          const boundsHeight = Math.max(0, bounds.height);
+          const dpr = Math.max(1, window.devicePixelRatio || 1);
+          // window.resize and resolution media queries can fire before ResizeObserver delivers the updated box entry.
+          const boundsMatches =
+              hasObservedSize && Math.abs(observedBoundsWidth - boundsWidth) <= 0.01 &&
+              Math.abs(observedBoundsHeight - boundsHeight) <= 0.01;
+          const dprMatches = boundsMatches && Math.abs(observedDpr - dpr) <= 0.001;
+          const cssWidth = boundsMatches ? observedCssWidth : boundsWidth;
+          const cssHeight = boundsMatches ? observedCssHeight : boundsHeight;
+          const pixelWidth = dprMatches && cssWidth > 0 && cssHeight > 0 ? observedDeviceWidth : 0;
+          const pixelHeight = dprMatches && cssWidth > 0 && cssHeight > 0 ? observedDeviceHeight : 0;
+          session.logicalWidth = cssWidth;
+          session.logicalHeight = cssHeight;
+          Module._huxerui_web_resize(session_id, cssWidth, cssHeight, dpr, pixelWidth, pixelHeight);
         };
-        session.resizeObserver = new ResizeObserver(resize);
-        session.resizeObserver.observe(root);
+        session.resizeObserver = new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            if (entry.target !== root) {
+              continue;
+            }
+            const bounds = root.getBoundingClientRect();
+            observedBoundsWidth = Math.max(0, bounds.width);
+            observedBoundsHeight = Math.max(0, bounds.height);
+            observedDpr = Math.max(1, window.devicePixelRatio || 1);
+            const contentBox = readBoxSize(entry.contentBoxSize);
+            if (contentBox) {
+              observedCssWidth = contentBox[0];
+              observedCssHeight = contentBox[1];
+            } else if (entry.contentRect) {
+              observedCssWidth = Math.max(0, entry.contentRect.width);
+              observedCssHeight = Math.max(0, entry.contentRect.height);
+            } else {
+              observedCssWidth = observedBoundsWidth;
+              observedCssHeight = observedBoundsHeight;
+            }
+            const deviceBox = readBoxSize(entry.devicePixelContentBoxSize);
+            if (deviceBox && deviceBox[0] > 0 && deviceBox[1] > 0) {
+              observedDeviceWidth = Math.round(deviceBox[0]);
+              observedDeviceHeight = Math.round(deviceBox[1]);
+            } else {
+              observedDeviceWidth = 0;
+              observedDeviceHeight = 0;
+            }
+            hasObservedSize = true;
+          }
+          resize();
+        });
+        try {
+          session.resizeObserver.observe(root, {box : "device-pixel-content-box"});
+        } catch (_) {
+          session.resizeObserver.observe(root);
+        }
         const updateFullscreen = () => {
           Module._huxerui_web_fullscreen_changed(session_id, root.getRootNode().fullscreenElement === root);
           resize();
@@ -1311,25 +1378,35 @@ public:
     return CreateWebFilePickerTransport();
   }
 
-  void Resize(float width, float height, float display_scale) {
-    const Size viewport{std::max(0.0F, width), std::max(0.0F, height)};
-    display_scale = std::max(1.0F, display_scale);
-    if (viewport == viewport_ && display_scale == configuration_.display_scale) {
+  void Resize(float width, float height, float display_scale, std::uint32_t pixel_width = 0,
+              std::uint32_t pixel_height = 0) {
+    const WebViewportMetrics resolved =
+        ResolveWebViewportMetrics({width, height}, display_scale, pixel_width, pixel_height);
+    if (has_viewport_metrics_ && resolved == viewport_metrics_) {
       return;
     }
-    viewport_ = viewport;
+    const bool viewport_changed = !has_viewport_metrics_ || resolved.viewport != viewport_;
+    const bool scale_changed = !has_viewport_metrics_ || resolved.display_scale != configuration_.display_scale;
+    has_viewport_metrics_ = true;
+    viewport_metrics_ = resolved;
+    viewport_ = resolved.viewport;
     capture_ready_ = false;
-    renderer_.SetViewport(viewport_, display_scale);
+    renderer_.SetViewport(resolved.viewport, resolved.display_scale, resolved.pixel_width, resolved.pixel_height);
     if (platform_views_) {
-      platform_views_->SetViewport(viewport_, display_scale);
+      platform_views_->SetViewport(resolved.viewport, resolved.display_scale, resolved.pixel_width,
+                                   resolved.pixel_height);
     }
     ResourceConfiguration configuration = configuration_;
-    configuration.display_scale = display_scale;
+    configuration.display_scale = resolved.display_scale;
     configuration_ = configuration;
     if (IsInitialized()) {
-      UiWindow::SetWindowMetrics({.viewport = viewport_});
-      UiWindow::UpdateResourceConfiguration(configuration);
-      // Resizing clears the canvas even when no component observes the new viewport class.
+      if (viewport_changed) {
+        UiWindow::SetWindowMetrics({.viewport = viewport_});
+      }
+      if (scale_changed) {
+        UiWindow::UpdateResourceConfiguration(configuration);
+      }
+      // Resizing updates the backing store even when no component observes the new viewport class.
       RequestFrameAt(Now());
     }
   }
@@ -1514,7 +1591,9 @@ private:
   bool capture_ready_ = false;
   std::unique_ptr<WebPlatformViews> platform_views_;
   FrameCoordinator frame_coordinator_;
+  WebViewportMetrics viewport_metrics_{};
   Size viewport_;
+  bool has_viewport_metrics_ = false;
   bool platform_ready_ = false;
 };
 
@@ -1650,10 +1729,10 @@ EMSCRIPTEN_KEEPALIVE void huxerui_web_frame(std::uintptr_t session_id) {
   huxerui::detail::DispatchWebSession(session_id, "frame", [](auto& platform) { platform.Frame(); });
 }
 
-EMSCRIPTEN_KEEPALIVE void
-huxerui_web_resize(std::uintptr_t session_id, float width, float height, float display_scale) {
+EMSCRIPTEN_KEEPALIVE void huxerui_web_resize(std::uintptr_t session_id, float width, float height, float display_scale,
+                                             std::uint32_t pixel_width, std::uint32_t pixel_height) {
   huxerui::detail::DispatchWebSession(session_id, "resize", [=](auto& platform) {
-    platform.Resize(width, height, display_scale);
+    platform.Resize(width, height, display_scale, pixel_width, pixel_height);
   });
 }
 

@@ -186,4 +186,117 @@ TEST_CASE("WebCustomFontReadinessRebuildsCachedParagraphAndCaretGeometry") {
   REQUIRE(before->CaretRect(2, TextAffinity::Upstream).x == 20.0F);
 }
 
+TEST_CASE("WebViewportMetricsAlignsFractionalDprAndDevicePixelBoxes") {
+  // 1001 * 1.25 = 1251.25: rounded fallback picks 1251 (avoiding 1252 ceil overscale) and maps [0, 1001] -> [0, 1251].
+  const detail::WebViewportMetrics fallback = detail::ResolveWebViewportMetrics({1001.0F, 600.0F}, 1.25F);
+  REQUIRE(fallback.viewport == Size{1001.0F, 600.0F});
+  REQUIRE(fallback.display_scale == 1.25F);
+  REQUIRE(fallback.pixel_width == 1251U);
+  REQUIRE(fallback.pixel_height == 750U);
+  REQUIRE(fallback.scale_x == Catch::Approx(1251.0 / 1001.0).epsilon(1e-12));
+  REQUIRE(fallback.scale_y == Catch::Approx(1.25).epsilon(1e-12));
+  REQUIRE(static_cast<double>(fallback.viewport.width) * fallback.scale_x == Catch::Approx(1251.0).epsilon(1e-9));
+
+  // Subpixel DOM offset can snap a 1001px CSS box across 1252 device pixels via ResizeObserver.
+  const detail::WebViewportMetrics snapped = detail::ResolveWebViewportMetrics({1001.0F, 600.0F}, 1.25F, 1252U, 750U);
+  REQUIRE(snapped != fallback);
+  REQUIRE(snapped.pixel_width == 1252U);
+  REQUIRE(snapped.pixel_height == 750U);
+  REQUIRE(static_cast<double>(snapped.viewport.width) * snapped.scale_x == Catch::Approx(1252.0).epsilon(1e-9));
+
+  // Fractional CSS iframe box at 150% DPR maps both axes to exact integer backing dimensions.
+  const detail::WebViewportMetrics iframe_box = detail::ResolveWebViewportMetrics({800.4F, 600.2F}, 1.5F);
+  REQUIRE(iframe_box.pixel_width == 1201U);
+  REQUIRE(iframe_box.pixel_height == 900U);
+  REQUIRE(static_cast<double>(iframe_box.viewport.width) * iframe_box.scale_x == Catch::Approx(1201.0).epsilon(1e-6));
+  REQUIRE(static_cast<double>(iframe_box.viewport.height) * iframe_box.scale_y == Catch::Approx(900.0).epsilon(1e-6));
+
+  const detail::WebViewportMetrics tiny = detail::ResolveWebViewportMetrics({0.2F, 0.2F}, 0.5F);
+  REQUIRE(tiny.display_scale == 1.0F);
+  REQUIRE(tiny.pixel_width == 1U);
+  REQUIRE(tiny.pixel_height == 1U);
+
+  const detail::WebViewportMetrics collapsed = detail::ResolveWebViewportMetrics({800.0F, 0.0F}, 1.5F, 1200U, 0U);
+  REQUIRE(collapsed.pixel_width == 0U);
+  REQUIRE(collapsed.pixel_height == 0U);
+  REQUIRE(collapsed.scale_x == Catch::Approx(1.5));
+  REQUIRE(collapsed.scale_y == Catch::Approx(1.5));
+}
+
+TEST_CASE("WebRendererUsesOpaqueBaseContextAndDefersPhysicalBackingResizeToDraw") {
+  const auto make_canvas = emscripten::val::global("Function").new_(std::string(R"js(
+    const context = {
+      transforms: [],
+      fills: [],
+      clears: [],
+      globalAlpha: 1,
+      save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, transform() {},
+      setTransform(a, b, c, d, e, f) { this.transforms.push([a, b, c, d, e, f]); },
+      fillRect(x, y, w, h) { this.fills.push([x, y, w, h]); },
+      clearRect(x, y, w, h) { this.clears.push([x, y, w, h]); },
+      fillText() {},
+      measureText(text) {
+        return {width: Array.from(text).length * 10, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2};
+      }
+    };
+    return {
+      width: 300,
+      height: 150,
+      context,
+      contextRequests: [],
+      getContext(type, options) {
+        this.contextRequests.push({type, alpha: options ? options.alpha : null});
+        return context;
+      }
+    };
+  )js"));
+
+  const auto base_canvas = make_canvas();
+  const auto offscreen_canvas = make_canvas();
+  const auto slice_canvas = make_canvas();
+
+  detail::WebRenderer offscreen(0, offscreen_canvas);
+  REQUIRE(offscreen_canvas["contextRequests"]["length"].as<unsigned>() == 1);
+  REQUIRE(offscreen_canvas["contextRequests"][0]["alpha"].isNull());
+
+  detail::WebRenderer live(1, base_canvas);
+  REQUIRE(base_canvas["contextRequests"]["length"].as<unsigned>() == 1);
+  REQUIRE(base_canvas["contextRequests"][0]["alpha"].as<bool>() == false);
+
+  // SetViewport must not resize (and clear) an opaque canvas before the next animation frame draws.
+  live.SetViewport({1001.0F, 600.0F}, 1.25F, 1252U, 750U);
+  REQUIRE(base_canvas["width"].as<unsigned>() == 300U);
+  REQUIRE(base_canvas["height"].as<unsigned>() == 150U);
+
+  RenderNode root;
+  PaintContext paint(root.content, {0.0F, 0.0F, 100.0F, 24.0F});
+  paint.DrawRect({0.0F, 0.0F, 100.0F, 24.0F}, Color::Black());
+  paint.Finish();
+  const RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true, .rects = {}}, .revision = 1};
+
+  live.Draw(frame);
+  REQUIRE(base_canvas["width"].as<unsigned>() == 1252U);
+  REQUIRE(base_canvas["height"].as<unsigned>() == 750U);
+  REQUIRE(base_canvas["contextRequests"]["length"].as<unsigned>() == 1);
+  REQUIRE(base_canvas["context"]["clears"]["length"].as<unsigned>() == 0);
+  REQUIRE(base_canvas["context"]["fills"]["length"].as<unsigned>() == 2);
+  REQUIRE(base_canvas["context"]["fills"][0][2].as<double>() == 1252.0);
+  REQUIRE(base_canvas["context"]["fills"][0][3].as<double>() == 750.0);
+  const auto transforms = base_canvas["context"]["transforms"];
+  REQUIRE(transforms["length"].as<unsigned>() == 2);
+  REQUIRE(transforms[1][0].as<double>() == Catch::Approx(1252.0 / 1001.0).epsilon(1e-12));
+  REQUIRE(transforms[1][3].as<double>() == Catch::Approx(1.25).epsilon(1e-12));
+
+  // Overlay PlatformView slices keep transparent alpha: true and synchronize their physical backing size on draw.
+  live.DrawSlice(slice_canvas, frame, 0, 1, false, false);
+  REQUIRE(slice_canvas["contextRequests"]["length"].as<unsigned>() == 1);
+  REQUIRE(slice_canvas["contextRequests"][0]["alpha"].isNull());
+  REQUIRE(slice_canvas["width"].as<unsigned>() == 1252U);
+  REQUIRE(slice_canvas["height"].as<unsigned>() == 750U);
+  REQUIRE(slice_canvas["context"]["clears"]["length"].as<unsigned>() == 1);
+  REQUIRE(slice_canvas["context"]["clears"][0][2].as<double>() == 1252.0);
+  REQUIRE(slice_canvas["context"]["clears"][0][3].as<double>() == 750.0);
+  REQUIRE(slice_canvas["context"]["fills"]["length"].as<unsigned>() == 1);
+}
+
 } // namespace
