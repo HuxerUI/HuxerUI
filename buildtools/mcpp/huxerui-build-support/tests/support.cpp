@@ -1,7 +1,7 @@
 // mcpp's contract is the exit code: this program passes by returning 0.
 
 import std;
-import huxerui.rules.sources;
+import huxerui.build.support;
 
 namespace {
 
@@ -14,30 +14,24 @@ void check(bool condition, std::string_view what) {
     }
 }
 
-using huxerui::rules::sources::matches;
-using huxerui::rules::sources::package_watch_path;
-using huxerui::rules::sources::package_watch_glob;
-using huxerui::rules::sources::codegen_flat_name;
-using huxerui::rules::sources::codegen_edge_target;
-using huxerui::rules::sources::needs_codegen;
-using huxerui::rules::sources::identifier;
-using huxerui::rules::sources::cmake_list;
-using huxerui::rules::sources::macro_definition;
-using huxerui::rules::sources::public_names;
-using huxerui::rules::sources::scan_module_interface;
-using huxerui::rules::sources::strip_noncode;
-using huxerui::rules::sources::umbrella_includes;
-using huxerui::rules::sources::without_entry;
-using huxerui::rules::sources::defined_macros;
-using huxerui::rules::sources::names_identifier;
-using huxerui::rules::sources::package_module_name;
-using huxerui::rules::sources::reexported_modules;
-using huxerui::rules::sources::render_library_module;
-using huxerui::rules::sources::unexported_names;
-using huxerui::rules::sources::library_namespace;
-using huxerui::rules::sources::is_resource_namespace;
-using huxerui::rules::sources::resolve_library_resource_namespace;
-using huxerui::rules::sources::resolve_own_resources;
+using huxerui::build::support::matches;
+using huxerui::build::support::package_watch_path;
+using huxerui::build::support::package_watch_glob;
+using huxerui::build::support::codegen_flat_name;
+using huxerui::build::support::codegen_edge_target;
+using huxerui::build::support::needs_codegen;
+using huxerui::build::support::macro_definition;
+using huxerui::build::support::public_names;
+using huxerui::build::support::scan_module_interface;
+using huxerui::build::support::strip_noncode;
+using huxerui::build::support::umbrella_includes;
+using huxerui::build::support::exclude_entries;
+using huxerui::build::support::defined_macros;
+using huxerui::build::support::names_identifier;
+using huxerui::build::support::package_module_name;
+using huxerui::build::support::reexported_modules;
+using huxerui::build::support::render_library_module;
+using huxerui::build::support::unexported_names;
 
 void glob_single_star_stays_within_one_segment() {
     check(matches("src/*/*.cpp", "src/runtime/view.cpp"), "one directory matches src/*/*.cpp");
@@ -100,10 +94,10 @@ void codegen_prefilter_matches_the_cmake_rule() {
 }
 
 void entry_is_excluded_from_the_transform_set() {
-    const std::vector<std::string> sources{"src/main.cpp", "src/counter.cpp"};
-    const std::vector<std::string> kept = without_entry(sources, "src/main.cpp");
-    check(kept.size() == 1 && kept.front() == "src/counter.cpp", "entry is removed");
-    check(without_entry(sources, "src/absent.cpp").size() == 2, "an absent entry removes nothing");
+    std::vector<std::string> sources{"./src/main.cpp", "src/counter.cpp", "src/platform/main.cpp"};
+    const std::vector<std::string> entries{"src/main.cpp", "src/platform/main.cpp", "src/absent.cpp"};
+    exclude_entries(sources, entries);
+    check(sources == std::vector<std::string>{"src/counter.cpp"}, "only target entries are excluded");
 }
 
 void codegen_flat_names_disambiguate_same_stem_sources() {
@@ -128,16 +122,6 @@ void codegen_flat_names_disambiguate_same_stem_sources() {
           "literal escape sequence in a path segment yields a distinct action id");
     check(nested.output_path != literal_escape.output_path,
           "literal escape sequence in a path segment yields a distinct output path");
-}
-
-void package_names_become_identifiers() {
-    check(identifier("demo") == "demo", "a plain name is unchanged");
-    // The defect this exists for: hrc refuses `mod-proj` with
-    // "resource namespace must be a non-reserved C++ identifier".
-    check(identifier("mod-proj") == "mod_proj", "a hyphen becomes an underscore");
-    check(identifier("my.app") == "my_app", "a dot becomes an underscore");
-    check(identifier("2fast") == "_2fast", "a leading digit is prefixed");
-    check(identifier("") == "resources", "an empty name still yields an identifier");
 }
 
 void module_interface_is_read_from_the_source() {
@@ -306,31 +290,6 @@ void strip_noncode_preserves_digit_separators() {
     check(has(names, "TerminalSession"), "declarations after a digit separator are not swallowed");
 }
 
-void cmake_lists_keep_quoted_tokens_whole() {
-    // `"-framework AppKit"` is ONE token; splitting on whitespace made every
-    // macOS framework look unmatched.
-    const auto frameworks = cmake_list(
-        "set(HUXERUI_PLATFORM_LINK_LIBRARIES\n"
-        "        \"-framework AppKit\"\n"
-        "        \"-weak_framework UniformTypeIdentifiers\"\n"
-        ")\n",
-        "HUXERUI_PLATFORM_LINK_LIBRARIES");
-    check(frameworks.size() == 2 && frameworks[0] == "-framework AppKit",
-          "a quoted token stays whole");
-
-    const auto libraries = cmake_list(
-        "set(HUXERUI_PLATFORM_LINK_LIBRARIES\n"
-        "        advapi32  # the registry\n"
-        "        d2d1\n"
-        ")\n",
-        "HUXERUI_PLATFORM_LINK_LIBRARIES");
-    check(libraries.size() == 2 && libraries[0] == "advapi32" && libraries[1] == "d2d1",
-          "bare tokens and comments");
-
-    check(cmake_list("set(OTHER a)\n", "HUXERUI_PLATFORM_LINK_LIBRARIES").empty(),
-          "a missing variable is empty rather than an error");
-}
-
 void macro_definitions_come_out_verbatim() {
     const std::string header =
         "#define HUXERUI_SCOPE(...) return ::huxerui::Scope(__VA_ARGS__)\n"
@@ -358,46 +317,6 @@ void umbrella_includes_are_read_in_order() {
         "#pragma once\n#include <huxerui/view.h>\n#include <string>\n#include <huxerui/app.h>\n");
     check(list.size() == 2 && list[0] == "view.h" && list[1] == "app.h",
           "only huxerui headers, in order");
-}
-
-} // namespace
-
-// ------------------------------------------------------------- installer --
-
-void test_upgrade_code() {
-    using huxerui::rules::sources::is_upgrade_code;
-    check(is_upgrade_code("6F2B4C1E-9A3D-4F58-8B27-1D0E5A7C93B4"), "a GUID is accepted");
-    check(is_upgrade_code("6f2b4c1e-9a3d-4f58-8b27-1d0e5a7c93b4"), "lower case is a GUID too");
-    check(!is_upgrade_code(""), "empty is not a GUID");
-    check(!is_upgrade_code("not-a-guid"), "a word is not a GUID");
-    // The failure this guards is silent: WiX takes a malformed code literally
-    // and the MSI then never upgrades in place.
-    check(!is_upgrade_code("6F2B4C1E9A3D4F588B271D0E5A7C93B4"), "dashes are required");
-    check(!is_upgrade_code("6F2B4C1E-9A3D-4F58-8B27-1D0E5A7C93B"), "35 characters is not a GUID");
-    check(!is_upgrade_code("6F2B4C1E-9A3D-4F58-8B27-1D0E5A7C93BG"), "G is not a hex digit");
-}
-
-void test_name_uuid() {
-    using huxerui::rules::sources::name_uuid;
-    // CMake: string(UUID ... NAMESPACE 6ba7b810-9dad-11d1-80b4-00c04fd430c8
-    //        NAME "org.huxerui.cts.appminimal.msi" TYPE SHA1 UPPER)
-    check(name_uuid("6ba7b810-9dad-11d1-80b4-00c04fd430c8", "org.huxerui.cts.appminimal.msi") ==
-              "73C5E7BA-5A00-5AC0-9A06-590CFDEBBE4D",
-          "the upgrade code CMake derives from the same name");
-    check(name_uuid("not a uuid", "x").empty(), "a namespace that is not a UUID gives nothing");
-}
-
-void test_render_at_tokens() {
-    using huxerui::rules::sources::render_at_tokens;
-    std::string error;
-    const std::string out = render_at_tokens("<a href=\"./@FILE@\">x@y.z @NAME@</a>",
-                                             {{"FILE", "favicon.svg"}, {"NAME", "App"}}, error);
-    check(error.empty(), "a complete token set renders");
-    check(out == "<a href=\"./favicon.svg\">x@y.z App</a>", "tokens replaced, a lone @ kept");
-
-    error.clear();
-    render_at_tokens("@NOPE@", {{"FILE", "f"}}, error);
-    check(error.find("NOPE") != std::string::npos, "an unknown token is named, not copied");
 }
 
 void header_scan_reads_a_library_namespace() {
@@ -490,59 +409,7 @@ void macros_are_found_apart_from_the_include_guard() {
     check(macros.size() == 2 && macros[1].name == "ACME_CALL", "a function-like macro is found");
 }
 
-void library_resource_namespaces_stay_consistent_with_consumers() {
-    check(library_namespace("CameraKit::CameraKit") == "camerakit", "matching segments fold once");
-    check(library_namespace("HuxerUI::Charts") == "huxerui_charts", "distinct segments join with underscore");
-    check(library_namespace("scave") == "scave", "single segment lowers in place");
-
-    check(is_resource_namespace("charts"), "plain identifier is valid");
-    check(is_resource_namespace("_huxerui_charts_2"), "leading underscore and digits are valid");
-    check(!is_resource_namespace(""), "empty namespace is rejected");
-    check(!is_resource_namespace("2charts"), "leading digit is rejected");
-    check(!is_resource_namespace("huxerui-charts"), "hyphen is rejected");
-    check(!is_resource_namespace("huxerui::charts"), "scope separator is rejected");
-
-    check(resolve_library_resource_namespace("HuxerUI::Charts", "") == "huxerui_charts",
-          "omitted library resource_namespace projects the public identity");
-    check(resolve_library_resource_namespace("HuxerUI::Charts", "charts") == "charts",
-          "explicit library resource_namespace overrides the projection");
-
-    const auto projected = resolve_own_resources("HuxerUI::LiquidGlass", "resources", "", "", "");
-    check(projected.error.empty() && projected.root == "resources" &&
-              projected.resource_namespace == "huxerui_liquidglass",
-          "library without explicit resource_namespace uses projected identity");
-
-    const auto custom = resolve_own_resources("HuxerUI::Charts", "resources", "charts", "", "");
-    check(custom.error.empty() && custom.root == "resources" && custom.resource_namespace == "charts",
-          "library with manifest resource_namespace uses declared domain");
-
-    const auto matching_options = resolve_own_resources("HuxerUI::Charts", "resources", "charts", "resources", "charts");
-    check(matching_options.error.empty() && matching_options.resource_namespace == "charts",
-          "matching build.mcpp options are tolerated when manifest metadata agrees");
-
-    const auto hidden_ns = resolve_own_resources("HuxerUI::Charts", "resources", "", "resources", "charts");
-    check(!hidden_ns.error.empty() &&
-              hidden_ns.error.find("resource_namespace = \"charts\"") != std::string::npos,
-          "library build.mcpp resource_namespace mismatch is rejected");
-
-    const auto hidden_root = resolve_own_resources("HuxerUI::Charts", "", "", "resources", "");
-    check(!hidden_root.error.empty() &&
-              hidden_root.error.find("resources = \"resources\"") != std::string::npos,
-          "library build.mcpp resources root hidden from manifest is rejected");
-
-    const auto bad_manifest_ns = resolve_own_resources("HuxerUI::Charts", "resources", "bad-ns", "", "");
-    check(!bad_manifest_ns.error.empty(), "invalid manifest resource_namespace is rejected");
-
-    const auto app_default = resolve_own_resources("", "resources", "", "", "");
-    check(app_default.error.empty() && app_default.root == "resources" &&
-              app_default.resource_namespace == "app",
-          "application defaults to app namespace");
-
-    const auto app_override = resolve_own_resources("", "", "", "assets", "shell_res");
-    check(app_override.error.empty() && app_override.root == "assets" &&
-              app_override.resource_namespace == "shell_res",
-          "application build.mcpp options remain supported");
-}
+} // namespace
 
 int main() {
     header_scan_reads_a_library_namespace();
@@ -558,11 +425,9 @@ int main() {
     header_scan_handles_templates_and_qualified_names();
     strip_noncode_removes_what_it_should();
     strip_noncode_preserves_digit_separators();
-    cmake_lists_keep_quoted_tokens_whole();
     macro_definitions_come_out_verbatim();
     umbrella_includes_are_read_in_order();
     module_interface_is_read_from_the_source();
-    package_names_become_identifiers();
     glob_single_star_stays_within_one_segment();
     glob_double_star_crosses_separators();
     glob_anchors_at_both_ends();
@@ -570,14 +435,10 @@ int main() {
     codegen_prefilter_matches_the_cmake_rule();
     entry_is_excluded_from_the_transform_set();
     codegen_flat_names_disambiguate_same_stem_sources();
-    test_upgrade_code();
-    test_name_uuid();
-    test_render_at_tokens();
-    library_resource_namespaces_stay_consistent_with_consumers();
     if (failures != 0) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
     }
-    std::cout << "all source-selection checks passed\n";
+    std::cout << "all build support checks passed\n";
     return 0;
 }

@@ -7,6 +7,7 @@ standard = "c++23"
 [package.metadata.huxerui]
 name = "@PROJECT_NAME@"
 id   = "@PROJECT_ID@"
+resources = "resources"
 
 @MCPP_DEPENDENCIES@
 

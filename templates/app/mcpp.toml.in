@@ -10,6 +10,7 @@ standard = "c++23"
 [package.metadata.huxerui]
 name = "{{project.name}}"
 # id = "org.example.{{project.name}}"
+resources = "resources"
 
 # The EXACT package identity, not a bare name: namespace omission means
 # `mcpplibs` only, and mcpp's bare-name fallback is deprecated

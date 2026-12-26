@@ -99,13 +99,12 @@ jobs:
       - name: Update the mcpp package index
         run: mcpp index update
 
-      # The tooling is built by mcpp rather than written in Python: a
-      # repository that offers mcpp as a first-class build system should not
-      # need a second language to check its own build. It builds only the two
-      # small programs and their dependencies, not the framework.
-      - name: Unit-test the scanning the tools and the rules share
-        working-directory: buildtools/mcpp/huxerui-source-select
-        run: mcpp test
+      - name: Test build support, rules and tools
+        working-directory: buildtools/mcpp
+        run: |
+          (cd huxerui-build-support && mcpp test)
+          (cd huxerui-build-rules && mcpp test)
+          (cd huxerui-tools && mcpp test)
 
       - name: Check that both build systems describe the same project
         working-directory: buildtools/mcpp/huxerui-tools

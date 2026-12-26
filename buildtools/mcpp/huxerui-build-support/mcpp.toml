@@ -1,0 +1,9 @@
+[package]
+name        = "huxerui-build-support"
+namespace   = "huxerui"
+version     = "0.9.5"
+description = "Source selection and module scanning shared by HuxerUI build rules and tools"
+license     = "Apache-2.0"
+
+[lib]
+path = "src/support.cppm"

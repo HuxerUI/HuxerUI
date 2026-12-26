@@ -23,7 +23,7 @@ Each example depends on the repository checkout via `huxerui = { path = "../../.
 import mcpp;
 import huxerui.rules;
 
-int main() { return huxerui::rules::configure({}) ? 0 : 1; }
+int main() { return huxerui::rules::configure() ? 0 : 1; }
 ```
 
 Each manifest sets `[build] sources = []` because `huxerui.rules` owns source selection; globbing `src/**/*.cpp` in the manifest as well would compile and link both original and transformed copies of composable files.

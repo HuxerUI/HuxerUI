@@ -4,6 +4,10 @@ name = "@TARGET_NAME@"
 version = "@HUXERUI_WINDOWS_PROJECT_VERSION@"
 standard = "c++23"
 
+[package.metadata.huxerui]
+resources = "../../platform/windows/package/resources"
+resource_namespace = "installer"
+
 [dependencies]
 huxerui = { path = "@HUXERUI_HOME@", features = ["windows-installer"] }
 

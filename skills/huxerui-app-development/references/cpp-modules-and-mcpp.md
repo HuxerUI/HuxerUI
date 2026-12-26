@@ -30,12 +30,13 @@ import mcpp;
 import huxerui.rules;
 
 int main() {
-  return huxerui::rules::configure({.resources = "resources"}) ? 0 : 1;
+  return huxerui::rules::configure() ? 0 : 1;
 }
 ```
 
 - Keep `[build] sources = []` when `huxerui.rules` owns discovery; globbing originals alongside transformed composables causes duplicate definitions.
-- Resources compile via `hrc`. App resource namespace defaults to `app` (override via `resource_namespace`); libraries declare `resources` and `resource_namespace` (matching CMake's `huxerui_add_resources(... NAMESPACE ...)`, defaulting to the `library` projection when omitted) under `[package.metadata.huxerui]` in `mcpp.toml` rather than only in `build.mcpp` so consuming apps merge the same domain. Module units reach resources with `import <namespace>.resources;`.
+- Set `resources = "resources"` and optional `resource_namespace` under `[package.metadata.huxerui]` in `mcpp.toml`. The namespace defaults to `app` or the library's projected identity and should match CMake. Module units use `import <namespace>.resources;`.
+- Keep packaging fields (`categories`, `maintainer`, `depends`, `manufacturer`, `upgrade_code`) in `[package.metadata.huxerui.package]`. Only `sources` and `codegen` are options for `configure()`.
 - Library module naming: `<package namespace>.<package name>` (or name alone), replacing `-` with `_`. Set the package namespace from the start (adding it later renames the module for all importers). Root interface is `src/<package name>.cppm` (`[lib] path`); sub-units mirror module segments (`src/widgets/meter.cppm` → `export module acme.widgets.meter;`). Libraries scaffold `examples/preview` and may carry multiple apps under `examples/*` (`huxerui build` from library root builds the library itself; `huxerui run <platform> [-e|--example <name>]` runs an example). Android packages under `platform/android` attach automatically; add `[package.metadata.dist-apk]` only to override (e.g., Maven coordinates).
 
 ## Module code

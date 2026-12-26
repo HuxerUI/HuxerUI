@@ -17,8 +17,8 @@ mcpp.toml                        framework package manifest
 build.mcpp                       framework build program
 modules/                         generated core and optional module interfaces
 buildtools/mcpp/
-  huxerui-build-rules/           `import huxerui.rules;` (not a workspace member; compiles only in build programs)
-  huxerui-source-select/         shared source/header scanner
+  huxerui-build-rules/           host rules exported as `huxerui.rules`
+  huxerui-build-support/         shared source and module scanning
   huxerui-tools/                 `huxerui-build-check` and `huxerui-module-gen`
   huxerui-tests/                 unit test suite built against mcpp framework
   testing-consumer/              downstream windowless UI test
@@ -30,11 +30,16 @@ tools/resource_compiler/mcpp.toml `hrc` host tool package
 
 ## Application surface, resources, and libraries
 
-An mcpp application declares one `huxerui` dependency, sets `[build] sources = []`, and calls `huxerui::rules::configure(...)` from `build.mcpp`. The framework manifest declares `huxerui-codegen` (`hcg`), `huxerui-resource-compiler` (`hrc`), and `huxerui-build-rules` as `[build-dependencies]` with `reexport = true`, propagating them one edge to consumers without linking them into target artifacts.
+An mcpp application declares one `huxerui` dependency, sets `[build] sources = []`, and calls `huxerui::rules::configure()` from `build.mcpp`. The framework manifest declares `huxerui-codegen` (`hcg`), `huxerui-resource-compiler` (`hrc`), and `huxerui-build-rules` as `[build-dependencies]` with `reexport = true`, propagating them one edge to consumers without linking them into target artifacts.
 
-`sources = []` is required because build programs can add sources but cannot remove manifest-globbed ones: letting the manifest glob `src/**/*.cpp` would link both original and `hcg`-transformed composables (`multiple definition`). For the same reason, `huxerui.rules` never transforms the target entry file (`main.cpp`). On Web and Android, the platform layer starts the application, so those target rows set `main = false` (mcpp links Web with `--no-entry`; `build.mcpp` retains JNI and Web module exports inside the framework).
+`sources = []` is required because build programs can add sources but cannot remove manifest-globbed ones: letting the manifest glob `src/**/*.cpp` would link both original and `hcg`-transformed composables (`multiple definition`). The rules exclude the entry paths declared in `[targets]` and platform overrides because mcpp already compiles them. On Web and Android, the platform layer starts the application, so those target rows set `main = false` (mcpp links Web with `--no-entry`; `build.mcpp` retains JNI and Web module exports inside the framework).
 
-`configure()` reads the resolved package graph through `mcpp::graph_file()` to find every library's `[package.metadata.huxerui]` (`library`, `resources`, and optional `resource_namespace`, defaulting to the `library` projection when omitted), compiles library roots under their resolved resource namespaces, merges builtin, library, and application (`app` default namespace) packages in contract order, deploys the result to `<program>.resources/`, and writes `.huxerui/generated/libraries.json` matching the CMake schema. Library `resources` and `resource_namespace` must be declared under `[package.metadata.huxerui]` rather than only in `build.mcpp` so consuming applications merge the same domain; `configure()` rejects mismatched library `build.mcpp` overrides. Packages with module interface units also receive a generated `<namespace>.resources` module (`import app.resources;`).
+`huxerui.rules` exports `configure(options = {})` for consumers and `builtin_resources()` for the framework. Only source selection and the `codegen` switch belong in `options`. The build program reads static settings from `mcpp.toml`.
+
+- `project.cpp` reads the manifest and resolves library metadata from `mcpp::graph_file()`. A depth-first traversal visits each dependency once in manifest declaration order. Only root applications write the library and framework records under `.huxerui/generated/`.
+- `compile.cpp` selects source units, checks or regenerates library interfaces, and registers each ordinary or `hcg`-transformed unit once.
+- `resources.cpp` merges builtins, library resources, and application resources in that order. The resource namespace defaults to `app` or the library's projected identity. Packages with module units also receive a generated `<namespace>.resources` module.
+- `application.cpp` deploys the merged package and prepares Apple bundles or archives. `packaging.cpp` configures the platform distribution plugins.
 
 Each library compiles only its own resources. The framework generates its private builtin header, and the application includes the builtins in the final merge. Each package watches its own resource tree. Applications also watch local path dependencies for added or removed files. Registry and Git revisions invalidate the resolved graph, and all resource files remain explicit inputs to `hrc`.
 
@@ -74,7 +79,7 @@ On **macOS**, `platform/macos/*.mm` is listed in the manifest (not in default gl
 
 ## Packaging
 
-`mcpp pack --pkg-format <format>` (invoked by `huxerui package` for mcpp projects) uses official `mcpp:plugins` members (`dist-appimage`, `dist-deb`, `dist-rpm`, `dist-wix`, `dist-apple`, `dist-web`, `dist-apk`), configured by `configure()` from `[package.metadata.huxerui]` (`name`, `id`) or `configure({.package = {...}})`:
+`mcpp pack --pkg-format <format>` (invoked by `huxerui package` for mcpp projects) uses official `mcpp:plugins` members (`dist-appimage`, `dist-deb`, `dist-rpm`, `dist-wix`, `dist-apple`, `dist-web`, `dist-apk`), configured by `configure()` from `[package.metadata.huxerui]` (`name`, `id`) and `[package.metadata.huxerui.package]`:
 
 | Platform | Formats | Rule inputs |
 |---|---|---|
@@ -89,7 +94,7 @@ For Windows `setup` with `platform/windows/package/mcpp.toml.in`, the CLI config
 
 The CLI publishes mcpp's Windows ZIP directly. For `--format exe`, it requests `--target x86_64-windows-msvc --mode static --pkg-format dir`, reads the launch program from `mcpp-package.json`, and uses the same import checks and resource embedding as CMake. The executable also carries mcpp's staged license notices. On macOS, `--format app` forwards `--pkg-format app`, while `dmg` (default) and `--format zip` request `--pkg-format app` and wrap the resulting `.app` bundle using the same styled DMG builder or `ditto` ZIP archiver as CMake.
 
-For distribution-linked Linux packages, run `mcpp pack --sysroot path:/ --mode system --pkg-format deb` (or `rpm`) with runtime packages in `.package.depends` so host GTK is linked and omitted from `/opt/<name>/lib/`.
+For distribution-linked Linux packages, run `mcpp pack --sysroot path:/ --mode system --pkg-format deb` (or `rpm`) with runtime packages in `[package.metadata.huxerui.package] depends` so host GTK is linked and omitted from `/opt/<name>/lib/`.
 
 Merged resources deploy to `<program>.resources/` on desktop, `Contents/Resources/HuxerUI` on macOS, `HuxerUI/` on iOS, and the APK asset root on Android. The framework declares its Java host and manifest entries in `[package.metadata.dist-apk]`; libraries with a Gradle module at `platform/android` and no `[package.metadata.dist-apk]` automatically contribute `src/main/{java,kotlin,AndroidManifest.xml,res,assets}` under their `[package.metadata.huxerui] id` (an explicit table replaces inference). Android apps set `cxx_runtime = "self-contained"` (matching CMake's `c++_static`). iOS library Swift packages require the Xcode shell (`--no-shell` warns they are omitted). Web builds emit `<program>.html` beside `index.html` so CLI watch/serve behaves identically across build systems.
 

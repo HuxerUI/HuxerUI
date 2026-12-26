@@ -8,6 +8,7 @@ authors  = ["HuxerUI <huxerui@users.noreply.github.com>"]
 [package.metadata.huxerui]
 name = "CTS App Minimal"
 id   = "org.huxerui.cts.appminimal"
+resources = "resources"
 
 [dependencies]
 huxerui = { path = "../../../.." }

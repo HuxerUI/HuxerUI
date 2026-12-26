@@ -10,6 +10,7 @@ description = "One application across several module units, and what a macro cos
 [package.metadata.huxerui]
 name = "HuxerUI Module Units"
 id   = "org.huxerui.examples.moduleunits"
+resources = "resources"
 
 [dependencies]
 huxerui = { path = "../../../.." }

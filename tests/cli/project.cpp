@@ -97,6 +97,8 @@ TEST_CASE("HuxerUICliCreatesModulesApplications") {
 
   const std::string manifest = Read(project / "mcpp.toml");
   REQUIRE(manifest.find("name     = \"Sample-App\"") != std::string::npos);
+  REQUIRE(manifest.find("resources = \"resources\"") != std::string::npos);
+  REQUIRE(Read(project / "build.mcpp").find("huxerui::rules::configure()") != std::string::npos);
   REQUIRE(manifest.find("kind = \"app\"") != std::string::npos);
   REQUIRE(manifest.find("main = \"platform/linux/main.cpp\"") != std::string::npos);
   REQUIRE(manifest.find("main = \"platform/windows/main.cpp\"") != std::string::npos);

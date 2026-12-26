@@ -8,6 +8,7 @@ standard = "c++23"
 [package.metadata.huxerui]
 name = "CTS App Modules"
 id   = "org.huxerui.cts.appmodules"
+resources = "resources"
 
 [dependencies]
 huxerui        = { path = "../../../.." }

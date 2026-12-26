@@ -85,6 +85,9 @@ TEST_CASE("HuxerUICliAddsTheSameWindowsInstallerToNewAndExistingMcppApps") {
     const auto manifest = Read(package / "mcpp.toml.in");
     REQUIRE(manifest.find("@HUXERUI_HOME@") != std::string::npos);
     REQUIRE(manifest.find("[targets.sample_app-Installer]") != std::string::npos);
+    REQUIRE(manifest.find("resources = \"../../platform/windows/package/resources\"") != std::string::npos);
+    REQUIRE(manifest.find("resource_namespace = \"installer\"") != std::string::npos);
+    REQUIRE(Read(package / "build.mcpp").find("../../platform/windows/package/src/app.cpp") != std::string::npos);
     const auto bundle = Read(package / "Bundle.wxs.in");
     REQUIRE(bundle.find("!(bindpath.Installer)\\sample_app-Installer.exe") != std::string::npos);
     REQUIRE(Read(package / "Package.wxs.in").find("[INSTALLFOLDER]sample_app.exe") != std::string::npos);

@@ -15,18 +15,28 @@ huxerui create library my_widgets --build-system cmake,mcpp
 
 For apps, `--template` selects `app` (default) or `navigation`, and `--platform` selects platform shells. Drive builds, launches, and packages with `huxerui build`, `run`, and `package`, or invoke `mcpp build`, `mcpp run`, `mcpp test`, and `mcpp pack` directly.
 
-A generated modules application contains `mcpp.toml` (package metadata, `huxerui` dependency, C++23 standard), `build.mcpp` (HuxerUI build rules), `src/app.cppm` (views, composables, and `Application`), `platform/<id>/main.cpp` (desktop entry points plus Android, iOS, and Web shells), and optional `resources/`:
+A generated modules application contains `mcpp.toml` (package metadata, `huxerui` dependency, C++23 standard), `build.mcpp` (HuxerUI build rules), `src/app.cppm` (views, composables, and `Application`), `platform/<id>/main.cpp` (desktop entry points plus Android, iOS, and Web shells), and optional `resources/`. Set the resource root in the manifest and call the rules from `build.mcpp`.
+
+```toml
+[package.metadata.huxerui]
+resources = "resources"
+
+[build]
+sources = []
+```
 
 ```cpp
 import mcpp;
 import huxerui.rules;
 
 int main() {
-  return huxerui::rules::configure({.resources = "resources"}) ? 0 : 1;
+  return huxerui::rules::configure() ? 0 : 1;
 }
 ```
 
-Keep `[build] sources = []` in `mcpp.toml` so `huxerui.rules` owns source discovery and composable transformation without linking duplicate definitions. Import compiled resources directly with `import <namespace>.resources;` (`import app.resources;` for apps), with no generated header.
+Keep `[build] sources = []` so the rules register each source once. By default they scan `src/` for `.cpp` and `.cppm` files and exclude the target entries. Use `configure({.sources = {"src/view.cpp"}})` for an explicit list or `configure({.codegen = false})` to compile selected sources without `hcg`.
+
+The resource namespace defaults to `app` for applications. Set `resource_namespace` under `[package.metadata.huxerui]` to override it. Module units can use `import app.resources;`. See [Packaging](packaging.md) for distribution settings.
 
 ## Writing module code
 

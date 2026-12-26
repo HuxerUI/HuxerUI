@@ -1,30 +1,14 @@
-// The one input the suite needs that no manifest can name.
-//
-// tests/support/builtin_resources.cpp opens a COMPILED resource package at
-// HUXERUI_TEST_BUILTIN_RESOURCE_PACKAGE. CMake sets that macro to the package
-// its own resource step produced -- a build output, so its path is only known
-// once a build directory exists. This program runs the same hrc over the same
-// framework resources and defines the macro to what it wrote.
-//
-// It is not a copy of huxerui.rules::builtin_resources(): that one is rooted at
-// the CALLING package's manifest directory, which here is buildtools/mcpp/huxerui-tests
-// and holds no resources. The framework's root is what this needs, and
-// sdk_root() is how the rules hand it over.
-
-// `import std;`, not #include. huxerui.rules imports std, and a textual
-// <system_error> beside it makes GCC report `conflicting declaration 'enum
-// std::errc'` for the same entity reached two ways.
+// The test package needs the framework's compiled resources in its own output directory.
 import std;
 import mcpp;
-import huxerui.rules;
 
 int main() {
-    const std::string root = huxerui::rules::sdk_root();
+    const std::string root = mcpp::dep_dir("huxerui");
     if (root.empty()) {
         std::cerr << "huxerui-tests: cannot locate the HuxerUI root\n";
         return 1;
     }
-    const std::string hrc = huxerui::rules::host_tool("hrc");
+    const std::string hrc = mcpp::dep_bin("huxerui-resource-compiler", "hrc");
     if (hrc.empty()) {
         std::cerr << "huxerui-tests: hrc was not provided by the huxerui dependency\n";
         return 1;
