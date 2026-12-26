@@ -905,6 +905,7 @@ struct AndroidRenderer::GpuBackdropRenderer {
     int view_width = 0;
     int view_height = 0;
     float scale = 1.0F;
+    Color clear_color;
     std::vector<Tile> tiles;
     std::vector<Fill> fills;
     std::vector<DrawBackdropCommand> commands;
@@ -1054,7 +1055,7 @@ struct AndroidRenderer::GpuBackdropRenderer {
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
-    glClearColor(247.0F / 255.0F, 248.0F / 255.0F, 250.0F / 255.0F, 1.0F);
+    glClearColor(atlas.clear_color.red, atlas.clear_color.green, atlas.clear_color.blue, 1.0F);
     glClear(GL_COLOR_BUFFER_BIT);
     if (!atlas.fills.empty()) {
       glEnable(GL_SCISSOR_TEST);
@@ -1512,6 +1513,7 @@ void AndroidRenderer::Initialize(JNIEnv* environment, jclass view_class) {
 
   get_width_ = environment->GetMethodID(view_class, "getWidth", "()I");
   get_height_ = environment->GetMethodID(view_class, "getHeight", "()I");
+  window_clear_color_ = environment->GetFieldID(view_class, "windowClearColor", "I");
   backdrop_density_ = environment->GetMethodID(view_class, "backdropDensity", "()F");
 
   begin_hardware_backdrop_ = environment->GetMethodID(
@@ -1551,7 +1553,7 @@ void AndroidRenderer::Initialize(JNIEnv* environment, jclass view_class) {
   draw_backdrop_ = environment->GetMethodID(
       view_class, "drawBackdropBitmap", "(Landroid/graphics/Canvas;Landroid/graphics/Bitmap;FF)V");
   if (!begin_backdrop_ || !finish_backdrop_ || !backdrop_crop_pixels_ || !make_backdrop_bitmap_ ||
-      !draw_backdrop_ || !get_width_ || !get_height_ || !backdrop_density_) {
+      !draw_backdrop_ || !get_width_ || !get_height_ || !window_clear_color_ || !backdrop_density_) {
     throw std::runtime_error("HuxerUI Android backdrop methods do not match the platform backend");
   }
   if (draw_brush_rect_ == nullptr || draw_text_ == nullptr || draw_prepared_text_ == nullptr ||
@@ -1564,6 +1566,10 @@ void AndroidRenderer::Initialize(JNIEnv* environment, jclass view_class) {
       push_transform_ == nullptr || pop_transform_ == nullptr) {
     throw std::runtime_error("HuxerUI Android renderer methods do not match the platform backend");
   }
+}
+
+Color AndroidRenderer::WindowClearColor(JNIEnv* environment, jobject view) const {
+  return Color::Argb32(static_cast<std::uint32_t>(environment->GetIntField(view, window_clear_color_)));
 }
 
 void AndroidRenderer::SetTextureLayers(AndroidTextureLayers* texture_layers) noexcept {
@@ -2425,6 +2431,7 @@ bool AndroidRenderer::CaptureGpuBackdrop(JNIEnv* environment, jobject view, jobj
   auto atlas = gpu_backdrop_->BuildAtlas(range, replay, limit);
   if (atlas.width == 0 || atlas.height == 0) return false;
   atlas.revision = revision;
+  atlas.clear_color = WindowClearColor(environment, view);
   std::vector<CommandRange::Subtree> subtrees;
   const auto& root = *frame.scene.root;
   CommandRange::IndexSubtrees(root, 0, subtrees);

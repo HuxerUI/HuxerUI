@@ -36,6 +36,7 @@
         byte[]);
     private void drawPreparedText(android.graphics.Canvas, java.lang.Object, float, float, float, float, float, float,
         int);
+    private int windowClearColor;
     private float backdropDensity();
     private boolean beginHardwareBackdrop(android.graphics.Canvas, boolean);
     private android.graphics.Canvas beginBackdropPart(long, int, int, int, int);

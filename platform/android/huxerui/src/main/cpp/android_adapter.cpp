@@ -1116,11 +1116,13 @@ public:
     if (RenderSceneHasBackdrop(frame.scene.root)) {
       return Result<Bitmap, SnapshotError>::Failure(SnapshotError::UnsupportedContent);
     }
+    JNIEnv* environment = Environment();
+    if (!environment || !view_) return Result<Bitmap, SnapshotError>::Failure(SnapshotError::Unavailable);
     return OffscreenRenderer::Create()->RenderBitmap(frame, {0, 0, viewport.width, viewport.height}, scale,
-                                                    Color::Rgb(247, 248, 250));
+                                                    renderer_.WindowClearColor(environment, view_));
   }
 
-  void Resize(float width, float height, EdgeInsets safe_area, float resize_ime_inset, float keyboard_overlap,
+  bool Resize(float width, float height, EdgeInsets safe_area, float resize_ime_inset, float keyboard_overlap,
               float overlay_safe_bottom) {
     const bool overlay = CurrentApplication().options.window.keyboard_avoidance == KeyboardAvoidance::Overlay;
     const float keyboard_top = std::max(0.0F, height - keyboard_overlap);
@@ -1136,6 +1138,7 @@ public:
                                ? std::optional{Rect{0.0F, keyboard_top, width, height - keyboard_top}}
                                : std::nullopt,
     });
+    return !overlay;
   }
 
   void UpdateResourceConfiguration(std::string language_tag, float display_scale) {
@@ -2298,18 +2301,19 @@ extern "C" JNIEXPORT void JNICALL Java_org_huxerui_HuxerUIView_nativeDestroy(JNI
   delete huxerui::detail::Session(handle);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_huxerui_HuxerUIView_nativeResize(
+extern "C" JNIEXPORT jboolean JNICALL Java_org_huxerui_HuxerUIView_nativeResize(
     JNIEnv* environment, jclass, jlong handle, jfloat width, jfloat height, jfloat safe_left, jfloat safe_top,
     jfloat safe_right, jfloat safe_bottom, jfloat resize_ime_inset, jfloat keyboard_overlap, jfloat overlay_safe_bottom
 ) {
   try {
     if (auto* session = huxerui::detail::Session(handle)) {
-      session->Resize(width, height, {safe_top, safe_right, safe_bottom, safe_left}, resize_ime_inset, keyboard_overlap,
-                      overlay_safe_bottom);
+      return session->Resize(width, height, {safe_top, safe_right, safe_bottom, safe_left}, resize_ime_inset,
+                             keyboard_overlap, overlay_safe_bottom);
     }
   } catch (const std::exception& exception) {
     huxerui::detail::ThrowJavaException(environment, exception.what());
   }
+  return JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL Java_org_huxerui_HuxerUIView_nativeUpdateResourceConfiguration(

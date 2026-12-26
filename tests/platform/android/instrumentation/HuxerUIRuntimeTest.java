@@ -12,6 +12,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.HardwareRenderer;
+import android.graphics.Insets;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
@@ -23,9 +24,12 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.text.Layout;
 import android.text.TextPaint;
+import android.view.WindowInsets;
+import android.view.WindowInsetsAnimation;
 
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 
 /** Android-runtime regression checks; host checks require the matching native HuxerUI library. */
 public final class HuxerUIRuntimeTest extends Instrumentation {
@@ -50,7 +54,7 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
         sendStatus(1, status);
         Bundle result = new Bundle();
         try {
-            verifyHostFocusHighlight();
+            verifyWindowHost();
             verifyFileDragClip();
             verifyContentDragClip();
             verifyGradientBrushes();
@@ -75,7 +79,7 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
 
     private static int assertions;
 
-    private void verifyHostFocusHighlight() {
+    private void verifyWindowHost() {
         final Throwable[] failure = new Throwable[1];
         runOnMainSync(() -> {
             try {
@@ -86,14 +90,46 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
                     check(!host.getDefaultFocusHighlightEnabled(),
                             "Android default focus highlighting must not cover the HuxerUI host");
                 }
+                host.setBackgroundColor(0xFF131315);
+                check(host.resolveWindowClearColor() == 0xFF131315, "The window background must override the theme");
+                host.setBackgroundColor(Color.TRANSPARENT);
+                check(Color.alpha(host.resolveWindowClearColor()) == 255, "The window clear must remain opaque");
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) verifyKeyboardAnimation(host);
             } catch (Throwable error) {
                 // Report main-thread setup and assertion failures through the instrumentation result.
                 failure[0] = error;
             }
         });
         if (failure[0] != null) {
-            throw new AssertionError("HuxerUI host focus regression failed", failure[0]);
+            throw new AssertionError("HuxerUI window host regression failed", failure[0]);
         }
+    }
+
+    private static WindowInsets keyboardInsets(int bottom) {
+        return new WindowInsets.Builder().setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, bottom)).build();
+    }
+
+    private static void verifyKeyboardAnimation(HuxerUIView host) {
+        HuxerUIView.KeyboardAnimation callback = new HuxerUIView.KeyboardAnimation(host);
+        WindowInsetsAnimation show = new WindowInsetsAnimation(WindowInsets.Type.ime(), null, 240);
+        WindowInsetsAnimation hide = new WindowInsetsAnimation(WindowInsets.Type.ime(), null, 240);
+        callback.onPrepare(show);
+        host.dispatchApplyWindowInsets(keyboardInsets(480));
+        check(host.resizeImeInset(900, 0) == 0, "The destination inset must not shrink the first frame");
+        callback.onProgress(keyboardInsets(220), Collections.singletonList(show));
+        check(host.resizeImeInset(900, 0) == 220, "Resize must follow the visible keyboard");
+        check(host.resizeImeInset(900, 40) == 180, "Only the overlapping part of an embedded host should resize");
+
+        callback.onPrepare(hide);
+        host.dispatchApplyWindowInsets(keyboardInsets(0));
+        callback.onEnd(show);
+        check(host.resizeImeInset(900, 0) == 220, "Ending a replaced animation must not jump to the destination");
+        callback.onProgress(keyboardInsets(90), Collections.singletonList(hide));
+        check(host.resizeImeInset(900, 0) == 90, "Resize must follow the closing keyboard");
+        callback.onEnd(hide);
+        check(host.resizeImeInset(900, 0) == 0, "The final inset must apply without a last progress callback");
+        host.dispatchApplyWindowInsets(keyboardInsets(320));
+        check(host.resizeImeInset(900, 0) == 320, "Non-animated insets must apply immediately");
     }
 
     private void verifyContentDragClip() throws Exception {
@@ -262,10 +298,13 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
         Bitmap[] slices = new Bitmap[colors.length];
         RenderNode node = new RenderNode("Backdrop slices");
         Canvas parent = node.beginRecording(3, 1);
+        Paint paint = new Paint();
         for (int i = 0; i < colors.length; ++i) {
-            Canvas slice = fallback.beginCanvas(parent, 3, 1, 1.0F, i == 0 ? 1 : 2, false, 0, 0, 0, 0);
-            slice.drawColor(colors[i]);
+            Canvas slice = fallback.beginCanvas(parent, 3, 1, 1.0F, i == 0 ? 1 : 2, 0xFF131315, false, 0, 0, 0, 0);
+            paint.setColor(colors[i]);
+            slice.drawRect(0, 0, 1, 1, paint);
             slices[i] = fallback.finishCanvas(parent, slice, 1.0F, 1.0F);
+            check(slices[i].getPixel(2, 0) == (i == 0 ? 0xFF131315 : 0), "Incorrect backdrop slice background");
         }
         node.endRecording();
         fallback.endDraw();
@@ -275,7 +314,7 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
             check(slices[i].getPixel(0, 0) == colors[i], "A later backdrop slice overwrote an earlier slice");
         }
         parent = node.beginRecording(3, 1);
-        Canvas overlay = fallback.beginCanvas(parent, 3, 1, 1.0F, 2, false, 0, 0, 0, 0);
+        Canvas overlay = fallback.beginCanvas(parent, 3, 1, 1.0F, 2, 0xFF131315, false, 0, 0, 0, 0);
         Bitmap next = fallback.finishCanvas(parent, overlay, 1.0F, 1.0F);
         node.endRecording();
         fallback.endDraw();
@@ -303,7 +342,7 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
 
     private static void verifyHardwareBackdrop() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
-        HuxerUIBackdropRenderer backdrop = new HuxerUIBackdropRenderer(1.0F);
+        HuxerUIBackdropRenderer backdrop = new HuxerUIBackdropRenderer(1.0F, Color.RED);
         RenderNode root = new RenderNode("Backdrop output");
         root.setPosition(0, 0, 80, 64);
         Canvas output = root.beginRecording(80, 64);
@@ -350,6 +389,7 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
                             int color = pixels.getPixel(x - 1, 48);
                             check(Color.alpha(color) == 255 && Color.red(color) > 70 && Color.red(color) < 180,
                                     "Incorrect opaque batch blur at " + x + ": " + Integer.toHexString(color));
+                            if (x == 60) check(Color.green(color) < 5, "Opaque blur must sample the red window clear");
                         }
                         check(pixels.getPixel(39, 48) == Color.WHITE && pixels.getPixel(40, 48) == Color.BLACK,
                                 "A shared blur changed the gap between clips");
@@ -380,7 +420,9 @@ public final class HuxerUIRuntimeTest extends Instrumentation {
         TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         paint.setTypeface(typeface);
         paint.setTextSize(20.25F);
-        return new HuxerUITextLayout(text, paint, width, alignment, wrap, direction);
+        HuxerUITextLayout.AttributedParagraph paragraph =
+                new HuxerUITextLayout.AttributedParagraph(text, HuxerUITextLayout.EMPTY_BACKGROUNDS);
+        return new HuxerUITextLayout(paragraph, paint, width, alignment, wrap, direction);
     }
 
     private static float[] caret(HuxerUITextLayout layout, int offset, boolean upstream) throws Exception {

@@ -30,6 +30,7 @@ final class HuxerUIBackdropRenderer {
     }
 
     private final float density;
+    private final int windowClearColor;
     private final Paint replace = new Paint();
     private final Paint fade = new Paint();
     private final Paint add = new Paint();
@@ -42,8 +43,9 @@ final class HuxerUIBackdropRenderer {
     private Part recording;
     private Part input;
 
-    HuxerUIBackdropRenderer(float density) {
+    HuxerUIBackdropRenderer(float density, int windowClearColor) {
         this.density = density;
+        this.windowClearColor = windowClearColor;
         replace.setBlendMode(BlendMode.SRC);
         fade.setBlendMode(BlendMode.DST_OUT);
         add.setBlendMode(BlendMode.PLUS);
@@ -77,7 +79,7 @@ final class HuxerUIBackdropRenderer {
         input.bounds.set(x, y, x + width, y + height);
         // Compatible draws share this prefix. The filter input itself never becomes part of the output.
         Canvas sample = input.record();
-        if (opaque) sample.drawColor(0xFFF7F8FA);
+        if (opaque) sample.drawColor(windowClearColor);
         replay(sample, 0, parts.size(), input.bounds);
         input.node.endRecording();
     }

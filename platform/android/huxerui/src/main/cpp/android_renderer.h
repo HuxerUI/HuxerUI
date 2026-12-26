@@ -31,6 +31,8 @@ public:
 
   void Initialize(JNIEnv* environment, jclass view_class);
 
+  Color WindowClearColor(JNIEnv* environment, jobject view) const;
+
   void SetTextureLayers(AndroidTextureLayers* texture_layers) noexcept;
 
   void BeginDraw();
@@ -121,6 +123,7 @@ private:
   // All paths use the View's size and density to compute device-pixel bounds.
   jmethodID get_width_ = nullptr;
   jmethodID get_height_ = nullptr;
+  jfieldID window_clear_color_ = nullptr;
   jmethodID backdrop_density_ = nullptr;
 
   jmethodID begin_hardware_backdrop_ = nullptr;

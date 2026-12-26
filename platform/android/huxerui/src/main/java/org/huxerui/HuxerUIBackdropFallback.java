@@ -46,8 +46,8 @@ final class HuxerUIBackdropFallback {
         return canvas instanceof BackdropCanvas;
     }
 
-    Canvas beginCanvas(Canvas parent, int width, int height, float density, int layer, boolean bootstrap,
-                       int x, int y, int sampleWidth, int sampleHeight) {
+    Canvas beginCanvas(Canvas parent, int width, int height, float density, int layer, int windowClearColor,
+                       boolean bootstrap, int x, int y, int sampleWidth, int sampleHeight) {
         if (layer == 0) {
             if (!(parent instanceof BackdropCanvas)) return null;
             // Nested groups must not clear an ancestor that is still being painted.
@@ -65,7 +65,7 @@ final class HuxerUIBackdropFallback {
         final BackdropCanvas capture = bootstrap ? new BackdropCanvas(width, height)
                                                 : acquireSlice(parent, width, height);
         resetCanvas(capture);
-        capture.bitmap.eraseColor(layer == 1 ? 0xFFF7F8FA : 0);
+        capture.bitmap.eraseColor(layer == 1 ? windowClearColor : 0);
         capture.scale(density, density);
         return capture;
     }
