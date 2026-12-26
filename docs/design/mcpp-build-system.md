@@ -36,12 +36,14 @@ An mcpp application declares one `huxerui` dependency, sets `[build] sources = [
 
 `configure()` reads the resolved package graph through `mcpp::graph_file()` to find every library's `[package.metadata.huxerui]` (`library`, `resources`, and optional `resource_namespace`, defaulting to the `library` projection when omitted), compiles library roots under their resolved resource namespaces, merges builtin, library, and application (`app` default namespace) packages in contract order, deploys the result to `<program>.resources/`, and writes `.huxerui/generated/libraries.json` matching the CMake schema. Library `resources` and `resource_namespace` must be declared under `[package.metadata.huxerui]` rather than only in `build.mcpp` so consuming applications merge the same domain; `configure()` rejects mismatched library `build.mcpp` overrides. Packages with module interface units also receive a generated `<namespace>.resources` module (`import app.resources;`).
 
+Each library compiles only its own resources. The framework generates its private builtin header, and the application includes the builtins in the final merge. Each package watches its own resource tree. Applications also watch local path dependencies for added or removed files. Registry and Git revisions invalidate the resolved graph, and all resource files remain explicit inputs to `hrc`.
+
 A headers library under `include/` that declares `namespace` in `[package.metadata.huxerui]` and sets a `[lib]` path is exposed as a C++ module named after its package identity (`<package_ns>.<package_name>` or `<package_name>`, with `-` replaced by `_`) because module names are program-global while multiple libraries may share a C++ namespace. Its interface includes headers in the global module fragment, writes `export import huxerui;`, and re-exports direct non-`static` declarations from `namespace` via `using` declarations so `import` and `#include` name identical entities:
 
-- `cpp_modules_gen` absent or `true`: `configure()` generates the `[lib]` interface via the `huxerui-module-gen` scanner (rewriting only on change) and warns on unmapped header macros.
+- With `cpp_modules_gen` absent or `true`, a build at the library root regenerates the `[lib]` interface when its contents change. Consumers compile the checked-in interface and report missing exports without rewriting it.
 - `cpp_modules_gen = false`: the author maintains the interface, and `configure()` reports unexported namespace declarations or un-reexported macro units.
 
-Rules watch the manifest, headers, and `modules/` directory. Authors expose selected macros as typed constants in `<namespace>::macros` inside a unit named `<module>.macros` under `modules/` (for example `modules/macros.cppm`); the generated interface automatically re-exports units named under `<module>`, suppressing macro warnings for mapped or `#undef`'d macros.
+Rules watch the manifest, headers, and `modules/` directory. Only the library's own build warns about unmapped header macros. Authors expose selected macros as typed constants in `<namespace>::macros` inside a unit named `<module>.macros` under `modules/` (for example `modules/macros.cppm`). The generated interface automatically re-exports units named under `<module>`.
 
 ## Module surface and macros
 

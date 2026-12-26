@@ -15,6 +15,8 @@ void check(bool condition, std::string_view what) {
 }
 
 using huxerui::rules::sources::matches;
+using huxerui::rules::sources::package_watch_path;
+using huxerui::rules::sources::package_watch_glob;
 using huxerui::rules::sources::codegen_flat_name;
 using huxerui::rules::sources::codegen_edge_target;
 using huxerui::rules::sources::needs_codegen;
@@ -62,6 +64,30 @@ void glob_anchors_at_both_ends() {
           "platform glob matches");
     check(!matches("platform/windows/*.cpp", "platform/linux/linux_adapter.cpp"),
           "platform glob rejects another platform");
+}
+
+void package_watches_respect_dependency_boundaries() {
+    const auto root = std::filesystem::current_path().root_path() / "work" / "a2ui";
+    const auto sdk = root.parent_path() / "huxerui" / "resources";
+    check(package_watch_path(root, root / "modules/a2ui.cppm") == "modules/a2ui.cppm",
+          "module watches are relative to the package");
+    check(package_watch_path(root, "modules/../../other.cppm").empty(), "an escaping interface is rejected");
+    check(package_watch_path(root, root.parent_path() / "a2ui-extra/file.h").empty(),
+          "a sibling sharing the package prefix is outside it");
+    check(package_watch_glob(root, "assets/../resources") == "resources/**", "an own resource watch is normalized");
+    check(package_watch_glob(root, "..assets") == "..assets/**", "only a whole parent component escapes");
+    check(package_watch_glob(root, sdk).empty(), "a dependency cannot watch SDK resources");
+    check(package_watch_glob(root, sdk, true) == "../huxerui/resources/**", "a local SDK can change in place");
+    for (const auto* dir : {".git", ".mcpp", "target"}) {
+        check(package_watch_glob(root, root.parent_path() / dir / "resources", true).empty(),
+              "excluded watch prefixes stay out of the root build");
+    }
+#if defined(_WIN32)
+    check(package_watch_glob("C:/app", "D:/lib/resources").empty(), "a dependency cannot watch another drive");
+    check(package_watch_glob("C:/app", "D:/lib/resources", true) == "D:/lib/resources/**",
+          "a root watch on another drive keeps the directory");
+    check(package_watch_glob("C:/app", "D:resources", true).empty(), "drive-relative paths are ambiguous");
+#endif
 }
 
 void codegen_prefilter_matches_the_cmake_rule() {
@@ -419,6 +445,13 @@ void library_module_exports_the_scanned_names() {
           "the re-exported modules are read back");
     check(reexported_modules("// export import gone;\nexport import kept;\n") == std::vector<std::string>{"kept"},
           "a commented re-export is not one");
+    const std::string published =
+        "/* export import stale; */\nexport\timport acme.widgets.macros ;\n"
+        "export namespace acme::widgets { using  acme::widgets::Gauge ;\n"
+        "using acme::widgets::\nInstall; /* using acme::widgets::Meter; */ }";
+    check(reexported_modules(published) == units, "formatting and comments do not change re-exports");
+    check(unexported_names(published, "acme::widgets", more) == std::vector<std::string>{"Meter"},
+          "only a genuinely missing using declaration needs an interface update");
 }
 
 void a_module_is_named_after_its_package() {
@@ -533,6 +566,7 @@ int main() {
     glob_single_star_stays_within_one_segment();
     glob_double_star_crosses_separators();
     glob_anchors_at_both_ends();
+    package_watches_respect_dependency_boundaries();
     codegen_prefilter_matches_the_cmake_rule();
     entry_is_excluded_from_the_transform_set();
     codegen_flat_names_disambiguate_same_stem_sources();

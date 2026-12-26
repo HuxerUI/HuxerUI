@@ -462,31 +462,30 @@ struct library {
     std::string resources;           // its absolute resource root; empty when it has none
     std::string resource_namespace;  // its resource domain; defaults to library_namespace(identity)
     std::string id;                  // its reverse-domain identifier, the Android package its Gradle module declares
+    bool        local = false;       // a path dependency whose resource set can change in place
     // The package states `[package.metadata.dist-apk]`, which dist-apk reads itself in place of the inference.
     bool        states_dist_apk = false;
 };
 
 struct project_graph {
     bool                      is_root = false;
+    bool                      local_sdk = false;
     bool                      has_tests = false;  // true when mcpp plans test targets (omitting program link units)
     std::vector<std::string>  programs;           // the root package's program targets
     std::vector<library>      libraries;          // contract order
 };
 
-inline project_graph load_graph() {
-    project_graph graph;
+inline bool load_graph(project_graph& graph, const std::filesystem::path& sdk) {
     const std::string file = mcpp::graph_file();
-    if (file.empty()) return graph;
+    if (file.empty()) return true;
 
     detail::json_value document;
     const std::string text = detail::read_text(file);
-    if (!detail::json_reader(text).parse(document)) {
+    const auto* packages = detail::json_reader(text).parse(document) ? document.find("packages") : nullptr;
+    if (!packages) {
         std::cerr << "huxerui.rules: cannot read the resolved graph " << file << "\n";
-        return graph;
+        return false;
     }
-    const detail::json_value* packages = document.find("packages");
-    if (packages == nullptr) return graph;
-    graph.is_root = true;
 
     std::map<std::string, std::size_t> by_canonical;
     std::size_t root_index = packages->items.size();
@@ -497,7 +496,11 @@ inline project_graph load_graph() {
         const detail::json_value* root = entry.find("root");
         if (root != nullptr && root->flag) root_index = index;
     }
-    if (root_index == packages->items.size()) return graph;
+    if (root_index == packages->items.size()) {
+        std::cerr << "huxerui.rules: missing root package in " << file << "\n";
+        return false;
+    }
+    graph.is_root = true;
 
     if (const detail::json_value* targets = packages->items[root_index].find("targets")) {
         for (const detail::json_value& target : targets->items) {
@@ -542,6 +545,12 @@ inline project_graph load_graph() {
             if (visited[child]) continue;
             visited[child] = true;
             const detail::json_value& entry = packages->items[child];
+            const auto* package = entry.find("package");
+            const bool local = package && package->string_at("source").starts_with("path+");
+            // The SDK supplies builtin resources but has no library metadata.
+            std::error_code ec;
+            if (local && std::filesystem::equivalent(entry.string_at("manifest_dir"), sdk, ec))
+                graph.local_sdk = true;
             const detail::json_value* metadata = entry.find("metadata");
             const detail::json_value* huxerui = metadata ? metadata->find("huxerui") : nullptr;
             const std::string identity = huxerui ? huxerui->string_at("library") : std::string{};
@@ -549,6 +558,7 @@ inline project_graph load_graph() {
                 library lib;
                 lib.identity = identity;
                 lib.root = entry.string_at("manifest_dir");
+                lib.local = local;
                 lib.id = huxerui->string_at("id");
                 lib.states_dist_apk = metadata->find("dist-apk") != nullptr;
                 const std::string resources = huxerui->string_at("resources");
@@ -563,7 +573,7 @@ inline project_graph load_graph() {
     };
     visited[root_index] = true;
     visit(visit, root_index);
-    return graph;
+    return true;
 }
 
 // The ordered library-graph record of the build-system contract, in the
@@ -605,9 +615,15 @@ inline void write_framework_record() {
 // roots in dependency order so an application can override individual locales.
 namespace detail {
 
+// Globs track additions and removals, including the first file in a missing
+// directory. Registry and Git revisions already participate in the graph key.
+inline void watch_resources(const std::filesystem::path& root, bool allow_external) {
+    const auto glob = sources::package_watch_glob(std::filesystem::weakly_canonical(mcpp::manifest_dir()),
+                                                  std::filesystem::weakly_canonical(root), allow_external);
+    if (!glob.empty()) mcpp::rerun_if_changed_glob(glob.c_str());
+}
+
 inline std::vector<std::string> files_below(const std::string& root) {
-    const auto relative = std::filesystem::path(root).lexically_relative(mcpp::manifest_dir());
-    mcpp::rerun_if_changed_glob((relative.generic_string() + "/**").c_str());
     std::vector<std::string> out;
     std::error_code ec;
     for (auto it = std::filesystem::recursive_directory_iterator(root, ec);
@@ -719,16 +735,15 @@ inline std::vector<edge> plan_resources(const options& opt, const project_graph&
         .outputs     = {},
     };
 
-    if (std::filesystem::is_directory(builtin_src)) {
+    if (application && graph.local_sdk) detail::watch_resources(builtin_src, true);
+    if (application && std::filesystem::is_directory(builtin_src)) {
         const std::string package = odir + "/builtin/package";
         auto compile = detail::builtin_resource_edge(hrc, builtin_src, odir + "/builtin");
-        if (application) {
-            merge.command.insert(merge.command.end(), { "--input", package });
-            for (const auto& output : compile.outputs) {
-                if (!output.starts_with(package + "/")) continue;
-                merge.inputs.push_back(output);
-                package_files.push_back(output.substr(package.size() + 1));
-            }
+        merge.command.insert(merge.command.end(), { "--input", package });
+        for (const auto& output : compile.outputs) {
+            if (!output.starts_with(package + "/")) continue;
+            merge.inputs.push_back(output);
+            package_files.push_back(output.substr(package.size() + 1));
         }
         out.push_back(std::move(compile));
     }
@@ -744,7 +759,9 @@ inline std::vector<edge> plan_resources(const options& opt, const project_graph&
     };
     if (application) {
         for (const library& lib : graph.libraries) {
-            if (lib.resources.empty() || !std::filesystem::is_directory(lib.resources)) continue;
+            if (lib.resources.empty()) continue;
+            if (lib.local) detail::watch_resources(lib.resources, true);
+            if (!std::filesystem::is_directory(lib.resources)) continue;
             if (!huxerui::rules::sources::is_resource_namespace(lib.resource_namespace)) {
                 std::cerr << "huxerui.rules: library " << lib.identity
                           << " has invalid [package.metadata.huxerui] resource_namespace '"
@@ -762,6 +779,7 @@ inline std::vector<edge> plan_resources(const options& opt, const project_graph&
         // working directory, not the package root.
         const std::string source =
             (std::filesystem::path(mcpp::manifest_dir()) / own_plan.root).string();
+        detail::watch_resources(source, graph.is_root);
         add_root(source, ns);
         merge.outputs.push_back(directory + "/include/" + ns + "_resources.h");
         mcpp::include_dir((directory + "/include").c_str());
@@ -1362,33 +1380,32 @@ inline bool plan_packages(const options& opt, const std::string& program, const 
 }
 
 // -------------------------------------------------------------- configure --
-// One call for the common case. Returns false only on a condition that should
-// stop the build; a missing optional input is reported and tolerated.
-// A library that keeps its public headers and declares mcpp exports them as a module too. Its `[lib]` path, wherever
-// the author puts it, holds the interface: the headers in its global module fragment and a `using` declaration for
-// each name the headers declare in the library's C++ `namespace`, so `import <module>;` and `#include` reach the same
-// entities. The module is named after the package identity. With `cpp_modules_gen` absent or true the file is
-// generated from the headers on every build that changes them; with `false` it is the author's, and the names it
-// leaves out are reported. A module carries no macro: the author maps the macros importers need to constants in a
-// unit named `<module>.macros`, conventionally modules/macros.cppm. The units below modules/ are compiled, and the
-// interface re-exports those named under the module. Returns whether the package has such an interface.
-inline bool plan_module_interface() {
+// Only the library's own build can regenerate its checked-in interface. Consumers
+// compile and check the published file, including when the dependency is local.
+inline bool plan_module_interface(bool is_root, bool& has_module_interface) {
     namespace sources = huxerui::rules::sources;
     const std::filesystem::path root = mcpp::manifest_dir();
     // Whether the package is a module at all follows the manifest, its headers, and its module units, and the rules
     // may run first while one of them is still missing, as when a headers library is being made a module: watched
     // only once the package is one, adding the last of them would never run the rules again. The set of headers
     // decides the interface too, and `cpp_modules_gen` is read from the manifest.
-    mcpp::rerun_if_changed((root / "mcpp.toml").string().c_str());
+    mcpp::rerun_if_changed("mcpp.toml");
     mcpp::rerun_if_changed_glob("include/**");
     mcpp::rerun_if_changed_glob("modules/**/*.cppm");
     const std::string name_space = detail::own_metadata("namespace");
     const std::string lib_path = detail::own_value("lib", "path");
-    if (name_space.empty() || lib_path.empty() || !std::filesystem::is_directory(root / "include")) return false;
+    if (name_space.empty() || lib_path.empty() || !std::filesystem::is_directory(root / "include")) return true;
     const std::filesystem::path file = root / lib_path;
-    if (!std::filesystem::is_regular_file(file)) return false;
+    // Check the resolved destination too: a link below modules/ may point outside the library.
+    const auto relative = sources::package_watch_path(root, lib_path);
+    if (relative.empty() || !std::filesystem::is_regular_file(file) ||
+        sources::package_watch_path(std::filesystem::canonical(root), std::filesystem::canonical(file)).empty()) {
+        std::cerr << "huxerui.rules: [lib] path must name a file inside the package: " << lib_path << "\n";
+        return false;
+    }
+    has_module_interface = true;
     mcpp::source(file.string().c_str());
-    mcpp::rerun_if_changed(file.string().c_str());
+    mcpp::rerun_if_changed(relative.generic_string().c_str());
     const std::string module =
         sources::package_module_name(detail::own_value("package", "namespace"), detail::own_value("package", "name"));
 
@@ -1402,12 +1419,12 @@ inline bool plan_module_interface() {
         std::error_code same;
         if (std::filesystem::equivalent(root / unit, file, same)) continue;
         mcpp::source((root / unit).string().c_str());
-        mcpp::rerun_if_changed((root / unit).string().c_str());
+        mcpp::rerun_if_changed(unit.c_str());
         const std::string text = detail::read_text(root / unit);
         const std::string name = sources::scan_module_interface(text).name;
         if (name.starts_with(module + ".") && name.find(':') == std::string::npos) {
             reexports.push_back(name);
-            mapped += text;
+            if (is_root) mapped += text;
         }
     }
     std::ranges::sort(reexports);
@@ -1418,11 +1435,12 @@ inline bool plan_module_interface() {
     std::vector<std::string> includes;
     std::vector<std::string> names;
     for (const std::string& header : headers) {
-        mcpp::rerun_if_changed((root / header).string().c_str());
+        mcpp::rerun_if_changed(header.c_str());
         const std::string text = detail::read_text(root / header);
         includes.push_back(header.substr(std::string_view("include/").size()));
         const std::vector<std::string> found = sources::public_names(text, name_space);
         names.insert(names.end(), found.begin(), found.end());
+        if (!is_root) continue;
         for (const sources::defined_macro& macro : sources::defined_macros(text)) {
             if (sources::names_identifier(mapped, macro.name)) continue;
             const std::string where = header + ":" + std::to_string(macro.line);
@@ -1439,7 +1457,8 @@ inline bool plan_module_interface() {
     std::ranges::sort(names);
     names.erase(std::ranges::unique(names).begin(), names.end());
 
-    if (detail::own_flag("cpp_modules_gen").value_or(true)) {
+    const bool generate = detail::own_flag("cpp_modules_gen").value_or(true);
+    if (is_root && generate) {
         const std::string content = sources::render_library_module(module, name_space, includes, names, reexports);
         if (detail::read_text(file) != content) {
             detail::write_if_changed(file, content);
@@ -1448,12 +1467,13 @@ inline bool plan_module_interface() {
             mcpp::report({.severity = "note", .message = message.c_str()});
         }
     } else {
+        const std::string regenerate = "run `mcpp build` in the " + module + " library root and commit " + lib_path;
         const std::string interface_text = detail::read_text(file);
         const std::vector<std::string> declared = sources::reexported_modules(interface_text);
         for (const std::string& unit : reexports) {
             if (std::ranges::find(declared, unit) != declared.end()) continue;
             const std::string message = lib_path + " does not re-export " + unit;
-            const std::string hint = "add `export import " + unit + ";` after `export import huxerui;`";
+            const std::string hint = generate ? regenerate : "add `export import " + unit + ";`";
             mcpp::report({.severity = "warning", .message = message.c_str(), .hint = hint.c_str()});
         }
         const std::vector<std::string> missing = sources::unexported_names(interface_text, name_space, names);
@@ -1462,8 +1482,7 @@ inline bool plan_module_interface() {
             for (const std::string& name : missing) list += (list.empty() ? "" : ", ") + name;
             const std::string message = lib_path + " does not export " + list;
             const std::string impact = "`import " + module + ";` cannot name " + (missing.size() == 1 ? "it" : "them");
-            const std::string hint = "add `using " + name_space + "::<name>;` for each, or remove "
-                                     "`cpp_modules_gen = false` to have the file generated";
+            const std::string hint = generate ? regenerate : "add `using " + name_space + "::<name>;` for each";
             mcpp::report({.severity = "warning", .message = message.c_str(), .impact = impact.c_str(),
                           .hint = hint.c_str()});
         }
@@ -1478,6 +1497,9 @@ inline bool configure(options opt = {}) {
                      "(neither this package nor a `huxerui` dependency)\n";
         return false;
     }
+
+    project_graph graph;
+    if (!load_graph(graph, root)) return false;
 
     // A MODULE INTERFACE UNIT CANNOT RECEIVE A FORCED INCLUDE, so this is
     // conditional rather than unconditional.
@@ -1501,10 +1523,9 @@ inline bool configure(options opt = {}) {
         detail::collect(mcpp::manifest_dir(), "src/**/*.cppm", selected);
     }
     selected = huxerui::rules::sources::without_entry(selected, opt.entry);
-    // A library's generated interface is a module unit of this package as well, so nothing is forced on it either.
-    const bool generated_interface = plan_module_interface();
-    const bool has_module_interface = generated_interface || std::ranges::any_of(
+    bool has_module_interface = std::ranges::any_of(
         selected, [](const std::string& source) { return source.ends_with(".cppm"); });
+    if (!plan_module_interface(graph.is_root, has_module_interface)) return false;
 
     // `import huxerui;` needs <typeinfo> in the IMPORTING translation unit.
     //
@@ -1557,7 +1578,6 @@ inline bool configure(options opt = {}) {
         mcpp::cxxflag("-include");
         mcpp::cxxflag(prelude.c_str());
     }
-    mcpp::rerun_if_changed(prelude.c_str());
 
     // Re-run when the SET of sources or resources changes; the edges below
     // track content.
@@ -1611,7 +1631,6 @@ inline bool configure(options opt = {}) {
         edges.insert(edges.end(), cg.begin(), cg.end());
     }
 
-    const project_graph graph = load_graph();
     if (graph.is_root && !graph.programs.empty()) {
         write_library_graph(graph);
         write_framework_record();
@@ -1620,10 +1639,6 @@ inline bool configure(options opt = {}) {
     bool resources_ok = true;
     auto rs = plan_resources(opt, graph, has_module_interface, &resources_ok);
     if (!resources_ok) return false;
-    if (!rs.empty()) {
-        mcpp::include_dir(
-            (std::string(mcpp::out_dir()) + "/hrc/builtin/include").c_str());
-    }
     edges.insert(edges.end(), rs.begin(), rs.end());
 
     if (!submit(edges)) return false;
@@ -1633,10 +1648,8 @@ inline bool configure(options opt = {}) {
     return packaged;
 }
 
-// The framework's own build needs only the builtin resource header: 11 of its
-// translation units #include "huxerui_builtin_resources.h", so this cannot be
-// deferred to the consumer even though the compiled package is also produced
-// here and thrown away.
+// Framework sources include the builtin header before any application can
+// merge the resources. Other libraries need only their own generated headers.
 inline bool builtin_resources() {
     const std::string hrc = host_tool("hrc");
     if (hrc.empty()) {
@@ -1647,6 +1660,7 @@ inline bool builtin_resources() {
     const std::string odir = std::string(mcpp::out_dir()) + "/hrc";
     const std::string src  = std::string(mcpp::manifest_dir()) + "/resources";
 
+    detail::watch_resources(src, false);
     const edge e = detail::builtin_resource_edge(hrc, src, odir + "/builtin");
     mcpp::include_dir((odir + "/builtin/include").c_str());
     return submit(std::span<const edge>(&e, 1));

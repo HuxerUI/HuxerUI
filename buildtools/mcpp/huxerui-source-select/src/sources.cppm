@@ -79,6 +79,31 @@ inline bool matches(std::string_view pattern, std::string_view text) {
     return match_parts(patternParts, textParts);
 }
 
+// mcpp resolves relative watches against the package manifest. A sealed dependency
+// cannot register an absolute glob, even when it points back into the package.
+inline std::filesystem::path package_watch_path(const std::filesystem::path& manifest_dir,
+                                                const std::filesystem::path& target, bool allow_external = false) {
+    if (target.empty() || (target.has_root_path() && !target.is_absolute())) return {};
+    const auto path = (manifest_dir / target).lexically_normal();
+    const auto relative = path.lexically_relative(manifest_dir.lexically_normal());
+    // Different Windows volumes have no relative path. Only a local dependency
+    // of the root build can use an absolute watch in that case.
+    if (relative.empty()) return allow_external && path.is_absolute() ? path : std::filesystem::path{};
+    if (!allow_external && *relative.begin() == "..") return {};
+    return relative;
+}
+
+inline std::string package_watch_glob(const std::filesystem::path& manifest_dir,
+                                     const std::filesystem::path& directory, bool allow_external = false) {
+    const auto path = package_watch_path(manifest_dir, directory, allow_external);
+    if (path.empty() || path == path.root_path()) return {};
+    const auto glob = (path / "**").generic_string();
+    for (const auto part : split(glob)) {
+        if (part == ".git" || part == ".mcpp" || part == "target") return {};
+    }
+    return glob;
+}
+
 // The same pre-filter cmake/HuxerUICodegen.cmake applies with file(READ) plus
 // string(FIND): a source with neither marker gets no transform edge at all.
 // Without it every source in a project would grow a needless graph node.
@@ -782,15 +807,34 @@ inline std::string package_module_name(std::string_view package_namespace, std::
     return module;
 }
 
+namespace detail {
+
+// Published interfaces can come from a different generator version. Ignore
+// banners, comments and formatting while keeping adjacent identifiers distinct.
+inline std::string module_declarations(std::string_view source) {
+    std::string code;
+    bool space = false;
+    for (char c : strip_noncode(source)) {
+        if (std::isspace(static_cast<unsigned char>(c))) {
+            space = true;
+            continue;
+        }
+        if (space && !code.empty() && is_ident_char(code.back()) && is_ident_char(c)) code += ' ';
+        code += c;
+        space = false;
+    }
+    return code;
+}
+
+} // namespace detail
+
 // The module names a unit re-exports with `export import <name>;`.
-inline std::vector<std::string> reexported_modules(std::string_view source) {
+inline std::vector<std::string> reexported_modules(std::string_view module_text) {
+    const std::string source = detail::module_declarations(module_text);
     std::vector<std::string> names;
     for (std::size_t at = source.find("export import "); at != std::string_view::npos;
          at = source.find("export import ", at + 1)) {
-        // Only a declaration: nothing but indentation precedes it on its line.
-        const std::size_t line = source.rfind('\n', at == 0 ? 0 : at - 1);
-        const std::size_t from = line == std::string_view::npos || at == 0 ? 0 : line + 1;
-        if (source.substr(from, at - from).find_first_not_of(" \t") != std::string_view::npos) continue;
+        if (at && detail::is_ident_char(source[at - 1])) continue;
         std::size_t start = at + std::string_view("export import ").size();
         std::size_t end = start;
         while (end < source.size() && (detail::is_ident_char(source[end]) || source[end] == '.')) ++end;
@@ -830,15 +874,16 @@ inline std::string render_library_module(std::string_view module_name, std::stri
     return out;
 }
 
-// The names a hand-written module interface does not export: those of `names`
+// The names a checked-in module interface does not export: those of `names`
 // with no `using <name_space>::<name>;` in `module_text`.
 inline std::vector<std::string> unexported_names(std::string_view module_text,
-                                                               std::string_view name_space,
-                                                               std::span<const std::string> names) {
+                                                  std::string_view name_space,
+                                                  std::span<const std::string> names) {
+    const std::string source = detail::module_declarations(module_text);
     std::vector<std::string> missing;
     for (const std::string& name : names) {
         const std::string declaration = "using " + std::string(name_space) + "::" + name + ";";
-        if (module_text.find(declaration) == std::string_view::npos) missing.push_back(name);
+        if (source.find(declaration) == std::string::npos) missing.push_back(name);
     }
     return missing;
 }

@@ -78,7 +78,7 @@ A headers library with public headers under `include/` and public names directly
    path = "modules/widgets.cppm"
    ```
 
-3. Create an empty `modules/widgets.cppm`, then run `mcpp build` in the library root. The build generates `modules/widgets.cppm` from the public headers and updates it as headers change; commit the file and do not hand-edit it. Run `huxerui doctor` to verify the exported module name.
+3. Create an empty `modules/widgets.cppm`, then run `mcpp build` in the library root to generate it from the public headers. Repeat this step after changing public declarations and commit the updated interface. Consumers, including local examples, check the committed interface for missing exports and leave it untouched. Run `huxerui doctor` to verify the exported module name.
 
 Generated interfaces export functions, classes, templates, enums, aliases, and variables declared directly in the target namespace (nested namespaces such as `detail` and `static` declarations are excluded). Set `cpp_modules_gen = false` under `[package.metadata.huxerui]` to maintain `modules/<name>.cppm` manually; the build checks for missing public exports.
 
