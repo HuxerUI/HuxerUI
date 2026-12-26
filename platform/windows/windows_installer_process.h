@@ -2,7 +2,6 @@
 
 #include <windows.h>
 #include <msi.h>
-#include <msiquery.h>
 #include <tlhelp32.h>
 
 #include <algorithm>
@@ -12,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace huxerui::detail::installer {
@@ -19,6 +19,21 @@ namespace huxerui::detail::installer {
 inline bool IsInstallerBusy(DWORD code) {
   return code == ERROR_INSTALL_ALREADY_RUNNING ||
          code == static_cast<DWORD>(HRESULT_FROM_WIN32(ERROR_INSTALL_ALREADY_RUNNING));
+}
+
+enum class AppClosePolicy { Fail, Close, Force };
+
+inline AppClosePolicy ParseAppClosePolicy(std::wstring_view value) {
+  if (value == L"fail") {
+    return AppClosePolicy::Fail;
+  }
+  if (value == L"close") {
+    return AppClosePolicy::Close;
+  }
+  if (value == L"force") {
+    return AppClosePolicy::Force;
+  }
+  throw std::invalid_argument("HuxerUI installer requires an app close policy of fail, close or force");
 }
 
 inline std::vector<std::filesystem::path> ApplicationPaths(std::wstring_view names) {
@@ -46,13 +61,14 @@ inline void CheckResult(DWORD error) {
   }
 }
 
-// The old MSI may predate this bootstrapper and may have been installed to a custom directory.
-// Resolve its main file's component key path instead of trusting the new destination or a process name.
-inline std::vector<std::filesystem::path> InstalledRoots(std::wstring upgrade, const std::filesystem::path& main) {
+// Use the registered location, never the editable destination or the cached MSI database.
+// Related products can include advertised entries without an installation directory.
+inline std::vector<std::filesystem::path> InstalledRoots(std::wstring upgrade) {
   if (!upgrade.starts_with(L"{")) {
     upgrade = L"{" + upgrade + L"}";
   }
   std::vector<std::filesystem::path> roots;
+  std::wstring path(32768, L'\0');
   for (DWORD index = 0;; ++index) {
     wchar_t product[39]{};
     const UINT result = MsiEnumRelatedProductsW(upgrade.c_str(), 0, index, product);
@@ -60,33 +76,19 @@ inline std::vector<std::filesystem::path> InstalledRoots(std::wstring upgrade, c
       return roots;
     }
     CheckResult(result);
-    std::wstring path(32768, L'\0');
     DWORD length = static_cast<DWORD>(path.size());
-    CheckResult(MsiGetProductInfoW(product, L"LocalPackage", path.data(), &length));
-    PMSIHANDLE database;
-    CheckResult(MsiOpenDatabaseW(path.c_str(), nullptr, &database));
-    PMSIHANDLE view;
-    constexpr auto query = L"SELECT ComponentId FROM Component WHERE Directory_ = 'INSTALLFOLDER'";
-    CheckResult(MsiDatabaseOpenViewW(database, query, &view));
-    CheckResult(MsiViewExecute(view, 0));
-    for (;;) {
-      PMSIHANDLE row;
-      const UINT fetched = MsiViewFetch(view, &row);
-      if (fetched == ERROR_NO_MORE_ITEMS) {
-        break;
-      }
-      CheckResult(fetched);
-      wchar_t component[39]{};
-      length = 39;
-      CheckResult(MsiRecordGetStringW(row, 1, component, &length));
-      length = static_cast<DWORD>(path.size());
-      if (MsiGetComponentPathW(product, component, path.data(), &length) == INSTALLSTATE_LOCAL) {
-        const std::filesystem::path file(path.c_str());
-        if (!_wcsicmp(file.filename().c_str(), main.c_str())) {
-          roots.push_back(file.parent_path());
-          break;
-        }
-      }
+    if (MsiGetProductInfoW(product, L"InstallLocation", path.data(), &length) != ERROR_SUCCESS || !length) {
+      continue;
+    }
+    std::filesystem::path root(path.c_str());
+    if (!root.is_absolute() || root == root.root_path()) {
+      continue;
+    }
+    if (!root.has_filename()) {
+      root = root.parent_path();
+    }
+    if (std::ranges::none_of(roots, [&](const auto& entry) { return !_wcsicmp(entry.c_str(), root.c_str()); })) {
+      roots.push_back(std::move(root));
     }
   }
 }
@@ -108,16 +110,19 @@ struct ApplicationProcess {
     return WaitForSingleObject(handle.get(), 0) == WAIT_TIMEOUT;
   }
 
-  void RequestClose() const {
-    EnumWindows([](HWND window, LPARAM context) -> BOOL {
+  // A lower-integrity installer cannot post to an elevated window. Ask for manual closure
+  // instead of treating a rejected message as an unresponsive application.
+  bool RequestClose() const {
+    return EnumWindows([](HWND window, LPARAM context) -> BOOL {
       const auto& process = *reinterpret_cast<const ApplicationProcess*>(context);
       DWORD owner = 0;
       GetWindowThreadProcessId(window, &owner);
-      if (owner == process.id && process.Running()) {
-        PostMessageW(window, WM_CLOSE, 0, 0);
+      if (owner == process.id && process.Running() && !PostMessageW(window, WM_CLOSE, 0, 0) &&
+          GetLastError() == ERROR_ACCESS_DENIED) {
+        return FALSE;
       }
       return TRUE;
-    }, reinterpret_cast<LPARAM>(this));
+    }, reinterpret_cast<LPARAM>(this)) != FALSE;
   }
 
   void ForceClose() const {

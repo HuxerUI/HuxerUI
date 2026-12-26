@@ -3,7 +3,7 @@
            UpgradeCode="@HUXERUI_WINDOWS_MSI_UPGRADE_CODE@" Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="A newer version of @PROJECT_NAME@ is already installed." />
     <MediaTemplate EmbedCab="yes" />
-    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
     <Icon Id="ApplicationIcon" SourceFile="!(bindpath.Project)\app.ico" />
     <Property Id="ARPPRODUCTICON" Value="ApplicationIcon" />
 

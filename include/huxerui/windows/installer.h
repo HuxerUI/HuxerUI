@@ -114,7 +114,7 @@ struct InstallerPrompt {
 /// });
 /// @endcode
 struct InstallerInstallOptions {
-  /// Absolute destination directory, or no override for the authored destination.
+  /// Absolute destination directory, or no override for the default destination.
   std::optional<std::filesystem::path> destination;
   /// Whether to install the optional desktop shortcut, or no override for the authored choice.
   std::optional<bool> create_desktop_shortcut;
@@ -129,7 +129,7 @@ struct InstallerStatus {
   InstallerPhase phase = InstallerPhase::Detecting;
   /// Currently detected product state.
   InstallerProductState product = InstallerProductState::Unknown;
-  /// Authored destination after expanding Burn variables for display and editing.
+  /// The unique registered installation directory, or the expanded bundle default.
   std::filesystem::path default_destination;
   /// Authored initial choice for the optional desktop shortcut.
   bool default_create_desktop_shortcut = false;

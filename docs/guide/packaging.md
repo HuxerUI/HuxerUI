@@ -291,18 +291,18 @@ The generated installer uses [Huxer Design](themes-and-presentation.md) by defau
 
 For mcpp, `huxerui package windows` builds the installer from `platform/windows/package/mcpp.toml.in` using the application's resolved HuxerUI dependency. Projects without that template keep the standard WiX interface. Use `mcpp pack --pkg-format msi` to build only the application MSI.
 
-Before installing an upgrade, repairing or removing an application, the generated setup checks for running copies of the installed executable. Save your work and exit the application, or choose **Close apps** to request a normal exit. Setup continues when the listed processes exit. After five seconds, setup offers a separate **Force close** confirmation. Forced closure can discard unsaved work. Canceling at either prompt leaves the installed version in place.
+Before installing an upgrade, repairing or removing an application, the generated setup checks for running copies of the installed executable. Save your work and exit the application, or choose **Close apps** to request a normal exit. Setup continues when the listed processes exit. If an application does not exit within five seconds, setup offers a separate **Force close** confirmation. If Windows blocks the close request, exit the application manually. Forced closure can discard unsaved work. Canceling at either prompt leaves the installed version in place.
 
 To include a background helper, edit the existing variables in `platform/windows/package/Bundle.wxs.in`. Keep the application's main executable first and separate helper paths with semicolons. Only include executables that the application owns.
 
 ```xml
 <Variable Name="HuxerUIApplications" Type="string" Value="example.exe;engines\worker.exe" />
-<Variable Name="HuxerUIUnattendedClose" Type="numeric" Value="1" />
+<Variable Name="HuxerUIAppClosePolicy" Type="string" Value="close" />
 ```
 
-For `/quiet` and `/passive`, set `HuxerUIUnattendedClose` to `0` to fail on a running application, `1` (default) to request normal closure, or `2` to allow forced closure after the grace period. Setup returns Windows error 32 if the files remain occupied by a detected process. If another Windows Installer transaction is active (1618), wait for it to finish or restart Windows before retrying.
+For `/quiet` and `/passive`, set `HuxerUIAppClosePolicy` to `fail` to stop if the application is running, `close` (default) to request a normal exit, or `force` to allow forced closure after the grace period. Setup returns Windows error 32 if a detected process still blocks the operation. If another Windows Installer transaction is active (1618), wait for it to finish before retrying.
 
-Existing projects can adopt this behavior by updating the installer UI, string catalogs and both WiX templates together. Keep `HuxerUIMsiUpgradeCode` equal to the MSI UpgradeCode so setup can locate the previous installation even when its directory differs from the new destination. The generated MSI sets `MSIRESTARTMANAGERCONTROL` to `Disable` and uses the traditional files-in-use check. Remove this property to restore Windows Installer's Restart Manager policy. Launching an MSI directly bypasses the bootstrapper's process check.
+Keep `HuxerUIMsiUpgradeCode` equal to the MSI UpgradeCode. Setup checks only the listed executable paths under registered installation directories. A single registered directory becomes the default for upgrades, even when the bundle specifies a different default. Running the MSI directly bypasses this check and retains the Windows Installer Restart Manager policy.
 
 The Windows-only `<huxerui/windows/installer.h>` header exposes one root-owned installer session (use it only in the installer target, never in the main app executable):
 

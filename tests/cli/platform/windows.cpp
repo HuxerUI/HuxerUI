@@ -67,9 +67,13 @@ TEST_CASE("HuxerUICliCreatesWindowsPlatformShell") {
   REQUIRE(installer_bundle.find("Name=\"HuxerUIApplications\" Type=\"string\" Value=\"sample_app.exe\"") !=
           std::string::npos);
   REQUIRE(installer_bundle.find("Name=\"HuxerUIMsiUpgradeCode\"") != std::string::npos);
-  REQUIRE(installer_bundle.find("Name=\"HuxerUIUnattendedClose\"") != std::string::npos);
+  REQUIRE(installer_bundle.find("Name=\"HuxerUIAppClosePolicy\" Type=\"string\" Value=\"close\"") != std::string::npos);
+  REQUIRE(installer_bundle.find("MsiProperty Name=\"MSIRESTARTMANAGERCONTROL\" Value=\"Disable\"") !=
+          std::string::npos);
   const std::string installer_package = Read(project / "platform/windows/package/Package.wxs.in");
-  REQUIRE(installer_package.find("Id=\"MSIRESTARTMANAGERCONTROL\" Value=\"Disable\"") != std::string::npos);
+  REQUIRE(installer_package.find("SetProperty Id=\"ARPINSTALLLOCATION\" Value=\"[INSTALLFOLDER]\"") !=
+          std::string::npos);
+  REQUIRE(installer_package.find("MSIRESTARTMANAGERCONTROL") == std::string::npos);
   REQUIRE(installer_package.find("Icon Id=\"ApplicationIcon\"") != std::string::npos);
   REQUIRE(installer_package.find("Property Id=\"ARPPRODUCTICON\" Value=\"ApplicationIcon\"") !=
           std::string::npos);

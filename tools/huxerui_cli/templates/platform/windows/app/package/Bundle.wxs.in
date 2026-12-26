@@ -9,9 +9,10 @@
     <Variable Name="CreateDesktopShortcut" Type="numeric" Value="0" />
     <Variable Name="HuxerUIMsiUpgradeCode" Type="string" Value="@HUXERUI_WINDOWS_MSI_UPGRADE_CODE@" />
     <Variable Name="HuxerUIApplications" Type="string" Value="@TARGET_NAME@.exe" />
-    <Variable Name="HuxerUIUnattendedClose" Type="numeric" Value="1" />
+    <Variable Name="HuxerUIAppClosePolicy" Type="string" Value="close" />
     <Chain>
       <MsiPackage SourceFile="!(bindpath.Package)\@TARGET_NAME@.msi">
+        <MsiProperty Name="MSIRESTARTMANAGERCONTROL" Value="Disable" />
         <MsiProperty Name="INSTALLFOLDER" Value="[InstallFolder]" />
         <MsiProperty Name="CREATE_DESKTOP_SHORTCUT" Value="[CreateDesktopShortcut]" />
       </MsiPackage>

@@ -348,15 +348,12 @@ public:
     return status_cell_->value;
   }
 
-  void Attach(HuxerUIBootstrapperApplication& application, std::wstring upgrade_code, std::wstring applications,
-              LONGLONG unattended_close) {
+  void Attach(HuxerUIBootstrapperApplication& application, std::vector<std::filesystem::path> installed_roots,
+              std::wstring_view applications, std::wstring_view policy) {
     application_ = &application;
-    upgrade_code_ = std::move(upgrade_code);
+    installed_roots_ = std::move(installed_roots);
     applications_ = installer::ApplicationPaths(applications);
-    if (unattended_close < 0 || unattended_close > 2 || (!applications_.empty() && upgrade_code_.empty())) {
-      throw std::invalid_argument("HuxerUI installer has invalid application shutdown settings");
-    }
-    unattended_close_ = unattended_close;
+    close_policy_ = installer::ParseAppClosePolicy(policy);
   }
 
   void Bind(UiThreadDispatcher dispatcher, HWND window) {
@@ -563,17 +560,20 @@ public:
     status_.prompt = windows::InstallerPrompt{id, kind, std::move(message), std::move(choices), recommended};
     prompt_response_.reset();
     SchedulePublishLocked();
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(5);
-    while (!prompt_response_ && !cancel_requested_ && !ui_closed_ && std::chrono::steady_clock::now() < deadline) {
-      if (processes && std::ranges::none_of(*processes, &installer::ApplicationProcess::Running)) {
-        prompt_response_ = windows::InstallerPromptChoice::Retry;
-        break;
-      }
-      if (processes) {
+    const auto answered = [this] { return prompt_response_.has_value() || cancel_requested_ || ui_closed_; };
+    if (processes) {
+      // No MSI transaction is active yet. The user can save work and close the apps manually.
+      while (!answered()) {
+        if (std::ranges::none_of(*processes, &installer::ApplicationProcess::Running)) {
+          prompt_response_ = windows::InstallerPromptChoice::Retry;
+          break;
+        }
         prompt_condition_.wait_for(lock, std::chrono::milliseconds(300));
-      } else {
-        prompt_condition_.wait_until(lock, deadline);
       }
+    } else if (kind == windows::InstallerPromptKind::FilesInUse) {
+      prompt_condition_.wait_for(lock, std::chrono::minutes(5), answered);
+    } else {
+      prompt_condition_.wait(lock, answered);
     }
     const windows::InstallerPromptChoice response = prompt_response_.value_or(windows::InstallerPromptChoice::Cancel);
     prompt_response_.reset();
@@ -663,7 +663,11 @@ private:
       }
       names += WideToUtf8(process.relative_path.c_str()) + " (" + std::to_string(process.id) + ")";
     }
-    return Ask(kind, std::move(names), {Choice::Cancel, Choice::Retry, Choice::Yes}, Choice::Cancel, &processes);
+    std::vector<Choice> choices{Choice::Cancel, Choice::Retry};
+    if (kind != windows::InstallerPromptKind::FilesInUse) {
+      choices.push_back(Choice::Yes);
+    }
+    return Ask(kind, std::move(names), std::move(choices), Choice::Cancel, &processes);
   }
 
   HRESULT CheckApplications() {
@@ -672,24 +676,25 @@ private:
       return S_OK;
     }
     using Kind = windows::InstallerPromptKind;
-    const auto roots = installer::InstalledRoots(upgrade_code_, applications_.front());
-    const bool unattended = CommandPreemptsInteraction();
+    using Policy = installer::AppClosePolicy;
+    const bool automatic = CommandPreemptsInteraction();
     constexpr HRESULT busy = HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION);
     constexpr HRESULT canceled = HRESULT_FROM_WIN32(ERROR_INSTALL_USEREXIT);
-    auto processes = installer::FindApplications(roots, applications_);
+    auto processes = installer::FindApplications(installed_roots_, applications_);
     while (!processes.empty()) {
       for (const auto kind : {Kind::CloseApplications, Kind::ForceCloseApplications}) {
         const bool force = kind == Kind::ForceCloseApplications;
-        if (unattended && (unattended_close_ == 0 || (force && unattended_close_ != 2))) {
+        if (automatic && (close_policy_ == Policy::Fail || (force && close_policy_ != Policy::Force))) {
           return busy;
         }
-        const int answer = unattended ? IDYES : AskToClose(kind, processes);
+        const int answer = automatic ? IDYES : AskToClose(kind, processes);
         if (answer == IDRETRY) {
           break;
         }
         if (answer != IDYES) {
           return canceled;
         }
+        bool manual_close = false;
         for (const auto& process : processes) {
           {
             std::lock_guard lock(mutex_);
@@ -699,9 +704,18 @@ private:
           }
           if (force) {
             process.ForceClose();
-          } else {
-            process.RequestClose();
+          } else if (!process.RequestClose()) {
+            manual_close = true;
           }
+        }
+        if (manual_close) {
+          if (automatic) {
+            return busy;
+          }
+          if (AskToClose(Kind::FilesInUse, processes) != IDRETRY) {
+            return canceled;
+          }
+          break;
         }
         if (!WaitForApplications(processes)) {
           return canceled;
@@ -714,8 +728,8 @@ private:
         }
       }
       // Rescan for helpers started during shutdown. Never silently chase respawning processes.
-      processes = installer::FindApplications(roots, applications_);
-      if (unattended && !processes.empty()) {
+      processes = installer::FindApplications(installed_roots_, applications_);
+      if (automatic && !processes.empty()) {
         return busy;
       }
     }
@@ -841,9 +855,9 @@ private:
   BOOTSTRAPPER_DISPLAY command_display_ = BOOTSTRAPPER_DISPLAY_UNKNOWN;
   BOOTSTRAPPER_RELATION_TYPE command_relation_ = BOOTSTRAPPER_RELATION_NONE;
   bool bundle_registered_ = false;
-  std::wstring upgrade_code_;
+  std::vector<std::filesystem::path> installed_roots_;
   std::vector<std::filesystem::path> applications_;
-  LONGLONG unattended_close_ = 0;
+  installer::AppClosePolicy close_policy_ = installer::AppClosePolicy::Close;
   // Detection callbacks and DetectionComplete run on the same engine thread.
   std::string bundle_version_;
   std::optional<int> related_version_comparison_;
@@ -874,14 +888,20 @@ public:
     }
     const HRESULT created = CBootstrapperApplicationBase::OnCreate(pEngine, pCommand);
     if (SUCCEEDED(created)) {
-      LONGLONG unattended_close = 0;
-      if (FAILED(m_pEngine->GetVariableNumeric(L"HuxerUIUnattendedClose", &unattended_close))) {
-        unattended_close = 0;
-      }
       try {
-        session_->Attach(*this, EngineVariableString(L"HuxerUIMsiUpgradeCode"),
-                         EngineVariableString(L"HuxerUIApplications"), unattended_close);
+        auto roots = installer::InstalledRoots(EngineVariableString(L"HuxerUIMsiUpgradeCode"));
+        // Seed Burn before either UI mode starts. A later selection changes only the destination.
+        if (roots.size() == 1) {
+          const HRESULT result = SetInstallFolder(roots.front());
+          if (FAILED(result)) {
+            return result;
+          }
+        }
+        session_->Attach(*this, std::move(roots), EngineVariableString(L"HuxerUIApplications"),
+                         EngineVariableString(L"HuxerUIAppClosePolicy"));
         session_->SetBundleVersion(WideToUtf8(EngineVariableString(L"WixBundleVersion").c_str()));
+      } catch (const std::system_error& error) {
+        return HRESULT_FROM_WIN32(error.code().value());
       } catch (const std::exception&) {
         return E_INVALIDARG;
       }

@@ -20,6 +20,15 @@ TEST_CASE("Installer recognizes a busy MSI transaction in both error formats") {
   CHECK_FALSE(installer::IsInstallerBusy(ERROR_SHARING_VIOLATION));
 }
 
+TEST_CASE("Installer accepts only the named automatic app close policies") {
+  using installer::AppClosePolicy;
+  CHECK(installer::ParseAppClosePolicy(L"fail") == AppClosePolicy::Fail);
+  CHECK(installer::ParseAppClosePolicy(L"close") == AppClosePolicy::Close);
+  CHECK(installer::ParseAppClosePolicy(L"force") == AppClosePolicy::Force);
+  CHECK_THROWS_AS(installer::ParseAppClosePolicy(L"2"), std::invalid_argument);
+  CHECK_THROWS_AS(installer::ParseAppClosePolicy(L""), std::invalid_argument);
+}
+
 TEST_CASE("Installer requires a main image and confines helper paths to the installation") {
   CHECK(installer::ApplicationPaths(L"").empty());
   const auto paths = installer::ApplicationPaths(L"Probe.exe;engines/helper.EXE");
