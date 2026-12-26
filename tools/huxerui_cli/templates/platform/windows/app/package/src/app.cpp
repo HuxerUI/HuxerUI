@@ -102,7 +102,7 @@ std::vector<View> PromptActions(const InstallerHandle& installer, const Installe
     StringVariant label = installer_strings::continue_action;
     switch (choice) {
     case InstallerPromptChoice::Ok:
-      label = installer_strings::ok;
+      label = prompt.kind == InstallerPromptKind::FilesInUse ? installer_strings::close_apps : installer_strings::ok;
       break;
     case InstallerPromptChoice::Cancel:
       label = installer_strings::cancel;
@@ -120,7 +120,13 @@ std::vector<View> PromptActions(const InstallerHandle& installer, const Installe
       label = installer_strings::ignore;
       break;
     case InstallerPromptChoice::Yes:
-      label = prompt.kind == InstallerPromptKind::Restart ? installer_strings::restart_now : installer_strings::yes;
+      if (prompt.kind == InstallerPromptKind::CloseApplications) {
+        label = installer_strings::close_apps;
+      } else if (prompt.kind == InstallerPromptKind::ForceCloseApplications) {
+        label = installer_strings::force_close_apps;
+      } else {
+        label = prompt.kind == InstallerPromptKind::Restart ? installer_strings::restart_now : installer_strings::yes;
+      }
       break;
     case InstallerPromptChoice::No:
       label = prompt.kind == InstallerPromptKind::Restart ? installer_strings::restart_later : installer_strings::no;
@@ -177,11 +183,18 @@ View InstallerContent() {
   if (status.prompt && !restart_prompt) {
     eyebrow = installer_strings::action_required;
     heading = installer_strings::setup_needs_attention;
-    StringVariant prompt_message = status.prompt->message;
-    if (status.prompt->kind == InstallerPromptKind::FilesInUse && status.prompt->message.empty()) {
-      prompt_message = installer_strings::files_in_use;
+    if (status.prompt->kind == InstallerPromptKind::CloseApplications) {
+      details.push_back(Text(installer_strings::apps_running));
+    } else if (status.prompt->kind == InstallerPromptKind::ForceCloseApplications) {
+      details.push_back(Text(installer_strings::force_close_warning).With(Foreground(theme.colors.error)));
+    } else if (status.prompt->kind == InstallerPromptKind::FilesInUse) {
+      details.push_back(Text(installer_strings::files_in_use));
     }
-    details.push_back(Text(std::move(prompt_message)).With(Foreground(theme.colors.on_surface_variant)));
+    if (!status.prompt->message.empty()) {
+      details.push_back(ScrollView {
+        Text(status.prompt->message).With(Foreground(theme.colors.on_surface_variant)),
+      }.With(Grow()));
+    }
     actions = PromptActions(installer, *status.prompt, theme);
   } else if (status.phase == InstallerPhase::Detecting) {
     eyebrow = installer_strings::welcome;
@@ -340,7 +353,10 @@ View InstallerContent() {
     eyebrow = installer_strings::setup_error;
     heading = installer_strings::installation_failed;
     is_error_stage = true;
-    details.push_back(Text(status.failure->message).With(Foreground(theme.colors.error)));
+    const bool busy = status.failure->code == 1618 || status.failure->code == 0x80070652U;
+    StringVariant message = busy ? StringVariant(installer_strings::installer_busy)
+                                 : StringVariant(status.failure->message);
+    details.push_back(Text(std::move(message)).With(Foreground(theme.colors.error)));
     actions.push_back(
         Button(installer_strings::close).OnClick([window] { window.Close(); }).With(Frame{.min_width = 104.0F})
     );

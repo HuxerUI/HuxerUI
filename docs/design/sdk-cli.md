@@ -84,6 +84,12 @@ The Windows shell template applies `HuxerTheme` at the installer root. Secondary
 
 The Windows installer uses WiX Burn and MSI for installation transactions and restarts, paired with an out-of-process HuxerUI bootstrapper UI (`platform/windows/package`, linked to `HuxerUI::huxerui_static` and staged separately with `mbanative.dll`). One root-owned session backs `InstallerHandle`: detection compares `WixBundleVersion` (`NewerVersion` blocks downgrades even when absent), Burn supplies `InstallFolder` and `CreateDesktopShortcut` (modeled as a separate MSI Feature to persist across major upgrades), commands enter Burn on the UI thread while callbacks marshal through the Windows UI dispatcher (hidden top-level HWND for quiet/embedded runs), stale synchronous prompts are ignored, and closing during apply requests cancellation and lets rollback finish.
 
+The MSI records `ARPINSTALLLOCATION` after directory resolution. The bootstrapper enumerates related products by MSI upgrade code and uses their registered installation directories to match full process image paths. If they identify a single directory, it becomes the default destination for both interactive and automatic runs. Choosing a new destination does not change the process search. Products without a registered directory are skipped.
+
+The session checks `HuxerUIApplications` after planning and before Apply. It keeps process handles while waiting for consent, checks exit before acting and rescans for helpers started during shutdown. An embedded upgrade delegates the check to the parent. Interactive setup waits for user input or manual exit. It posts `WM_CLOSE` on confirmation and requires separate consent to force termination after five seconds. A blocked close request requires manual exit. Automatic runs follow `HuxerUIAppClosePolicy`.
+
+Only the bundled MSI invocation disables Restart Manager. Windows Installer still checks for files in use by other processes. The five-minute prompt timeout applies only to files-in-use notifications during execution. Cancellation or closing the UI wakes any waiting callback.
+
 ## Libraries and platform integration
 
 A library is a compile-time target that may bundle common resources and platform packages, scaffolded with an ordinary example app at `examples/preview` and supporting zero, one, or multiple example apps under `examples/*`.

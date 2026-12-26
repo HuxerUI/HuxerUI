@@ -174,6 +174,7 @@ function(huxerui_add_windows_installer target_name)
     target_link_libraries(${target_name} PRIVATE
             "${HUXERUI_WIX_BOOTSTRAPPER_LIBRARY}"
             "${HUXERUI_WIX_DUTIL_LIBRARY}"
+            msi
             version
     )
     target_compile_definitions(${target_name} PRIVATE

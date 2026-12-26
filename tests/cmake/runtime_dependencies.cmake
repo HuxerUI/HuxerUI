@@ -78,6 +78,7 @@ file(WRITE "${source}/application/app.cpp" [=[
 #include <string>
 #if defined(_WIN32)
 #include <windows.h>
+#include <msi.h>
 #else
 #include <dlfcn.h>
 #endif
@@ -90,6 +91,7 @@ int main(int argc, char** argv) {
   const std::string path(argv[1]);
 #if defined(_WIN32)
   if (DelayLeaf() != 21) return 3;
+  if (MsiQueryProductStateW(nullptr) != INSTALLSTATE_INVALIDARG) return 4;
   HMODULE module = LoadLibraryA(path.c_str());
   auto function = module ? reinterpret_cast<int(*)()>(GetProcAddress(module, "Plugin")) : nullptr;
 #else
@@ -123,7 +125,7 @@ if(WIN32)
   set_target_properties(leaf PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Windows/System32")
   add_library(delay_leaf SHARED leaf.cpp)
   target_compile_definitions(delay_leaf PRIVATE Leaf=DelayLeaf)
-  target_link_libraries(app PRIVATE delay_leaf delayimp)
+  target_link_libraries(app PRIVATE delay_leaf delayimp msi)
   target_link_options(app PRIVATE "/DELAYLOAD:$<TARGET_FILE_NAME:delay_leaf>")
   file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/$<CONFIG>/delay.cmake" CONTENT
       "set(delay_leaf [==[$<TARGET_FILE:delay_leaf>]==])\n")
@@ -389,6 +391,9 @@ if (WIN32)
     run(${configure} -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DHUXERUI_WINDOWS_7_COMPAT=ON)
     run("${CMAKE_COMMAND}" --build "${build}" --config Release --parallel 2)
     install_fixture("${root}/windows-7-static" "")
+    if (EXISTS "${root}/windows-7-static/msi.dll" OR EXISTS "${root}/vendor-system-directory/msi.dll")
+        message(FATAL_ERROR "Runtime deployment copied the system Windows Installer library")
+    endif ()
     if (NOT EXISTS "${root}/windows-7-static/${leaf_name}")
         message(FATAL_ERROR "Windows 7 static runtime deployment omitted a non-system dependency")
     endif ()

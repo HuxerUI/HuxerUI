@@ -1,15 +1,19 @@
 #include <windows.h>
+#include <msi.h>
 #include <msiquery.h>
 #include <objbase.h>
 #include <msxml.h>
 #include <shobjidl.h>
+#include <tlhelp32.h>
 #include <wrl/client.h>
 
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <condition_variable>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -19,6 +23,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include <dutil.h>
 #include <dictutil.h>
@@ -78,6 +83,11 @@ DWORD InstallerExitCode(HRESULT result, BOOTSTRAPPER_APPLY_RESTART restart = BOO
     return HRESULT_CODE(result);
   }
   return static_cast<DWORD>(result);
+}
+
+bool IsInstallerBusy(DWORD code) {
+  return code == ERROR_INSTALL_ALREADY_RUNNING ||
+         code == static_cast<DWORD>(HRESULT_FROM_WIN32(ERROR_INSTALL_ALREADY_RUNNING));
 }
 
 std::optional<std::filesystem::path> ChooseInstallerDestination(HWND owner, const std::filesystem::path& initial) {
@@ -197,6 +207,19 @@ std::vector<windows::InstallerPromptChoice> PromptChoices(DWORD hint) {
   }
 }
 
+std::wstring FilesInUseNames(const wchar_t* const* fields, DWORD count, bool paired) {
+  std::wstring names;
+  for (DWORD i = paired ? 1 : 0; fields && i < count; i += paired ? 2 : 1) {
+    if (fields[i] && *fields[i]) {
+      if (!names.empty()) {
+        names += L'\n';
+      }
+      names += fields[i];
+    }
+  }
+  return names;
+}
+
 // Burn numeric versions may omit trailing zero fields. Invalid and overflowing fields must not
 // escape an engine callback as exceptions or be mistaken for an equal version.
 std::optional<int> InstallerCompareVersions(std::string_view candidate, std::string_view current) {
@@ -281,6 +304,171 @@ std::optional<windows::InstallerAction> InstallerCommandedAction(BOOTSTRAPPER_AC
   }
 }
 
+enum class AppClosePolicy { Fail, Close, Force };
+
+AppClosePolicy ParseAppClosePolicy(std::wstring_view value) {
+  if (value == L"fail") {
+    return AppClosePolicy::Fail;
+  }
+  if (value == L"close") {
+    return AppClosePolicy::Close;
+  }
+  if (value == L"force") {
+    return AppClosePolicy::Force;
+  }
+  throw std::invalid_argument("HuxerUI installer requires an app close policy of fail, close or force");
+}
+
+std::vector<std::filesystem::path> ApplicationPaths(std::wstring_view names) {
+  std::vector<std::filesystem::path> paths;
+  while (!names.empty()) {
+    const auto separator = names.find(L';');
+    std::filesystem::path path(names.substr(0, separator));
+    if (path.empty() || path.has_root_path() || path.native().find(L':') != std::wstring::npos ||
+        std::find(path.begin(), path.end(), L"..") != path.end() || _wcsicmp(path.extension().c_str(), L".exe") ||
+        !_wcsicmp(path.filename().c_str(), L"msiexec.exe") || (paths.empty() && path.has_parent_path())) {
+      throw std::invalid_argument("HuxerUI installer requires a main executable name and relative helper paths");
+    }
+    paths.push_back(path.lexically_normal());
+    if (separator == std::wstring_view::npos) {
+      break;
+    }
+    names.remove_prefix(separator + 1);
+  }
+  return paths;
+}
+
+void CheckResult(DWORD error) {
+  if (error != ERROR_SUCCESS) {
+    throw std::system_error(static_cast<int>(error), std::system_category(), "HuxerUI installer application check");
+  }
+}
+
+// Use the registered location, never the editable destination or the cached MSI database.
+// Related products can include advertised entries without an installation directory.
+std::vector<std::filesystem::path> InstalledRoots(std::wstring upgrade) {
+  if (!upgrade.starts_with(L"{")) {
+    upgrade = L"{" + upgrade + L"}";
+  }
+  std::vector<std::filesystem::path> roots;
+  std::wstring path(32768, L'\0');
+  for (DWORD index = 0;; ++index) {
+    wchar_t product[39]{};
+    const UINT result = MsiEnumRelatedProductsW(upgrade.c_str(), 0, index, product);
+    if (result == ERROR_NO_MORE_ITEMS) {
+      return roots;
+    }
+    CheckResult(result);
+    DWORD length = static_cast<DWORD>(path.size());
+    if (MsiGetProductInfoW(product, L"InstallLocation", path.data(), &length) != ERROR_SUCCESS || !length) {
+      continue;
+    }
+    std::filesystem::path root(path.c_str());
+    if (!root.is_absolute() || root == root.root_path()) {
+      continue;
+    }
+    if (!root.has_filename()) {
+      root = root.parent_path();
+    }
+    if (std::ranges::none_of(roots, [&](const auto& entry) { return !_wcsicmp(entry.c_str(), root.c_str()); })) {
+      roots.push_back(std::move(root));
+    }
+  }
+}
+
+struct CloseHandleDeleter {
+  void operator()(HANDLE handle) const {
+    CloseHandle(handle);
+  }
+};
+
+using Handle = std::unique_ptr<void, CloseHandleDeleter>;
+
+struct ApplicationProcess {
+  Handle handle;
+  DWORD id;
+  std::filesystem::path relative_path;
+
+  bool Running() const {
+    return WaitForSingleObject(handle.get(), 0) == WAIT_TIMEOUT;
+  }
+
+  // A lower-integrity installer cannot post to an elevated window. Ask for manual closure
+  // instead of treating a rejected message as an unresponsive application.
+  bool RequestClose() const {
+    return EnumWindows([](HWND window, LPARAM context) -> BOOL {
+      const auto& process = *reinterpret_cast<const ApplicationProcess*>(context);
+      DWORD owner = 0;
+      GetWindowThreadProcessId(window, &owner);
+      if (owner == process.id && process.Running() && !PostMessageW(window, WM_CLOSE, 0, 0) &&
+          GetLastError() == ERROR_ACCESS_DENIED) {
+        return FALSE;
+      }
+      return TRUE;
+    }, reinterpret_cast<LPARAM>(this)) != FALSE;
+  }
+
+  void ForceClose() const {
+    // Check the original process after opening the termination handle to reject a reused PID.
+    Handle target(OpenProcess(PROCESS_TERMINATE, FALSE, id));
+    const DWORD open_error = target ? ERROR_SUCCESS : GetLastError();
+    if (!Running()) {
+      return;
+    }
+    CheckResult(open_error);
+    if (!TerminateProcess(target.get(), ERROR_INSTALL_USEREXIT)) {
+      const DWORD error = GetLastError();
+      if (Running()) {
+        CheckResult(error);
+      }
+    }
+  }
+};
+
+std::vector<ApplicationProcess> FindApplications(const std::vector<std::filesystem::path>& roots,
+                                                 const std::vector<std::filesystem::path>& paths) {
+  std::vector<ApplicationProcess> matches;
+  if (roots.empty()) {
+    return matches;
+  }
+  HANDLE raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (raw == INVALID_HANDLE_VALUE) {
+    CheckResult(GetLastError());
+  }
+  Handle snapshot(raw);
+  PROCESSENTRY32W entry{};
+  entry.dwSize = sizeof(entry);
+  std::wstring image(32768, L'\0');
+  for (BOOL more = Process32FirstW(raw, &entry); more; more = Process32NextW(raw, &entry)) {
+    if (entry.th32ProcessID == GetCurrentProcessId()) {
+      continue;
+    }
+    for (const auto& path : paths) {
+      if (_wcsicmp(entry.szExeFile, path.filename().c_str())) {
+        continue;
+      }
+      Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, entry.th32ProcessID));
+      DWORD length = static_cast<DWORD>(image.size());
+      if (!process || !QueryFullProcessImageNameW(process.get(), 0, image.data(), &length)) {
+        // An inaccessible process is never a termination candidate. MSI still checks file sharing.
+        continue;
+      }
+      const bool installed = std::any_of(roots.begin(), roots.end(), [&](const auto& root) {
+        return !_wcsicmp((root / path).c_str(), image.c_str());
+      });
+      if (installed) {
+        matches.push_back({std::move(process), entry.th32ProcessID, path});
+        break;
+      }
+    }
+  }
+  const DWORD error = GetLastError();
+  if (error != ERROR_NO_MORE_FILES) {
+    CheckResult(error);
+  }
+  return matches;
+}
+
 // The hidden window gives Burn an owner during quiet and embedded runs.
 class InstallerNativeWindow {
 public:
@@ -346,22 +534,28 @@ public:
     return status_cell_->value;
   }
 
-  void Bind(HuxerUIBootstrapperApplication& application, UiThreadDispatcher dispatcher, HWND window) {
+  void Attach(HuxerUIBootstrapperApplication& application, std::vector<std::filesystem::path> installed_roots,
+              std::wstring_view applications, std::wstring_view policy) {
+    application_ = &application;
+    installed_roots_ = std::move(installed_roots);
+    applications_ = ApplicationPaths(applications);
+    close_policy_ = ParseAppClosePolicy(policy);
+  }
+
+  void Bind(UiThreadDispatcher dispatcher, HWND window) {
     if (!dispatcher || window == nullptr) {
       throw std::logic_error("HuxerUI Windows installer requires an attached UI dispatcher and window");
     }
     {
       std::lock_guard lock(mutex_);
-      application_ = &application;
       dispatcher_ = std::move(dispatcher);
       window_ = window;
     }
     SchedulePublish();
   }
 
-  void BindHeadless(HuxerUIBootstrapperApplication& application, HWND window) {
+  void BindHeadless(HWND window) {
     std::lock_guard lock(mutex_);
-    application_ = &application;
     window_ = window;
   }
 
@@ -400,7 +594,7 @@ public:
   void Respond(std::uint64_t prompt_id, windows::InstallerPromptChoice choice) {
     {
       std::lock_guard lock(mutex_);
-      if (ui_closed_ || !status_.prompt || status_.prompt->id != prompt_id ||
+      if (ui_closed_ || cancel_requested_ || prompt_response_ || !status_.prompt || status_.prompt->id != prompt_id ||
           std::find(status_.prompt->choices.begin(), status_.prompt->choices.end(), choice) ==
               status_.prompt->choices.end()) {
         return;
@@ -534,7 +728,7 @@ public:
           };
         }
       }
-      prompt_response_ = windows::InstallerPromptChoice::Cancel;
+      prompt_response_.reset();
       prompt_condition_.notify_all();
     }
     SchedulePublish();
@@ -542,13 +736,31 @@ public:
   }
 
   int Ask(windows::InstallerPromptKind kind, std::string message, std::vector<windows::InstallerPromptChoice> choices,
-          std::optional<windows::InstallerPromptChoice> recommended) {
+          std::optional<windows::InstallerPromptChoice> recommended,
+          const std::vector<ApplicationProcess>* processes = nullptr) {
     std::unique_lock lock(mutex_);
+    if (cancel_requested_ || ui_closed_ || !dispatcher_ || status_.prompt) {
+      return IDCANCEL;
+    }
     const std::uint64_t id = next_prompt_id_++;
     status_.prompt = windows::InstallerPrompt{id, kind, std::move(message), std::move(choices), recommended};
     prompt_response_.reset();
     SchedulePublishLocked();
-    prompt_condition_.wait(lock, [this] { return prompt_response_.has_value() || cancel_requested_ || ui_closed_; });
+    const auto answered = [this] { return prompt_response_.has_value() || cancel_requested_ || ui_closed_; };
+    if (processes) {
+      // No MSI transaction is active yet. The user can save work and close the apps manually.
+      while (!answered()) {
+        if (std::ranges::none_of(*processes, &ApplicationProcess::Running)) {
+          prompt_response_ = windows::InstallerPromptChoice::Retry;
+          break;
+        }
+        prompt_condition_.wait_for(lock, std::chrono::milliseconds(300));
+      }
+    } else if (kind == windows::InstallerPromptKind::FilesInUse) {
+      prompt_condition_.wait_for(lock, std::chrono::minutes(5), answered);
+    } else {
+      prompt_condition_.wait(lock, answered);
+    }
     const windows::InstallerPromptChoice response = prompt_response_.value_or(windows::InstallerPromptChoice::Cancel);
     prompt_response_.reset();
     status_.prompt.reset();
@@ -612,6 +824,102 @@ public:
 
 private:
   void Start(windows::InstallerAction action, windows::InstallerInstallOptions options);
+
+  bool WaitForApplications(std::vector<ApplicationProcess>& processes) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    for (;;) {
+      std::erase_if(processes, [](const auto& process) { return !process.Running(); });
+      std::unique_lock lock(mutex_);
+      if (cancel_requested_ || ui_closed_) {
+        return false;
+      }
+      if (processes.empty() || std::chrono::steady_clock::now() >= deadline) {
+        return true;
+      }
+      prompt_condition_.wait_for(lock, std::chrono::milliseconds(100));
+    }
+  }
+
+  int AskToClose(windows::InstallerPromptKind kind, const std::vector<ApplicationProcess>& processes) {
+    using Choice = windows::InstallerPromptChoice;
+    std::string names;
+    for (const auto& process : processes) {
+      if (!names.empty()) {
+        names += '\n';
+      }
+      names += WideToUtf8(process.relative_path.c_str()) + " (" + std::to_string(process.id) + ")";
+    }
+    std::vector<Choice> choices{Choice::Cancel, Choice::Retry};
+    if (kind != windows::InstallerPromptKind::FilesInUse) {
+      choices.push_back(Choice::Yes);
+    }
+    return Ask(kind, std::move(names), std::move(choices), Choice::Cancel, &processes);
+  }
+
+  HRESULT CheckApplications() {
+    // The parent owns the check when Burn calls the old bundle for removal or recovery.
+    if (applications_.empty() || command_relation_ == BOOTSTRAPPER_RELATION_UPGRADE) {
+      return S_OK;
+    }
+    using Kind = windows::InstallerPromptKind;
+    const bool automatic = CommandPreemptsInteraction();
+    constexpr HRESULT busy = HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION);
+    constexpr HRESULT canceled = HRESULT_FROM_WIN32(ERROR_INSTALL_USEREXIT);
+    auto processes = FindApplications(installed_roots_, applications_);
+    while (!processes.empty()) {
+      for (const auto kind : {Kind::CloseApplications, Kind::ForceCloseApplications}) {
+        const bool force = kind == Kind::ForceCloseApplications;
+        if (automatic && (close_policy_ == AppClosePolicy::Fail || (force && close_policy_ != AppClosePolicy::Force))) {
+          return busy;
+        }
+        const int answer = automatic ? IDYES : AskToClose(kind, processes);
+        if (answer == IDRETRY) {
+          break;
+        }
+        if (answer != IDYES) {
+          return canceled;
+        }
+        bool manual_close = false;
+        for (const auto& process : processes) {
+          {
+            std::lock_guard lock(mutex_);
+            if (cancel_requested_ || ui_closed_) {
+              return canceled;
+            }
+          }
+          if (force) {
+            process.ForceClose();
+          } else if (!process.RequestClose()) {
+            manual_close = true;
+          }
+        }
+        if (manual_close) {
+          if (automatic) {
+            return busy;
+          }
+          if (AskToClose(Kind::FilesInUse, processes) != IDRETRY) {
+            return canceled;
+          }
+          break;
+        }
+        if (!WaitForApplications(processes)) {
+          return canceled;
+        }
+        if (processes.empty()) {
+          break;
+        }
+        if (force) {
+          return busy;
+        }
+      }
+      // Rescan for helpers started during shutdown. Never silently chase respawning processes.
+      processes = FindApplications(installed_roots_, applications_);
+      if (automatic && !processes.empty()) {
+        return busy;
+      }
+    }
+    return S_OK;
+  }
 
   void Quit(DWORD exit_code);
 
@@ -732,8 +1040,10 @@ private:
   BOOTSTRAPPER_DISPLAY command_display_ = BOOTSTRAPPER_DISPLAY_UNKNOWN;
   BOOTSTRAPPER_RELATION_TYPE command_relation_ = BOOTSTRAPPER_RELATION_NONE;
   bool bundle_registered_ = false;
-  // Detection inputs written by engine-thread callbacks and read by DetectionComplete on the same
-  // thread, so they need no mutex under Burn's single detection thread.
+  std::vector<std::filesystem::path> installed_roots_;
+  std::vector<std::filesystem::path> applications_;
+  AppClosePolicy close_policy_ = AppClosePolicy::Close;
+  // Detection callbacks and DetectionComplete run on the same engine thread.
   std::string bundle_version_;
   std::optional<int> related_version_comparison_;
   std::shared_ptr<StateCell<windows::InstallerStatus>> status_cell_;
@@ -763,7 +1073,23 @@ public:
     }
     const HRESULT created = CBootstrapperApplicationBase::OnCreate(pEngine, pCommand);
     if (SUCCEEDED(created)) {
-      session_->SetBundleVersion(EngineVariableString(L"WixBundleVersion"));
+      try {
+        auto roots = InstalledRoots(EngineVariableString(L"HuxerUIMsiUpgradeCode"));
+        // Seed Burn before either UI mode starts. A later selection changes only the destination.
+        if (roots.size() == 1) {
+          const HRESULT result = SetInstallFolder(roots.front());
+          if (FAILED(result)) {
+            return result;
+          }
+        }
+        session_->Attach(*this, std::move(roots), EngineVariableString(L"HuxerUIApplications"),
+                         EngineVariableString(L"HuxerUIAppClosePolicy"));
+        session_->SetBundleVersion(WideToUtf8(EngineVariableString(L"WixBundleVersion").c_str()));
+      } catch (const std::system_error& error) {
+        return HRESULT_FROM_WIN32(error.code().value());
+      } catch (const std::exception&) {
+        return E_INVALIDARG;
+      }
     }
     return created;
   }
@@ -851,6 +1177,11 @@ public:
     if (FAILED(engine_status)) {
       return engine_status;
     }
+    // The terminal page localizes this result without another synchronous engine prompt.
+    if (IsInstallerBusy(code)) {
+      *result = engine_result;
+      return S_OK;
+    }
     if (session_->CommandPreemptsInteraction()) {
       // No local user can answer: the base implementation already resolved the response (embedded
       // runs answer through the parent bundle via SendEmbeddedError), so return it deterministically
@@ -874,21 +1205,25 @@ public:
     if (FAILED(engine_status)) {
       return engine_status;
     }
-    if (session_->CommandPreemptsInteraction()) {
-      // Deterministic noninteractive policy: keep the engine/base resolution (the recommendation,
-      // or IDCANCEL once canceled) instead of blocking on a prompt nobody can click.
+    if (CheckCanceled() || session_->CommandPreemptsInteraction()) {
+      *result = IDCANCEL;
       return S_OK;
     }
-    const std::vector<windows::InstallerPromptChoice> choices{
+    const bool restart_manager = source == BOOTSTRAPPER_FILES_IN_USE_TYPE_MSI_RM;
+    std::vector<windows::InstallerPromptChoice> choices{
         windows::InstallerPromptChoice::Retry,
-        windows::InstallerPromptChoice::Ignore,
         windows::InstallerPromptChoice::Cancel,
     };
+    if (restart_manager) {
+      choices.push_back(windows::InstallerPromptChoice::Ok);
+    }
     std::optional<windows::InstallerPromptChoice> recommended = PromptChoice(recommendation);
     if (recommended && std::find(choices.begin(), choices.end(), *recommended) == choices.end()) {
       recommended.reset();
     }
-    *result = session_->Ask(windows::InstallerPromptKind::FilesInUse, {}, choices, recommended);
+    const bool paired = restart_manager || source == BOOTSTRAPPER_FILES_IN_USE_TYPE_MSI;
+    const auto names = FilesInUseNames(files, file_count, paired);
+    *result = session_->Ask(windows::InstallerPromptKind::FilesInUse, WideToUtf8(names.c_str()), choices, recommended);
     return S_OK;
   }
 
@@ -940,7 +1275,7 @@ public:
 
   // Reads one engine string variable with the two-call size probe. A missing variable yields an
   // empty string instead of an error: WixBundleVersion is absent in layout/design runs.
-  std::string EngineVariableString(const wchar_t* variable) {
+  std::wstring EngineVariableString(const wchar_t* variable) {
     SIZE_T length = 0;
     const HRESULT probe = m_pEngine->GetVariableString(variable, nullptr, &length);
     if ((FAILED(probe) && probe != E_MOREDATA) || length == 0) {
@@ -955,7 +1290,7 @@ public:
     while (!value.empty() && value.back() == L'\0') {
       value.pop_back();
     }
-    return WideToUtf8(value.c_str());
+    return value;
   }
 
   HRESULT SetInstallFolder(const std::filesystem::path& destination) {
@@ -984,7 +1319,7 @@ private:
     {
       InstallerNativeWindow window;
       const DWORD creation_error = window.Handle() == nullptr ? GetLastError() : ERROR_SUCCESS;
-      session->BindHeadless(application, window.Handle());
+      session->BindHeadless(window.Handle());
       if (window.Handle() == nullptr) {
         exit_code = creation_error == ERROR_SUCCESS ? ERROR_INVALID_WINDOW_HANDLE : creation_error;
       } else {
@@ -1010,7 +1345,7 @@ private:
     try {
       exit_code = static_cast<DWORD>(RunWin32PlatformApplication(
           CurrentApplication(), [&application](UiThreadDispatcher dispatcher, HWND window) {
-            application.session_->Bind(application, std::move(dispatcher), window);
+            application.session_->Bind(std::move(dispatcher), window);
             std::filesystem::path default_destination = application.DefaultDestination();
             const bool default_create_desktop_shortcut = application.DefaultCreateDesktopShortcut();
             application.session_->SetDefaults(std::move(default_destination), default_create_desktop_shortcut);
@@ -1126,6 +1461,16 @@ void WindowsInstallerSession::Start(windows::InstallerAction action, windows::In
 }
 
 void WindowsInstallerSession::PlanComplete(HRESULT result) {
+  // Burn invokes this on its callback thread. No MSI execution or elevation has started.
+  if (SUCCEEDED(result)) {
+    try {
+      result = CheckApplications();
+    } catch (const std::system_error& error) {
+      result = HRESULT_FROM_WIN32(error.code().value());
+    } catch (const std::exception&) {
+      result = E_FAIL;
+    }
+  }
   HuxerUIBootstrapperApplication* application = nullptr;
   HWND window = nullptr;
   bool canceled = false;
@@ -1186,7 +1531,6 @@ void WindowsInstallerSession::Quit(DWORD exit_code) {
     }
     application = application_;
     if (application == nullptr) {
-      // The engine is not attached yet; RunUi always ends in UiExited, which retries the quit.
       return;
     }
     if (RunsHeadless() && !ui_closed_ && window_ != nullptr) {
