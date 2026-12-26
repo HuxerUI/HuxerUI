@@ -419,6 +419,7 @@ std::optional<std::vector<FileReference>> ReadOhosGrantedFiles(napi_env env, nap
 }
 
 OhosFileAccess::OhosFileAccess(napi_env env, napi_value host) : env_(env) {
+  Check(napi_get_value_bool(env_, Property(env_, host, "canOpenExternal"), &can_open_external_));
   Check(napi_create_reference(env_, host, 1, &host_));
 }
 
@@ -488,6 +489,33 @@ FileDropPreparation OhosFileAccess::PrepareDrop(ArkUI_DragEvent& event) {
   };
 }
 
+ExternalOpenCapabilities OhosFileAccess::Capabilities() const noexcept {
+  const bool available = host_ && can_open_external_;
+  return {.can_open_uri = available, .can_open_file = available};
+}
+
+std::function<void()> OhosFileAccess::OpenUri(Uri uri, ExternalOpenCompletion completion) {
+  return Start("viewUri", {}, {uri.ToString()},
+               [completion = std::move(completion)](Files result) { completion(result.Succeeded()); });
+}
+
+std::function<void()> OhosFileAccess::OpenFile(File file, ExternalOpenCompletion completion) {
+  return ViewFile(OhosFileUri(file), {}, std::move(completion));
+}
+
+std::function<void()> OhosFileAccess::OpenFileReference(FileReference file, ExternalOpenCompletion completion) {
+  auto uri = file.Type() == FileType::File ? OhosFileUri(file) : std::nullopt;
+  auto mime = file.ContentType().value_or("");
+  // Keep the original grant alive until the receiving ability has accepted the URI.
+  return ViewFile(std::move(uri), std::move(mime),
+                  [file = std::move(file), completion = std::move(completion)](bool ok) { completion(ok); });
+}
+
+std::function<void()> OhosFileAccess::RevealFile(File, ExternalOpenCompletion completion) {
+  completion(false);
+  return {};
+}
+
 napi_value OhosFileAccess::Complete(napi_callback_info info) {
   napi_value args[4];
   std::size_t count = std::size(args);
@@ -528,6 +556,16 @@ void OhosFileAccess::Disconnect() noexcept {
   for (const auto& [token, completion] : std::exchange(pending_, {})) {
     completion(Files::Failure(FileAccessError(IoErrorCode::Unsupported)));
   }
+}
+
+std::function<void()> OhosFileAccess::ViewFile(std::optional<std::string> uri, std::string mime,
+                                               ExternalOpenCompletion completion) {
+  if (!uri) {
+    completion(false);
+    return {};
+  }
+  return Start("viewFile", mime, {std::move(*uri)},
+               [completion = std::move(completion)](Files result) { completion(result.Succeeded()); });
 }
 
 Task<OhosFileAccess::Files> OhosFileAccess::Start(std::string operation, std::string key,

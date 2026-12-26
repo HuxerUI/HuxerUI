@@ -289,6 +289,8 @@ private:
 
   std::optional<AppDirectories> CreateAppDirectories() override { return directories_; }
 
+  std::shared_ptr<ExternalOpenTransport> CreateExternalOpenTransport() override { return file_access_; }
+
   std::shared_ptr<FileAccessStore> CreateFileAccessStore(const AppDirectories&) override { return file_access_; }
 
   std::shared_ptr<HttpTransport> CreateHttpTransport() override { return http_; }
@@ -488,7 +490,7 @@ public:
     }
   }
 
-  void SetSystemInsets(EdgeInsets insets, float window_height, float scale) {
+  void SetSystemInsets(EdgeInsets insets, float window_height, Rect keyboard, float scale) {
     if (std::exchange(scale_, scale) != scale) {
       auto configuration = application_.Resources()->Configuration();
       configuration.display_scale = scale;
@@ -496,6 +498,7 @@ public:
     }
     system_insets_px_ = insets;
     window_height_px_ = window_height;
+    keyboard_px_ = keyboard;
     if (HasViewport()) {
       UpdateViewport();
     }
@@ -813,12 +816,19 @@ private:
 
   void UpdateViewport() {
     const auto height = static_cast<float>(pixel_height_);
-    // ArkUI resizes this surface above the IME. Only the part of the bottom inset still inside it applies.
+    // ArkUI already sizes the surface for Resize. Keep the IME in full-window coordinates in both modes.
     const float bottom = std::clamp(height - (window_height_px_ - system_insets_px_.bottom),
                                     0.0F, system_insets_px_.bottom);
-    SetWindowMetrics({.viewport = {static_cast<float>(pixel_width_) / scale_, height / scale_},
-                      .safe_area = {system_insets_px_.top / scale_, system_insets_px_.right / scale_,
-                                    bottom / scale_, system_insets_px_.left / scale_}});
+    WindowMetrics metrics{
+        .viewport = {static_cast<float>(pixel_width_) / scale_, height / scale_},
+        .safe_area = {system_insets_px_.top / scale_, system_insets_px_.right / scale_,
+                      bottom / scale_, system_insets_px_.left / scale_},
+    };
+    if (!keyboard_px_.IsEmpty()) {
+      metrics.keyboard_bounds = Rect{keyboard_px_.x / scale_, keyboard_px_.y / scale_,
+                                     keyboard_px_.width / scale_, keyboard_px_.height / scale_};
+    }
+    SetWindowMetrics(metrics);
   }
 
   void HandleTouch(const ArkUI_UIInputEvent* input, Point origin = {}) {
@@ -1003,6 +1013,7 @@ private:
   std::uint64_t pixel_height_ = 0;
   EdgeInsets system_insets_px_;
   float window_height_px_ = 0.0F;
+  Rect keyboard_px_;
   std::unordered_map<std::int64_t, Point> touches_;
   std::optional<Point> mouse_position_;
   PointerButton mouse_buttons_ = PointerButton::None;
@@ -1363,9 +1374,12 @@ napi_value Attach(napi_env env, napi_callback_info info) {
   auto window = std::make_unique<OhosUiWindow>(*runtime, id, std::move(view->first), view->second, content,
       std::move(context), ReadDisplayScale(env, density), ReadSystemBrightness(env, dark),
       env, input, picker, ui_context, system_window);
+  napi_value overlay;
+  Require(napi_get_boolean(env, view->second.keyboard_avoidance == KeyboardAvoidance::Overlay, &overlay) == napi_ok,
+          "HuxerUI could not return the OHOS keyboard avoidance mode");
   window->Attach(status_bar);
   runtime->AttachWindow(id, std::move(window));
-  return nullptr;
+  return overlay;
 }
 
 napi_value Detach(napi_env env, napi_callback_info info) {
@@ -1388,10 +1402,10 @@ napi_value SetWindowPresentation(napi_env env, napi_callback_info info) {
 }
 
 napi_value SetSystemInsets(napi_env env, napi_callback_info info) {
-  const auto args = ReadArguments<7>(env, info);
+  const auto args = ReadArguments<11>(env, info);
   auto* window = FindWindow(env, args[0]);
   if (!window) return nullptr;
-  std::array<float, 5> values{};
+  std::array<float, 9> values{};
   for (std::size_t index = 0; index < values.size(); ++index) {
     double value = 0.0;
     Require(napi_get_value_double(env, args[index + 1], &value) == napi_ok &&
@@ -1399,7 +1413,8 @@ napi_value SetSystemInsets(napi_env env, napi_callback_info info) {
             "HuxerUI expected nonnegative OHOS inset and window dimensions");
     values[index] = static_cast<float>(value);
   }
-  window->SetSystemInsets({values[0], values[1], values[2], values[3]}, values[4], ReadDisplayScale(env, args[6]));
+  window->SetSystemInsets({values[0], values[1], values[2], values[3]}, values[4],
+                          {values[5], values[6], values[7], values[8]}, ReadDisplayScale(env, args[10]));
   return nullptr;
 }
 

@@ -244,6 +244,27 @@ TEST_CASE("Window keyboard avoidance moves only intersecting views in overlay mo
   CHECK_FALSE(window_handle->KeyboardBounds());
 }
 
+TEST_CASE("A host-resized viewport keeps full-window keyboard bounds without a second lift", "[keyboard-avoidance]") {
+  TestPlatform platform;
+  UiWindow runtime(KeyboardAvoidanceApp, platform);
+  WindowMetrics metrics{.viewport = {200.0F, 300.0F}, .safe_area = {.bottom = 20.0F}};
+  runtime.SetWindowMetrics(metrics);
+  const auto initial = FindPresentedRectWithColor(runtime.BuildFrame(), keyboard_toolbar_color);
+  REQUIRE(initial.has_value());
+
+  // ArkUI can deliver the avoidance area and the new surface dimensions in separate callbacks.
+  metrics.keyboard_bounds = Rect{0.0F, 180.0F, 200.0F, 120.0F};
+  runtime.SetWindowMetrics(metrics);
+  CHECK(FindPresentedRectWithColor(runtime.BuildFrame(), keyboard_toolbar_color) == initial);
+  metrics.viewport.height = 180.0F;
+  metrics.safe_area.bottom = 0.0F;
+  runtime.SetWindowMetrics(metrics);
+  const auto toolbar = FindPresentedRectWithColor(runtime.BuildFrame(), keyboard_toolbar_color);
+  REQUIRE(toolbar.has_value());
+  CHECK(toolbar->y + toolbar->height == 180.0F);
+  CHECK(window_handle->KeyboardBounds() == metrics.keyboard_bounds);
+}
+
 TEST_CASE("Window keyboard bounds are observable and clear on retirement", "[keyboard-avoidance]") {
   TestPlatform platform;
   window_handle.reset();

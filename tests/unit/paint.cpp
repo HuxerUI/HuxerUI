@@ -222,6 +222,59 @@ TEST_CASE("Bitmap::Render reports unsupported live content") {
 #endif
 
 #if defined(__OHOS__)
+TEST_CASE("OHOS minimum line height keeps paragraph painting and editing geometry aligned") {
+  const auto measurer = TextMeasurer::Create();
+  const AttributedText text("Hello\nHello");
+  const TextStyle normal{Font::System(16.0F), Color::Black()};
+  const auto natural = measurer->CreateTextLayout(text, normal, 160.0F);
+  REQUIRE(natural.Lines().size() == 2);
+  const auto original = natural.Lines().front();
+  const float height = original.bounds.height + 12.0F;
+  for (const auto policy : {LineHeight::AtLeast(height), LineHeight::Multiple(height / 16.0F)}) {
+    auto style = normal;
+    style.line_height = policy;
+    const auto layout = measurer->CreateTextLayout(text, style, 160.0F);
+    REQUIRE(layout.Lines().size() == 2);
+    CHECK(layout.Metrics().size.height == Catch::Approx(2.0F * height));
+    CHECK(layout.Lines()[0].baseline == Catch::Approx(original.baseline + 6.0F));
+    CHECK(layout.Lines()[1].baseline == Catch::Approx(original.baseline + height + 6.0F));
+    CHECK(layout.CaretRect({6}).y == Catch::Approx(height));
+    CHECK(layout.HitTest({0, height + 1.0F}).offset == 6);
+    const auto selection = layout.RangeRects({6, 11});
+    REQUIRE(selection.size() == 1);
+    CHECK(selection.front().height == Catch::Approx(height));
+    const auto actual = Bitmap::Render({160, 96}, [&](PaintContext& paint, Size) {
+      paint.DrawText({0, 0}, layout);
+    });
+    const auto direct = Bitmap::Render({160, 96}, [&](PaintContext& paint, Size) {
+      paint.DrawText(paint.Bounds(), text, style);
+    });
+    const auto expected = Bitmap::Render({160, 96}, [&](PaintContext& paint, Size) {
+      paint.DrawText({0, 6, 160, height}, "Hello", normal);
+      paint.DrawText({0, height + 6, 160, height}, "Hello", normal);
+    });
+    REQUIRE(actual.Succeeded());
+    REQUIRE(direct.Succeeded());
+    REQUIRE(expected.Succeeded());
+    CHECK(std::ranges::equal(actual->Pixels(), expected->Pixels()));
+    CHECK(std::ranges::equal(direct->Pixels(), expected->Pixels()));
+  }
+}
+
+TEST_CASE("OHOS inline objects can exceed a paragraph's minimum line height") {
+  const auto measurer = TextMeasurer::Create();
+  const auto text = AttributedText("A\n\uFFFC").WithInlineObjects({{2, 30.0F, 44.0F, 12.0F}});
+  const TextStyle style{.font = Font::System(16.0F), .line_height = LineHeight::AtLeast(32.0F)};
+  const auto layout = measurer->CreateTextLayout(text, style, 160.0F);
+  REQUIRE(layout.Lines().size() == 2);
+  CHECK(layout.Lines()[0].bounds.height == Catch::Approx(32.0F));
+  CHECK(layout.Lines()[1].bounds.height >= 56.0F);
+  const auto object = layout.InlineObjectRect(2);
+  REQUIRE(object.has_value());
+  CHECK(object->y >= 32.0F);
+  CHECK(object->y + object->height <= layout.Metrics().size.height + 0.5F);
+}
+
 TEST_CASE("OHOS backdrop replay samples outside the output clip and includes intervening paint") {
   const auto image = Bitmap::Render({96, 48}, 2.0F, [](PaintContext& paint, Size) {
     paint.DrawRect(paint.Bounds(), Color::Black());

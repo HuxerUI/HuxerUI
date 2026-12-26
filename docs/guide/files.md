@@ -47,7 +47,7 @@ return Text(paragraph).On<TextEvents::LinkActivated>([application, tasks](const 
 });
 ```
 
-`OpenUriAsync()` rejects non-external or unsafe schemes (`file`, `content`, `javascript`, `data`, `vbscript`, `blob`, `about`) by returning `false`; always use `OpenFileAsync()` for local files or `FileReference` grants (applications must not pass untrusted executables). `RevealInFileManagerAsync()` highlights a file or folder in the system file manager (Windows Explorer, macOS Finder, Linux file manager via GTK 4 `GtkFileLauncher`) and returns `false` on mobile and Web. On Android, `OpenFileAsync()` exposes local `File` entries through a built-in read-only `ContentProvider` and forwards `FileReference` `content://` grants directly; on iOS, `OpenFileAsync()` opens a `UIDocumentInteractionController` document preview.
+`OpenUriAsync()` rejects non-external or unsafe schemes (`file`, `content`, `javascript`, `data`, `vbscript`, `blob`, `about`) by returning `false`; always use `OpenFileAsync()` for local files or `FileReference` grants (applications must not pass untrusted executables). `RevealInFileManagerAsync()` highlights a file or folder in the system file manager (Windows Explorer, macOS Finder, Linux file manager via GTK 4 `GtkFileLauncher`) and returns `false` on mobile and Web. On Android, `OpenFileAsync()` exposes local `File` entries through a built-in read-only `ContentProvider` and forwards `FileReference` `content://` grants directly; on iOS, `OpenFileAsync()` opens a `UIDocumentInteractionController` document preview. On HarmonyOS, `OpenUriAsync()` also rejects `datashare` URIs. `OpenFileAsync()` grants the receiving application read access to the file URI.
 
 ## Reading, writing, and errors
 

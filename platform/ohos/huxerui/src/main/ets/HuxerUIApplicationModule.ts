@@ -20,6 +20,7 @@ export interface HuxerUIPickedFile {
 
 export interface HuxerUIFilePickerHost {
   readonly canSelectDirectory: boolean;
+  readonly canOpenExternal: boolean;
   openFiles(token: string, multiple: boolean, suffixes: string): void;
   saveFile(token: string, source: string, name: string, suffixes: string): void;
   openDirectory(token: string, writable: boolean): void;
@@ -77,13 +78,14 @@ export interface HuxerUIApplicationModule {
   setConfiguration(locale: string, scale: number, systemDark: boolean): void;
   setWindowStage(mainId: string, host: HuxerUIWindowStageHost | undefined): void;
   completeOpenWindow(id: string, error: string | undefined): void;
+  /** Returns whether the keyboard overlays the full viewport of this window. */
   attach(id: string, content: NodeContent, context: ArkUIContext, scale: number, textInput: HuxerUITextInputHost,
     filePicker: HuxerUIFilePickerHost, systemDark: boolean, setStatusBarBrightness: (light: boolean) => void,
-    owner: window.Window): void;
+    owner: window.Window): boolean;
   detach(id: string): void;
   setWindowPresentation(id: string, visible: boolean, focused: boolean): void;
   setSystemInsets(id: string, top: number, right: number, bottom: number, left: number, windowHeight: number,
-    scale: number): void;
+    keyboardLeft: number, keyboardTop: number, keyboardWidth: number, keyboardHeight: number, scale: number): void;
   handleBack(id: string): boolean;
   scroll(x: number, y: number, deltaX: number, deltaY: number, touchpad: boolean, action: number,
     shift: boolean, control: boolean, alt: boolean, id: string): boolean;

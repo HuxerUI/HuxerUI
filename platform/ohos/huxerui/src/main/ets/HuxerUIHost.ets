@@ -372,8 +372,9 @@ export struct HuxerUISurface {
         }
       }
     }
+    const keyboard = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_KEYBOARD).bottomRect;
     applicationModule?.setSystemInsets(this.attachedId, top, right, bottom, left, properties.windowRect.height,
-      this.getUIContext().vp2px(1));
+      keyboard.left, keyboard.top, keyboard.width, keyboard.height, this.getUIContext().vp2px(1));
   };
 
   build() {
@@ -408,10 +409,10 @@ export struct HuxerUISurface {
       const hostContext = context.getHostContext();
       if (!hostContext) return;
       const picker = new HuxerUIFilePicker(module, hostContext, true, id);
-      context.setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
       const textInput = new HuxerUITextInput(module, id, owner.getWindowProperties().id);
+      let overlay: boolean;
       try {
-        module.attach(id, this.surface, context, context.vp2px(1), textInput, picker, systemDark, light => {
+        overlay = module.attach(id, this.surface, context, context.vp2px(1), textInput, picker, systemDark, light => {
           if (main) void setStatusBarBrightness(owner, light);
         }, owner);
       } catch (error) {
@@ -421,6 +422,7 @@ export struct HuxerUISurface {
       }
       this.attachedWindow = owner;
       this.attachedId = id;
+      context.setKeyboardAvoidMode(overlay ? KeyboardAvoidMode.NONE : KeyboardAvoidMode.RESIZE);
       owner.on('avoidAreaChange', this.updateInsets);
       owner.on('windowSizeChange', this.updateInsets);
       owner.on('windowEvent', this.updatePresentation);

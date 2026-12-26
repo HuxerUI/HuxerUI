@@ -1,4 +1,4 @@
-import { common } from '@kit.AbilityKit';
+import { common, Want, wantConstant } from '@kit.AbilityKit';
 import { preferences, uniformTypeDescriptor } from '@kit.ArkData';
 import { util } from '@kit.ArkTS';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
@@ -58,6 +58,7 @@ export function withGrantedFiles(uris: string[], writable: boolean,
 
 export class HuxerUIFilePicker implements HuxerUIFilePickerHost {
   readonly canSelectDirectory: boolean;
+  readonly canOpenExternal: boolean;
   private module: HuxerUIApplicationModule;
   private context: common.Context;
   private windowId: string;
@@ -68,6 +69,7 @@ export class HuxerUIFilePicker implements HuxerUIFilePickerHost {
     this.module = module;
     this.context = context;
     this.windowId = windowId;
+    this.canOpenExternal = hasWindow;
     this.canSelectDirectory = hasWindow && canIUse('SystemCapability.FileManagement.UserFileService.FolderSelection') &&
       (deviceInfo.deviceType !== 'phone' || deviceInfo.sdkApiVersion >= 26);
   }
@@ -128,6 +130,11 @@ export class HuxerUIFilePicker implements HuxerUIFilePickerHost {
   }
 
   async accessFiles(token: string, operation: string, key: string, uris: string[]): Promise<void> {
+    if (operation === 'viewUri' || operation === 'viewFile') {
+      const status = await this.viewData(uris[0], operation === 'viewFile' ? key : undefined);
+      this.module.completeFileAccess(token, [], status, false);
+      return;
+    }
     if (operation === 'open') {
       await this.completeAccess(token, uris);
       return;
@@ -173,6 +180,25 @@ export class HuxerUIFilePicker implements HuxerUIFilePickerHost {
       file = file ?? await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
       opened.push(file);
       files.push(pickedFile(file, uri, canWrite));
+    }
+  }
+
+  private async viewData(uri: string, fileMime?: string): Promise<AccessStatus> {
+    if (!this.canOpenExternal) return AccessStatus.Unsupported;
+    const want: Want = { action: 'ohos.want.action.viewData', uri: uri };
+    // Only file operations can delegate the application's read grant to another ability.
+    if (fileMime !== undefined) {
+      want.flags = wantConstant.Flags.FLAG_AUTH_READ_URI_PERMISSION;
+      const mime = fileMime || fileMimeType(uri);
+      if (mime) want.type = mime;
+    } else if (uri.substring(0, uri.indexOf(':')).toLowerCase() === 'datashare') {
+      return AccessStatus.Unsupported;
+    }
+    try {
+      await (this.context as common.UIAbilityContext).startAbility(want);
+      return AccessStatus.Success;
+    } catch (_) {
+      return AccessStatus.Failed;
     }
   }
 

@@ -37,6 +37,13 @@ public:
     return Record("file", file.Path(), std::move(completion));
   }
 
+  std::function<void()> OpenFileReference(FileReference file, detail::ExternalOpenCompletion completion) override {
+    if (file.AsFile()) {
+      return ExternalOpenTransport::OpenFileReference(std::move(file), std::move(completion));
+    }
+    return Record("reference", file.Name(), std::move(completion));
+  }
+
   std::function<void()> RevealFile(File file, huxerui::detail::ExternalOpenCompletion completion) override {
     return Record("reveal", file.Path(), std::move(completion));
   }
@@ -257,6 +264,26 @@ TEST_CASE("ExternalOpenRespectsCapabilitiesAndRetainsFileReferenceLifetime") {
   platform.RunPlatformModuleTasks();
   REQUIRE(external_open_results == std::vector{true, false, false});
   REQUIRE(transport->calls.size() == 1);
+}
+
+TEST_CASE("ExternalOpenForwardsPathlessReferencesToTheFileTransport") {
+  ResetExternalOpenFixture();
+  TestPlatform platform;
+  auto transport = std::make_shared<MockExternalOpenTransport>();
+  transport->capabilities.can_open_uri = false;
+  platform.external_open_transport = transport;
+  UiWindow runtime(ExternalOpenApp, platform);
+  MountExternalOpenApp(runtime);
+  external_open_tasks.Launch([app = *external_open_app]() -> Task<void> {
+    external_open_results.push_back(co_await app.OpenFileAsync(MakeTestFileReference(std::nullopt)));
+  });
+  platform.RunPlatformModuleTasks();
+  REQUIRE(transport->calls.size() == 1);
+  CHECK(transport->calls.front().kind == "reference");
+  CHECK(transport->calls.front().target == "report.pdf");
+  transport->Complete(0, true);
+  platform.RunPlatformModuleTasks();
+  CHECK(external_open_results == std::vector{true});
 }
 
 TEST_CASE("ExternalOpenSerializesCancelsAndGuardsPresentationIdentityAndThreads") {

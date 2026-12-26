@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <numeric>
@@ -104,11 +105,29 @@ struct SpanBackground {
   TextSpanBackground style;
 };
 
+struct LinePlacement {
+  float source_top;
+  float top;
+  float height;
+  float paint_offset;
+};
+
 struct Paragraph {
   ParagraphFonts fonts;
   Typography typography;
   std::vector<SpanBackground> backgrounds{};
   float offset_x = 0.0F;
+  std::vector<LinePlacement> placements{};
+
+  double Height() const {
+    return placements.empty() ? OH_Drawing_TypographyGetHeight(typography.get())
+                              : placements.back().top + placements.back().height;
+  }
+
+  float PaintOffset(float source_y) const {
+    const auto next = std::ranges::upper_bound(placements, source_y, {}, &LinePlacement::source_top);
+    return next == placements.begin() ? 0.0F : std::prev(next)->paint_offset;
+  }
 };
 
 struct TextBoundary {
@@ -241,6 +260,42 @@ Paragraph Shape(const AttributedText& text, const TextStyle& style, float width,
   return {std::move(fonts), std::move(typography), std::move(backgrounds), offset};
 }
 
+OH_Drawing_LineMetrics ReadLineMetrics(const Paragraph& paragraph, std::size_t index) {
+  OH_Drawing_LineMetrics line{};
+  if (!OH_Drawing_TypographyGetLineMetricsAt(paragraph.typography.get(), static_cast<int>(index), &line)) {
+    throw std::runtime_error("HuxerUI could not read OHOS line metrics");
+  }
+  return line;
+}
+
+Paragraph ShapeParagraph(const AttributedText& text, const TextStyle& style, float width,
+                         const TextLayoutOptions& options, ParagraphSource* source = nullptr) {
+  auto paragraph = Shape(text, style, width, options, source);
+  if (style.line_height.Kind() == LineHeightKind::Normal) {
+    return paragraph;
+  }
+
+  // Native Drawing's strut scales the baseline proportionally. Keep natural shaping and split the
+  // extra height around each line, including lines expanded by a larger span or inline object.
+  const auto count = OH_Drawing_TypographyGetLineCount(paragraph.typography.get());
+  paragraph.placements.reserve(count);
+  float top = 0.0F;
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto line = ReadLineMetrics(paragraph, i);
+    const float source_top = static_cast<float>(line.y);
+    const float ascent = static_cast<float>(std::abs(line.ascender));
+    const auto spacing = ResolveHalfLeading(static_cast<float>(line.height), ascent,
+                                            style.line_height, style.font.Size());
+    const float offset = (top - source_top) + (spacing.baseline_offset - ascent);
+    paragraph.placements.push_back({source_top, top, spacing.height, offset});
+    top += spacing.height;
+  }
+  if (!paragraph.placements.empty() && paragraph.placements.back().paint_offset == 0.0F) {
+    paragraph.placements.clear();
+  }
+  return paragraph;
+}
+
 void PaintSpanBackgrounds(OH_Drawing_Canvas* canvas, const Paragraph& paragraph, float x, float y) {
   for (const auto& span : paragraph.backgrounds) {
     const std::unique_ptr<OH_Drawing_TextBox, decltype(&OH_Drawing_TypographyDestroyTextBox)> boxes(
@@ -253,8 +308,11 @@ void PaintSpanBackgrounds(OH_Drawing_Canvas* canvas, const Paragraph& paragraph,
     for (std::size_t i = 0; i < count; ++i) {
       const float left = x + OH_Drawing_GetLeftFromTextBox(boxes.get(), i) - style.outset.left;
       const float right = x + OH_Drawing_GetRightFromTextBox(boxes.get(), i) + style.outset.right;
-      const float top = y + OH_Drawing_GetTopFromTextBox(boxes.get(), i) - style.outset.top;
-      const float bottom = y + OH_Drawing_GetBottomFromTextBox(boxes.get(), i) + style.outset.bottom;
+      const float source_top = OH_Drawing_GetTopFromTextBox(boxes.get(), i);
+      const float source_bottom = OH_Drawing_GetBottomFromTextBox(boxes.get(), i);
+      const float origin = y + paragraph.PaintOffset((source_top + source_bottom) * 0.5F);
+      const float top = origin + source_top - style.outset.top;
+      const float bottom = origin + source_bottom + style.outset.bottom;
       if (right <= left || bottom <= top) continue;
       const auto rect = Own<OH_Drawing_RectDestroy>(OH_Drawing_RectCreate(left, top, right, bottom));
       const auto radius = std::min(style.corner_radius, 0.5F * std::min(right - left, bottom - top));
@@ -291,16 +349,19 @@ FontMetrics ReadFontMetrics(Paragraph& paragraph, const TextStyle& style, const 
           std::abs(metrics.strikeoutPosition), metrics.strikeoutThickness};
 }
 
-TextLayoutMetrics ReadParagraphMetrics(OH_Drawing_Typography* typography) {
+TextLayoutMetrics ReadParagraphMetrics(const Paragraph& paragraph) {
+  auto* typography = paragraph.typography.get();
   const float longest = static_cast<float>(OH_Drawing_TypographyGetLongestLine(typography));
-  const float height = static_cast<float>(OH_Drawing_TypographyGetHeight(typography));
+  const float height = static_cast<float>(paragraph.Height());
   const float first = static_cast<float>(OH_Drawing_TypographyGetAlphabeticBaseline(typography));
   const auto line_count = OH_Drawing_TypographyGetLineCount(typography);
   OH_Drawing_LineMetrics last{};
   const float last_baseline = line_count > 1 &&
       OH_Drawing_TypographyGetLineMetricsAt(typography, static_cast<int>(line_count - 1), &last)
       ? static_cast<float>(last.y + std::abs(last.ascender)) : first;
-  return {{longest, height}, first, last_baseline, line_count};
+  const auto& lines = paragraph.placements;
+  return {{longest, height}, first + (lines.empty() ? 0.0F : lines.front().paint_offset),
+          last_baseline + (lines.empty() ? 0.0F : lines.back().paint_offset), line_count};
 }
 
 struct Line {
@@ -322,20 +383,18 @@ std::vector<Line> ReadLines(const Paragraph& paragraph, const ParagraphSource& s
     return std::min(static_cast<std::size_t>(found - boundaries.begin()), boundaries.size() - 1);
   };
   for (std::size_t i = 0; i < count; ++i) {
-    OH_Drawing_LineMetrics line{};
-    if (!OH_Drawing_TypographyGetLineMetricsAt(paragraph.typography.get(), static_cast<int>(i), &line)) {
-      throw std::runtime_error("HuxerUI could not read OHOS line metrics");
-    }
+    const auto line = ReadLineMetrics(paragraph, i);
     auto first = scalar_at(line.startIndex);
     if (i + 1 == count && line.width == 0 && boundaries.back().follows_break) {
       // Native Drawing can start the synthetic empty line at the break. The caret belongs after it.
       first = boundaries.size() - 1;
     }
+    const auto* placement = paragraph.placements.empty() ? nullptr : &paragraph.placements[i];
     lines.push_back({{
         {boundaries[first].source_offset, boundaries[first].source_offset},
-        {static_cast<float>(line.x) + paragraph.offset_x, static_cast<float>(line.y),
-         static_cast<float>(line.width), static_cast<float>(line.height)},
-        static_cast<float>(line.y + std::abs(line.ascender)),
+        {static_cast<float>(line.x) + paragraph.offset_x, placement ? placement->top : static_cast<float>(line.y),
+         static_cast<float>(line.width), placement ? placement->height : static_cast<float>(line.height)},
+        static_cast<float>(line.y + std::abs(line.ascender)) + (placement ? placement->paint_offset : 0.0F),
     }, first, first});
   }
   // The native end index can omit trailing spaces on soft wraps. Use the next line's start and trim hard breaks only.
@@ -441,8 +500,8 @@ std::vector<GraphemeBox> PlaceVisualBoxes(std::span<const GraphemeBox> boxes, fl
 class OhosTextLayout final : public TextLayoutBackend {
 public:
   OhosTextLayout(const AttributedText& text, const TextStyle& style, float width, const TextLayoutOptions& options)
-      : text_(text), style_(style), options_(options), paragraph_(Shape(text, style, width, options, &source_)),
-        metrics_(ReadParagraphMetrics(paragraph_.typography.get())),
+      : text_(text), style_(style), options_(options),
+        paragraph_(ShapeParagraph(text, style, width, options, &source_)), metrics_(ReadParagraphMetrics(paragraph_)),
         lines_(ReadLines(paragraph_, source_, metrics_.line_count)), graphemes_(GraphemeBoundaries(text.PlainText())),
         direction_(ResolveParagraphDirection(text.PlainText(), options.shaping.direction)) {}
 
@@ -545,7 +604,9 @@ public:
       const int box = static_cast<int>(index);
       const auto left = OH_Drawing_GetLeftFromTextBox(boxes.get(), box) + paragraph_.offset_x;
       const auto right = OH_Drawing_GetRightFromTextBox(boxes.get(), box) + paragraph_.offset_x;
-      const auto baseline = OH_Drawing_GetTopFromTextBox(boxes.get(), box) + objects[index].ascent;
+      const auto top = OH_Drawing_GetTopFromTextBox(boxes.get(), box);
+      const auto middle = (top + OH_Drawing_GetBottomFromTextBox(boxes.get(), box)) * 0.5F;
+      const auto baseline = top + objects[index].ascent + paragraph_.PaintOffset(middle);
       const bool rtl = OH_Drawing_GetTextDirectionFromTextBox(boxes.get(), box) == TEXT_DIRECTION_RTL;
       placements.push_back({rtl ? right : left, rtl ? left : right, baseline});
     }
@@ -687,8 +748,8 @@ TextLayoutMetrics OhosRenderer::MeasureText(const AttributedText& text, const Te
   if (width <= 0.0F) {
     return {};
   }
-  const auto paragraph = Shape(text, style, width, options);
-  auto metrics = ReadParagraphMetrics(paragraph.typography.get());
+  const auto paragraph = ShapeParagraph(text, style, width, options);
+  auto metrics = ReadParagraphMetrics(paragraph);
   metrics.size.width = std::min(metrics.size.width, width);
   return metrics;
 }
@@ -702,12 +763,12 @@ void PaintOhosText(OH_Drawing_Canvas* canvas, const DrawTextCommand& command, co
   const Rect rect = command.rect;
   const auto* layout = dynamic_cast<const OhosTextLayout*>(prepared);
   const auto shaped = layout ? std::nullopt :
-      std::optional(Shape(command.text, command.style, rect.width, command.options));
+      std::optional(ShapeParagraph(command.text, command.style, rect.width, command.options));
   const auto& paragraph = layout ? layout->ShapedParagraph() : *shaped;
   auto* typography = paragraph.typography.get();
   const auto clip = Own<OH_Drawing_RectDestroy>(
       OH_Drawing_RectCreate(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height));
-  const double free_height = std::max(0.0, rect.height - OH_Drawing_TypographyGetHeight(typography));
+  const double free_height = std::max(0.0, rect.height - paragraph.Height());
   const auto align = command.options.vertical_align;
   const double offset_y = align == TextVerticalAlign::Bottom ? free_height :
                           align == TextVerticalAlign::Center ? free_height * 0.5 : 0.0;
@@ -716,7 +777,20 @@ void PaintOhosText(OH_Drawing_Canvas* canvas, const DrawTextCommand& command, co
   const float x = rect.x + paragraph.offset_x + command.paragraph_offset.x;
   const float y = rect.y + static_cast<float>(offset_y) + command.paragraph_offset.y;
   PaintSpanBackgrounds(canvas, paragraph, x, y);
-  OH_Drawing_TypographyPaint(typography, canvas, x, y);
+  const auto& placements = paragraph.placements;
+  if (placements.size() <= 1) {
+    const float shift = placements.empty() ? 0.0F : placements.front().paint_offset;
+    OH_Drawing_TypographyPaint(typography, canvas, x, y + shift);
+  } else {
+    // TextLinePaint retains the original line origin within the paragraph.
+    auto lines = Own<OH_Drawing_DestroyTextLines>(OH_Drawing_TypographyGetTextLines(typography));
+    const auto count = std::min(placements.size(), OH_Drawing_GetDrawingArraySize(lines.get()));
+    for (std::size_t i = 0; i < count; ++i) {
+      if (auto* line = OH_Drawing_GetTextLineByIndex(lines.get(), i)) {
+        OH_Drawing_TextLinePaint(line, canvas, x, y + placements[i].paint_offset);
+      }
+    }
+  }
   OH_Drawing_CanvasRestore(canvas);
 }
 
