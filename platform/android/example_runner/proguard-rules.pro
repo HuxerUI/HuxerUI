@@ -1,1 +1,2 @@
-
+-keep class org.huxerui.examples.platformmodule.PlatformColorStream { *; }
+-keep class org.huxerui.examples.externaltexture.ExternalTextureProducer { *; }
