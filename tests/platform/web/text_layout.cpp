@@ -3,6 +3,7 @@
 #include <emscripten/val.h>
 #include <emscripten.h>
 #include <huxerui/paint.h>
+#include <huxerui/web/external_texture.h>
 #include "web_renderer.h"
 #include "text/text_internal.h"
 #include "font_test_support.h"
@@ -297,6 +298,270 @@ TEST_CASE("WebRendererUsesOpaqueBaseContextAndDefersPhysicalBackingResizeToDraw"
   REQUIRE(slice_canvas["context"]["clears"][0][2].as<double>() == 1252.0);
   REQUIRE(slice_canvas["context"]["clears"][0][3].as<double>() == 750.0);
   REQUIRE(slice_canvas["context"]["fills"]["length"].as<unsigned>() == 1);
+}
+
+TEST_CASE("WebParagraphWordWrapMeasurementMatchesCaretLayoutAcrossBreakKinds") {
+  const auto fit_canvas = TextTestCanvas();
+  detail::WebRenderer fit_renderer(0, fit_canvas);
+  const TextStyle style{Font::Monospace(10.0F), Color::Black()};
+  const AttributedText single_line("The quick brown fox jumps over the lazy dog");
+  const auto fit_metrics = fit_renderer.MeasureText(single_line, style, 600.0F, {.wrap = TextWrap::Word});
+  REQUIRE(fit_metrics.line_count == 1);
+  REQUIRE(fit_metrics.size.width == 430.0F);
+  REQUIRE(fit_canvas["context"]["calls"]["length"].as<unsigned>() <= 2);
+
+  const AttributedText complex_paragraphs[]{
+      AttributedText(""),
+      AttributedText("\n"),
+      AttributedText(" abc"),
+      AttributedText("-abc"),
+      AttributedText("alpha beta-gamma\tdelta\r\nsuperlongunbrokenidentifier123456 end\n"),
+      AttributedText("ab cd\xEF\xBF\xBC" "ef").WithInlineObjects({
+          {.offset = 5, .width = 30.0F, .ascent = 12.0F, .descent = 4.0F},
+      }),
+      AttributedText("\xEF\xBF\xBC" "abcdef").WithInlineObjects({
+          {.offset = 0, .width = 25.0F, .ascent = 10.0F, .descent = 2.0F},
+      }),
+  };
+  for (const AttributedText& paragraph : complex_paragraphs) {
+    for (const float width : {5.0F, 15.0F, 25.0F, 55.0F, 75.0F, 85.0F, 120.0F, 400.0F}) {
+      const auto canvas = TextTestCanvas();
+      detail::WebRenderer renderer(0, canvas);
+      CAPTURE(paragraph.PlainText(), width);
+      const TextLayoutOptions options{.wrap = TextWrap::Word};
+      const auto measured = renderer.MeasureText(paragraph, style, width, options);
+      const auto layout = renderer.CreatePlatformTextLayout(paragraph, style, width, options);
+      REQUIRE(measured.line_count == layout->LineMetrics().size());
+      REQUIRE(measured.size.height == layout->Measure().height);
+      REQUIRE(measured.size.width == std::min(layout->Measure().width, width));
+    }
+  }
+}
+
+TEST_CASE("WebRendererCachesFontMetricsUntilInvalidated") {
+  const auto canvas = TextTestCanvas();
+  detail::WebRenderer renderer(0, canvas);
+  const Font font = Font::Monospace(12.0F);
+  const TextStyle style{font, Color::Black(), TextDecoration::Underline};
+
+  const FontMetrics first = renderer.Metrics(font);
+  const FontMetrics second = renderer.Metrics(font);
+  REQUIRE(first == second);
+  REQUIRE(renderer.MeasureRun("hello", style).advance == 50.0F);
+  REQUIRE(renderer.MeasureText(AttributedText("hello world"), style, 200.0F).line_count == 1);
+
+  const auto calls_before = emscripten::vecFromJSArray<std::string>(canvas["context"]["calls"]);
+  REQUIRE(std::ranges::count(calls_before, "Mg") == 1);
+
+  renderer.InvalidateTextMetrics();
+  REQUIRE(renderer.Metrics(font) == first);
+  const auto calls_after = emscripten::vecFromJSArray<std::string>(canvas["context"]["calls"]);
+  REQUIRE(std::ranges::count(calls_after, "Mg") == 2);
+}
+
+TEST_CASE("WebRendererCommandBufferDeduplicatesStylesAndRestoresNestedState") {
+  const auto make_spy = emscripten::val::global("Function").new_(std::string(R"js(
+    let fillValue = "#000";
+    let strokeValue = "#000";
+    let fontValue = "10px sans-serif";
+    const stack = [];
+    const context = {
+      fillWrites: [],
+      strokeWrites: [],
+      fontWrites: [],
+      dashCalls: [],
+      saveCount: 0,
+      restoreCount: 0,
+      transformCount: 0,
+      draws: [],
+      globalAlpha: 1,
+      get fillStyle() { return fillValue; },
+      set fillStyle(v) { fillValue = v; this.fillWrites.push(v); },
+      get strokeStyle() { return strokeValue; },
+      set strokeStyle(v) { strokeValue = v; this.strokeWrites.push(v); },
+      get font() { return fontValue; },
+      set font(v) { fontValue = v; this.fontWrites.push(v); },
+      save() {
+        ++this.saveCount;
+        stack.push({fillValue, strokeValue, fontValue, globalAlpha: this.globalAlpha});
+      },
+      restore() {
+        ++this.restoreCount;
+        const prev = stack.pop();
+        if (prev) {
+          fillValue = prev.fillValue;
+          strokeValue = prev.strokeValue;
+          fontValue = prev.fontValue;
+          this.globalAlpha = prev.globalAlpha;
+        }
+      },
+      setTransform() {},
+      transform() { ++this.transformCount; },
+      beginPath() {},
+      closePath() {},
+      rect() {},
+      roundRect() {},
+      moveTo() {},
+      lineTo() {},
+      arc() {},
+      clip() {},
+      clearRect() {},
+      fill() { this.draws.push("fill:" + fillValue); },
+      stroke() { this.draws.push("stroke:" + strokeValue); },
+      fillRect() { this.draws.push("fillRect:" + fillValue); },
+      fillText(text) { this.draws.push("fillText:" + text + ":" + fillValue + ":" + fontValue); },
+      setLineDash(dashes) { this.dashCalls.push(Array.from(dashes)); },
+      measureText(text) {
+        return {width: Array.from(text).length * 8, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2};
+      }
+    };
+    return {width: 200, height: 100, context, getContext() { return context; }};
+  )js"));
+
+  const auto canvas = make_spy();
+  detail::WebRenderer renderer(0, canvas);
+  renderer.SetViewport({200.0F, 100.0F}, 1.0F, 200U, 100U);
+
+  const Color red = Color::Rgb(220, 40, 40);
+  const Color blue = Color::Rgb(30, 90, 210);
+  const Font mono = Font::Monospace(12.0F);
+
+  RenderNode identity_child;
+  {
+    PaintContext paint(identity_child.content, {0.0F, 0.0F, 200.0F, 100.0F});
+    paint.DrawRect({0.0F, 0.0F, 20.0F, 10.0F}, red);
+    paint.DrawRect({24.0F, 0.0F, 20.0F, 10.0F}, red, CornerRadii{4.0F});
+    paint.DrawCircle({60.0F, 10.0F}, 5.0F, red);
+    paint.PushClip({0.0F, 0.0F, 100.0F, 50.0F});
+    paint.DrawRect({0.0F, 20.0F, 20.0F, 10.0F}, blue);
+    paint.PopClip();
+    // After PopClip restores the red fill state on the canvas, drawing red again requires no redundant write,
+    // while switching back from an inner blue fill if unpopped would fail unless the JS state stack popped cleanly.
+    paint.DrawRect({30.0F, 20.0F, 20.0F, 10.0F}, red);
+    paint.DrawTextRun({0.0F, 40.0F, 80.0F, 16.0F}, {0.0F, 52.0F}, "one", {mono, red});
+    paint.DrawTextRun({0.0F, 56.0F, 80.0F, 16.0F}, {0.0F, 68.0F}, "two", {mono, red});
+    paint.DrawLine({0.0F, 75.0F}, {50.0F, 75.0F}, blue, StrokeStyle{.width = 1.0F});
+    paint.DrawLine({0.0F, 80.0F}, {50.0F, 80.0F}, blue, StrokeStyle{.width = 1.0F, .dash_pattern = {6.0F, 3.0F}});
+    paint.Finish();
+  }
+
+  RenderNode root;
+  root.children.push_back(&identity_child);
+  const RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true, .rects = {}}, .revision = 1};
+  renderer.DrawSlice(canvas, frame, 0, 100, false, true);
+
+  const auto context = canvas["context"];
+  REQUIRE(context["saveCount"].as<int>() == context["restoreCount"].as<int>());
+  // Identity RenderNodes with unit opacity elide redundant save/transform/restore wrappers.
+  REQUIRE(context["transformCount"].as<int>() == 0);
+  REQUIRE(context["fillWrites"]["length"].as<unsigned>() == 2);
+  REQUIRE(context["fontWrites"]["length"].as<unsigned>() == 1);
+  // Solid strokes skip setLineDash([]) when no dash pattern was active.
+  REQUIRE(context["dashCalls"]["length"].as<unsigned>() == 1);
+  REQUIRE(context["dashCalls"][0]["length"].as<unsigned>() == 2);
+
+  // Popping an inner clip must pop the JS fill tracker so an outer draw with that inner color re-applies fillStyle.
+  const auto canvas2 = make_spy();
+  detail::WebRenderer renderer2(0, canvas2);
+  renderer2.SetViewport({200.0F, 100.0F}, 1.0F, 200U, 100U);
+  RenderNode root2;
+  {
+    PaintContext paint(root2.content, {0.0F, 0.0F, 200.0F, 100.0F});
+    paint.DrawRect({0.0F, 0.0F, 20.0F, 10.0F}, red);
+    paint.PushClip({0.0F, 0.0F, 100.0F, 50.0F});
+    paint.DrawRect({0.0F, 10.0F, 20.0F, 10.0F}, blue);
+    paint.PopClip();
+    paint.DrawRect({0.0F, 20.0F, 20.0F, 10.0F}, blue);
+    paint.Finish();
+  }
+  const RenderFrame frame2{.scene = {.root = &root2}, .damage = {.full = true, .rects = {}}, .revision = 1};
+  renderer2.DrawSlice(canvas2, frame2, 0, 100, false, true);
+  const auto draws2 = emscripten::vecFromJSArray<std::string>(canvas2["context"]["draws"]);
+  REQUIRE(draws2.size() == 3);
+  REQUIRE(draws2[0] == "fillRect:rgb(220,40,40)");
+  REQUIRE(draws2[1] == "fillRect:rgb(30,90,210)");
+  REQUIRE(draws2[2] == "fillRect:rgb(30,90,210)");
+}
+
+TEST_CASE("WebRendererFlushesBufferedCommandsAroundDirectExternalTextureDraws") {
+  EM_ASM({
+    Module.videoFrameTestSaved = ({
+      had: Object.prototype.hasOwnProperty.call(globalThis, "VideoFrame"),
+      value: globalThis.VideoFrame,
+    });
+    globalThis.VideoFrame = class VideoFrame {
+      constructor(_, {timestamp}) {
+        this.timestamp = timestamp;
+        this.displayWidth = 16;
+        this.displayHeight = 9;
+      }
+      clone() { return new VideoFrame(null, {timestamp: this.timestamp}); }
+      close() { this.displayWidth = 0; this.displayHeight = 0; }
+    };
+  });
+  struct Cleanup {
+    ~Cleanup() {
+      EM_ASM({
+        if (Module.videoFrameTestSaved.had) {
+          globalThis.VideoFrame = Module.videoFrameTestSaved.value;
+        } else {
+          delete globalThis.VideoFrame;
+        }
+        delete Module.videoFrameTestSaved;
+      });
+    }
+  } cleanup;
+  const auto frame_handle = emscripten::val::global("Function").new_(std::string(R"js(
+    return new VideoFrame(new Uint8Array(4), {format: "RGBA", codedWidth: 1, codedHeight: 1, timestamp: 7});
+  )js"))();
+
+  auto texture = std::make_shared<web::VideoFrameTexture>(Size{16.0F, 9.0F});
+  texture->Publish(frame_handle);
+  frame_handle.call<void>("close");
+
+  const auto canvas = emscripten::val::global("Function").new_(std::string(R"js(
+    const context = {
+      events: [],
+      depth: 0,
+      globalAlpha: 1,
+      imageSmoothingEnabled: true,
+      save() { ++this.depth; },
+      restore() { --this.depth; },
+      setTransform() {},
+      transform() {},
+      beginPath() {},
+      rect() {},
+      clip() {},
+      clearRect() {},
+      fillRect(x) { this.events.push("rect:" + x); },
+      drawImage(img, sx, sy, sw, sh, dx) { this.events.push("video:" + img.timestamp + ":" + dx); },
+      fillText(text) { this.events.push("text:" + text); },
+      measureText(text) {
+        return {width: Array.from(text).length * 10, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2};
+      }
+    };
+    return {width: 100, height: 50, context, getContext() { return context; }};
+  )js"))();
+
+  detail::WebRenderer renderer(0, canvas);
+  renderer.SetViewport({100.0F, 50.0F}, 1.0F, 100U, 50U);
+  renderer.BeginFrame();
+
+  RenderNode root;
+  PaintContext paint(root.content, {0.0F, 0.0F, 100.0F, 50.0F});
+  paint.DrawRect({10.0F, 0.0F, 20.0F, 10.0F}, Color::Black());
+  paint.DrawImage(texture, {30.0F, 0.0F, 16.0F, 9.0F});
+  paint.DrawRect({50.0F, 0.0F, 20.0F, 10.0F}, Color::White());
+  paint.DrawTextRun({70.0F, 0.0F, 20.0F, 12.0F}, {70.0F, 10.0F}, "ok", {Font::System(12.0F), Color::Black()});
+  paint.Finish();
+
+  const RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true, .rects = {}}, .revision = 1};
+  renderer.DrawSlice(canvas, frame, 0, 100, false, true);
+
+  REQUIRE(canvas["context"]["depth"].as<int>() == 0);
+  const auto events = emscripten::vecFromJSArray<std::string>(canvas["context"]["events"]);
+  REQUIRE(events == std::vector<std::string>{"rect:10", "video:7:30", "rect:50", "text:ok"});
+  texture->Finish();
 }
 
 } // namespace
