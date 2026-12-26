@@ -5,7 +5,7 @@ foreach (required_variable IN ITEMS SOURCE_DIRECTORY WORK_DIRECTORY HOST_GENERAT
 endforeach ()
 
 string(RANDOM LENGTH 12 ALPHABET 0123456789abcdef TEST_NONCE)
-set(TEST_ROOT "${WORK_DIRECTORY}/huxerui-library-validation-${TEST_NONCE}")
+set(TEST_ROOT "${WORK_DIRECTORY}/libs-${TEST_NONCE}")
 
 function(expect_library_configure_failure case_name invocation expected_error)
     set(PROJECT_ROOT "${TEST_ROOT}/${case_name}-source")
@@ -187,6 +187,7 @@ file(WRITE "${REMOTE_PROJECT_ROOT}/CMakeLists.txt"
         "cmake_minimum_required(VERSION 3.20)\n"
         "project(remote_library LANGUAGES CXX)\n"
         "set(CMAKE_DISABLE_FIND_PACKAGE_Git TRUE)\n"
+        "set(FETCHCONTENT_BASE_DIR \"\${CMAKE_BINARY_DIR}/deps\" CACHE PATH \"\")\n"
         "set(FETCHCONTENT_SOURCE_DIR_${REMOTE_LIBRARY_FETCH_NAME} \"${REMOTE_LIBRARY_ROOT}\" CACHE PATH \"\" FORCE)\n"
         "set(FETCHCONTENT_SOURCE_DIR_${TAGGED_LIBRARY_FETCH_NAME} \"${TAGGED_LIBRARY_ROOT}\" CACHE PATH \"\" FORCE)\n"
         "include(\"${SOURCE_DIRECTORY}/cmake/HuxerUILibraries.cmake\")\n"
@@ -201,6 +202,14 @@ file(WRITE "${REMOTE_PROJECT_ROOT}/CMakeLists.txt"
         "        URL \"${TAGGED_LIBRARY_URL}\"\n"
         "        TAG \"${TAGGED_LIBRARY_TAG}\"\n"
         ")\n"
+        "if (CMAKE_HOST_WIN32)\n"
+        "    get_target_property(commit_dir huxerui_remote_library BINARY_DIR)\n"
+        "    get_target_property(tag_dir huxerui_tagged_library BINARY_DIR)\n"
+        "    if (NOT commit_dir STREQUAL \"\${FETCHCONTENT_BASE_DIR}/h${REMOTE_LIBRARY_HASH}\"\n"
+        "            OR NOT tag_dir STREQUAL \"\${FETCHCONTENT_BASE_DIR}/h${TAGGED_LIBRARY_HASH}\")\n"
+        "        message(FATAL_ERROR \"Unexpected remote library build directories: \${commit_dir}, \${tag_dir}\")\n"
+        "    endif ()\n"
+        "endif ()\n"
 )
 execute_process(
         COMMAND "${CMAKE_COMMAND}"
@@ -293,10 +302,14 @@ file(WRITE "${LIBRARY_GRAPH_PROJECT_ROOT}/CMakeLists.txt"
         "huxerui_use_library(library_app TARGET SecondLibrary::SecondLibrary PATH \"${LIBRARY_GRAPH_SECOND_ROOT}\")\n"
         "huxerui_use_library(library_app TARGET predeclared_library)\n"
         "huxerui_use_library(library_app TARGET first_library)\n"
+        "set(library_dir \"\${CMAKE_BINARY_DIR}/huxerui-libs\")\n"
+        "if (CMAKE_HOST_WIN32)\n"
+        "    set(library_dir \"\${CMAKE_BINARY_DIR}/libs\")\n"
+        "endif ()\n"
         "foreach (library IN ITEMS first_library second_library third_library)\n"
         "    get_target_property(binary_dir \${library} BINARY_DIR)\n"
         "    get_filename_component(parent_dir \"\${binary_dir}\" DIRECTORY)\n"
-        "    if (NOT parent_dir STREQUAL \"\${CMAKE_BINARY_DIR}/huxerui-libs\")\n"
+        "    if (NOT parent_dir STREQUAL library_dir)\n"
         "        message(FATAL_ERROR \"Unexpected library build directory: \${binary_dir}\")\n"
         "    endif ()\n"
         "endforeach ()\n"

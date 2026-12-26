@@ -666,9 +666,13 @@ function(huxerui_use_library target_name)
             string(SUBSTRING "${HUXERUI_LIBRARY_SOURCE_HASH}" 0 16
                     HUXERUI_LIBRARY_SOURCE_HASH
             )
+            set(HUXERUI_LIBRARY_BUILD_ROOT "${CMAKE_BINARY_DIR}/huxerui-libs")
+            if (CMAKE_HOST_WIN32)
+                set(HUXERUI_LIBRARY_BUILD_ROOT "${CMAKE_BINARY_DIR}/libs")
+            endif ()
             add_subdirectory(
                     "${HUXERUI_LIBRARY_SOURCE_PATH}"
-                    "${CMAKE_BINARY_DIR}/huxerui-libs/${HUXERUI_LIBRARY_SOURCE_HASH}"
+                    "${HUXERUI_LIBRARY_BUILD_ROOT}/${HUXERUI_LIBRARY_SOURCE_HASH}"
             )
         endif ()
     elseif (HUXERUI_USE_LIBRARY_URL)
@@ -724,7 +728,13 @@ function(huxerui_use_library target_name)
             set(HUXERUI_LIBRARY_FETCH_NAME
                     "huxerui_library_${HUXERUI_LIBRARY_SOURCE_HASH}"
             )
+            set(HUXERUI_LIBRARY_FETCH_ARGS "")
+            if (CMAKE_HOST_WIN32)
+                # Shorten object paths without changing FetchContent's source cache or override names.
+                set(HUXERUI_LIBRARY_FETCH_ARGS BINARY_DIR "${FETCHCONTENT_BASE_DIR}/h${HUXERUI_LIBRARY_SOURCE_HASH}")
+            endif ()
             FetchContent_Declare(${HUXERUI_LIBRARY_FETCH_NAME}
+                    ${HUXERUI_LIBRARY_FETCH_ARGS}
                     GIT_REPOSITORY "${HUXERUI_USE_LIBRARY_URL}"
                     GIT_TAG "${HUXERUI_LIBRARY_CHECKOUT}"
                     GIT_SHALLOW FALSE
