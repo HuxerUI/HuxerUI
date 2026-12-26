@@ -1003,7 +1003,7 @@ TEST_CASE("TestMenuUsesNaturalOrExplicitSurfaceWidthAndOptionalImages") {
   const std::optional<Rect> plain_label = FindPresentedTextRect(natural, "No icon");
   REQUIRE(icon_label.has_value());
   REQUIRE(plain_label.has_value());
-  REQUIRE(plain_label->x < icon_label->x);
+  REQUIRE(plain_label->x == Catch::Approx(icon_label->x));
   REQUIRE(std::ranges::any_of(natural.Commands(), [](const PaintCommand& command) {
     return std::holds_alternative<huxerui::DrawImageCommand>(command);
   }));
@@ -1037,6 +1037,91 @@ TEST_CASE("TestMenuUsesNaturalOrExplicitSurfaceWidthAndOptionalImages") {
   REQUIRE(natural_submenu_surface->width < 300.0F);
   REQUIRE(natural_submenu_arrow.has_value());
   REQUIRE(natural_submenu_arrow->x > natural_submenu_surface->x + natural_submenu_surface->width * 0.75F);
+}
+
+TEST_CASE("TestMenuAlignsIconsLabelsAndTrailingChecksAcrossSections") {
+  layer_menu.reset();
+  TestPlatform platform;
+  platform.platform_resources = BuiltinTestResources();
+  UiWindow runtime{LayerApp, platform};
+  runtime.SetWindowMetrics({.viewport = {520.0F, 360.0F}});
+  runtime.BuildFrame();
+
+  const MenuStyle style = MenuStyle::Default();
+  const auto show = [&](bool checked, MenuOptions options = {}) -> const FlattenedScene& {
+    layer_menu->Show(*layer_menu_target, {
+        MenuItem("Plain", [] {}).Shortcut(Key::P, {.control = true}),
+        MenuSection{},
+        MenuItem(MenuTestIcon(), "Show toolbar", [] {}).Checked(checked).Shortcut(Key::T, {.control = true}),
+        MenuItem(MenuTestIcon(), "Other", [] {}).IconTint(menu_icon_override).Checked(false),
+    }, options);
+    return BuildSettledFrame(platform, runtime);
+  };
+
+  const auto& off = show(false);
+  const auto off_surface = FindPresentedRectWithColor(off, *style.surface.background);
+  const auto off_shortcut = FindPresentedTextRect(off, "Ctrl+T");
+  REQUIRE(off_surface);
+  REQUIRE(off_shortcut);
+  CHECK_FALSE(FindPresentedStrokePathRect(off, style.icon_tint));
+
+  const auto& on = show(true);
+  const auto surface = FindPresentedRectWithColor(on, *style.surface.background);
+  const auto icon = FindPresentedRectWithColor(on, style.icon_tint);
+  const auto other_icon = FindPresentedRectWithColor(on, menu_icon_override);
+  const auto plain = FindPresentedTextRect(on, "Plain");
+  const auto label = FindPresentedTextRect(on, "Show toolbar");
+  const auto other = FindPresentedTextRect(on, "Other");
+  const auto shortcut = FindPresentedTextRect(on, "Ctrl+T");
+  const auto plain_shortcut = FindPresentedTextRect(on, "Ctrl+P");
+  const auto check = FindPresentedStrokePathRect(on, style.icon_tint);
+  REQUIRE(surface);
+  REQUIRE(icon);
+  REQUIRE(other_icon);
+  REQUIRE(plain);
+  REQUIRE(label);
+  REQUIRE(other);
+  REQUIRE(shortcut);
+  REQUIRE(plain_shortcut);
+  REQUIRE(check);
+  CHECK(surface->width == Catch::Approx(off_surface->width));
+  CHECK(icon->x == Catch::Approx(other_icon->x));
+  CHECK(label->x == Catch::Approx(plain->x));
+  CHECK(label->x == Catch::Approx(other->x));
+  CHECK(shortcut->x == Catch::Approx(off_shortcut->x));
+  CHECK(shortcut->x + shortcut->width == Catch::Approx(plain_shortcut->x + plain_shortcut->width));
+  CHECK(check->x > shortcut->x + shortcut->width);
+
+  const auto& narrow = show(true, {.width = 240.0F});
+  const auto narrow_label = FindPresentedTextRect(narrow, "Show toolbar");
+  const auto narrow_shortcut = FindPresentedTextRect(narrow, "Ctrl+T");
+  REQUIRE(narrow_label);
+  REQUIRE(narrow_shortcut);
+  CHECK(narrow_label->x + narrow_label->width + style.shortcut_spacing <= narrow_shortcut->x);
+}
+
+TEST_CASE("TestMenuCheckedSubmenuKeepsItsTrailingArrow") {
+  layer_menu.reset();
+  TestPlatform platform;
+  platform.platform_resources = BuiltinTestResources();
+  UiWindow runtime{LayerApp, platform};
+  runtime.SetWindowMetrics({.viewport = {520.0F, 240.0F}});
+  runtime.BuildFrame();
+
+  layer_menu->Show(*layer_menu_target, {MenuItem("More", TestMenu("Child")).Checked(true)});
+  const auto& scene = BuildSettledFrame(platform, runtime);
+  const auto label = FindPresentedTextRect(scene, "More");
+  const auto tint = MenuStyle::Default().icon_tint;
+  const auto check = FindPresentedStrokePathRect(scene, tint);
+  REQUIRE(label);
+  REQUIRE(check);
+  CHECK(check->x > label->x + label->width);
+  CHECK(std::ranges::count_if(scene.Commands(), [tint](const PaintCommand& command) {
+    const auto* path = std::get_if<StrokePathCommand>(&command);
+    return path && BrushIsColor(path->brush, tint);
+  }) == 2);
+  ClickAt(runtime, {label->x + label->width * 0.5F, label->y + label->height * 0.5F}, 139);
+  CHECK(ContainsText(BuildSettledFrame(platform, runtime), "Child"));
 }
 
 TEST_CASE("TestMenuVectorIconsUseThemedAndItemTint") {

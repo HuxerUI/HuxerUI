@@ -2340,6 +2340,11 @@ public:
                std::function<void()> on_close = {}, bool constrain_to_anchor_side = false);
 
 private:
+  struct ItemColumns {
+    bool icon = false;
+    bool indicator = false;
+  };
+
   LayerId ShowLevel(const std::shared_ptr<AnchoredPresentation>& anchor, LayerAnchorTarget target, MenuEntries entries,
                     MenuOptions options, std::shared_ptr<const Environment> environment,
                     const std::shared_ptr<MenuChainSession>& chain, std::size_t depth, bool submenu,
@@ -2352,6 +2357,7 @@ private:
   static View ItemView(
       MenuItem item,
       MenuEntries submenu_entries,
+      ItemColumns columns,
       const MenuStyle& style,
       const std::shared_ptr<MenuChainSession>& chain,
       std::size_t depth,
@@ -2669,57 +2675,96 @@ std::string MenuShortcutLabel(Key key, KeyModifiers modifiers) {
 View MenuService::ItemView(
     MenuItem item,
     MenuEntries submenu_entries,
+    ItemColumns columns,
     const MenuStyle& style,
     const std::shared_ptr<MenuChainSession>& chain,
     std::size_t depth,
     std::size_t index
 ) {
-  Frame item_frame;
-  item_frame.min_height = style.minimum_item_height;
-  Frame icon_frame;
-  icon_frame.width = style.icon_size;
-  icon_frame.height = style.icon_size;
-
-  std::vector<View> content;
-  if (item.checked_.value_or(false)) {
-    content.push_back(Image(images::check).Fit(ImageFit::Contain).Tint(style.icon_tint).With(icon_frame));
-  }
-
+  const Frame icon_frame{.width = style.icon_size, .height = style.icon_size};
+  View icon;
   std::optional<detail::ResolvedImageAsset> resolved_icon;
   if (item.icon_.has_value()) {
     resolved_icon = detail::UseImageVariant(*item.icon_);
   }
   if (resolved_icon.has_value()) {
     if (auto* vector = std::get_if<VectorAsset>(&*resolved_icon)) {
-      content.push_back(
-          Image(std::move(*vector))
-              .Fit(ImageFit::Contain)
-              .Tint(item.icon_tint_.value_or(style.icon_tint))
-              .With(icon_frame)
-      );
+      icon = Image(std::move(*vector)).Fit(ImageFit::Contain).Tint(item.icon_tint_.value_or(style.icon_tint));
     } else {
       if (item.icon_tint_.has_value()) {
         throw std::invalid_argument("HuxerUI raster menu item icons do not support tint");
       }
-      content.push_back(std::visit([&](auto&& image) {
-        return Image(std::move(image)).Fit(ImageFit::Contain).With(icon_frame);
-      }, std::move(*resolved_icon)));
+      icon = std::visit([](auto&& image) { return Image(std::move(image)).Fit(ImageFit::Contain); },
+                        std::move(*resolved_icon));
     }
+  } else if (columns.icon) {
+    icon = Stack {};
+  }
+  if (icon) {
+    icon = std::move(icon).With(icon_frame, LayoutPriority{1.0F});
   }
 
   std::string label = UseString(std::move(item.label_));
   if (label.empty()) {
     throw std::invalid_argument("HuxerUI menu item label must not be empty");
   }
-  content.push_back(Text(label).With(Foreground{style.foreground}));
+  View item_view = Row {
+    std::move(icon),
+    Text(label).With(Foreground{style.foreground}),
+  }.With(Spacing{style.item_content_spacing}, CrossAlign{CrossAxisAlignment::Center});
 
-  const detail::BuiltInSemantics item_semantics{MenuEntrySemantics(label, item.checked_, index)};
+  View trailing;
+  float spacing = style.item_content_spacing;
+  if (item.shortcut_) {
+    const auto [key, modifiers] = *item.shortcut_;
+    auto shortcut = MenuShortcutLabel(key, modifiers);
+    if (!shortcut.empty()) {
+      const auto& theme = UseTheme();
+      const TextStyle shortcut_style{
+          Font::FromFamily(theme.typography.family, theme.typography.body_small),
+          style.shortcut_foreground,
+      };
+      trailing = Text(std::move(shortcut)).Style(shortcut_style);
+      spacing = style.shortcut_spacing;
+    }
+  }
+
+  if (columns.indicator) {
+    // Checks and arrows share the last column. Only a checkable submenu needs both slots.
+    const auto append = [&](View indicator) {
+      if (trailing) {
+        trailing = MenuItemLayout {
+          std::move(trailing),
+          std::move(indicator),
+        }.With(Spacing{style.item_content_spacing});
+      } else {
+        trailing = std::move(indicator);
+      }
+    };
+    if (item.checked_.value_or(false)) {
+      append(Image(images::check).Fit(ImageFit::Contain).Tint(style.icon_tint).With(icon_frame));
+    } else if (!submenu_entries || item.checked_.has_value()) {
+      append(Stack {}.With(icon_frame));
+    }
+    if (submenu_entries) {
+      append(Image(images::chevron_right).Fit(ImageFit::Contain).Tint(style.icon_tint).With(icon_frame));
+    }
+  }
+  if (trailing) {
+    item_view = MenuItemLayout {std::move(item_view), std::move(trailing)}.With(Spacing{spacing});
+  }
+  item_view = std::move(item_view).With(
+      Frame{.min_height = style.minimum_item_height},
+      Padding{style.item_padding},
+      Enabled{item.enabled_},
+      style.item_indication,
+      Focusable{},
+      detail::BuiltInSemantics{MenuEntrySemantics(label, item.checked_, index)}
+  );
 
   if (submenu_entries) {
     auto submenu = UseMenu();
     auto submenu_target = UseViewHandle();
-    Frame arrow_frame;
-    arrow_frame.width = style.icon_size;
     std::function<void()> expand = [submenu, submenu_target, entries = std::move(submenu_entries), chain, depth] {
       if (entries().empty()) return;
       MenuOptions options;
@@ -2739,19 +2784,9 @@ View MenuService::ItemView(
           true
       );
     };
-    return MenuItemLayout{
-        Row {std::move(content)}.With(Spacing{style.item_content_spacing}, CrossAlign{CrossAxisAlignment::Center}),
-        Image(images::chevron_right).Fit(ImageFit::Contain).Tint(style.icon_tint).With(arrow_frame),
-    }
+    return std::move(item_view)
         .With(
             submenu_target,
-            item_frame,
-            Padding{style.item_padding},
-            Spacing{style.item_content_spacing},
-            Enabled{item.enabled_},
-            style.item_indication,
-            Focusable{},
-            item_semantics,
             MenuExpansionAction{
                 .chain = chain,
                 .submenu_anchor = submenu.presentation_,
@@ -2766,42 +2801,15 @@ View MenuService::ItemView(
   }
 
   std::function<void()> action = std::get<std::function<void()>>(std::move(item.destination_));
-  View result = Row {std::move(content)}.With(Spacing{style.item_content_spacing}, CrossAlign{CrossAxisAlignment::Center});
-  if (item.shortcut_) {
-    const auto [key, modifiers] = *item.shortcut_;
-    auto shortcut = MenuShortcutLabel(key, modifiers);
-    if (!shortcut.empty()) {
-      const auto& theme = UseTheme();
-      const TextStyle shortcut_style{
-          Font::FromFamily(theme.typography.family, theme.typography.body_small),
-          style.shortcut_foreground,
-      };
-      result = MenuItemLayout {
-        std::move(result),
-        Text(std::move(shortcut)).Style(shortcut_style),
-      }.With(Spacing{style.shortcut_spacing});
-    }
-  }
-  View item_view = std::move(result)
-                       .With(
-                           item_frame,
-                           Padding{style.item_padding},
-                           Enabled{item.enabled_},
-                           style.item_indication,
-                           Focusable{},
-                           item_semantics
-                       )
-                       .On<ViewEvents::KeyDown>([chain, depth](const KeyEvent& event) {
-                         return chain->Navigate(event, depth);
-                       })
-                       .OnClick([chain, action = std::move(action)] {
-                         chain->DismissFrom(0);
-                         action();
-                       });
   if (style.item_corner_radii != CornerRadii{}) {
     item_view = std::move(item_view).With(CornerRadius{style.item_corner_radii});
   }
-  return item_view;
+  return std::move(item_view)
+      .On<ViewEvents::KeyDown>([chain, depth](const KeyEvent& event) { return chain->Navigate(event, depth); })
+      .OnClick([chain, action = std::move(action)] {
+        chain->DismissFrom(0);
+        action();
+      });
 }
 
 View MenuService::SeparatorView(const MenuStyle& style) {
@@ -2816,6 +2824,16 @@ View MenuService::Surface(const MenuEntries& entries, std::span<const MenuEntry>
                           std::optional<float> width, std::optional<float> max_height,
                           const std::shared_ptr<MenuChainSession>& chain, std::size_t depth,
                           std::function<bool()> request_dismiss) {
+  ItemColumns columns;
+  for (const auto& entry : items) {
+    const auto* item = MenuBarModel::AsItem(entry);
+    if (!item) continue;
+    columns.icon |= item->icon_.has_value();
+    columns.indicator |= item->checked_.has_value() ||
+                         std::holds_alternative<std::vector<MenuEntry>>(item->destination_);
+    if (columns.icon && columns.indicator) break;
+  }
+
   std::vector<View> children;
   std::size_t item_index = 0;
   bool has_enabled_item = false;
@@ -2845,7 +2863,8 @@ View MenuService::Surface(const MenuEntries& entries, std::span<const MenuEntry>
     MenuItem item = *source;
     PrepareEditingItem(item, *chain);
     has_enabled_item = has_enabled_item || item.enabled_;
-    children.push_back(ItemView(std::move(item), std::move(submenu_entries), style, chain, depth, item_index++));
+    children.push_back(ItemView(std::move(item), std::move(submenu_entries), columns, style, chain, depth, item_index));
+    ++item_index;
   }
 
   Frame surface_frame;
