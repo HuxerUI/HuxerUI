@@ -4,6 +4,7 @@
 #include <native_drawing/drawing_brush.h>
 #include <native_drawing/drawing_canvas.h>
 #include <native_drawing/drawing_filter.h>
+#include <native_drawing/drawing_image_filter.h>
 #include <native_drawing/drawing_mask_filter.h>
 #include <native_drawing/drawing_matrix.h>
 #include <native_drawing/drawing_path.h>
@@ -11,6 +12,7 @@
 #include <native_drawing/drawing_pen.h>
 #include <native_drawing/drawing_pixel_map.h>
 #include <native_drawing/drawing_point.h>
+#include <native_drawing/drawing_record_cmd.h>
 #include <native_drawing/drawing_rect.h>
 #include <native_drawing/drawing_round_rect.h>
 #include <native_drawing/drawing_sampling_options.h>
@@ -23,6 +25,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -30,6 +33,7 @@
 #include <huxerui/ohos/external_texture.h>
 
 #include "graphics/bitmap_internal.h"
+#include "graphics/geometry_internal.h"
 #include "graphics/path_internal.h"
 #include "graphics/shadow_internal.h"
 #include "internal_access.h"
@@ -51,11 +55,16 @@ std::uint32_t OhosDrawingColor(Color color) {
 namespace {
 
 template <auto destroy, class T>
+auto TryOwn(T* value) {
+  return std::unique_ptr<T, decltype(destroy)>(value, destroy);
+}
+
+template <auto destroy, class T>
 auto Own(T* value) {
   if (!value) {
     throw std::runtime_error("HuxerUI failed to allocate an OHOS drawing resource");
   }
-  return std::unique_ptr<T, decltype(destroy)>(value, destroy);
+  return TryOwn<destroy>(value);
 }
 
 auto MakeRect(Rect rect) {
@@ -165,10 +174,43 @@ private:
 } // namespace
 
 class OhosRenderer::ScenePainter {
+  struct Part {
+    // Ordinary and filter parts use command indices. Filter inputs and isolated groups refer to earlier
+    // parts and enclosed parts respectively, with exclusive end indices.
+    std::size_t first = 0;
+    std::size_t end = 0;
+    Rect bounds;
+    const BackdropDraw* effect = nullptr;
+    std::size_t input_end = 0;
+    std::size_t group_end = 0;
+    float opacity = 1.0F;
+    std::unique_ptr<OH_Drawing_RecordCmd, decltype(&OH_Drawing_RecordCmdDestroy)> record{
+        nullptr, OH_Drawing_RecordCmdDestroy};
+  };
+
+  struct Backdrops {
+    OhosRenderer& renderer;
+    const RenderNode& root;
+    float scale;
+    Rect viewport;
+    // ArkUI reuses recorded commands. A bitmap can read the current pixels directly, including earlier filters.
+    bool recording;
+    std::unordered_set<const RenderNode*> groups;
+    std::vector<Part> parts;
+
+    Rect PixelBounds(Rect rect) const;
+    void Plan(std::size_t first, const std::vector<BackdropBatch>& batches, const BackdropReplayBounds& replay);
+    void Replay(OH_Drawing_Canvas* canvas, Rect area, std::size_t first, std::size_t end, bool filters = true);
+    void Record(std::size_t index);
+    auto ReadBackdrop(OH_Drawing_Canvas* canvas, Rect area) const;
+    void PaintPart(OH_Drawing_Canvas* canvas, std::size_t index, bool filters);
+    void Filter(OH_Drawing_Canvas* canvas, const Part& part);
+  };
+
 public:
-  ScenePainter(OhosRenderer& renderer, OH_Drawing_Canvas* canvas, std::size_t first = 0,
-               std::size_t end = std::numeric_limits<std::size_t>::max())
-      : renderer_(renderer), canvas_(canvas), first_(first), end_(end),
+  ScenePainter(OhosRenderer& renderer, OH_Drawing_Canvas* canvas, std::size_t first, std::size_t end,
+               Backdrops* backdrops = nullptr, const Part* part = nullptr)
+      : renderer_(renderer), canvas_(canvas), first_(first), end_(end), backdrops_(backdrops), part_(part),
         brush_(Own<OH_Drawing_BrushDestroy>(OH_Drawing_BrushCreate())),
         pen_(Own<OH_Drawing_PenDestroy>(OH_Drawing_PenCreate())) {
     OH_Drawing_BrushSetAntiAlias(brush_.get(), true);
@@ -179,17 +221,23 @@ public:
     OH_Drawing_CanvasDetachPen(canvas_);
   }
 
+  static void Paint(OhosRenderer& renderer, OH_Drawing_Canvas* canvas, const RenderScene& scene, float scale,
+                    std::size_t first, std::size_t count, bool recording);
+
+private:
   void Draw(const RenderNode& node) {
-    if (!node.visible || node.opacity <= 0.0F) {
+    if (!node.visible || node.opacity <= 0.0F || next_command_ >= end_) {
       return;
     }
     const CanvasState state(canvas_);
     OH_Drawing_CanvasTranslate(canvas_, node.offset.x, node.offset.y);
     Transform(node.transform);
-    if (node.opacity < 1.0F) {
+    if (node.opacity < 1.0F && !(backdrops_ && backdrops_->groups.contains(&node))) {
       auto layer = Own<OH_Drawing_BrushDestroy>(OH_Drawing_BrushCreate());
       OH_Drawing_BrushSetAlpha(layer.get(), static_cast<std::uint8_t>(std::lround(node.opacity * 255.0F)));
-      OH_Drawing_CanvasSaveLayer(canvas_, nullptr, layer.get());
+      // An unbounded layer can allocate a full canvas even for a small fading subtree.
+      const auto bounds = MakeRect(OpacityGroupBounds(node));
+      OH_Drawing_CanvasSaveLayer(canvas_, bounds.get(), layer.get());
     }
     Draw(node.content);
     if (!node.children.empty()) {
@@ -205,7 +253,6 @@ public:
     Draw(node.foreground);
   }
 
-private:
   void Draw(const Drawing& drawing) {
     for (const auto& command : drawing.Commands()) {
       if (std::holds_alternative<PlacePlatformViewCommand>(command)) {
@@ -391,8 +438,13 @@ private:
     FillShadow(command.color, shadow.standard_deviation, [&] { DrawRoundedRect(shadow.caster, shadow.corner_radii); });
   }
 
-  void Draw(const DrawBackdropCommand&) {
-    // ArkUI records draws without exposing composed pixels. Use the original backdrop for both replay targets.
+  void Draw(const DrawBackdropCommand& command) {
+    if (!part_ || !part_->effect) return;
+    const CanvasState state(canvas_);
+    Clip(PushClipCommand{command.rect, command.corner_radii});
+    // The clip stays in device space. Recorded inputs already include the window scale and scene transforms.
+    OH_Drawing_CanvasResetMatrix(canvas_);
+    backdrops_->Filter(canvas_, *part_);
   }
 
   void Draw(const FillPathCommand& command) {
@@ -464,10 +516,248 @@ private:
   OH_Drawing_Canvas* canvas_;
   std::size_t first_;
   std::size_t end_;
+  Backdrops* backdrops_;
+  const Part* part_;
   std::size_t next_command_ = 0;
   std::unique_ptr<OH_Drawing_Brush, decltype(&OH_Drawing_BrushDestroy)> brush_;
   std::unique_ptr<OH_Drawing_Pen, decltype(&OH_Drawing_PenDestroy)> pen_;
 };
+
+void OhosRenderer::ScenePainter::Paint(OhosRenderer& renderer, OH_Drawing_Canvas* canvas, const RenderScene& scene,
+                                       float scale, std::size_t first, std::size_t count, bool recording) {
+  if (!scene.root || count == 0) return;
+  if (RenderSceneHasBackdrop(scene.root)) {
+    BackdropReplayBounds replay;
+    const auto batches = PlanBackdropBatches(*scene.root, first, count, 1.0F / scale, &replay);
+    if (!batches.empty()) {
+      const Rect viewport{0, 0, static_cast<float>(OH_Drawing_CanvasGetWidth(canvas)),
+                          static_cast<float>(OH_Drawing_CanvasGetHeight(canvas))};
+      Backdrops backdrops{renderer, *scene.root, scale, viewport, recording, {}, {}};
+      backdrops.Plan(first, batches, replay);
+      backdrops.Replay(canvas, viewport, 0, backdrops.parts.size());
+      return;
+    }
+  }
+  const CanvasState state(canvas);
+  OH_Drawing_CanvasScale(canvas, scale, scale);
+  ScenePainter(renderer, canvas, first, first + count).Draw(*scene.root);
+}
+
+Rect OhosRenderer::ScenePainter::Backdrops::PixelBounds(Rect rect) const {
+  if (rect.IsEmpty()) return {};
+  const float x = std::floor(rect.x * scale);
+  const float y = std::floor(rect.y * scale);
+  const float right = std::ceil((rect.x + rect.width) * scale);
+  const float bottom = std::ceil((rect.y + rect.height) * scale);
+  return Rect{x, y, right - x, bottom - y}.Intersection(viewport);
+}
+
+void OhosRenderer::ScenePainter::Backdrops::Plan(
+    std::size_t first, const std::vector<BackdropBatch>& batches, const BackdropReplayBounds& replay) {
+  for (const auto& batch : batches) {
+    for (const auto* group : batch.front().opacity_groups) groups.insert(group);
+  }
+
+  // Parts use device coordinates. An ordinary range is replayable on its own because ScenePainter restores
+  // the enclosing clips and transforms even when its first command lies inside a drawing.
+  const auto include = [&](Rect& bounds, Rect rect) {
+    const Rect visible = PixelBounds(rect);
+    if (visible.IsEmpty()) return;
+    if (bounds.IsEmpty()) {
+      bounds = visible;
+      return;
+    }
+    const float left = std::min(bounds.x, visible.x);
+    const float top = std::min(bounds.y, visible.y);
+    bounds = {left, top, std::max(bounds.x + bounds.width, visible.x + visible.width) - left,
+              std::max(bounds.y + bounds.height, visible.y + visible.height) - top};
+  };
+  std::size_t cursor = 0;
+  std::size_t batch = 0;
+  std::size_t draw = 0;
+  std::size_t input_end = 0;
+  std::size_t start = first;
+  const auto flush = [&] {
+    // The tree walk includes other slices. The last ordinary command in this slice is the replay limit.
+    const auto end = std::min(cursor, first + replay.ordinary.size());
+    Rect bounds;
+    for (auto i = start; i < end; ++i) {
+      include(bounds, replay.ordinary[i - first].bounds);
+    }
+    if (!bounds.IsEmpty()) parts.push_back({start, end, bounds});
+    start = std::max(first, cursor);
+  };
+  const auto visit = [&](const Drawing& drawing) {
+    for (const auto& command : drawing.Commands()) {
+      if (std::holds_alternative<PlacePlatformViewCommand>(command)) continue;
+      if (batch < batches.size() && cursor == batches[batch][draw].command_index) {
+        flush();
+        // A batch shares the first draw's input. The planner splits it if intervening paint affects a later sample.
+        if (draw == 0) input_end = parts.size();
+        const auto& effect = batches[batch][draw];
+        Rect output = TransformBounds(effect.transform, effect.command->rect);
+        if (effect.clip) output = output.Intersection(*effect.clip);
+        Rect bounds;
+        include(bounds, output);
+        parts.push_back({cursor, cursor + 1, bounds, &effect, input_end});
+        start = cursor + 1;
+        if (++draw == batches[batch].size()) {
+          ++batch;
+          draw = 0;
+        }
+      }
+      ++cursor;
+    }
+  };
+  const auto node = [&](auto&& self, const RenderNode& current, Transform2D parent) -> void {
+    if (!current.visible || current.opacity <= 0.0F) return;
+    const auto local = ComposeTransform(TranslationTransform(current.offset), current.transform);
+    const auto transform = ComposeTransform(parent, local);
+    const bool isolated = current.opacity < 1.0F && groups.contains(&current);
+    std::size_t index = 0;
+    if (isolated) {
+      flush();
+      index = parts.size();
+      auto& group = parts.emplace_back();
+      group.opacity = current.opacity;
+      include(group.bounds, TransformBounds(transform, OpacityGroupBounds(current)));
+    }
+    visit(current.content);
+    const auto children = ComposeTransform(transform, current.children_transform);
+    for (const auto* child : current.children) self(self, *child, children);
+    visit(current.foreground);
+    if (isolated) {
+      flush();
+      parts[index].group_end = parts.size();
+    }
+  };
+  node(node, root, {});
+  flush();
+}
+
+void OhosRenderer::ScenePainter::Backdrops::Replay(OH_Drawing_Canvas* canvas, Rect area, std::size_t first,
+                                                   std::size_t end, bool filters) {
+  for (auto i = first; i < end; ++i) {
+    auto& part = parts[i];
+    // Sampling inside an open group sees its earlier draws at full strength. Only a completed group fades.
+    if (part.group_end > end) continue;
+    const auto index = i;
+    if (part.group_end) i = part.group_end - 1;
+    if (!area.Intersects(part.bounds)) continue;
+    if (recording && filters) {
+      if (!part.record) Record(index);
+      if (part.record && OH_Drawing_CanvasDrawRecordCmdNesting(canvas, part.record.get()) == OH_DRAWING_SUCCESS) {
+        continue;
+      }
+    }
+    // A failed recording must not erase the background or drop subsequent paint. Draw this part unfiltered.
+    PaintPart(canvas, index, filters && !recording);
+  }
+}
+
+void OhosRenderer::ScenePainter::Backdrops::Record(std::size_t index) {
+  const auto utils = TryOwn<OH_Drawing_RecordCmdUtilsDestroy>(OH_Drawing_RecordCmdUtilsCreate());
+  if (!utils) return;
+  OH_Drawing_Canvas* target = nullptr;
+  const auto begin = OH_Drawing_RecordCmdUtilsBeginRecording(utils.get(), viewport.width, viewport.height, &target);
+  if (begin != OH_DRAWING_SUCCESS) return;
+
+  bool valid = target != nullptr;
+  try {
+    if (valid) PaintPart(target, index, true);
+  } catch (const std::runtime_error&) {
+    // Finish every successful begin, but never submit a partially recorded layer.
+    valid = false;
+  }
+  OH_Drawing_RecordCmd* record = nullptr;
+  const auto status = OH_Drawing_RecordCmdUtilsFinishRecording(utils.get(), &record);
+  if (valid && status == OH_DRAWING_SUCCESS) {
+    parts[index].record.reset(record);
+  } else if (record) {
+    OH_Drawing_RecordCmdDestroy(record);
+  }
+}
+
+auto OhosRenderer::ScenePainter::Backdrops::ReadBackdrop(OH_Drawing_Canvas* canvas, Rect area) const {
+  auto bitmap = TryOwn<OH_Drawing_BitmapDestroy>(recording ? nullptr : OH_Drawing_BitmapCreate());
+  if (!bitmap) return bitmap;
+  const OH_Drawing_BitmapFormat format{COLOR_FORMAT_RGBA_8888, ALPHA_FORMAT_PREMUL};
+  OH_Drawing_BitmapBuild(bitmap.get(), area.width, area.height, &format);
+  if (!OH_Drawing_BitmapGetPixels(bitmap.get()) ||
+      !OH_Drawing_CanvasReadPixelsToBitmap(canvas, bitmap.get(), area.x, area.y)) {
+    bitmap.reset();
+  }
+  return bitmap;
+}
+
+void OhosRenderer::ScenePainter::Backdrops::PaintPart(OH_Drawing_Canvas* canvas, std::size_t index, bool filters) {
+  const auto& part = parts[index];
+  if (part.effect && !filters) return;
+  const CanvasState state(canvas);
+  if (!part.group_end) {
+    OH_Drawing_CanvasScale(canvas, scale, scale);
+    ScenePainter(renderer, canvas, part.first, part.end, this, &part).Draw(root);
+    return;
+  }
+
+  const auto rect = MakeRect(part.bounds);
+  const auto brush = Own<OH_Drawing_BrushDestroy>(OH_Drawing_BrushCreate());
+  auto alpha = static_cast<std::uint8_t>(std::lround(255.0F * part.opacity));
+  OH_Drawing_CanvasClipRect(canvas, rect.get(), INTERSECT, false);
+  const auto original = ReadBackdrop(canvas, part.bounds);
+  if (!filters || (!recording && !original)) {
+    OH_Drawing_BrushSetAlpha(brush.get(), alpha);
+    OH_Drawing_CanvasSaveLayer(canvas, rect.get(), brush.get());
+    Replay(canvas, part.bounds, index + 1, part.group_end, false);
+    return;
+  }
+
+  // Bitmap reads must see earlier paint inside the group. Draw in place, then mix the saved background back in.
+  // Recording canvases instead build the completed group over a replay of its background.
+  if (original) {
+    Replay(canvas, part.bounds, index + 1, part.group_end);
+    alpha = 255 - alpha;
+  }
+  // Interpolate premultiplied color and alpha without counting the background twice.
+  OH_Drawing_CanvasDrawColor(canvas, static_cast<std::uint32_t>(alpha) << 24U, BLEND_MODE_DST_OUT);
+  OH_Drawing_BrushSetAlpha(brush.get(), alpha);
+  OH_Drawing_BrushSetBlendMode(brush.get(), BLEND_MODE_PLUS);
+  OH_Drawing_CanvasSaveLayer(canvas, rect.get(), brush.get());
+  if (original) {
+    OH_Drawing_CanvasDrawBitmap(canvas, original.get(), part.bounds.x, part.bounds.y);
+  } else {
+    Replay(canvas, part.bounds, 0, index);
+    Replay(canvas, part.bounds, index + 1, part.group_end);
+  }
+}
+
+void OhosRenderer::ScenePainter::Backdrops::Filter(OH_Drawing_Canvas* canvas, const Part& part) {
+  const auto& draw = *part.effect;
+  const auto& transform = draw.transform;
+  const float sigma = BackdropAccess::Sampling(draw.command->filter).blur_sigma * scale;
+  if (sigma <= 0.0F) return;
+  const auto sample = PixelBounds(TransformBounds(transform, BackdropAccess::SampleBounds(*draw.command)));
+  if (sample.IsEmpty()) return;
+  const auto pixels = ReadBackdrop(canvas, sample);
+  if (!recording && !pixels) return;
+  const auto blur = TryOwn<OH_Drawing_ImageFilterDestroy>(OH_Drawing_ImageFilterCreateBlur(
+      sigma * std::hypot(transform.m11, transform.m21), sigma * std::hypot(transform.m12, transform.m22),
+      CLAMP, nullptr));
+  const auto filter = TryOwn<OH_Drawing_FilterDestroy>(OH_Drawing_FilterCreate());
+  const auto brush = TryOwn<OH_Drawing_BrushDestroy>(OH_Drawing_BrushCreate());
+  if (!blur || !filter || !brush) return;
+  OH_Drawing_FilterSetImageFilter(filter.get(), blur.get());
+  OH_Drawing_BrushSetFilter(brush.get(), filter.get());
+  OH_Drawing_BrushSetBlendMode(brush.get(), BLEND_MODE_SRC);
+  const auto bounds = MakeRect(sample);
+  OH_Drawing_CanvasSaveLayer(canvas, bounds.get(), brush.get());
+  if (pixels) {
+    OH_Drawing_CanvasDrawBitmap(canvas, pixels.get(), sample.x, sample.y);
+  } else {
+    Replay(canvas, sample, 0, part.input_end);
+  }
+  OH_Drawing_CanvasRestore(canvas);
+}
 
 OH_PixelmapNative* OhosRenderer::PixelmapFor(const RasterImage& source) {
   const auto identity = RasterImageIdentity(source);
@@ -513,11 +803,7 @@ void OhosRenderer::Paint(OH_Drawing_Canvas* canvas, const RenderScene& scene, fl
 
 void OhosRenderer::PaintSlice(OH_Drawing_Canvas* canvas, const RenderScene& scene, float scale,
                               std::size_t first_command, std::size_t command_count) {
-  if (scene.root && command_count != 0) {
-    const CanvasState state(canvas);
-    OH_Drawing_CanvasScale(canvas, scale, scale);
-    ScenePainter(*this, canvas, first_command, first_command + command_count).Draw(*scene.root);
-  }
+  ScenePainter::Paint(*this, canvas, scene, scale, first_command, command_count, true);
 }
 
 Bitmap OhosRenderer::Rasterize(const RenderFrame& frame, Rect bounds, float scale) {
@@ -533,7 +819,8 @@ Bitmap OhosRenderer::Rasterize(const RenderFrame& frame, Rect bounds, float scal
   const auto canvas = Own<OH_Drawing_CanvasDestroy>(OH_Drawing_CanvasCreate());
   OH_Drawing_CanvasBind(canvas.get(), bitmap.get());
   OH_Drawing_CanvasClear(canvas.get(), 0);
-  Paint(canvas.get(), frame.scene, scale);
+  // Bitmap canvases cannot play nested RecordCmds. Use the same plan with immediate drawing instead.
+  ScenePainter::Paint(*this, canvas.get(), frame.scene, scale, 0, std::numeric_limits<std::size_t>::max(), false);
 
   const OH_Drawing_Image_Info info{width, height, COLOR_FORMAT_RGBA_8888, ALPHA_FORMAT_UNPREMUL};
   Bytes pixels(BitmapByteSize(width, height));

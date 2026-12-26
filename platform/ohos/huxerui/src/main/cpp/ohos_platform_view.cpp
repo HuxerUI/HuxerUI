@@ -7,10 +7,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <limits>
+#include <locale>
 #include <map>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -20,6 +24,7 @@
 #include <huxerui/ohos/platform_registry.h>
 #include <huxerui/semantics.h>
 
+#include "graphics/geometry_internal.h"
 #include "internal_access.h"
 #include "runtime/mounted_node_internal.h"
 
@@ -357,6 +362,142 @@ struct DrawingSlice {
   float scale = 1.0F;
 };
 
+struct BackdropLayer {
+  struct Mask {
+    Rect sample;
+    Rect output;
+    CornerRadii radii;
+    float sigma;
+
+    bool operator==(const Mask&) const = default;
+  };
+
+  BackdropLayer(ArkUI_NativeNodeAPI_1& api, ArkUI_NodeHandle root, OhosRenderer& renderer)
+      : api(api), root(root), node(CreateNode(api, ARKUI_NODE_STACK)), foreground(api, root, renderer, 3) {
+    Set(api, node.get(), NODE_HIT_TEST_BEHAVIOR, {.i32 = ARKUI_HIT_TEST_MODE_NONE});
+    Set(api, node.get(), NODE_Z_INDEX, {.i32 = 2});
+    Set(api, node.get(), NODE_CLIP, {.i32 = 1});
+    Check(api.addChild(root, node.get()));
+  }
+
+  ~BackdropLayer() { api.removeChild(root, node.get()); }
+
+  static std::optional<BackdropDraw> Find(const RenderScene& scene, Size viewport, float scale) {
+    if (!RenderSceneHasBackdrop(scene.root)) return std::nullopt;
+    const auto batches = PlanBackdropBatches(*scene.root, 0, std::numeric_limits<std::size_t>::max(), 1.0F / scale);
+    if (batches.size() < 2) return std::nullopt;
+    // Only the last dependent blur can sample the already composed scene without hiding it from a later filter.
+    const auto& draw = batches.back().back();
+    const auto& transform = draw.transform;
+    const auto& filter = draw.command->filter;
+    if (draw.opacity != 1.0F || transform.m11 <= 0 || transform.m11 != transform.m22 ||
+        transform.m12 != 0 || transform.m21 != 0 || BackdropAccess::Shader(filter) ||
+        BackdropAccess::Sampling(filter).blur_sigma * transform.m11 * scale <= 0.5F) return std::nullopt;
+    const Rect window{0, 0, viewport.width, viewport.height};
+    const Rect output = TransformBounds(transform, draw.command->rect).Intersection(window);
+    if (output.IsEmpty() || !FitsClips(*scene.root, draw.command, output)) return std::nullopt;
+    const Rect sample = TransformBounds(transform, BackdropAccess::SampleBounds(*draw.command)).Intersection(window);
+    for (const auto& batch : batches) {
+      for (const auto& previous : batch) {
+        if (&previous == &draw) break;
+        auto bounds = TransformBounds(previous.transform, previous.command->rect);
+        if (previous.clip) bounds = bounds.Intersection(*previous.clip);
+        if (sample.Intersects(bounds)) return draw;
+      }
+    }
+    return std::nullopt;
+  }
+
+  bool Update(const BackdropDraw& draw, Size viewport, float scale) {
+    const auto& command = *draw.command;
+    const auto rect = TransformBounds(draw.transform, command.rect);
+    auto sample = TransformBounds(draw.transform, BackdropAccess::SampleBounds(command));
+    // Keep the blur target stable as it slides across a window edge. Only the output mask needs to move.
+    const auto extent = [scale](float size, float limit) {
+      constexpr float alignment = 8.0F;
+      return std::min(limit, std::ceil(size * scale / alignment) * alignment / scale);
+    };
+    sample.width = extent(sample.width, viewport.width);
+    sample.height = extent(sample.height, viewport.height);
+    sample.x = std::clamp(sample.x, 0.0F, viewport.width - sample.width);
+    sample.y = std::clamp(sample.y, 0.0F, viewport.height - sample.height);
+    const float factor = draw.transform.m11 * scale;
+    const auto& r = command.corner_radii;
+    const Mask next{sample, {(rect.x - sample.x) * scale, (rect.y - sample.y) * scale,
+                              rect.width * scale, rect.height * scale},
+                    {r.top_left * factor, r.top_right * factor, r.bottom_right * factor, r.bottom_left * factor},
+                    BackdropAccess::Sampling(command.filter).blur_sigma * factor};
+    if (mask == next) return true;
+
+    // ArkUI clips before blurring. Expand the node to the input footprint and mask the result in physical pixels.
+    const auto [left, top, width, height] = next.output;
+    const float right = left + width;
+    const float bottom = top + height;
+    const auto [tl, tr, br, bl] = next.radii;
+    std::ostringstream path;
+    path.imbue(std::locale::classic());
+    path << "M " << left + tl << ' ' << top
+         << " H " << right - tr << " A " << tr << ' ' << tr << " 0 0 1 " << right << ' ' << top + tr
+         << " V " << bottom - br << " A " << br << ' ' << br << " 0 0 1 " << right - br << ' ' << bottom
+         << " H " << left + bl << " A " << bl << ' ' << bl << " 0 0 1 " << left << ' ' << bottom - bl
+         << " V " << top + tl << " A " << tl << ' ' << tl << " 0 0 1 " << left + tl << ' ' << top << " Z";
+    const auto data = path.str();
+    const ArkUI_NumberValue values[]{{.u32 = 0xFFFFFFFF}, {.u32 = 0}, {.f32 = 0}, {.i32 = ARKUI_MASK_TYPE_PATH},
+                                     {.f32 = sample.width}, {.f32 = sample.height}};
+    const ArkUI_AttributeItem item{.value = values, .size = 6, .string = data.c_str(), .object = nullptr};
+    // ArkUI takes a blur radius in pixels. Its Gaussian sigma is radius / sqrt(3) + 0.5.
+    const ArkUI_NumberValue radius{.f32 = (next.sigma - 0.5F) * std::sqrt(3.0F)};
+    const ArkUI_AttributeItem blur{.value = &radius, .size = 1, .string = nullptr, .object = nullptr};
+    if (api.setAttribute(node.get(), NODE_MASK, &item) ||
+        ((!mask || mask->sigma != next.sigma) && api.setAttribute(node.get(), NODE_BACKDROP_BLUR, &blur))) {
+      return false;
+    }
+    if (!mask || mask->sample != sample) Place(api, node.get(), sample);
+    mask = next;
+    return true;
+  }
+
+  ArkUI_NativeNodeAPI_1& api;
+  ArkUI_NodeHandle root;
+  Node node;
+  DrawingSlice foreground;
+  std::optional<Mask> mask;
+
+private:
+  // A rounded container need not restrict an inset backdrop. Only split when its entire visible output fits
+  // the ancestor clips. Paths and drawing-local clips stay on the canvas.
+  static bool FitsClips(const RenderNode& node, const DrawBackdropCommand* target, Rect output) {
+    if (!node.visible || node.opacity < 1.0F) return false;
+    const auto owns = [target](const Drawing& drawing) {
+      if (!BackdropAccess::HasCommands(drawing)) return false;
+      for (const auto& command : drawing.Commands()) {
+        if (std::holds_alternative<PushClipCommand>(command) ||
+            std::holds_alternative<PushPathClipCommand>(command)) return false;
+        if (std::get_if<DrawBackdropCommand>(&command) == target) return true;
+      }
+      return false;
+    };
+    if (owns(node.content) || owns(node.foreground)) return true;
+    if (node.children.empty()) return false;
+    const auto transform = ComposeTransform(TranslationTransform(node.offset), node.transform);
+    const auto local = InverseTransformBounds(transform, output);
+    if (!local) return false;
+    for (const auto& clip : node.child_clips) {
+      const auto* rect = std::get_if<PushClipCommand>(&clip);
+      if (!rect) return false;
+      for (float x : {local->x, local->x + local->width}) {
+        for (float y : {local->y, local->y + local->height}) {
+          if (!RoundedRectContains(rect->rect, rect->corner_radii, {x, y})) return false;
+        }
+      }
+    }
+    const auto child = InverseTransformBounds(node.children_transform, *local);
+    return child && std::ranges::any_of(node.children, [&](const RenderNode* item) {
+      return FitsClips(*item, target, *child);
+    });
+  }
+};
+
 } // namespace
 
 struct OhosPlatformViews::Impl {
@@ -369,15 +510,16 @@ struct OhosPlatformViews::Impl {
   std::unique_ptr<DrawingSlice> base;
   std::map<std::uint64_t, std::unique_ptr<HostedView>> hosted;
   std::map<std::int32_t, std::unique_ptr<DrawingSlice>> slices;
+  std::unique_ptr<BackdropLayer> backdrop;
 };
 
 OhosPlatformViews::OhosPlatformViews(ArkUI_NativeNodeAPI_1& api, ArkUI_NodeHandle root, UiWindow& window,
                                      PlatformRegistry& registry, OhosRenderer& renderer, ForwardTouch forward_touch)
-    : impl_(new Impl{api, root, window, registry, renderer, std::move(forward_touch), {}, {}, {}}) {}
+    : impl_(new Impl{api, root, window, registry, renderer, std::move(forward_touch), {}, {}, {}, {}}) {}
 
 OhosPlatformViews::~OhosPlatformViews() = default;
 
-void OhosPlatformViews::Commit(const RenderFrame& frame, const SemanticFrame* semantics, float scale) {
+void OhosPlatformViews::Commit(const RenderFrame& frame, const SemanticFrame* semantics, Size viewport, float scale) {
   auto& state = *impl_;
   const bool damaged = frame.damage.full || !frame.damage.rects.empty();
   if (!state.base) {
@@ -386,11 +528,24 @@ void OhosPlatformViews::Commit(const RenderFrame& frame, const SemanticFrame* se
     Set(state.api, state.base->node.get(), NODE_BACKGROUND_COLOR, {.u32 = 0xFFF7F8FA});
   }
   if (!RenderSceneHasPlatformViews(frame.scene.root)) {
-    state.base->Commit(frame.scene, std::nullopt, scale, damaged);
     state.slices.clear();
     state.hosted.clear();
+    if (const auto draw = BackdropLayer::Find(frame.scene, viewport, scale)) {
+      if (!state.backdrop) state.backdrop = std::make_unique<BackdropLayer>(state.api, state.root, state.renderer);
+      if (state.backdrop->Update(*draw, viewport, scale)) {
+        const auto first = draw->command_index + 1;
+        const RenderSlice before{{}, {}, 0, draw->command_index};
+        const RenderSlice after{{}, {}, first, std::numeric_limits<std::size_t>::max() - first};
+        state.base->Commit(frame.scene, before, scale, damaged);
+        state.backdrop->foreground.Commit(frame.scene, after, scale, damaged);
+        return;
+      }
+    }
+    state.backdrop.reset();
+    state.base->Commit(frame.scene, std::nullopt, scale, damaged);
     return;
   }
+  state.backdrop.reset();
   const auto composition = BuildRenderComposition(frame.scene);
   RenderSlice base_slice{};
   std::set<std::uint64_t> views;
@@ -440,6 +595,7 @@ void OhosPlatformViews::Commit(const RenderFrame& frame, const SemanticFrame* se
 }
 
 void OhosPlatformViews::Clear() noexcept {
+  impl_->backdrop.reset();
   impl_->base.reset();
   impl_->slices.clear();
   impl_->hosted.clear();

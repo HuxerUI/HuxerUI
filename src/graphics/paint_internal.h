@@ -78,6 +78,9 @@ Size BitmapDimensions(Rect bounds, float scale);
 
 Result<Bitmap, SnapshotError> RenderDrawing(const RenderNode& node, Rect bounds, float scale);
 
+// Conservative paint bounds in the group's local coordinates, before its own offset and transform.
+Rect OpacityGroupBounds(const RenderNode& group);
+
 struct BackdropAccess {
   struct ShaderSource {
     BackdropShader::Language language;

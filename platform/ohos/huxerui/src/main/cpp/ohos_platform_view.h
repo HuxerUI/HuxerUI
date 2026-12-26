@@ -25,7 +25,7 @@ public:
   ~OhosPlatformViews();
 
   // Uses visible semantic anchors to decide which embedded views are accessible. A null snapshot uses ArkUI defaults.
-  void Commit(const RenderFrame& frame, const SemanticFrame* semantics, float scale);
+  void Commit(const RenderFrame& frame, const SemanticFrame* semantics, Size viewport, float scale);
   void Clear() noexcept;
 
 private:

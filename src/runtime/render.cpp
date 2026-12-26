@@ -1314,6 +1314,27 @@ void UpdateRenderScene(MountedNode& node, Rect clip, const RenderNode* overlay) 
   PaintNodeWithinClip(node, clip, overlay, {}, {});
 }
 
+Rect OpacityGroupBounds(const RenderNode& group) {
+  if (!group.visible || group.opacity <= 0.0F) return {};
+
+  std::optional<Rect> bounds;
+  for (const RenderNode* child : group.children) {
+    if (!child) continue;
+    const Rect local = OpacityGroupBounds(*child);
+    if (local.IsEmpty()) continue;
+    const auto transform = ComposeTransform(TranslationTransform(child->offset), child->transform);
+    bounds = UnionBounds(bounds, TransformBounds(ComposeTransform(group.children_transform, transform), local));
+  }
+  // Child clips apply after mapping children into the group, but never clip its own paint.
+  if (bounds) {
+    for (const auto& clip : group.child_clips) {
+      *bounds = bounds->Intersection(RenderClipBounds(clip));
+    }
+  }
+  bounds = UnionBounds(bounds, group.content.Bounds());
+  return UnionBounds(bounds, group.foreground.Bounds()).value_or(Rect{});
+}
+
 bool RenderSceneHasBackdrop(const RenderNode* root) {
   if (root == nullptr || !root->visible || root->opacity <= 0.0F) {
     return false;

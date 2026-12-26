@@ -955,7 +955,8 @@ private:
     }
     const FrameCommit& frame = BuildFrameOrErrorPage(LogError);
     try {
-      platform_views_.Commit(frame.render_frame, frame.semantic_frame.get(), scale_);
+      const Size viewport{static_cast<float>(pixel_width_) / scale_, static_cast<float>(pixel_height_) / scale_};
+      platform_views_.Commit(frame.render_frame, frame.semantic_frame.get(), viewport, scale_);
     } catch (...) {
       platform_views_.Clear();
       throw;

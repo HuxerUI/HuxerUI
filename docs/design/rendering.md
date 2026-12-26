@@ -87,6 +87,8 @@ On Android API 31 and later, a hardware Canvas can replay Gaussian-only slices w
 
 Earlier Android versions, custom GLSL filters, and unsupported transforms retain the existing GPU atlas for eligible base slices and bitmap replay where a readable Canvas is required. Independently composed textures and platform views remain sampling boundaries. Linux uses Cairo image storage for readable backdrop ranges (falling back inside external-texture opacity groups). Web runs Canvas 2D Gaussian blur independently and initializes WebGL 2 lazily for custom shaders.
 
+HarmonyOS records drawing ranges once per slice and frame with `RecordCmd`. A window blur replays intersecting earlier ranges into a bounded `SaveLayer` with an image filter. Bitmap targets read the current pixels within the sample bounds. If recording or replay fails, the affected range keeps its ordinary content and group opacity without the filter. When the final blur needs an earlier filter's output, an opaque group with a representable transform and clip can use an ArkUI backdrop node between two drawing slices. Its mask limits output after sampling the expanded input. Hosted views, intersecting clip boundaries and fractional opacity keep filtering on the canvas.
+
 ## Offscreen rendering, snapshots, and remote sessions
 
 | Goal | Entry point | Semantics |

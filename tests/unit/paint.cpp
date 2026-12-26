@@ -139,6 +139,44 @@ TEST_CASE("Outer shadows meet the original silhouette without filling it or addi
   CHECK(brightest <= 65);
 }
 
+TEST_CASE("Opacity layers include transformed children and unclipped content and foreground") {
+  const Rect viewport{0, 0, 40, 32};
+  RenderNode group, child;
+  group.opacity = 0.5F;
+  group.offset = {8, 4};
+  group.transform = {.m11 = 1.5F, .m22 = 1.5F};
+  group.children_transform = {.translate_x = 3, .translate_y = 2};
+  group.children = {&child};
+  child.offset = {1, 2};
+  child.transform = {.m11 = 2};
+  child.opacity = 0.5F;
+  const auto fill = [&](Drawing& drawing, Rect rect) {
+    PaintContext paint(drawing, viewport);
+    paint.DrawRect(rect, Color::Black());
+    paint.Finish();
+  };
+  fill(group.content, {-2, 2, 10, 6});
+  fill(child.content, {0, 0, 12, 8});
+  fill(group.foreground, {10, 8, 2, 8});
+  CHECK(detail::OpacityGroupBounds(group) == Rect{-2, 2, 30, 14});
+  group.child_clips = {PushClipCommand{{6, 6, 10, 5}}};
+  CHECK(detail::OpacityGroupBounds(group) == Rect{-2, 2, 18, 14});
+
+  const RenderFrame frame{.scene = {.root = &group}, .damage = {.full = true, .rects = {}}};
+  const auto image = detail::OffscreenRenderer::Create()->RenderBitmap(frame, viewport, 2.0F);
+  REQUIRE(image.Succeeded());
+  const auto alpha = [&](int x, int y) {
+    // Apply the group's 1.5x scale and offset, then the 2x output scale.
+    const int pixel = (8 + 3 * y) * image->PixelWidth() + 16 + 3 * x;
+    return std::to_integer<int>(image->Pixels()[pixel * 4 + 3]);
+  };
+  CHECK(alpha(-1, 4) == Catch::Approx(128).margin(1));
+  CHECK(alpha(7, 7) == Catch::Approx(128).margin(1));
+  CHECK(alpha(14, 7) == Catch::Approx(64).margin(1));
+  CHECK(alpha(18, 7) == 0);
+  CHECK(alpha(11, 14) == Catch::Approx(128).margin(1));
+}
+
 TEST_CASE("Backdrop fades interpolate the parent and filtered pixels without accumulating alpha") {
   const Rect bounds{0, 0, 128, 80};
   RenderNode root, group, panel;
@@ -180,6 +218,103 @@ TEST_CASE("Bitmap::Render reports unsupported live content") {
   });
   REQUIRE_FALSE(image.Succeeded());
   CHECK(image.Error() == SnapshotError::UnsupportedContent);
+}
+#endif
+
+#if defined(__OHOS__)
+TEST_CASE("OHOS backdrop replay samples outside the output clip and includes intervening paint") {
+  const auto image = Bitmap::Render({96, 48}, 2.0F, [](PaintContext& paint, Size) {
+    paint.DrawRect(paint.Bounds(), Color::Black());
+    paint.DrawRect({0, 0, 16, 48}, Color::White());
+    paint.PushClip({16, 4, 72, 40}, CornerRadii{10});
+    paint.DrawBackdrop(paint.Bounds(), BackdropFilter::GaussianBlur(4));
+    paint.DrawRect({46, 4, 4, 40}, Color::Rgb(0, 0, 255));
+    paint.DrawBackdrop({32, 12, 32, 24}, BackdropFilter::GaussianBlur(3), CornerRadii{6});
+    paint.PopClip();
+    paint.DrawRect({76, 20, 4, 4}, Color::White());
+  });
+  REQUIRE(image.Succeeded());
+  const auto channel = [&](int x, int y, int c) {
+    return std::to_integer<int>(image->Pixels()[(y * 2 * image->PixelWidth() + x * 2) * 4 + c]);
+  };
+  CHECK(channel(15, 24, 0) == 255);
+  CHECK(channel(16, 4, 0) == 0);
+  CHECK(channel(16, 24, 0) > 75);
+  CHECK(channel(16, 24, 0) < 160);
+  CHECK(channel(48, 8, 2) == 255);
+  CHECK(channel(48, 24, 2) > 60);
+  CHECK(channel(48, 24, 2) < 210);
+  CHECK(channel(52, 24, 2) > 15);
+  CHECK(channel(77, 21, 0) == 255);
+}
+
+TEST_CASE("OHOS overlapping bitmap filters sample the most recent pixels") {
+  const auto image = Bitmap::Render({64, 32}, [](PaintContext& paint, Size) {
+    paint.DrawRect(paint.Bounds(), Color::Black());
+    paint.DrawRect({32, 0, 32, 32}, Color::White());
+    // Replaying the whole prefix recursively would double the work at each overlapping filter.
+    for (int i = 0; i < 16; ++i) {
+      paint.DrawBackdrop({8.25F, 4.5F, 48, 23}, BackdropFilter::GaussianBlur(1.5F));
+    }
+    paint.DrawRect({30, 2, 4, 4}, Color::White());
+  });
+  REQUIRE(image.Succeeded());
+  const auto red = [&](int x, int y) { return std::to_integer<int>(image->Pixels()[(y * 64 + x) * 4]); };
+  CHECK(red(26, 16) > 15);
+  CHECK(red(26, 16) < 100);
+  CHECK(red(37, 16) == Catch::Approx(255 - red(26, 16)).margin(5));
+  CHECK(red(30, 5) == 255);
+  CHECK(red(30, 29) == 0);
+}
+
+TEST_CASE("OHOS unavailable backdrop shaders preserve the background and later paint") {
+  const std::array sources{BackdropShader::Source{BackdropShader::Language::GlslEs100, "effect"}};
+  const auto filter = BackdropFilter::FromShader(BackdropShader::FromSources(sources, 0));
+  const auto image = Bitmap::Render({32, 16}, [&](PaintContext& paint, Size) {
+    paint.DrawRect(paint.Bounds(), Color::Rgb(255, 0, 0, 0.5F));
+    paint.DrawBackdrop(paint.Bounds(), filter);
+    paint.DrawRect({16, 0, 16, 16}, Color::White());
+  });
+  REQUIRE(image.Succeeded());
+  const auto pixels = image->Pixels();
+  CHECK(std::to_integer<int>(pixels[0]) == 255);
+  CHECK(std::to_integer<int>(pixels[3]) == Catch::Approx(128).margin(1));
+  CHECK(std::to_integer<int>(pixels[24 * 4 + 1]) == 255);
+  CHECK(std::to_integer<int>(pixels[24 * 4 + 3]) == 255);
+}
+
+TEST_CASE("OHOS filters inherit the current background and fade together with their foreground") {
+  const Rect bounds{0, 0, 64, 32};
+  RenderNode root, group;
+  root.children = {&group};
+  group.offset = {12, 4};
+  group.opacity = 0.5F;
+  PaintContext content(group.content, {0, 0, 40, 24});
+  content.DrawBackdrop(content.Bounds(), BackdropFilter::GaussianBlur(3));
+  content.DrawRect({16, 0, 8, 24}, Color::White());
+  content.DrawBackdrop({8, 0, 24, 24}, BackdropFilter::GaussianBlur(4));
+  content.Finish();
+  PaintContext foreground(group.foreground, {0, 0, 40, 24});
+  foreground.DrawRect({28, 4, 8, 16}, Color::White());
+  foreground.Finish();
+
+  auto renderer = detail::OffscreenRenderer::Create();
+  RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true, .rects = {}}};
+  for (const bool bright_edge : {true, false}) {
+    PaintContext background(root.content, bounds);
+    background.DrawRect(bounds, Color::Black());
+    if (bright_edge) background.DrawRect({0, 0, 12, 32}, Color::White());
+    background.Finish();
+    ++frame.revision;
+    const auto image = renderer->RenderBitmap(frame, bounds, 1.0F);
+    REQUIRE(image.Succeeded());
+    const auto red = [&](int x) { return std::to_integer<int>(image->Pixels()[(16 * 64 + x) * 4]); };
+    CHECK(red(12) == Catch::Approx(bright_edge ? 55 : 0).margin(10));
+    CHECK(red(32) > 55);
+    CHECK(red(32) < 110);
+    CHECK(red(45) == Catch::Approx(128).margin(1));
+    CHECK(red(52) == 0);
+  }
 }
 #endif
 

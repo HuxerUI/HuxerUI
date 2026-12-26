@@ -173,6 +173,8 @@ toolbar.With(
 
 Gaussian sigma is in logical pixels. `PaintContext::DrawBackdrop(rect, filter, radii)` applies the same filter inside a `Canvas`. Filters can sample behind an opacity group throughout a fade. Sampling stops at `PlatformView` and independently composed surfaces. Libraries can define custom effects with `BackdropShader::FromSources()`. See [Backdrop filters](../design/rendering.md#backdrop-filters).
 
+HarmonyOS supports Gaussian blur in windows and offscreen bitmaps. Custom shaders use their declared Gaussian blur when available, or leave the original pixels unchanged.
+
 ## Animation
 
 Use `.With(Offset({12.0F, -4.0F}))` for immediate translation or `.With(Offset(AnimateTo(target, TweenSpec{})))` to animate changes to a `Point` target. Both preserve the original layout.
