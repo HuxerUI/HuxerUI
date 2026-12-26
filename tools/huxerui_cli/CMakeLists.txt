@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    project(huxerui_cli VERSION 0.9.5 LANGUAGES CXX)
+    project(huxerui_cli VERSION 0.9.6 LANGUAGES CXX)
     if (APPLE AND NOT IOS)
         enable_language(OBJCXX)
     endif ()
