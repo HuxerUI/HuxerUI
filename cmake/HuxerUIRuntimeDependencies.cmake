@@ -706,7 +706,7 @@ function(_huxerui_windows_system_libraries output)
             advapi32 avrt bcrypt bcryptprimitives cabinet cfgmgr32 clbcatq combase comctl32 comdlg32
             crypt32 cryptbase cryptsp d2d1 d3d9 d3d11 d3d12 dcomp dhcpcsvc dnsapi dsound dwmapi dwrite dxgi
             faultrep gdi32 gdi32full hid imm32 iphlpapi kernel32 kernelbase mf mfplat mfreadwrite mfuuid
-            mpr msacm32 msimg32 msvcrt mswsock ncrypt netapi32 ntdll normaliz ole32 oleacc oleaut32
+            mpr msacm32 msi msimg32 msvcrt mswsock ncrypt netapi32 ntdll normaliz ole32 oleacc oleaut32
             opengl32 powrprof propsys psapi rasapi32 rpcrt4 secur32 setupapi shcore shell32 shlwapi
             sspicli user32 userenv usp10 uxtheme uiautomationcore ucrtbase version wer win32u windowsapp
             windowscodecs winhttp wininet winmm winspool wintrust wldap32 ws2_32 wsock32 wtsapi32
@@ -735,7 +735,7 @@ function(_huxerui_deploy_runtime source_executable content_directory executable)
                     advapi32 avrt bcrypt cabinet cfgmgr32 clbcatq comctl32 comdlg32
                     crypt32 cryptbase cryptsp d2d1 d3d9 d3d11 dhcpcsvc dnsapi dsound dwmapi dwrite dxgi
                     faultrep gdi32 hid imm32 iphlpapi kernel32 kernelbase mf mfplat mfreadwrite mfuuid
-                    mpr msacm32 msimg32 msvcrt mswsock ncrypt netapi32 ntdll normaliz ole32 oleacc oleaut32
+                    mpr msacm32 msi msimg32 msvcrt mswsock ncrypt netapi32 ntdll normaliz ole32 oleacc oleaut32
                     opengl32 powrprof propsys psapi rasapi32 rpcrt4 secur32 setupapi shell32 shlwapi
                     sspicli user32 userenv usp10 uxtheme uiautomationcore version wer
                     windowscodecs winhttp wininet winmm winspool wintrust wldap32 ws2_32 wsock32 wtsapi32)

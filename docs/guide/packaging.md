@@ -291,6 +291,19 @@ The generated installer uses [Huxer Design](themes-and-presentation.md) by defau
 
 For mcpp, `huxerui package windows` builds the installer from `platform/windows/package/mcpp.toml.in` using the application's resolved HuxerUI dependency. Projects without that template keep the standard WiX interface. Use `mcpp pack --pkg-format msi` to build only the application MSI.
 
+Before installing an upgrade, repairing or removing an application, the generated setup checks for running copies of the installed executable. Save your work and exit the application, or choose **Close apps** to request a normal exit. Setup continues when the listed processes exit. After five seconds, setup offers a separate **Force close** confirmation. Forced closure can discard unsaved work. Canceling at either prompt leaves the installed version in place.
+
+To include a background helper, edit the existing variables in `platform/windows/package/Bundle.wxs.in`. Keep the application's main executable first and separate helper paths with semicolons. Only include executables that the application owns.
+
+```xml
+<Variable Name="HuxerUIApplications" Type="string" Value="example.exe;engines\worker.exe" />
+<Variable Name="HuxerUIUnattendedClose" Type="numeric" Value="1" />
+```
+
+For `/quiet` and `/passive`, set `HuxerUIUnattendedClose` to `0` to fail on a running application, `1` (default) to request normal closure, or `2` to allow forced closure after the grace period. Setup returns Windows error 32 if the files remain occupied by a detected process. If another Windows Installer transaction is active (1618), wait for it to finish or restart Windows before retrying.
+
+Existing projects can adopt this behavior by updating the installer UI, string catalogs and both WiX templates together. Keep `HuxerUIMsiUpgradeCode` equal to the MSI UpgradeCode so setup can locate the previous installation even when its directory differs from the new destination. The generated MSI sets `MSIRESTARTMANAGERCONTROL` to `Disable` and uses the traditional files-in-use check. Remove this property to restore Windows Installer's Restart Manager policy. Launching an MSI directly bypasses the bootstrapper's process check.
+
 The Windows-only `<huxerui/windows/installer.h>` header exposes one root-owned installer session (use it only in the installer target, never in the main app executable):
 
 ```cpp
@@ -327,7 +340,7 @@ const Application application{
 };
 ```
 
-`InstallerStatus` reports phase, detected product state (`Absent`, `Present`, `SameVersion`, `NewerVersion`), defaults, progress, active package, prompts, failure, and restart requirements. `InstallerHandle` starts install/repair/uninstall, requests cancellation, answers prompts, and opens the folder picker via `ChooseDestinationAsync()`. Full-display launches (including `/uninstall` and `/repair`) wait for confirmation and block downgrades; `/quiet`, `/passive`, and parent-bundle upgrade launches run automatically, return exit code `3010` when a reboot is needed, and let Burn answer engine prompts. With `/norestart`, interactive completion shows the restart notice without rebooting.
+`InstallerStatus` reports phase, detected product state (`Absent`, `Present`, `SameVersion`, `NewerVersion`), defaults, progress, active package, prompts, failure, and restart requirements. `InstallerHandle` starts install/repair/uninstall, requests cancellation, answers prompts, and opens the folder picker via `ChooseDestinationAsync()`. Full-display launches (including `/uninstall` and `/repair`) wait for confirmation and block downgrades; `/quiet`, `/passive`, and parent-bundle upgrade launches run automatically, return exit code `3010` when a reboot is needed, and resolve prompts without waiting for user interaction. With `/norestart`, interactive completion shows the restart notice without rebooting.
 
 Signing, notarization, store submission, and release credentials belong to your release pipeline.
 

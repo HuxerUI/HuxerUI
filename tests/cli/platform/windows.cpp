@@ -25,7 +25,11 @@ TEST_CASE("HuxerUICliCreatesWindowsPlatformShell") {
   REQUIRE(std::filesystem::is_regular_file(project / "platform/windows/package/src/main.cpp"));
   const auto installer_resources = project / "platform/windows/package/resources";
   for (const std::string locale : {"zh", "zh-Hant", "zh-HK", "ja", "ko", "de", "fr", "es", "pt-BR"}) {
-    REQUIRE(std::filesystem::is_regular_file(installer_resources / ("strings-" + locale) / "common.properties"));
+    const auto catalog = installer_resources / ("strings-" + locale) / "common.properties";
+    REQUIRE(std::filesystem::is_regular_file(catalog));
+    const std::string strings = Read(catalog);
+    REQUIRE(strings.find("force_close_warning = ") != std::string::npos);
+    REQUIRE(strings.find("installer_busy = ") != std::string::npos);
   }
   const std::string installer_app = Read(project / "platform/windows/package/src/app.cpp");
   REQUIRE(installer_app.find("HuxerTheme") != std::string::npos);
@@ -60,7 +64,12 @@ TEST_CASE("HuxerUICliCreatesWindowsPlatformShell") {
   REQUIRE(installer_bundle.find("IconSourceFile=\"!(bindpath.Project)\\app.ico\"") != std::string::npos);
   REQUIRE(installer_bundle.find("Name=\"InstallFolder\" Type=\"formatted\"") != std::string::npos);
   REQUIRE(installer_bundle.find("Name=\"CreateDesktopShortcut\" Type=\"numeric\"") != std::string::npos);
+  REQUIRE(installer_bundle.find("Name=\"HuxerUIApplications\" Type=\"string\" Value=\"sample_app.exe\"") !=
+          std::string::npos);
+  REQUIRE(installer_bundle.find("Name=\"HuxerUIMsiUpgradeCode\"") != std::string::npos);
+  REQUIRE(installer_bundle.find("Name=\"HuxerUIUnattendedClose\"") != std::string::npos);
   const std::string installer_package = Read(project / "platform/windows/package/Package.wxs.in");
+  REQUIRE(installer_package.find("Id=\"MSIRESTARTMANAGERCONTROL\" Value=\"Disable\"") != std::string::npos);
   REQUIRE(installer_package.find("Icon Id=\"ApplicationIcon\"") != std::string::npos);
   REQUIRE(installer_package.find("Property Id=\"ARPPRODUCTICON\" Value=\"ApplicationIcon\"") !=
           std::string::npos);

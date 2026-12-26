@@ -62,6 +62,10 @@ enum class InstallerPromptKind {
   FilesInUse,
   /// Asks whether to restart Windows after a completed operation.
   Restart,
+  /// Before Apply, Yes requests a graceful exit from the listed installed applications.
+  CloseApplications,
+  /// After a graceful exit timed out, Yes permits terminating only the listed processes.
+  ForceCloseApplications,
 };
 
 /// Identifies one answer accepted by an installer prompt.
