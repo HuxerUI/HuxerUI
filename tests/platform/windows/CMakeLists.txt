@@ -15,7 +15,6 @@ target_sources(huxerui_windows_tests PRIVATE
         file.cpp
         global_shortcut.cpp
         http.cpp
-        installer_process.cpp
         platform_module.cpp
         platform_view.cpp
         renderer.cpp
@@ -25,7 +24,7 @@ target_sources(huxerui_windows_tests PRIVATE
 target_include_directories(huxerui_windows_tests PRIVATE
         "${HUXERUI_PROJECT_DIR}/examples/platform_module"
 )
-target_link_libraries(huxerui_windows_tests PRIVATE msi ws2_32)
+target_link_libraries(huxerui_windows_tests PRIVATE ws2_32)
 target_compile_definitions(huxerui_windows_tests PRIVATE
         NOMINMAX
         WIN32_LEAN_AND_MEAN
