@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { NodeContent, UIContext, window } from '@kit.ArkUI';
+import { NodeContent, UIContext as ArkUIContext, window } from '@kit.ArkUI';
 
 export interface HuxerUITextInputHost {
   connect(token: string, inputType: number, enterKey: number): void;
@@ -58,8 +58,8 @@ export interface HuxerUIActivation {
 }
 
 export interface HuxerUIHttpHost {
-  start(token: string, address: string, method: string, fields: string[][], body: ArrayBuffer,
-    streaming: boolean): void;
+  start(token: string, address: string, method: string, fields: string[][], body: ArrayBuffer | undefined,
+    proxy: string, redirect: string): void;
   abort(token: string): void;
 }
 
@@ -77,7 +77,7 @@ export interface HuxerUIApplicationModule {
   setConfiguration(locale: string, scale: number, systemDark: boolean): void;
   setWindowStage(mainId: string, host: HuxerUIWindowStageHost | undefined): void;
   completeOpenWindow(id: string, error: string | undefined): void;
-  attach(id: string, content: NodeContent, context: UIContext, scale: number, textInput: HuxerUITextInputHost,
+  attach(id: string, content: NodeContent, context: ArkUIContext, scale: number, textInput: HuxerUITextInputHost,
     filePicker: HuxerUIFilePickerHost, systemDark: boolean, setStatusBarBrightness: (light: boolean) => void,
     owner: window.Window): void;
   detach(id: string): void;
@@ -85,12 +85,12 @@ export interface HuxerUIApplicationModule {
   setSystemInsets(id: string, top: number, right: number, bottom: number, left: number, windowHeight: number,
     scale: number): void;
   handleBack(id: string): boolean;
-  scroll(x: number, y: number, deltaX: number, deltaY: number, touchpad: boolean, shift: boolean, control: boolean,
-    alt: boolean, id: string): boolean;
+  scroll(x: number, y: number, deltaX: number, deltaY: number, touchpad: boolean, action: number,
+    shift: boolean, control: boolean, alt: boolean, id: string): boolean;
   editText(id: string, token: string, command: number, first: number, second: number, text: string): void;
   readTextContext(id: string, token: string, query: number, length: number): string | number | undefined;
   completeOpenFiles(id: string, token: string, files: HuxerUIPickedFile[]): void;
-  completeSaveFile(id: string, token: string, saved: boolean): void;
+  completeSaveFile(id: string, token: string, saved: boolean, files: HuxerUIPickedFile[]): void;
   completeFileAccess(token: string, files: HuxerUIPickedFile[], status: number, canPersist: boolean): void;
   completeSystemService(token: string, result: number): void;
   systemTaskEvent(token: string, event: number, result: number, message?: string): void;
@@ -100,5 +100,5 @@ export interface HuxerUIApplicationModule {
   reconcileBackgroundWork(missing: number[]): void;
   activate(activation: HuxerUIActivation): void;
   httpEvent(token: string, type: number, value?: string | number | ArrayBuffer, status?: number,
-    headers?: string[][]): void;
+    headers?: string[][]): Promise<ArrayBuffer> | void;
 }

@@ -643,14 +643,19 @@ void OhosFilePicker::CompleteOpen(napi_value token, napi_value selections) {
   std::exchange(open_completion_, {})(std::move(files).value_or(std::vector<FileReference>{}));
 }
 
-void OhosFilePicker::CompleteSave(napi_value token, napi_value succeeded) {
+void OhosFilePicker::CompleteSave(napi_value token, napi_value succeeded, napi_value selections) {
   if (!save_completion_ || !Matches(token)) {
     return;
   }
-  bool saved = false;
-  Check(napi_get_value_bool(env_, succeeded, &saved));
+  SaveFileResult result;
+  Check(napi_get_value_bool(env_, succeeded, &result.saved));
+  if (result.saved) {
+    if (auto files = ReadSelections(env_, selections, true); files && files->size() == 1) {
+      result.destination = std::move(files->front());
+    }
+  }
   request_.clear();
-  std::exchange(save_completion_, {})(saved);
+  std::exchange(save_completion_, {})(std::move(result));
 }
 
 void OhosFilePicker::ReleaseHost() noexcept {

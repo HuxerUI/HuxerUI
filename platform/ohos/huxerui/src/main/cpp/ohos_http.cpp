@@ -19,7 +19,7 @@ constexpr std::size_t maximum_pending_bytes = 8U * 1024U * 1024U;
 std::uint64_t next_request = 0;
 
 // These event values match the ArkTS transport.
-enum class Event { Headers, Body, Progress, Complete, Error };
+enum class Event { Headers, Body, Progress, Complete, Error, ReadUpload };
 
 void Check(napi_status status) {
   if (status != napi_ok) {
@@ -75,25 +75,21 @@ std::vector<HttpHeader> ReadHeaders(napi_env env, napi_value value) {
   return headers;
 }
 
-const char* MethodName(HttpMethod method) {
-  switch (method) {
-  case HttpMethod::Get: return "GET";
-  case HttpMethod::Head: return "HEAD";
-  case HttpMethod::Post: return "POST";
-  case HttpMethod::Put: return "PUT";
-  case HttpMethod::Patch: return "PATCH";
-  case HttpMethod::Delete: return "DELETE";
-  case HttpMethod::Options: return "OPTIONS";
+napi_value Buffer(napi_env env, std::span<const std::byte> bytes) {
+  napi_value result;
+  void* storage = nullptr;
+  Check(napi_create_arraybuffer(env, bytes.size(), &storage, &result));
+  if (!bytes.empty()) {
+    std::memcpy(storage, bytes.data(), bytes.size());
   }
-  throw std::invalid_argument("HuxerUI invalid OHOS HTTP method");
+  return result;
 }
 
 class Operation final : public HttpTransportOperation, public std::enable_shared_from_this<Operation> {
 public:
-  Operation(UiThreadDispatcher dispatch, std::function<void(bool)> retire, HttpTransportCallbacks callbacks,
-            bool streaming)
-      : dispatch_(std::move(dispatch)), retire_(std::move(retire)), callbacks_(std::move(callbacks)),
-        streaming_(streaming) {}
+  Operation(UiThreadDispatcher dispatch, std::function<void(bool, napi_deferred)> retire,
+            HttpTransportCallbacks callbacks)
+      : dispatch_(std::move(dispatch)), retire_(std::move(retire)), callbacks_(std::move(callbacks)) {}
 
   void RequestRead() override {
     OnApplicationThread([](Operation& operation) {
@@ -122,13 +118,36 @@ public:
     if (terminal_ || body.empty()) {
       return;
     }
-    if (streaming_ && body.size() > maximum_pending_bytes - pending_bytes_) {
+    if (body.size() > maximum_pending_bytes - pending_bytes_) {
       Fail(HttpErrorCode::Transport, "HuxerUI OHOS HTTP response exceeded the pending body limit");
       return;
     }
     chunks_.emplace_back(body.begin(), body.end());
     pending_bytes_ += body.size();
     Drain();
+  }
+
+  napi_value ReadUpload(napi_env env, int maximum) {
+    if (terminal_ || upload_ || !callbacks_.read_upload || maximum <= 0) {
+      return nullptr;
+    }
+    napi_value promise;
+    Check(napi_create_promise(env, &upload_, &promise));
+    callbacks_.read_upload(maximum, [weak = weak_from_this(), env](IoResult<Bytes> result) {
+      if (const auto self = weak.lock()) {
+        self->OnApplicationThread([env, result = std::move(result)](Operation& operation) {
+          if (!operation.upload_) return;
+          const HandleScope scope(env);
+          const auto pending = std::exchange(operation.upload_, nullptr);
+          if (result.Succeeded()) {
+            Check(napi_resolve_deferred(env, pending, Buffer(env, result.Value())));
+          } else {
+            Check(napi_reject_deferred(env, pending, String(env, result.Error().message)));
+          }
+        });
+      }
+    });
+    return promise;
   }
 
   void Progress(std::uint64_t count) {
@@ -156,7 +175,7 @@ public:
   void Retire(bool abort) {
     if (!std::exchange(terminal_, true)) {
       chunks_.clear();
-      std::exchange(retire_, {})(abort && !source_complete_);
+      std::exchange(retire_, {})(abort && !source_complete_, std::exchange(upload_, nullptr));
     }
   }
 
@@ -166,7 +185,7 @@ private:
     if (application_thread_ == std::this_thread::get_id()) {
       action(*self);
     } else {
-      dispatch_([self = std::move(self), action] { action(*self); });
+      dispatch_([self = std::move(self), action = std::move(action)] { action(*self); });
     }
   }
 
@@ -191,11 +210,11 @@ private:
 
   const std::thread::id application_thread_ = std::this_thread::get_id();
   UiThreadDispatcher dispatch_;
-  std::function<void(bool)> retire_;
+  std::function<void(bool, napi_deferred)> retire_;
   HttpTransportCallbacks callbacks_;
   std::deque<Bytes> chunks_;
   std::size_t pending_bytes_ = 0;
-  const bool streaming_;
+  napi_deferred upload_ = nullptr;
   bool responded_ = false;
   bool requested_ = false;
   bool draining_ = false;
@@ -219,15 +238,20 @@ struct OhosHttpTransport::State {
     Check(napi_call_function(env, receiver, method, args.size(), args.data(), nullptr));
   }
 
-  void Retire(const std::string& token, bool abort) noexcept {
+  void Retire(const std::string& token, bool abort, napi_deferred upload) noexcept {
     operations.erase(token);
-    if (abort && host) {
-      try {
-        const HandleScope scope(env);
+    // During environment teardown neither the upload promise nor the session may call back into ArkTS.
+    if (!host || (!abort && !upload)) return;
+    try {
+      const HandleScope scope(env);
+      if (upload) {
+        napi_reject_deferred(env, upload, String(env, "HuxerUI HTTP upload ended"));
+      }
+      if (abort) {
         const napi_value args[]{String(env, token)};
         Call("abort", args);
-      } catch (...) {}
-    }
+      }
+    } catch (...) {}
   }
 };
 
@@ -240,20 +264,25 @@ OhosHttpTransport::~OhosHttpTransport() {
   Disconnect();
 }
 
-std::shared_ptr<HttpTransportOperation> OhosHttpTransport::Start(HttpRequest request, bool streaming,
-                                                                HttpTransportCallbacks callbacks) {
+std::shared_ptr<HttpTransportOperation> OhosHttpTransport::Start(HttpRequest request,
+                                                               HttpTransportCallbacks callbacks) {
   auto& state = *state_;
   if (!state.host) {
     return {};
   }
   const HandleScope scope(state.env);
   const auto token = std::to_string(++next_request);
-  auto operation = std::make_shared<Operation>(state.dispatch, [weak = std::weak_ptr(state_), token](bool abort) {
+  auto retire = [weak = std::weak_ptr(state_), token](bool abort, napi_deferred upload) {
     if (const auto state = weak.lock()) {
-      state->Retire(token, abort);
+      state->Retire(token, abort, upload);
     }
-  }, std::move(callbacks), streaming);
+  };
+  auto operation = std::make_shared<Operation>(state.dispatch, std::move(retire), std::move(callbacks));
 
+  const auto* stream = HttpBodyAccess::Stream(request.body);
+  if (stream && stream->content_length) {
+    request.headers.push_back({"Content-Length", std::to_string(*stream->content_length)});
+  }
   napi_value headers;
   Check(napi_create_array_with_length(state.env, request.headers.size(), &headers));
   for (std::size_t index = 0; index < request.headers.size(); ++index) {
@@ -265,15 +294,18 @@ std::shared_ptr<HttpTransportOperation> OhosHttpTransport::Start(HttpRequest req
     Check(napi_set_element(state.env, headers, index, pair));
   }
   napi_value body;
-  void* storage = nullptr;
-  Check(napi_create_arraybuffer(state.env, request.body.size(), &storage, &body));
-  if (!request.body.empty()) {
-    std::memcpy(storage, request.body.data(), request.body.size());
+  if (stream) {
+    Check(napi_get_undefined(state.env, &body));
+  } else {
+    body = Buffer(state.env, HttpBodyAccess::BufferedBytes(request.body));
   }
-  napi_value incremental;
-  Check(napi_get_boolean(state.env, streaming, &incremental));
+  const auto proxy = request.proxy.mode == HttpProxyMode::Custom ? request.proxy.url :
+                     request.proxy.mode == HttpProxyMode::Direct ? "no-proxy" : "system";
+  const auto redirect = request.redirect_policy == HttpRedirectPolicy::Manual ? "manual" :
+                        request.redirect_policy == HttpRedirectPolicy::FollowSameOriginOnly ? "same-origin" : "follow";
   const napi_value args[]{String(state.env, token), String(state.env, request.url),
-                         String(state.env, MethodName(request.method)), headers, body, incremental};
+                          String(state.env, ResolveHttpMethod(request)), headers, body,
+                          String(state.env, proxy), String(state.env, redirect)};
   state.operations.emplace(token, operation);
   try {
     state.Call("start", args);
@@ -313,6 +345,8 @@ napi_value OhosHttpTransport::Receive(napi_callback_info info) {
       operation->Body({static_cast<const std::byte*>(bytes), size});
     }
     break;
+  case Event::ReadUpload:
+    return count == 3 ? operation->ReadUpload(state.env, Integer(state.env, args[2])) : nullptr;
   case Event::Progress:
     if (count == 3) {
       std::int64_t size = 0;
@@ -329,7 +363,7 @@ napi_value OhosHttpTransport::Receive(napi_callback_info info) {
     if (count == 3) {
       const int code = Integer(state.env, args[2]);
       if (code == -3) {
-        operation->Fail(HttpErrorCode::Unsupported, "HuxerUI HarmonyOS HTTP did not provide streaming headers");
+        operation->Fail(HttpErrorCode::Unsupported, "HuxerUI cannot redirect a streamed HTTP request body");
       } else {
         const auto category = code == 1007900028 ? HttpErrorCode::Timeout : HttpErrorCode::Transport;
         operation->Fail(category, "HuxerUI OHOS HTTP failed (" + std::to_string(code) + ")");
@@ -345,12 +379,15 @@ void OhosHttpTransport::Disconnect() noexcept {
   for (const auto& [token, operation] : operations) {
     operation->Retire(true);
   }
-  ReleaseHost();
+  if (state_->host) {
+    napi_delete_reference(state_->env, std::exchange(state_->host, nullptr));
+  }
 }
 
 void OhosHttpTransport::ReleaseHost() noexcept {
   if (state_->host) {
     napi_delete_reference(state_->env, std::exchange(state_->host, nullptr));
+    Disconnect();
   }
 }
 

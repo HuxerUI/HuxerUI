@@ -3,8 +3,10 @@
 #include <native_drawing/drawing_brush.h>
 #include <native_drawing/drawing_canvas.h>
 #include <native_drawing/drawing_font_collection.h>
+#include <native_drawing/drawing_pen.h>
 #include <native_drawing/drawing_rect.h>
 #include <native_drawing/drawing_register_font.h>
+#include <native_drawing/drawing_round_rect.h>
 #include <native_drawing/drawing_text_line.h>
 #include <native_drawing/drawing_text_typography.h>
 #include <unicode/ubidi.h>
@@ -66,8 +68,7 @@ struct ParagraphFonts {
       collection{nullptr, &OH_Drawing_DestroyFontCollection};
 };
 
-auto MakeStyle(const TextStyle& style, const TextShapingOptions& shaping, ParagraphFonts& fonts,
-               Color background = Color::Transparent()) {
+auto MakeStyle(const TextStyle& style, const TextShapingOptions& shaping, ParagraphFonts& fonts) {
   auto result = Own<OH_Drawing_DestroyTextStyle>(OH_Drawing_CreateTextStyle());
   const Font& font = style.font;
   OH_Drawing_SetTextStyleFontSize(result.get(), font.Size());
@@ -92,19 +93,21 @@ auto MakeStyle(const TextStyle& style, const TextShapingOptions& shaping, Paragr
   }
   OH_Drawing_SetTextStyleDecoration(result.get(), decoration);
   OH_Drawing_SetTextStyleDecorationColor(result.get(), color);
-  if (background.alpha > 0.0F) {
-    auto brush = Own<OH_Drawing_BrushDestroy>(OH_Drawing_BrushCreate());
-    OH_Drawing_BrushSetColor(brush.get(), OhosDrawingColor(background));
-    OH_Drawing_SetTextStyleBackgroundBrush(result.get(), brush.get());
-  }
   return result;
 }
 
 using Typography = std::unique_ptr<OH_Drawing_Typography, decltype(&OH_Drawing_DestroyTypography)>;
 
+struct SpanBackground {
+  std::size_t start;
+  std::size_t end;
+  TextSpanBackground style;
+};
+
 struct Paragraph {
   ParagraphFonts fonts;
   Typography typography;
+  std::vector<SpanBackground> backgrounds{};
   float offset_x = 0.0F;
 };
 
@@ -178,6 +181,11 @@ Paragraph Shape(const AttributedText& text, const TextStyle& style, float width,
   auto base = MakeStyle(style, options.shaping, fonts);
   OH_Drawing_SetTypographyTextStyle(paragraph.get(), base.get());
   const auto runs = ResolveTextRuns(text, style);
+  std::vector<SpanBackground> backgrounds;
+  std::optional<ParagraphSource> local_source;
+  if (!paragraph_source && std::ranges::any_of(runs, [](const auto& run) { return run.background.IsVisible(); })) {
+    paragraph_source = &local_source.emplace();
+  }
   // The handler captures its font collection when it is created.
   for (const auto& run : runs) {
     if (run.style.font.FamilyKind() == FontFamilyKind::Custom) {
@@ -188,6 +196,8 @@ Paragraph Shape(const AttributedText& text, const TextStyle& style, float width,
       OH_Drawing_CreateTypographyHandler(paragraph.get(), fonts.Get()));
   const auto& source = text.PlainText();
   for (const auto& run : runs) {
+    // Typography offsets include placeholders and count each normalized CRLF as a single code unit.
+    const auto start = paragraph_source ? paragraph_source->text.size() : 0;
     if (run.inline_object) {
       const auto& object = *run.inline_object;
       OH_Drawing_PlaceholderSpan span{object.width, object.ascent + object.descent, ALIGNMENT_OFFSET_AT_BASELINE,
@@ -198,21 +208,29 @@ Paragraph Shape(const AttributedText& text, const TextStyle& style, float width,
         paragraph_source->boundaries.push_back(
             {static_cast<TextOffset>(paragraph_source->text.size()), object.offset + 1, false});
       }
-      continue;
+    } else {
+      const auto utf8 = NormalizeTextRun(source, run, paragraph_source);
+      if (utf8.empty()) {
+        continue;
+      }
+      auto run_style = MakeStyle(run.style, options.shaping, fonts);
+      OH_Drawing_TypographyHandlerPushTextStyle(handler.get(), run_style.get());
+      OH_Drawing_TypographyHandlerAddEncodedText(handler.get(), utf8.data(), utf8.size(), TEXT_ENCODING_UTF8);
+      OH_Drawing_TypographyHandlerPopTextStyle(handler.get());
     }
-    const auto utf8 = NormalizeTextRun(source, run, paragraph_source);
-    if (utf8.empty()) {
-      continue;
+    if (run.background.IsVisible()) {
+      const auto end = paragraph_source->text.size();
+      if (!backgrounds.empty() && backgrounds.back().end == start && backgrounds.back().style == run.background) {
+        backgrounds.back().end = end;
+      } else {
+        backgrounds.push_back({start, end, run.background});
+      }
     }
-    auto run_style = MakeStyle(run.style, options.shaping, fonts, run.background);
-    OH_Drawing_TypographyHandlerPushTextStyle(handler.get(), run_style.get());
-    OH_Drawing_TypographyHandlerAddEncodedText(handler.get(), utf8.data(), utf8.size(), TEXT_ENCODING_UTF8);
-    OH_Drawing_TypographyHandlerPopTextStyle(handler.get());
   }
   auto typography = Own<OH_Drawing_DestroyTypography>(OH_Drawing_CreateTypography(handler.get()));
   if (std::isfinite(width) && options.wrap == TextWrap::Word) {
     OH_Drawing_TypographyLayout(typography.get(), std::max(0.0F, width));
-    return {std::move(fonts), std::move(typography)};
+    return {std::move(fonts), std::move(typography), std::move(backgrounds)};
   }
   OH_Drawing_TypographyLayout(typography.get(), std::numeric_limits<float>::infinity());
   const double intrinsic_width = std::ceil(OH_Drawing_TypographyGetMaxIntrinsicWidth(typography.get()));
@@ -220,7 +238,46 @@ Paragraph Shape(const AttributedText& text, const TextStyle& style, float width,
   OH_Drawing_TypographyLayout(typography.get(), layout_width);
   const float overflow = std::isfinite(width) ? static_cast<float>(width - layout_width) : 0.0F;
   const float offset = align == TEXT_ALIGN_RIGHT ? overflow : align == TEXT_ALIGN_CENTER ? overflow * 0.5F : 0.0F;
-  return {std::move(fonts), std::move(typography), offset};
+  return {std::move(fonts), std::move(typography), std::move(backgrounds), offset};
+}
+
+void PaintSpanBackgrounds(OH_Drawing_Canvas* canvas, const Paragraph& paragraph, float x, float y) {
+  for (const auto& span : paragraph.backgrounds) {
+    const std::unique_ptr<OH_Drawing_TextBox, decltype(&OH_Drawing_TypographyDestroyTextBox)> boxes(
+        OH_Drawing_TypographyGetRectsForRange(paragraph.typography.get(), span.start, span.end,
+                                              RECT_HEIGHT_STYLE_TIGHT, RECT_WIDTH_STYLE_TIGHT),
+        &OH_Drawing_TypographyDestroyTextBox);
+    if (!boxes) continue;
+    const auto& style = span.style;
+    const auto count = OH_Drawing_GetSizeOfTextBox(boxes.get());
+    for (std::size_t i = 0; i < count; ++i) {
+      const float left = x + OH_Drawing_GetLeftFromTextBox(boxes.get(), i) - style.outset.left;
+      const float right = x + OH_Drawing_GetRightFromTextBox(boxes.get(), i) + style.outset.right;
+      const float top = y + OH_Drawing_GetTopFromTextBox(boxes.get(), i) - style.outset.top;
+      const float bottom = y + OH_Drawing_GetBottomFromTextBox(boxes.get(), i) + style.outset.bottom;
+      if (right <= left || bottom <= top) continue;
+      const auto rect = Own<OH_Drawing_RectDestroy>(OH_Drawing_RectCreate(left, top, right, bottom));
+      const auto radius = std::min(style.corner_radius, 0.5F * std::min(right - left, bottom - top));
+      const auto shape = Own<OH_Drawing_RoundRectDestroy>(OH_Drawing_RoundRectCreate(rect.get(), radius, radius));
+      if (style.color.alpha > 0.0F) {
+        const auto brush = Own<OH_Drawing_BrushDestroy>(OH_Drawing_BrushCreate());
+        OH_Drawing_BrushSetAntiAlias(brush.get(), true);
+        OH_Drawing_BrushSetColor(brush.get(), OhosDrawingColor(style.color));
+        OH_Drawing_CanvasAttachBrush(canvas, brush.get());
+        OH_Drawing_CanvasDrawRoundRect(canvas, shape.get());
+        OH_Drawing_CanvasDetachBrush(canvas);
+      }
+      if (style.border_width > 0.0F && style.border_color.alpha > 0.0F) {
+        const auto pen = Own<OH_Drawing_PenDestroy>(OH_Drawing_PenCreate());
+        OH_Drawing_PenSetAntiAlias(pen.get(), true);
+        OH_Drawing_PenSetWidth(pen.get(), style.border_width);
+        OH_Drawing_PenSetColor(pen.get(), OhosDrawingColor(style.border_color));
+        OH_Drawing_CanvasAttachPen(canvas, pen.get());
+        OH_Drawing_CanvasDrawRoundRect(canvas, shape.get());
+        OH_Drawing_CanvasDetachPen(canvas);
+      }
+    }
+  }
 }
 
 FontMetrics ReadFontMetrics(Paragraph& paragraph, const TextStyle& style, const TextShapingOptions& shaping) {
@@ -609,13 +666,14 @@ private:
 
 } // namespace
 
-FontMetrics MeasureOhosFont(const Font& font) {
+FontMetrics OhosRenderer::Metrics(const Font& font) {
   const TextStyle style{.font = font};
   auto paragraph = Shape(AttributedText("Hg"), style, std::numeric_limits<float>::infinity(), {});
   return ReadFontMetrics(paragraph, style, {});
 }
 
-TextRunMetrics MeasureOhosRun(std::string_view text, const TextStyle& style, const TextShapingOptions& options) {
+TextRunMetrics OhosRenderer::MeasureRun(std::string_view text, const TextStyle& style,
+                                         const TextShapingOptions& options) {
   RequireSingleLineTextRun(text);
   auto paragraph = Shape(AttributedText(std::string(text)), style, std::numeric_limits<float>::infinity(),
                          {.shaping = options, .wrap = TextWrap::NoWrap});
@@ -624,8 +682,8 @@ TextRunMetrics MeasureOhosRun(std::string_view text, const TextStyle& style, con
   return {advance, {0.0F, -font_metrics.ascent, advance, font_metrics.LineHeight()}, font_metrics};
 }
 
-TextLayoutMetrics MeasureOhosText(const AttributedText& text, const TextStyle& style, float width,
-                                  const TextLayoutOptions& options) {
+TextLayoutMetrics OhosRenderer::MeasureText(const AttributedText& text, const TextStyle& style, float width,
+                                            const TextLayoutOptions& options) {
   if (width <= 0.0F) {
     return {};
   }
@@ -635,8 +693,8 @@ TextLayoutMetrics MeasureOhosText(const AttributedText& text, const TextStyle& s
   return metrics;
 }
 
-std::unique_ptr<TextLayoutBackend> CreateOhosTextLayout(const AttributedText& text, const TextStyle& style, float width,
-                                                       const TextLayoutOptions& options) {
+std::unique_ptr<TextLayoutBackend> OhosRenderer::CreatePlatformTextLayout(
+    const AttributedText& text, const TextStyle& style, float width, const TextLayoutOptions& options) {
   return std::make_unique<OhosTextLayout>(text, style, width, options);
 }
 
@@ -655,8 +713,10 @@ void PaintOhosText(OH_Drawing_Canvas* canvas, const DrawTextCommand& command, co
                           align == TextVerticalAlign::Center ? free_height * 0.5 : 0.0;
   OH_Drawing_CanvasSave(canvas);
   OH_Drawing_CanvasClipRect(canvas, clip.get(), INTERSECT, false);
-  OH_Drawing_TypographyPaint(typography, canvas, rect.x + paragraph.offset_x + command.paragraph_offset.x,
-                             rect.y + offset_y + command.paragraph_offset.y);
+  const float x = rect.x + paragraph.offset_x + command.paragraph_offset.x;
+  const float y = rect.y + static_cast<float>(offset_y) + command.paragraph_offset.y;
+  PaintSpanBackgrounds(canvas, paragraph, x, y);
+  OH_Drawing_TypographyPaint(typography, canvas, x, y);
   OH_Drawing_CanvasRestore(canvas);
 }
 

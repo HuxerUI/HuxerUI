@@ -92,7 +92,7 @@ export class HuxerUIFilePicker implements HuxerUIFilePickerHost {
   }
 
   async saveFile(token: string, source: string, name: string, suffixes: string): Promise<void> {
-    let saved = false;
+    let destination: string | undefined;
     try {
       const options = new picker.DocumentSaveOptions();
       options.newFileNames = [name];
@@ -107,10 +107,17 @@ export class HuxerUIFilePicker implements HuxerUIFilePickerHost {
         } finally {
           await fileIo.close(file);
         }
-        saved = true;
+        destination = uris[0];
       }
     } catch (_) {}
-    this.module.completeSaveFile(this.windowId, token, saved);
+    if (destination === undefined) {
+      this.module.completeSaveFile(this.windowId, token, false, []);
+      return;
+    }
+    // A provider may allow export without granting access to the saved document.
+    withGrantedFiles([destination], true, (files) => {
+      this.module.completeSaveFile(this.windowId, token, true, files ?? []);
+    });
   }
 
   async openDirectory(token: string, writable: boolean): Promise<void> {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <huxerui/clipboard.h>
+#include <huxerui/transfer.h>
 
 namespace huxerui::detail {
 
@@ -14,8 +14,8 @@ public:
   bool WriteText(std::string_view text) override;
 
 private:
-  bool WriteItem(ClipboardItem item) override;
-  Task<IoResult<ClipboardItem>> ReadItemAsync(ClipboardReadOptions options) override;
+  bool WriteItem(TransferItem item) override;
+  Task<IoResult<TransferItem>> ReadItemAsync(TransferFormats options) override;
   bool WriteFiles(ClipboardFiles files) override;
   Task<IoResult<std::vector<FileReference>>> ReadFilesAsync() override;
   bool MayHaveText() const noexcept override;

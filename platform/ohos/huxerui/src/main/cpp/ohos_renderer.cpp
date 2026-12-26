@@ -18,7 +18,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -30,9 +29,11 @@
 
 #include <huxerui/ohos/external_texture.h>
 
+#include "graphics/bitmap_internal.h"
 #include "graphics/path_internal.h"
 #include "graphics/shadow_internal.h"
 #include "internal_access.h"
+#include "text/text_internal.h"
 
 #include "ohos_bitmap.h"
 #include "ohos_text_layout.h"
@@ -61,9 +62,19 @@ auto MakeRect(Rect rect) {
   return Own<OH_Drawing_RectDestroy>(OH_Drawing_RectCreate(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height));
 }
 
-auto MakeRoundRect(Rect rect, float radius) {
+auto MakeRoundRect(Rect rect, CornerRadii radii) {
   const auto bounds = MakeRect(rect);
-  return Own<OH_Drawing_RoundRectDestroy>(OH_Drawing_RoundRectCreate(bounds.get(), radius, radius));
+  // Creating a uniform shape first can clamp a single large corner to half the shorter side.
+  const bool uniform = radii.IsUniform();
+  const float radius = uniform ? radii.top_left : 0.0F;
+  auto shape = Own<OH_Drawing_RoundRectDestroy>(OH_Drawing_RoundRectCreate(bounds.get(), radius, radius));
+  if (!uniform) {
+    OH_Drawing_RoundRectSetCorner(shape.get(), CORNER_POS_TOP_LEFT, {radii.top_left, radii.top_left});
+    OH_Drawing_RoundRectSetCorner(shape.get(), CORNER_POS_TOP_RIGHT, {radii.top_right, radii.top_right});
+    OH_Drawing_RoundRectSetCorner(shape.get(), CORNER_POS_BOTTOM_RIGHT, {radii.bottom_right, radii.bottom_right});
+    OH_Drawing_RoundRectSetCorner(shape.get(), CORNER_POS_BOTTOM_LEFT, {radii.bottom_left, radii.bottom_left});
+  }
+  return shape;
 }
 
 auto MakeMatrix(const Transform2D& transform) {
@@ -195,8 +206,8 @@ public:
   }
 
 private:
-  void Draw(const PaintSequence& sequence) {
-    for (const auto& command : sequence.Commands()) {
+  void Draw(const Drawing& drawing) {
+    for (const auto& command : drawing.Commands()) {
       if (std::holds_alternative<PlacePlatformViewCommand>(command)) {
         continue;
       }
@@ -211,7 +222,7 @@ private:
         } else if (index < first_ || index >= end_) {
           return;
         } else if constexpr (std::is_same_v<Command, DrawTextCommand>) {
-          PaintOhosText(canvas_, value, InternalAccess::TextLayoutForPaint(sequence, command));
+          PaintOhosText(canvas_, value, InternalAccess::TextLayoutForPaint(drawing, command));
         } else {
           Draw(value);
         }
@@ -228,10 +239,10 @@ private:
   }
 
   void Clip(const PushClipCommand& command) {
-    if (command.corner_radius == 0.0F) {
+    if (command.corner_radii == CornerRadii{}) {
       OH_Drawing_CanvasClipRect(canvas_, MakeRect(command.rect).get(), INTERSECT, true);
     } else {
-      const auto clip = MakeRoundRect(command.rect, command.corner_radius);
+      const auto clip = MakeRoundRect(command.rect, command.corner_radii);
       OH_Drawing_CanvasClipRoundRect(canvas_, clip.get(), INTERSECT, true);
     }
   }
@@ -307,42 +318,46 @@ private:
     OH_Drawing_CanvasDetachPen(canvas_);
   }
 
-  void DrawRoundedRect(Rect rect, float radius) {
-    if (radius == 0.0F) {
+  void DrawRoundedRect(Rect rect, CornerRadii radii) {
+    if (radii == CornerRadii{}) {
       OH_Drawing_CanvasDrawRect(canvas_, MakeRect(rect).get());
     } else {
-      OH_Drawing_CanvasDrawRoundRect(canvas_, MakeRoundRect(rect, radius).get());
+      OH_Drawing_CanvasDrawRoundRect(canvas_, MakeRoundRect(rect, radii).get());
     }
   }
 
-  void Draw(const DrawRectCommand& command) {
-    Fill(ResolvePaintSource(command.brush, command.rect), [&] { DrawRoundedRect(command.rect, command.corner_radius); });
+  template <class Command>
+  void DrawPixelmap(OH_PixelmapNative* pixelmap, const Command& command, float scale_x, float scale_y) {
+    if (!pixelmap) {
+      return;
+    }
+    const auto& source = command.source;
+    const auto src = MakeRect({source.x * scale_x, source.y * scale_y,
+                               source.width * scale_x, source.height * scale_y});
+    const auto dst = MakeRect(command.destination);
+    const auto filter = command.sampling == ImageSampling::Nearest ? FILTER_MODE_NEAREST : FILTER_MODE_LINEAR;
+    const auto sampling = Own<OH_Drawing_SamplingOptionsDestroy>(
+        OH_Drawing_SamplingOptionsCreate(filter, MIPMAP_MODE_NONE));
+    const auto map = Own<OH_Drawing_PixelMapDissolve>(OH_Drawing_PixelMapGetFromOhPixelMapNative(pixelmap));
+    Fill({OhosDrawingColor(Color::Rgb(255, 255, 255, command.opacity))}, [&] {
+      if (OH_Drawing_CanvasDrawPixelMapRectConstraint(canvas_, map.get(), src.get(), dst.get(), sampling.get(),
+                                                    STRICT_SRC_RECT_CONSTRAINT) != OH_DRAWING_SUCCESS) {
+        throw std::runtime_error("HuxerUI could not draw the OHOS pixel map");
+      }
+    });
   }
+
+  void Draw(const DrawRectCommand& command) {
+    Fill(ResolvePaintSource(command.brush, command.rect), [&] { DrawRoundedRect(command.rect, command.corner_radii); });
+  }
+
   void Draw(const DrawTextRunsCommand& command) { PaintOhosTextRuns(canvas_, command); }
 
   void Draw(const DrawImageCommand& command) {
     const float scale = RasterImageScale(command.image);
-    const auto& src = command.source;
-    DrawImage(command.image, {src.x * scale, src.y * scale, src.width * scale, src.height * scale},
-              command.destination, command.sampling, command.opacity);
+    DrawPixelmap(renderer_.PixelmapFor(command.image), command, scale, scale);
   }
 
-  void DrawImage(const RasterImage& source, Rect source_pixels, Rect destination, ImageSampling sampling_mode,
-                 float opacity) {
-    const auto* image = renderer_.ImageFor(source);
-    if (!image) {
-      return;
-    }
-    const auto src = MakeRect(source_pixels);
-    const auto dst = MakeRect(destination);
-    const auto filter = sampling_mode == ImageSampling::Nearest ? FILTER_MODE_NEAREST : FILTER_MODE_LINEAR;
-    const auto sampling = Own<OH_Drawing_SamplingOptionsDestroy>(
-        OH_Drawing_SamplingOptionsCreate(filter, MIPMAP_MODE_NONE));
-    const PaintSource paint{OhosDrawingColor(Color::Rgb(255, 255, 255, opacity))};
-    Fill(paint, [&] {
-      OH_Drawing_CanvasDrawImageRectWithSrc(canvas_, image, src.get(), dst.get(), sampling.get(), STRICT_SRC_RECT_CONSTRAINT);
-    });
-  }
   void Draw(const DrawCircleCommand& command) {
     auto point = Own<OH_Drawing_PointDestroy>(OH_Drawing_PointCreate(command.center.x, command.center.y));
     Fill({OhosDrawingColor(command.color)}, [&] { OH_Drawing_CanvasDrawCircle(canvas_, point.get(), command.radius); });
@@ -361,16 +376,25 @@ private:
     });
   }
   void Draw(const DrawBorderCommand& command) {
-    const auto path = CreateBorderStrokePath(command.rect, CornerRadii{command.corner_radius}, command.style.width);
+    const auto path = CreateBorderStrokePath(command.rect, command.corner_radii, command.style.width);
     Draw(StrokePathCommand{path, command.color, command.rect, command.style});
   }
+
   void Draw(const DrawShadowCommand& command) {
     const auto shadow = ResolveShadow(command);
     if (shadow.IsEmpty() || command.color.alpha <= 0.0F) {
       return;
     }
-    FillShadow(command.color, shadow.standard_deviation, [&] { DrawRoundedRect(shadow.caster, shadow.corner_radius); });
+    const CanvasState state(canvas_);
+    const auto excluded = MakeRoundRect(command.rect, command.corner_radii);
+    OH_Drawing_CanvasClipRoundRect(canvas_, excluded.get(), DIFFERENCE, true);
+    FillShadow(command.color, shadow.standard_deviation, [&] { DrawRoundedRect(shadow.caster, shadow.corner_radii); });
   }
+
+  void Draw(const DrawBackdropCommand&) {
+    // ArkUI records draws without exposing composed pixels. Use the original backdrop for both replay targets.
+  }
+
   void Draw(const FillPathCommand& command) {
     const auto path = MakePath(command.path, command.fill_rule);
     Fill(ResolvePaintSource(command.brush, command.brush_bounds), [&] {
@@ -383,15 +407,24 @@ private:
       OH_Drawing_CanvasDrawPath(canvas_, path.get());
     });
   }
+
   void Draw(const DrawPathShadowCommand& command) {
     if (command.path.IsEmpty() || command.color.alpha <= 0.0F) {
       return;
     }
     const auto path = MakePath(command.path, command.fill_rule);
     const CanvasState state(canvas_);
+    // The exclusion stays in the original coordinates even when the shadow caster moves.
+    if (command.excluded_path) {
+      const auto excluded = MakePath(*command.excluded_path, command.fill_rule);
+      OH_Drawing_CanvasClipPath(canvas_, excluded.get(), DIFFERENCE, true);
+    } else {
+      OH_Drawing_CanvasClipPath(canvas_, path.get(), DIFFERENCE, true);
+    }
     OH_Drawing_CanvasTranslate(canvas_, command.offset.x, command.offset.y);
     FillShadow(command.color, command.blur_radius / 3.0F, [&] { OH_Drawing_CanvasDrawPath(canvas_, path.get()); });
   }
+
   void Draw(const PushClipCommand& command) { PushClip(command); }
   void Draw(const PushPathClipCommand& command) { PushClip(command); }
   void Draw(const PopClipCommand&) { OH_Drawing_CanvasRestore(canvas_); }
@@ -400,27 +433,19 @@ private:
     Transform(command.transform);
   }
   void Draw(const PopTransformCommand&) { OH_Drawing_CanvasRestore(canvas_); }
+
   void Draw(const DrawExternalTextureCommand& command) {
+    const auto draw_frame = [&](const auto& frame, OH_PixelmapNative* pixelmap) {
+      const auto intrinsic = command.texture->IntrinsicSize();
+      DrawPixelmap(pixelmap, command, static_cast<float>(frame.PixelWidth()) / intrinsic.width,
+                   static_cast<float>(frame.PixelHeight()) / intrinsic.height);
+    };
     const auto* buffer_texture = dynamic_cast<const ohos::NativeBufferTexture*>(command.texture.get());
     const auto* gl_texture = dynamic_cast<const ohos::GlTexture*>(command.texture.get());
     if (buffer_texture || gl_texture) {
       const auto frame = buffer_texture ? buffer_texture->AcquireFrame() : gl_texture->AcquireFrame();
       if (frame) {
-        const auto intrinsic = command.texture->IntrinsicSize();
-        const float scale_x = static_cast<float>(frame->PixelWidth()) / intrinsic.width;
-        const float scale_y = static_cast<float>(frame->PixelHeight()) / intrinsic.height;
-        const auto& source = command.source;
-        const auto src = MakeRect({source.x * scale_x, source.y * scale_y,
-                                   source.width * scale_x, source.height * scale_y});
-        const auto dst = MakeRect(command.destination);
-        const auto filter = command.sampling == ImageSampling::Nearest ? FILTER_MODE_NEAREST : FILTER_MODE_LINEAR;
-        const auto sampling = Own<OH_Drawing_SamplingOptionsDestroy>(
-            OH_Drawing_SamplingOptionsCreate(filter, MIPMAP_MODE_NONE));
-        const auto pixelmap = Own<OH_Drawing_PixelMapDissolve>(
-            OH_Drawing_PixelMapGetFromOhPixelMapNative(frame->pixelmap_.get()));
-        Fill({OhosDrawingColor(Color::Rgb(255, 255, 255, command.opacity))}, [&] {
-          OH_Drawing_CanvasDrawPixelMapRect(canvas_, pixelmap.get(), src.get(), dst.get(), sampling.get());
-        });
+        draw_frame(*frame, frame->pixelmap_.get());
       }
       return;
     }
@@ -428,17 +453,11 @@ private:
     if (!texture) {
       throw std::logic_error("HuxerUI expected a HarmonyOS external texture");
     }
-    const auto frame = texture->AcquireFrame();
-    if (!frame) {
-      return;
+    if (const auto frame = texture->AcquireFrame()) {
+      draw_frame(*frame, renderer_.PixelmapFor(*frame));
     }
-    const auto intrinsic = texture->IntrinsicSize();
-    const float scale_x = static_cast<float>(frame->PixelWidth()) / intrinsic.width;
-    const float scale_y = static_cast<float>(frame->PixelHeight()) / intrinsic.height;
-    const auto& src = command.source;
-    DrawImage(*frame, {src.x * scale_x, src.y * scale_y, src.width * scale_x, src.height * scale_y},
-              command.destination, command.sampling, command.opacity);
   }
+
   void Draw(const PlacePlatformViewCommand&) {}
 
   OhosRenderer& renderer_;
@@ -450,51 +469,42 @@ private:
   std::unique_ptr<OH_Drawing_Pen, decltype(&OH_Drawing_PenDestroy)> pen_;
 };
 
-OH_Drawing_Image* OhosRenderer::ImageFor(const RasterImage& source) {
+OH_PixelmapNative* OhosRenderer::PixelmapFor(const RasterImage& source) {
   const auto identity = RasterImageIdentity(source);
   const auto cached = std::ranges::find(images_, identity, &CachedImage::identity);
   if (cached != images_.end()) {
     std::rotate(cached, cached + 1, images_.end());
-    return images_.back().image.get();
+    return images_.back().pixelmap.get();
   }
 
-  DrawingImage image(nullptr, &OH_Drawing_ImageDestroy);
+  // ArkUI can retain a PixelMap across draws. A bitmap-backed drawing image serializes its pixels on every replay.
+  OhosPixelmap pixelmap(nullptr, &OH_PixelmapNative_Release);
   std::size_t byte_size = 0;
   try {
-    const Bitmap bitmap = std::visit([](const auto& value) -> Bitmap {
-      if constexpr (std::is_same_v<std::remove_cvref_t<decltype(value)>, Bitmap>) {
-        return value;
-      } else {
-        return DecodeOhosBitmap(value);
-      }
-    }, source);
-    const auto drawing_bitmap = Own<OH_Drawing_BitmapDestroy>(OH_Drawing_BitmapCreate());
-    const OH_Drawing_BitmapFormat format{COLOR_FORMAT_RGBA_8888, ALPHA_FORMAT_UNPREMUL};
-    OH_Drawing_BitmapBuild(drawing_bitmap.get(), bitmap.PixelWidth(), bitmap.PixelHeight(), &format);
-    auto* pixels = OH_Drawing_BitmapGetPixels(drawing_bitmap.get());
-    if (!pixels) {
-      throw std::runtime_error("HuxerUI could not allocate OHOS drawing pixels");
-    }
-    std::memcpy(pixels, bitmap.Pixels().data(), bitmap.Pixels().size());
-    auto decoded = Own<OH_Drawing_ImageDestroy>(OH_Drawing_ImageCreate());
-    if (OH_Drawing_ImageBuildFromBitmap(decoded.get(), drawing_bitmap.get())) {
-      image = std::move(decoded);
-      byte_size = bitmap.Pixels().size();
+    const auto* asset = std::get_if<ImageAsset>(&source);
+    pixelmap = asset ? DecodeOhosPixelmap(*asset) : CreateOhosPixelmap(std::get<Bitmap>(source));
+    std::uint32_t allocation = 0;
+    if (OH_PixelmapNative_GetAllocationByteCount(pixelmap.get(), &allocation) == IMAGE_SUCCESS && allocation != 0) {
+      byte_size = allocation;
+    } else {
+      const auto [width, height] = OhosPixelmapDimensions(pixelmap.get());
+      byte_size = BitmapByteSize(width, height);
     }
   } catch (const std::runtime_error&) {
     // Keep a failed decode in the cache so an invalid asset does not interrupt every frame.
+    pixelmap.reset();
   }
 
   constexpr std::size_t image_cache_capacity = 64;
   constexpr std::size_t image_cache_budget = 64U * 1024U * 1024U;
-  while (!images_.empty() && (images_.size() >= image_cache_capacity ||
-                            image_bytes_ > image_cache_budget - std::min(byte_size, image_cache_budget))) {
+  const auto remaining = image_cache_budget - std::min(byte_size, image_cache_budget);
+  while (!images_.empty() && (images_.size() >= image_cache_capacity || image_bytes_ > remaining)) {
     image_bytes_ -= images_.front().byte_size;
     images_.erase(images_.begin());
   }
-  images_.push_back({identity, byte_size, std::move(image)});
+  images_.push_back({identity, byte_size, std::move(pixelmap)});
   image_bytes_ += byte_size;
-  return images_.back().image.get();
+  return images_.back().pixelmap.get();
 }
 
 void OhosRenderer::Paint(OH_Drawing_Canvas* canvas, const RenderScene& scene, float scale) {
@@ -508,6 +518,33 @@ void OhosRenderer::PaintSlice(OH_Drawing_Canvas* canvas, const RenderScene& scen
     OH_Drawing_CanvasScale(canvas, scale, scale);
     ScenePainter(*this, canvas, first_command, first_command + command_count).Draw(*scene.root);
   }
+}
+
+Bitmap OhosRenderer::Rasterize(const RenderFrame& frame, Rect bounds, float scale) {
+  const auto size = BitmapDimensions(bounds, scale);
+  const auto width = static_cast<std::int32_t>(size.width);
+  const auto height = static_cast<std::int32_t>(size.height);
+  const auto bitmap = Own<OH_Drawing_BitmapDestroy>(OH_Drawing_BitmapCreate());
+  const OH_Drawing_BitmapFormat format{COLOR_FORMAT_RGBA_8888, ALPHA_FORMAT_PREMUL};
+  OH_Drawing_BitmapBuild(bitmap.get(), width, height, &format);
+  if (!OH_Drawing_BitmapGetPixels(bitmap.get())) {
+    throw std::runtime_error("HuxerUI could not allocate the OHOS bitmap target");
+  }
+  const auto canvas = Own<OH_Drawing_CanvasDestroy>(OH_Drawing_CanvasCreate());
+  OH_Drawing_CanvasBind(canvas.get(), bitmap.get());
+  OH_Drawing_CanvasClear(canvas.get(), 0);
+  Paint(canvas.get(), frame.scene, scale);
+
+  const OH_Drawing_Image_Info info{width, height, COLOR_FORMAT_RGBA_8888, ALPHA_FORMAT_UNPREMUL};
+  Bytes pixels(BitmapByteSize(width, height));
+  if (!OH_Drawing_BitmapReadPixels(bitmap.get(), &info, pixels.data(), width * 4, 0, 0)) {
+    throw std::runtime_error("HuxerUI could not read OHOS drawing pixels");
+  }
+  return Bitmap::FromRgba8(width, height, std::move(pixels), scale);
+}
+
+std::unique_ptr<OffscreenRenderer> OffscreenRenderer::Create() {
+  return std::make_unique<OffscreenRendererImpl<OhosRenderer>>();
 }
 
 } // namespace huxerui::detail

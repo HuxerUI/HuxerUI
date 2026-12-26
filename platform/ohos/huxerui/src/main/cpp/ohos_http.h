@@ -15,8 +15,7 @@ public:
   OhosHttpTransport(napi_env env, napi_value host, UiThreadDispatcher dispatch);
   ~OhosHttpTransport() override;
 
-  std::shared_ptr<HttpTransportOperation>
-  Start(HttpRequest request, bool require_incremental_response, HttpTransportCallbacks callbacks) override;
+  std::shared_ptr<HttpTransportOperation> Start(HttpRequest request, HttpTransportCallbacks callbacks) override;
 
   napi_value Receive(napi_callback_info info);
   void Disconnect() noexcept;

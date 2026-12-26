@@ -50,7 +50,6 @@
 #include "ohos_renderer.h"
 #include "ohos_system_services.h"
 #include "ohos_text_input.h"
-#include "ohos_text_layout.h"
 
 namespace huxerui::detail {
 namespace {
@@ -549,20 +548,24 @@ public:
     }
   }
 
-  FontMetrics Metrics(const Font& font) override { return MeasureOhosFont(font); }
+  Result<Bitmap, SnapshotError> CaptureClientFrame(const RenderFrame& frame, Size viewport, float scale) override {
+    return OffscreenRenderer::Create()->RenderBitmap(frame, {0, 0, viewport.width, viewport.height}, scale);
+  }
+
+  FontMetrics Metrics(const Font& font) override { return renderer_.Metrics(font); }
 
   TextRunMetrics MeasureRun(std::string_view text, const TextStyle& style, const TextShapingOptions& options) override {
-    return MeasureOhosRun(text, style, options);
+    return renderer_.MeasureRun(text, style, options);
   }
 
   TextLayoutMetrics MeasureText(const AttributedText& text, const TextStyle& style, float width,
                                 const TextLayoutOptions& options) override {
-    return MeasureOhosText(text, style, width, options);
+    return renderer_.MeasureText(text, style, width, options);
   }
 
   std::unique_ptr<TextLayoutBackend> CreatePlatformTextLayout(const AttributedText& text, const TextStyle& style,
       float width, const TextLayoutOptions& options) override {
-    return CreateOhosTextLayout(text, style, width, options);
+    return renderer_.CreatePlatformTextLayout(text, style, width, options);
   }
 
   OhosTextInput* TextInput() noexcept override { return &text_input_; }
@@ -573,14 +576,27 @@ public:
 
   ArkTsPlatformHost& ApplicationArkTsHost() { return static_cast<OhosRuntime&>(ApplicationRuntime()).ArkTsHost(); }
 
-  bool Scroll(Point position, Point delta, bool touchpad, KeyModifiers modifiers) {
-    if (lifecycle_ == WindowLifecycleState::Background || !HasViewport() || (delta.x == 0.0F && delta.y == 0.0F)) {
+  bool Scroll(Point position, Point delta, bool touchpad, std::int32_t action, KeyModifiers modifiers) {
+    if (lifecycle_ == WindowLifecycleState::Background || !HasViewport()) {
       return false;
     }
     modifiers.meta = pressed_keys_.contains(ARKUI_KEYCODE_META_LEFT) || pressed_keys_.contains(ARKUI_KEYCODE_META_RIGHT);
     // Touchpad deltas are physical pixels. A 15-degree wheel step matches the desktop 120-DIP scroll increment.
     const float delta_y = touchpad ? -delta.y / scale_ : -delta.y * (120.0F / 15.0F);
-    const Point consumed = HandleScrollInput({position, -delta.x / scale_, delta_y, modifiers});
+    ScrollInputEvent event{position, -delta.x / scale_, delta_y, modifiers};
+    if (touchpad) {
+      event.kind = ScrollInputKind::Gesture;
+      switch (action) {
+      case UI_AXIS_EVENT_ACTION_BEGIN: event.phase = ScrollPhase::Begin; break;
+      case UI_AXIS_EVENT_ACTION_UPDATE: event.phase = ScrollPhase::Update; break;
+      case UI_AXIS_EVENT_ACTION_END: event.phase = ScrollPhase::End; break;
+      case UI_AXIS_EVENT_ACTION_CANCEL: event.phase = ScrollPhase::Cancel; break;
+      default: return false;
+      }
+    } else if (delta.x == 0.0F && delta.y == 0.0F) {
+      return false;
+    }
+    const Point consumed = HandleScrollInput(event);
     return consumed.x != 0.0F || consumed.y != 0.0F;
   }
 
@@ -696,7 +712,7 @@ private:
   void HandleDropEvent(ArkUI_NodeEventType type, ArkUI_DragEvent& drag) {
     if (type == NODE_ON_DRAG_LEAVE) {
       if (std::exchange(file_drag_active_, false)) {
-        HandleFileDragExited(file_drag_session_);
+        HandleExternalDragExited(file_drag_session_);
       }
       return;
     }
@@ -706,19 +722,19 @@ private:
     const Point position{(OH_ArkUI_DragEvent_GetTouchPointXToWindow(&drag) - origin.x) / scale_,
                          (OH_ArkUI_DragEvent_GetTouchPointYToWindow(&drag) - origin.y) / scale_};
     if (!std::exchange(file_drag_active_, true)) {
-      if (HandleFileDragEntered(++file_drag_session_, {}, position)) {
+      if (HandleExternalDragEntered(++file_drag_session_, {}, position)) {
         OH_ArkUI_DragEvent_SetSuggestedDropOperation(&drag, ARKUI_DROP_OPERATION_COPY);
       }
-    } else if (type != NODE_ON_DROP && HandleFileDragMoved(file_drag_session_, {}, position)) {
+    } else if (type != NODE_ON_DROP && HandleExternalDragMoved(file_drag_session_, {}, position)) {
       OH_ArkUI_DragEvent_SetSuggestedDropOperation(&drag, ARKUI_DROP_OPERATION_COPY);
     }
     if (type == NODE_ON_DROP) {
       file_drag_active_ = false;
       if (runtime && OH_ArkUI_DragEvent_SetSuggestedDropOperation(&drag, ARKUI_DROP_OPERATION_COPY) == 0 &&
-          HandleFileDrop(file_drag_session_, {}, position, runtime->FileAccess().PrepareDrop(drag))) {
+          HandleExternalDrop(file_drag_session_, {}, position, runtime->FileAccess().PrepareDrop(drag))) {
         return;
       }
-      HandleFileDragExited(file_drag_session_);
+      HandleExternalDragExited(file_drag_session_);
       OH_ArkUI_DragEvent_SetDragResult(&drag, ARKUI_DRAG_RESULT_FAILED);
     }
   }
@@ -1404,23 +1420,25 @@ napi_value HandleBack(napi_env env, napi_callback_info info) {
 }
 
 napi_value Scroll(napi_env env, napi_callback_info info) {
-  const auto args = ReadArguments<9>(env, info);
+  const auto args = ReadArguments<10>(env, info);
   std::array<double, 4> values{};
   for (std::size_t index = 0; index < values.size(); ++index) {
     Require(napi_get_value_double(env, args[index], &values[index]) == napi_ok,
             "HuxerUI expected numeric OHOS scroll coordinates and deltas");
   }
   bool touchpad = false;
+  std::int32_t action = 0;
   KeyModifiers modifiers;
   Require(napi_get_value_bool(env, args[4], &touchpad) == napi_ok &&
-              napi_get_value_bool(env, args[5], &modifiers.shift) == napi_ok &&
-              napi_get_value_bool(env, args[6], &modifiers.control) == napi_ok &&
-              napi_get_value_bool(env, args[7], &modifiers.alt) == napi_ok,
-          "HuxerUI expected boolean OHOS scroll device and modifier flags");
+              napi_get_value_int32(env, args[5], &action) == napi_ok &&
+              napi_get_value_bool(env, args[6], &modifiers.shift) == napi_ok &&
+              napi_get_value_bool(env, args[7], &modifiers.control) == napi_ok &&
+              napi_get_value_bool(env, args[8], &modifiers.alt) == napi_ok,
+          "HuxerUI expected an OHOS scroll device, action and modifiers");
   const Point position{static_cast<float>(values[0]), static_cast<float>(values[1])};
   const Point delta{static_cast<float>(values[2]), static_cast<float>(values[3])};
-  auto* window = FindWindow(env, args[8]);
-  const bool consumed = window && window->Scroll(position, delta, touchpad, modifiers);
+  auto* window = FindWindow(env, args[9]);
+  const bool consumed = window && window->Scroll(position, delta, touchpad, action, modifiers);
   napi_value result = nullptr;
   Require(napi_get_boolean(env, consumed, &result) == napi_ok, "HuxerUI could not return the OHOS scroll result");
   return result;
@@ -1445,8 +1463,8 @@ napi_value CompleteOpenFiles(napi_env env, napi_callback_info info) {
 }
 
 napi_value CompleteSaveFile(napi_env env, napi_callback_info info) {
-  const auto [id, token, saved] = ReadArguments<3>(env, info);
-  if (auto* window = FindWindow(env, id)) window->FilePicker().CompleteSave(token, saved);
+  const auto [id, token, saved, files] = ReadArguments<4>(env, info);
+  if (auto* window = FindWindow(env, id)) window->FilePicker().CompleteSave(token, saved, files);
   return nullptr;
 }
 

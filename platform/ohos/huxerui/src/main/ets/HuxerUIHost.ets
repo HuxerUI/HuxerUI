@@ -382,18 +382,17 @@ export struct HuxerUISurface {
     }
     .width('100%')
     .height('100%')
-    // Use the ArkTS source tool to distinguish touchpad and mouse. Begin can repeat the first wheel delta.
     .onAxisEvent((event: AxisEvent): void => {
-      if (this.attachedWindow && event.action === AxisAction.UPDATE) {
+      if (this.attachedWindow && event.action !== AxisAction.NONE) {
         const touchpad = event.sourceTool === SourceTool.TOUCHPAD || event.source === SourceType.TouchScreen;
-        if (touchpad || event.source === SourceType.Mouse) {
-          const consumed = applicationModule?.scroll(event.x, event.y, event.getHorizontalAxisValue(),
-            event.getVerticalAxisValue(), touchpad, event.getModifierKeyState?.(['Shift']) ?? false,
-            event.getModifierKeyState?.(['Ctrl']) ?? false, event.getModifierKeyState?.(['Alt']) ?? false,
-            this.attachedId);
-          if (consumed) {
-            return;
-          }
+        const update = event.action === AxisAction.UPDATE;
+        if (touchpad || (update && event.source === SourceType.Mouse)) {
+          // Begin can repeat the first delta. Preserve gesture boundaries but only move on Update.
+          const consumed = applicationModule?.scroll(event.x, event.y, update ? event.getHorizontalAxisValue() : 0,
+            update ? event.getVerticalAxisValue() : 0, touchpad, event.action,
+            event.getModifierKeyState?.(['Shift']) ?? false, event.getModifierKeyState?.(['Ctrl']) ?? false,
+            event.getModifierKeyState?.(['Alt']) ?? false, this.attachedId);
+          if (consumed) return;
         }
       }
       event.propagation();

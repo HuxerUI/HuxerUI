@@ -25,6 +25,7 @@ namespace {
 
 constexpr char plain_text_type[] = "general.plain-text";
 constexpr char html_type[] = "general.html";
+constexpr char hyperlink_type[] = "general.hyperlink";
 constexpr char pixelmap_type[] = "openharmony.pixel-map";
 constexpr char file_uri_type[] = "general.file-uri";
 constexpr std::array image_types{"image/png", "image/jpeg"};
@@ -47,6 +48,12 @@ bool AddHtml(OH_UdmfRecord* record, const std::string& html, const std::optional
   return value && OH_UdsHtml_SetContent(value.get(), html.c_str()) == UDMF_E_OK &&
          (!plain || OH_UdsHtml_SetPlainContent(value.get(), plain->c_str()) == UDMF_E_OK) &&
          OH_UdmfRecord_AddHtml(record, value.get()) == UDMF_E_OK;
+}
+
+bool AddLink(OH_UdmfRecord* record, const Uri& uri) {
+  const auto value = Own(OH_UdsHyperlink_Create(), &OH_UdsHyperlink_Destroy);
+  return value && OH_UdsHyperlink_SetUrl(value.get(), uri.ToString().c_str()) == UDMF_E_OK &&
+         OH_UdmfRecord_AddHyperlink(record, value.get()) == UDMF_E_OK;
 }
 
 bool AddBytes(OH_UdmfRecord* record, const char* type, std::span<const std::byte> bytes) {
@@ -73,16 +80,16 @@ bool AddCustom(OH_UdmfRecord* record, const std::string& mime, const Bytes& byte
   }
   // UDMF rejects zero-length data. A separate type identifier preserves empty values without changing MIME payloads.
   constexpr std::byte empty_marker{1};
-  return AddBytes(record, ClipboardTypeIdentifier(mime).c_str(), std::span(&empty_marker, 1));
+  return AddBytes(record, TransferTypeIdentifier(mime).c_str(), std::span(&empty_marker, 1));
 }
 
 IoResult<ClipboardData> ReadData() {
   const auto clipboard = Own(OH_Pasteboard_Create(), &OH_Pasteboard_Destroy);
   if (!clipboard) {
-    return ClipboardFailure<ClipboardData>(IoErrorCode::Unsupported);
+    return TransferFailure<ClipboardData>(IoErrorCode::Unsupported);
   }
   if (!OH_Pasteboard_HasData(clipboard.get())) {
-    return ClipboardFailure<ClipboardData>(IoErrorCode::NotFound);
+    return TransferFailure<ClipboardData>(IoErrorCode::NotFound);
   }
   int status = ERR_OK;
   ClipboardData data(OH_Pasteboard_GetData(clipboard.get(), &status), &OH_UdmfData_Destroy);
@@ -90,33 +97,33 @@ IoResult<ClipboardData> ReadData() {
     return IoResult<ClipboardData>::Success(std::move(data));
   }
   if (status == ERR_PERMISSION_ERROR) {
-    return ClipboardFailure<ClipboardData>(IoErrorCode::PermissionDenied);
+    return TransferFailure<ClipboardData>(IoErrorCode::PermissionDenied);
   }
   if (status == ERR_DEVICE_NOT_SUPPORTED) {
-    return ClipboardFailure<ClipboardData>(IoErrorCode::Unsupported);
+    return TransferFailure<ClipboardData>(IoErrorCode::Unsupported);
   }
-  return ClipboardFailure<ClipboardData>(status == ERR_OK ? IoErrorCode::NotFound : IoErrorCode::Io);
+  return TransferFailure<ClipboardData>(status == ERR_OK ? IoErrorCode::NotFound : IoErrorCode::Io);
 }
 
 IoResult<std::string> ReadString(const char* text) {
   if (!text) {
-    return ClipboardFailure<std::string>(IoErrorCode::Io);
+    return TransferFailure<std::string>(IoErrorCode::Io);
   }
-  const auto size = strnlen(text, clipboard_max_text_bytes + 1);
-  if (size > clipboard_max_text_bytes) {
-    return ClipboardFailure<std::string>(IoErrorCode::TooLarge);
+  const auto size = strnlen(text, transfer_max_text_bytes + 1);
+  if (size > transfer_max_text_bytes) {
+    return TransferFailure<std::string>(IoErrorCode::TooLarge);
   }
-  return ClipboardText(std::string(text, size));
+  return TransferText(std::string(text, size));
 }
 
 IoResult<Bytes> ReadBytes(OH_UdmfRecord* record, const char* type, std::size_t limit) {
   unsigned char* data = nullptr;
   unsigned int size = 0;
   if (OH_UdmfRecord_GetGeneralEntry(record, type, &data, &size) != UDMF_E_OK || (!data && size != 0)) {
-    return ClipboardFailure<Bytes>(IoErrorCode::Io);
+    return TransferFailure<Bytes>(IoErrorCode::Io);
   }
   if (size > limit) {
-    return ClipboardFailure<Bytes>(IoErrorCode::TooLarge);
+    return TransferFailure<Bytes>(IoErrorCode::TooLarge);
   }
   if (size == 0) {
     return IoResult<Bytes>::Success({});
@@ -132,8 +139,8 @@ bool HasType(std::span<char* const> types, std::string_view type) {
 IoResult<ImageAsset> ReadImage(OH_UdmfRecord* record, std::span<char* const> types) {
   for (const auto* mime : image_types) {
     if (HasType(types, mime)) {
-      auto bytes = ReadBytes(record, mime, clipboard_max_image_bytes);
-      auto image = bytes.Succeeded() ? ClipboardImage(std::move(bytes).Value())
+      auto bytes = ReadBytes(record, mime, transfer_max_image_bytes);
+      auto image = bytes.Succeeded() ? TransferImage(std::move(bytes).Value())
                                      : IoResult<ImageAsset>::Failure(std::move(bytes).Error());
       if (image.Succeeded() || !HasType(types, pixelmap_type)) {
         return image;
@@ -144,21 +151,21 @@ IoResult<ImageAsset> ReadImage(OH_UdmfRecord* record, std::span<char* const> typ
 
   const auto value = Own(OH_UdsPixelMap_Create(), &OH_UdsPixelMap_Destroy);
   if (!value || OH_UdmfRecord_GetPixelMap(record, value.get()) != UDMF_E_OK) {
-    return ClipboardFailure<ImageAsset>(IoErrorCode::Io);
+    return TransferFailure<ImageAsset>(IoErrorCode::Io);
   }
   try {
     const auto pixelmap = CreateOhosPixelmap(1, 1);
     // UDMF replaces the image held by the supplied PixelMap wrapper.
     OH_UdsPixelMap_GetPixelMap(value.get(), pixelmap.get());
     const auto [width, height] = OhosPixelmapDimensions(pixelmap.get());
-    if (!ClipboardImageSizeAllowed(width, height)) {
-      return ClipboardFailure<ImageAsset>(IoErrorCode::TooLarge);
+    if (!TransferImageSizeAllowed(width, height)) {
+      return TransferFailure<ImageAsset>(IoErrorCode::TooLarge);
     }
-    return ClipboardImage(EncodeOhosPixelmap(pixelmap.get(), {}, clipboard_max_image_bytes));
+    return TransferImage(EncodeOhosPixelmap(pixelmap.get(), {}, transfer_max_image_bytes));
   } catch (const std::length_error&) {
-    return ClipboardFailure<ImageAsset>(IoErrorCode::TooLarge);
+    return TransferFailure<ImageAsset>(IoErrorCode::TooLarge);
   } catch (const std::exception&) {
-    return ClipboardFailure<ImageAsset>(IoErrorCode::Io);
+    return TransferFailure<ImageAsset>(IoErrorCode::Io);
   }
 }
 
@@ -167,19 +174,25 @@ bool HasImage(std::span<char* const> types) {
          std::ranges::any_of(image_types, [types](const char* type) { return HasType(types, type); });
 }
 
-IoResult<ClipboardItem> ReadRecord(OH_UdmfRecord* record, std::span<char* const> types,
-                                   const ClipboardReadOptions& options) {
-  ClipboardItemRead item;
+IoResult<TransferItem> ReadRecord(OH_UdmfRecord* record, std::span<char* const> types,
+                                  const TransferFormats& options) {
+  TransferItemRead item;
   if (options.text && HasType(types, plain_text_type)) {
     const auto value = Own(OH_UdsPlainText_Create(), &OH_UdsPlainText_Destroy);
     if (value && OH_UdmfRecord_GetPlainText(record, value.get()) == UDMF_E_OK) {
-      item.SetText(&ClipboardItem::text, ReadString(OH_UdsPlainText_GetContent(value.get())));
+      item.SetText(&TransferItem::text, ReadString(OH_UdsPlainText_GetContent(value.get())));
     }
   }
   if (options.html && HasType(types, html_type)) {
     const auto value = Own(OH_UdsHtml_Create(), &OH_UdsHtml_Destroy);
     if (value && OH_UdmfRecord_GetHtml(record, value.get()) == UDMF_E_OK) {
-      item.SetText(&ClipboardItem::html, ReadString(OH_UdsHtml_GetContent(value.get())));
+      item.SetText(&TransferItem::html, ReadString(OH_UdsHtml_GetContent(value.get())));
+    }
+  }
+  if (options.uri && HasType(types, hyperlink_type)) {
+    const auto value = Own(OH_UdsHyperlink_Create(), &OH_UdsHyperlink_Destroy);
+    if (value && OH_UdmfRecord_GetHyperlink(record, value.get()) == UDMF_E_OK) {
+      item.SetUri(ReadString(OH_UdsHyperlink_GetUrl(value.get())));
     }
   }
   if (options.image && HasImage(types)) {
@@ -188,7 +201,7 @@ IoResult<ClipboardItem> ReadRecord(OH_UdmfRecord* record, std::span<char* const>
   for (const auto& mime : options.custom_mime_types) {
     if (HasType(types, mime)) {
       item.SetCustom(mime, ReadBytes(record, mime.c_str(), item.RemainingCustomBytes()));
-    } else if (const auto type = ClipboardTypeIdentifier(mime); HasType(types, type)) {
+    } else if (const auto type = TransferTypeIdentifier(mime); HasType(types, type)) {
       auto marker = ReadBytes(record, type.c_str(), 1);
       if (marker.Succeeded() && marker.Value() == Bytes{std::byte{1}}) {
         item.SetCustom(mime, IoResult<Bytes>::Success({}));
@@ -198,10 +211,10 @@ IoResult<ClipboardItem> ReadRecord(OH_UdmfRecord* record, std::span<char* const>
   return std::move(item).Finish();
 }
 
-IoResult<ClipboardItem> ReadItem(ClipboardReadOptions options) {
+IoResult<TransferItem> ReadItem(TransferFormats options) {
   auto data = ReadData();
   if (!data.Succeeded()) {
-    return IoResult<ClipboardItem>::Failure(std::move(data).Error());
+    return IoResult<TransferItem>::Failure(std::move(data).Error());
   }
   unsigned int count = 0;
   auto** records = OH_UdmfData_GetRecords(data.Value().get(), &count);
@@ -213,14 +226,14 @@ IoResult<ClipboardItem> ReadItem(ClipboardReadOptions options) {
     }
     const std::span<char* const> types(type_names, type_count);
     if ((options.text && HasType(types, plain_text_type)) || (options.html && HasType(types, html_type)) ||
-        (options.image && HasImage(types)) ||
+        (options.image && HasImage(types)) || (options.uri && HasType(types, hyperlink_type)) ||
         std::ranges::any_of(options.custom_mime_types, [&](const auto& mime) {
-          return HasType(types, mime) || HasType(types, ClipboardTypeIdentifier(mime));
+          return HasType(types, mime) || HasType(types, TransferTypeIdentifier(mime));
         })) {
       return ReadRecord(records[index], types, options);
     }
   }
-  return ClipboardFailure(IoErrorCode::NotFound);
+  return TransferFailure(IoErrorCode::NotFound);
 }
 
 IoResult<std::vector<std::string>> ReadUris() {
@@ -238,20 +251,20 @@ IoResult<std::vector<std::string>> ReadUris() {
       continue;
     }
     if (uris.size() == clipboard_max_files) {
-      return ClipboardFailure<std::vector<std::string>>(IoErrorCode::TooLarge);
+      return TransferFailure<std::vector<std::string>>(IoErrorCode::TooLarge);
     }
     const auto value = Own(OH_UdsFileUri_Create(), &OH_UdsFileUri_Destroy);
     if (!value || OH_UdmfRecord_GetFileUri(records[index], value.get()) != UDMF_E_OK) {
-      return ClipboardFailure<std::vector<std::string>>(IoErrorCode::Io);
+      return TransferFailure<std::vector<std::string>>(IoErrorCode::Io);
     }
     const auto* uri = OH_UdsFileUri_GetFileUri(value.get());
     if (!uri || !uri[0]) {
-      return ClipboardFailure<std::vector<std::string>>(IoErrorCode::Io);
+      return TransferFailure<std::vector<std::string>>(IoErrorCode::Io);
     }
     uris.emplace_back(uri);
   }
   if (uris.empty()) {
-    return ClipboardFailure<std::vector<std::string>>(IoErrorCode::NotFound);
+    return TransferFailure<std::vector<std::string>>(IoErrorCode::NotFound);
   }
   return IoResult<std::vector<std::string>>::Success(std::move(uris));
 }
@@ -264,7 +277,7 @@ Task<IoResult<std::vector<FileReference>>> OpenClipboardFiles(std::weak_ptr<Ohos
   if (const auto access = file_access.lock()) {
     co_return co_await access->OpenUris(std::move(uris).Value());
   }
-  co_return ClipboardFailure<std::vector<FileReference>>(IoErrorCode::Unsupported);
+  co_return TransferFailure<std::vector<FileReference>>(IoErrorCode::Unsupported);
 }
 
 } // namespace
@@ -286,17 +299,18 @@ std::optional<std::string> OhosClipboard::ReadText() {
 }
 
 bool OhosClipboard::WriteText(std::string_view text) {
-  ClipboardItem item;
+  TransferItem item;
   item.text.emplace(text);
   return WriteItem(std::move(item));
 }
 
-bool OhosClipboard::WriteItem(ClipboardItem item) {
+bool OhosClipboard::WriteItem(TransferItem item) {
   const auto clipboard = Own(OH_Pasteboard_Create(), &OH_Pasteboard_Destroy);
   const ClipboardData data(OH_UdmfData_Create(), &OH_UdmfData_Destroy);
   const auto record = Own(OH_UdmfRecord_Create(), &OH_UdmfRecord_Destroy);
   if (!clipboard || !data || !record || (item.text && !AddPlainText(record.get(), *item.text)) ||
       (item.html && !AddHtml(record.get(), *item.html, item.text)) ||
+      (item.uri && !AddLink(record.get(), *item.uri)) ||
       (item.image && !AddImage(record.get(), *item.image))) {
     return false;
   }
@@ -309,7 +323,7 @@ bool OhosClipboard::WriteItem(ClipboardItem item) {
          OH_Pasteboard_SetData(clipboard.get(), data.get()) == ERR_OK;
 }
 
-Task<IoResult<ClipboardItem>> OhosClipboard::ReadItemAsync(ClipboardReadOptions options) {
+Task<IoResult<TransferItem>> OhosClipboard::ReadItemAsync(TransferFormats options) {
   return RunWorker(ReadItem, std::move(options));
 }
 

@@ -4,7 +4,7 @@ import { rcp } from '@kit.RemoteCommunicationKit';
 import { HuxerUIApplicationModule, HuxerUIHttpHost } from './HuxerUIApplicationModule';
 
 // These event values match the application library transport.
-enum HttpEvent { Headers, Body, Progress, Complete, Error }
+enum HttpEvent { Headers, Body, Progress, Complete, Error, ReadUpload }
 
 function requestHeaders(fields: string[][]): rcp.RequestHeaders {
   const headers: rcp.RequestHeaders = {};
@@ -42,6 +42,7 @@ class Request {
   private session: rcp.Session;
   private earlyHeaders: rcp.ResponseHeaders | undefined;
   private earlyStatus = 0;
+  private redirectTo: string | undefined;
   private terminal = false;
   private headersSent = false;
 
@@ -52,42 +53,75 @@ class Request {
     this.session = rcp.createSession();
   }
 
-  async start(method: rcp.HttpMethod, fields: string[][], body: ArrayBuffer, streaming: boolean): Promise<void> {
-    const request = new rcp.Request(this.address, method, requestHeaders(fields),
-      body.byteLength > 0 ? body : undefined);
+  async start(method: rcp.HttpMethod, fields: string[][], body: ArrayBuffer | undefined,
+    proxy: string, redirect: string): Promise<void> {
     const events: rcp.HttpEventsHandler = {
       onUploadProgress: (_total: number, sent: number) => {
         if (!this.terminal) {
           this.module.httpEvent(this.token, HttpEvent.Progress, sent);
         }
+      },
+      onStatusCodeReceive: (status: number) => {
+        this.earlyStatus = status;
+        this.publishEarlyHeaders(redirect);
+      },
+      onHeaderReceive: (headers: rcp.ResponseHeaders) => {
+        this.earlyHeaders = headers;
+        this.publishEarlyHeaders(redirect);
+      },
+      onDataReceive: (data: ArrayBuffer) => {
+        if (!this.terminal && !this.redirectTo && data.byteLength > 0) {
+          this.module.httpEvent(this.token, HttpEvent.Body, data);
+        }
       }
     };
-    if (streaming) {
-      // HarmonyOS 6 exposes the status code separately from the header fields while the body is still open.
-      events.onStatusCodeReceive = (status: number) => {
-        this.earlyStatus = status;
-        this.publishEarlyHeaders();
+    const route: rcp.ProxyConfiguration = proxy === 'system' || proxy === 'no-proxy' ? proxy : { url: proxy };
+    // Only an undefined body asks RCP to pull from the asynchronous input stream.
+    const read: rcp.GetDataCallback = (maximum: number) => {
+      return this.module.httpEvent(this.token, HttpEvent.ReadUpload, maximum) as Promise<ArrayBuffer>;
+    };
+    for (let count = 0; !this.terminal; ++count) {
+      const content: rcp.RequestContent | undefined = body === undefined ? read :
+        body.byteLength > 0 ? body : undefined;
+      const request = new rcp.Request(this.address, method, requestHeaders(fields), content);
+      request.configuration = {
+        proxy: route,
+        transfer: { autoRedirect: false },
+        tracing: { httpEventsHandler: events }
       };
-      events.onHeaderReceive = (headers: rcp.ResponseHeaders) => {
-        this.earlyHeaders = headers;
-        this.publishEarlyHeaders();
-      };
-      events.onDataReceive = (data: ArrayBuffer) => this.receiveBody(data);
+      const response = await this.session.fetch(request);
+      if (this.terminal) return;
+      if (!this.headersSent && !this.redirectTo) {
+        this.earlyStatus = response.statusCode;
+        this.earlyHeaders = response.headers;
+        this.publishEarlyHeaders(redirect);
+      }
+      if (!this.redirectTo) {
+        this.module.httpEvent(this.token, HttpEvent.Complete);
+        return;
+      }
+      const next = new url.URL(this.redirectTo, this.address);
+      const sameOrigin = new url.URL(this.address).origin === next.origin;
+      if (count >= 20 || (next.protocol !== 'https:' && next.protocol !== 'http:') ||
+        (!sameOrigin && redirect === 'same-origin')) {
+        throw new Error('HuxerUI HTTP redirect rejected');
+      }
+      if (!sameOrigin) {
+        const credentials = ['authorization', 'proxy-authorization', 'cookie'];
+        fields = fields.filter(field => !credentials.includes(field[0].toLowerCase()));
+      }
+      if (response.statusCode === 303 || ([301, 302].includes(response.statusCode) && method === 'POST')) {
+        method = method === 'HEAD' ? 'HEAD' : 'GET';
+        body = new ArrayBuffer(0);
+        fields = fields.filter(field => !['content-length', 'content-type', 'content-encoding', 'content-language',
+          'content-location', 'transfer-encoding'].includes(field[0].toLowerCase()));
+      } else if (body === undefined) {
+        this.module.httpEvent(this.token, HttpEvent.Error, -3);
+        return;
+      }
+      this.address = next.href;
+      this.redirectTo = undefined;
     }
-    request.configuration = { tracing: { httpEventsHandler: events } };
-    const response = await this.session.fetch(request);
-    if (this.terminal) {
-      return;
-    }
-    if (streaming && !this.headersSent) {
-      this.module.httpEvent(this.token, HttpEvent.Error, -3);
-      return;
-    }
-    this.sendHeaders(response.effectiveUrl?.href ?? this.address, response.statusCode, response.headers);
-    if (response.body) {
-      this.receiveBody(response.body);
-    }
-    this.module.httpEvent(this.token, HttpEvent.Complete);
   }
 
   abort(): void {
@@ -99,7 +133,7 @@ class Request {
     }
   }
 
-  private publishEarlyHeaders(): void {
+  private publishEarlyHeaders(redirect: string): void {
     const headers = this.earlyHeaders;
     if (this.terminal || this.headersSent || this.earlyStatus === 0 || !headers) {
       return;
@@ -110,24 +144,12 @@ class Request {
     if (status < 200) {
       return;
     }
-    if ([301, 302, 303, 307, 308].includes(status) && headers.location) {
-      this.address = new url.URL(headers.location, this.address).href;
+    if (redirect !== 'manual' && [301, 302, 303, 307, 308].includes(status) && headers.location) {
+      this.redirectTo = headers.location;
       return;
     }
-    this.sendHeaders(this.address, status, headers);
-  }
-
-  private receiveBody(data: ArrayBuffer): void {
-    if (!this.terminal && data.byteLength > 0) {
-      this.module.httpEvent(this.token, HttpEvent.Body, data);
-    }
-  }
-
-  private sendHeaders(address: string, status: number, headers: rcp.ResponseHeaders): void {
-    if (!this.headersSent && !this.terminal) {
-      this.headersSent = true;
-      this.module.httpEvent(this.token, HttpEvent.Headers, address, status, responseHeaders(headers));
-    }
+    this.headersSent = true;
+    this.module.httpEvent(this.token, HttpEvent.Headers, this.address, status, responseHeaders(headers));
   }
 }
 
@@ -139,12 +161,12 @@ export class HuxerUIHttp implements HuxerUIHttpHost {
     this.module = module;
   }
 
-  async start(token: string, address: string, method: string, fields: string[][], body: ArrayBuffer,
-    streaming: boolean): Promise<void> {
+  async start(token: string, address: string, method: string, fields: string[][], body: ArrayBuffer | undefined,
+    proxy: string, redirect: string): Promise<void> {
     try {
       const request = new Request(this.module, token, address);
       this.requests.set(token, request);
-      await request.start(method, fields, body, streaming);
+      await request.start(method, fields, body, proxy, redirect);
     } catch (error) {
       this.module.httpEvent(token, HttpEvent.Error, (error as BusinessError).code ?? -1);
     } finally {

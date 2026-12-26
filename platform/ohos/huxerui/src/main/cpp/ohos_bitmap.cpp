@@ -98,6 +98,15 @@ OhosPixelmap CreateOhosPixelmap(std::uint32_t width, std::uint32_t height) {
   return {pixelmap, &OH_PixelmapNative_Release};
 }
 
+OhosPixelmap CreateOhosPixelmap(const Bitmap& bitmap) {
+  auto pixelmap = CreateOhosPixelmap(bitmap.PixelWidth(), bitmap.PixelHeight());
+  const auto pixels = bitmap.Pixels();
+  Bytes buffer(pixels.begin(), pixels.end());
+  CheckImageResult(OH_PixelmapNative_WritePixels(pixelmap.get(), reinterpret_cast<std::uint8_t*>(buffer.data()),
+                                               buffer.size()), "HuxerUI could not write the OHOS pixel map");
+  return pixelmap;
+}
+
 Bytes EncodeOhosPixelmap(OH_PixelmapNative* pixelmap, ImageEncodeOptions settings, std::size_t limit) {
   const auto packer = CreateImageResource<OH_ImagePackerNative, OH_ImagePackerNative_Create,
       OH_ImagePackerNative_Release>("HuxerUI could not create the OHOS image encoder");
@@ -161,14 +170,11 @@ OhosPixelmap DecodeOhosPixelmap(const ImageAsset& asset) {
   return {pixelmap, &OH_PixelmapNative_Release};
 }
 
-Bitmap DecodeOhosBitmap(const ImageAsset& asset) {
-  // Image Source decodes RGBA8 to premultiplied pixels.
-  return CopyOhosPixelmap(DecodeOhosPixelmap(asset).get(), asset.Scale(), true);
-}
-
 Task<Bitmap> DecodeBitmap(ImageAsset image, std::uint16_t orientation) {
   return RunWorker([orientation](ImageAsset asset) {
-    return ApplyEncodedOrientation(DecodeOhosBitmap(asset), orientation);
+    // Release the decoded PixelMap before EXIF correction can allocate another full-size bitmap.
+    auto bitmap = CopyOhosPixelmap(DecodeOhosPixelmap(asset).get(), asset.Scale(), true);
+    return ApplyEncodedOrientation(std::move(bitmap), orientation);
   }, std::move(image));
 }
 
@@ -177,11 +183,7 @@ Task<Bytes> EncodeBitmap(Bitmap bitmap, ImageEncodeOptions options) {
     if (settings.format == ImageFormat::Jpeg) {
       source = FlattenBitmap(std::move(source), settings.jpeg_background);
     }
-    const auto pixelmap = CreateOhosPixelmap(source.PixelWidth(), source.PixelHeight());
-    const auto pixels = source.Pixels();
-    Bytes buffer(pixels.begin(), pixels.end());
-    CheckImageResult(OH_PixelmapNative_WritePixels(pixelmap.get(), reinterpret_cast<std::uint8_t*>(buffer.data()),
-                                                 buffer.size()), "HuxerUI could not write the OHOS pixel map");
+    const auto pixelmap = CreateOhosPixelmap(source);
     return EncodeOhosPixelmap(pixelmap.get(), settings, std::numeric_limits<std::size_t>::max());
   }, std::move(bitmap), options);
 }

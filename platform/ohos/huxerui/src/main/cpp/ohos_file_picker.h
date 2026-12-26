@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include <huxerui/file_drop.h>
+#include <huxerui/external_drop.h>
 
 #include "io/file_internal.h"
 
@@ -60,7 +60,7 @@ public:
   std::function<void()> OpenDirectory(bool writable, FilePickerOpenCompletion completion) override;
 
   void CompleteOpen(napi_value token, napi_value selections);
-  void CompleteSave(napi_value token, napi_value saved);
+  void CompleteSave(napi_value token, napi_value saved, napi_value selections);
   void ReleaseHost() noexcept;
 
 private:

@@ -77,6 +77,31 @@ TEST_CASE("Bitmap::Render preserves logical coordinates and transparent pixels a
   CHECK(scaled->Pixels()[8 * 4 + 3] == std::byte{0});
 }
 
+TEST_CASE("Bitmap::Render preserves source regions and alpha when reusing raster images") {
+  const auto image = ImageAsset::FromEncoded(MakeTestPng(2, 2, {255, 0, 0, 128}));
+  const auto bitmap = Bitmap::FromRgba8(2, 1, {
+      std::byte{0}, std::byte{255}, std::byte{0}, std::byte{255},
+      std::byte{0}, std::byte{0}, std::byte{96}, std::byte{128},
+  }, 2.0F);
+  const auto result = Bitmap::Render({16, 4}, [&](PaintContext& paint, Size) {
+    paint.DrawImage(image, {0, 0, 4, 4}, ImageSampling::Linear, 0.5F);
+    paint.DrawImageRect(bitmap, {0.5F, 0, 0.5F, 0.5F}, {4, 0, 4, 4}, ImageSampling::Nearest);
+    paint.DrawImage(image, {8, 0, 4, 4});
+    paint.DrawImageRect(bitmap, {0, 0, 0.5F, 0.5F}, {12, 0, 4, 4}, ImageSampling::Nearest);
+  });
+  REQUIRE(result.Succeeded());
+  const auto pixels = result->Pixels();
+  const auto channel = [&](int x, int c) { return std::to_integer<int>(pixels[(2 * 16 + x) * 4 + c]); };
+  CHECK(channel(2, 0) >= 253);
+  CHECK(channel(2, 3) == Catch::Approx(64).margin(1));
+  CHECK(channel(6, 2) == Catch::Approx(96).margin(2));
+  CHECK(channel(6, 3) == Catch::Approx(128).margin(1));
+  CHECK(channel(10, 0) >= 253);
+  CHECK(channel(10, 3) == Catch::Approx(128).margin(1));
+  CHECK(channel(14, 1) == 255);
+  CHECK(channel(14, 3) == 255);
+}
+
 TEST_CASE("Outer shadows meet the original silhouette without filling it or adding a light fringe") {
   const float blur = GENERATE(0.0F, 9.0F);
   const Rect box{16, 12, 48, 24};
