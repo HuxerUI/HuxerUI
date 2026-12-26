@@ -41,6 +41,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -2010,45 +2011,35 @@ public:
   }
 
   void ScheduleFrame(double deadline, bool pace_to_vsync = false) {
+    if (render_message_posted_ || vsync_requested_ || window_ == nullptr) {
+      return;
+    }
     const double now = Now();
-    const double delay_seconds = std::max(0.0, deadline - now);
-    if (delay_seconds <= 0.0) {
-      CancelFrameTimer();
-      if (render_message_posted_) {
-        return;
-      }
-      const bool can_pace = registered_runtime_ != nullptr && window_ != nullptr;
-      const bool recent_commit =
-          can_pace && last_frame_commit_time_.has_value() &&
-          (now - *last_frame_commit_time_) < (registered_runtime_->VsyncPacer().RefreshIntervalSeconds() * 0.5);
-      if (can_pace && (pace_to_vsync || vsync_requested_ || recent_commit)) {
-        if (!vsync_requested_) {
-          const WPARAM token = ++vsync_generation_;
-          vsync_requested_ = true;
-          registered_runtime_->VsyncPacer().Request(window_, token, last_frame_commit_time_);
-        }
-        return;
-      }
-      if (window_ != nullptr) {
-        render_message_posted_ = PostMessageW(window_, kRenderMessage, 0, 0) != FALSE;
-      }
-      return;
-    }
-
-    if (render_message_posted_ || vsync_requested_) {
-      return;
-    }
-    if (timer_armed_ && timer_deadline_.has_value() && *timer_deadline_ <= deadline) {
+    if (deadline > now && timer_deadline_ && *timer_deadline_ <= deadline) {
       return;
     }
     CancelFrameTimer();
-    const double milliseconds = std::ceil(delay_seconds * 1000.0);
-    const double bounded = std::clamp(milliseconds, 1.0, static_cast<double>(std::numeric_limits<UINT>::max()));
-    timer_armed_ = SetTimer(window_, kFrameTimer, static_cast<UINT>(bounded), nullptr) != 0;
-    if (timer_armed_) {
-      timer_deadline_ = deadline;
-    } else if (!render_message_posted_) {
-      render_message_posted_ = PostMessageW(window_, kRenderMessage, 0, 0) != FALSE;
+    if (deadline > now) {
+      const double milliseconds = std::ceil((deadline - now) * 1000.0);
+      const double bounded = std::clamp(milliseconds, 1.0, static_cast<double>(std::numeric_limits<UINT>::max()));
+      timer_armed_ = SetTimer(window_, kFrameTimer, static_cast<UINT>(bounded), nullptr) != 0;
+      if (timer_armed_) {
+        timer_deadline_ = deadline;
+        return;
+      }
+    }
+
+    auto* pacer = registered_runtime_ ? &registered_runtime_->VsyncPacer() : nullptr;
+    const bool pace = pacer && last_frame_commit_time_ &&
+                      (pace_to_vsync || now - *last_frame_commit_time_ < pacer->RefreshIntervalSeconds() * 0.5);
+    if (!pace && PostMessageW(window_, kRenderMessage, 0, 0)) {
+      render_message_posted_ = true;
+      return;
+    }
+    // The pacer retains the wakeup if the window's message queue is temporarily full.
+    if (pacer) {
+      vsync_requested_ = true;
+      pacer->Request(window_, ++vsync_generation_, last_frame_commit_time_);
     }
   }
 
@@ -2291,24 +2282,14 @@ private:
     WINDOWPLACEMENT placement;
   };
 
-  void UpdateApplicationLifecycleState(ApplicationLifecycleState lifecycle_state) {
-    if (IsInitialized()) {
-      if (lifecycle_state != ApplicationLifecycleState::Background) {
-        UpdateSystemThemeBrightness(QuerySystemThemeBrightness());
-      }
-      switch (lifecycle_state) {
-      case ApplicationLifecycleState::Active:
-        UiWindow::UpdateWindowLifecycleState(WindowLifecycleState::Active);
-        break;
-      case ApplicationLifecycleState::Inactive:
-        UiWindow::UpdateWindowLifecycleState(WindowLifecycleState::Inactive);
-        break;
-      case ApplicationLifecycleState::Background:
-        UiWindow::UpdateWindowLifecycleState(WindowLifecycleState::Background);
-        break;
-      }
-      static_cast<WindowsRuntime&>(ApplicationRuntime()).UpdateLifecycleState();
+  void SyncWindowLifecycle(bool active) {
+    if (!IsWindowVisible(window_) || IsIconic(window_)) {
+      UiWindow::UpdateWindowLifecycleState(WindowLifecycleState::Background);
+    } else {
+      UpdateSystemThemeBrightness(QuerySystemThemeBrightness());
+      UiWindow::UpdateWindowLifecycleState(active ? WindowLifecycleState::Active : WindowLifecycleState::Inactive);
     }
+    static_cast<WindowsRuntime&>(ApplicationRuntime()).UpdateLifecycleState();
   }
 
   void CreateApplicationWindow(Runtime& application, ViewFactory content, const WindowOptions& options) {
@@ -2551,6 +2532,15 @@ private:
     if (std::abs(target.width - current.width) > 0.5F || std::abs(target.height - current.height) > 0.5F) {
       HUXERUI_DISCARD(SetWindowClientSize(target));
     }
+  }
+
+  void ResumeFrameScheduling() {
+    if (!window_) return;
+    CancelVsyncRequest();
+    last_frame_commit_time_.reset();
+    RequestFrameAt(Now());
+    // Request a repaint even with empty damage. MarkPaintPending would make WM_PAINT reuse the previous frame.
+    HUXERUI_DISCARD(InvalidateRect(window_, nullptr, FALSE));
   }
 
   void FlushDeferredFrame() {
@@ -3177,12 +3167,20 @@ private:
         direct_manipulation_.CancelActiveGesture();
       }
 #endif
-      UpdateApplicationLifecycleState(
-          IsIconic(window)                 ? ApplicationLifecycleState::Background
-          : LOWORD(w_param) == WA_INACTIVE ? ApplicationLifecycleState::Inactive
-                                           : ApplicationLifecycleState::Active
-      );
+      SyncWindowLifecycle(LOWORD(w_param) != WA_INACTIVE);
+      if (LOWORD(w_param) != WA_INACTIVE && !IsIconic(window) && IsWindowVisible(window) &&
+          (vsync_requested_ || frame_coordinator_.PaintPending())) {
+        ResumeFrameScheduling();
+      }
       break;
+    case WM_WINDOWPOSCHANGED: {
+      const UINT flags = reinterpret_cast<const WINDOWPOS*>(l_param)->flags;
+      if (flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)) {
+        SyncWindowLifecycle(GetActiveWindow() == window);
+        if ((flags & SWP_SHOWWINDOW) && !IsIconic(window)) ResumeFrameScheduling();
+      }
+      break;
+    }
     case WM_SIZE:
       capture_revision_ = 0;
       renderer_.Resize(window_, dpi_);
@@ -3200,17 +3198,19 @@ private:
       }
       UpdateWindowMinimized(w_param == SIZE_MINIMIZED);
       UpdateWindowMaximized(w_param == SIZE_MAXIMIZED && !windowed_placement_.has_value());
+      SyncWindowLifecycle(GetActiveWindow() == window);
       if (w_param == SIZE_MINIMIZED) {
-        UpdateApplicationLifecycleState(ApplicationLifecycleState::Background);
+        resume_after_minimize_ = true;
         return 0;
       }
-      UpdateApplicationLifecycleState(
-          GetActiveWindow() == window ? ApplicationLifecycleState::Active : ApplicationLifecycleState::Inactive
-      );
       UpdateRuntimeViewport();
       SyncWindowPosition();
       SyncWindowDisplay();
-      RequestFrameAt(Now());
+      if (std::exchange(resume_after_minimize_, false)) {
+        ResumeFrameScheduling();
+      } else {
+        RequestFrameAt(Now());
+      }
       return 0;
     case WM_MOVE:
       if (IsInitialized()) {
@@ -3257,8 +3257,9 @@ private:
       UiWindow::UpdateResourceConfiguration(Configuration());
       return 0;
     case WM_DISPLAYCHANGE:
+      capture_revision_ = 0;
       renderer_.ResetDeviceResources();
-      RequestFrameAt(Now());
+      ResumeFrameScheduling();
       return 0;
     case WM_GETOBJECT:
       if (static_cast<LONG>(l_param) == UiaRootObjectId) {
@@ -3474,6 +3475,7 @@ private:
   std::optional<Size> minimum_size_;
   std::optional<Size> maximum_size_;
   bool first_nc_calc_ = true;
+  bool resume_after_minimize_ = false;
   bool render_message_posted_ = false;
   bool vsync_requested_ = false;
   WPARAM vsync_generation_ = 0;

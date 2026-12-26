@@ -233,12 +233,10 @@ void Win32VsyncPacer::RunLoop() {
       if (!pending_windows_.empty()) {
         last_tick_time_ = now;
         has_last_tick_ = true;
-        for (const PendingRequest& entry : pending_windows_) {
-          if (entry.window != nullptr) {
-            HUXERUI_DISCARD(backend_.post_vsync_message(entry.window, vsync_message_, entry.token));
-          }
-        }
-        pending_windows_.clear();
+        // A window coalesces requests until delivery. Retry failed posts on the next paced tick.
+        std::erase_if(pending_windows_, [&](const PendingRequest& entry) {
+          return backend_.post_vsync_message(entry.window, vsync_message_, entry.token);
+        });
       }
     }
   }
