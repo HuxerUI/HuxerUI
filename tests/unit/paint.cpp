@@ -275,6 +275,38 @@ TEST_CASE("OHOS inline objects can exceed a paragraph's minimum line height") {
   CHECK(object->y + object->height <= layout.Metrics().size.height + 0.5F);
 }
 
+TEST_CASE("OHOS large path fills preserve changing holes, brush bounds and the parent clip") {
+  for (const float hole : {48.0F, 112.0F}) {
+    const auto image = Bitmap::Render({208, 144}, [hole](PaintContext& paint, Size) {
+      paint.PushTransform({.translate_x = 8});
+      paint.PushClip({16, 0, 160, 136});
+      Path path;
+      path.MoveTo({0, 0}).LineTo({192, 0}).LineTo({192, 112}).LineTo({0, 112}).Close();
+      path.MoveTo({hole, 24}).LineTo({hole + 32, 24}).LineTo({hole + 32, 88}).LineTo({hole, 88}).Close();
+      const LinearGradient gradient{
+          .start = {0, 0},
+          .end = {1, 0},
+          .stops = {{0, Color::Black()}, {1, Color::White()}},
+      };
+      paint.FillPath(path, gradient, {32, 0, 128, 112}, PathFillRule::EvenOdd);
+      paint.DrawRect({0, 120, 192, 8}, Color::White());
+      paint.PopClip();
+      paint.PopTransform();
+    });
+    REQUIRE(image.Succeeded());
+    const auto channel = [&](int x, int y, int c) {
+      return std::to_integer<int>(image->Pixels()[(y * image->PixelWidth() + x) * 4 + c]);
+    };
+    CHECK(channel(72, 56, 3) == (hole == 48 ? 0 : 255));
+    CHECK(channel(136, 56, 3) == (hole == 112 ? 0 : 255));
+    CHECK(channel(40, 56, 0) < 4);
+    CHECK(channel(168, 56, 0) > 251);
+    CHECK(channel(20, 56, 3) == 0);
+    CHECK(channel(20, 124, 3) == 0);
+    CHECK(channel(104, 124, 3) == 255);
+  }
+}
+
 TEST_CASE("OHOS backdrop replay samples outside the output clip and includes intervening paint") {
   const auto image = Bitmap::Render({96, 48}, 2.0F, [](PaintContext& paint, Size) {
     paint.DrawRect(paint.Bounds(), Color::Black());

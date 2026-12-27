@@ -449,10 +449,20 @@ private:
 
   void Draw(const FillPathCommand& command) {
     const auto path = MakePath(command.path, command.fill_rule);
-    Fill(ResolvePaintSource(command.brush, command.brush_bounds), [&] {
-      OH_Drawing_CanvasDrawPath(canvas_, path.get());
-    });
+    const auto source = ResolvePaintSource(command.brush, command.brush_bounds);
+    const Rect bounds = command.path.Bounds();
+    // RenderService can retain a separate mask for every animated outline. Keep icon-sized paths
+    // on the direct drawing path and use an antialiased clip for larger fills.
+    constexpr float direct_fill_area = 64.0F * 64.0F;
+    if (bounds.width * bounds.height <= direct_fill_area) {
+      Fill(source, [&] { OH_Drawing_CanvasDrawPath(canvas_, path.get()); });
+      return;
+    }
+    const CanvasState state(canvas_);
+    OH_Drawing_CanvasClipPath(canvas_, path.get(), INTERSECT, true);
+    Fill(source, [&] { OH_Drawing_CanvasDrawBackground(canvas_, brush_.get()); });
   }
+
   void Draw(const StrokePathCommand& command) {
     const auto path = MakePath(command.path);
     Stroke(ResolvePaintSource(command.brush, command.brush_bounds), command.style, [&] {
