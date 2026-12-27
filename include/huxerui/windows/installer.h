@@ -145,6 +145,13 @@ struct InstallerStatus {
   std::optional<InstallerFailure> failure;
   /// Restart requirement reported by the completed apply operation.
   InstallerRestart restart = InstallerRestart::None;
+  /// Burn found an interrupted operation or an incomplete registration before detection.
+  bool recovering = false;
+  /// One-based automatic retry while Windows Installer is busy, or zero outside a retry wait.
+  std::uint32_t busy_retry = 0;
+  /// Bundle and last forward package log paths when logging is enabled.
+  std::filesystem::path bundle_log;
+  std::filesystem::path package_log;
 };
 
 /// Controls the root-owned Windows installation session used by a custom HuxerUI bootstrapper interface.
@@ -198,6 +205,9 @@ public:
 
   /// Requests cooperative cancellation and rollback of an active operation.
   void Cancel() const;
+
+  /// Reveals the bundle log in Explorer if available. Returns false if the file cannot be selected.
+  bool RevealLog() const;
 
   /// Answers the currently identified prompt. Stale prompt identities are ignored.
   /// For a restart prompt, Yes requests a restart and No defers it. Both choices close the installer.

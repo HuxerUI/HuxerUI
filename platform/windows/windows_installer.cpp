@@ -4,6 +4,7 @@
 #include <objbase.h>
 #include <msxml.h>
 #include <shobjidl.h>
+#include <shlobj.h>
 #include <tlhelp32.h>
 #include <wrl/client.h>
 
@@ -35,6 +36,7 @@
 #include <huxerui/state.h>
 #include <huxerui/windows/installer.h>
 
+#include "windows_installer_recovery.h"
 #include "win32_application_runner.h"
 
 namespace huxerui::detail {
@@ -85,12 +87,8 @@ DWORD InstallerExitCode(HRESULT result, BOOTSTRAPPER_APPLY_RESTART restart = BOO
   return static_cast<DWORD>(result);
 }
 
-bool IsInstallerBusy(DWORD code) {
-  return code == ERROR_INSTALL_ALREADY_RUNNING ||
-         code == static_cast<DWORD>(HRESULT_FROM_WIN32(ERROR_INSTALL_ALREADY_RUNNING));
-}
-
-std::optional<std::filesystem::path> ChooseInstallerDestination(HWND owner, const std::filesystem::path& initial) {
+std::optional<std::filesystem::path> ChooseInstallerPath(HWND owner, const std::filesystem::path& initial,
+                                                        bool folder) {
   ComPtr<IFileOpenDialog> dialog;
   HRESULT result = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
   if (FAILED(result)) {
@@ -100,13 +98,18 @@ std::optional<std::filesystem::path> ChooseInstallerDestination(HWND owner, cons
   FILEOPENDIALOGOPTIONS options = 0;
   result = dialog->GetOptions(&options);
   if (SUCCEEDED(result)) {
-    result = dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    result = dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
+                                (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
   }
   if (FAILED(result)) {
     throw std::runtime_error("HuxerUI Windows installer could not configure the destination picker: " +
                              ErrorMessage(result));
   }
-  if (!initial.empty()) {
+  if (!folder) {
+    if (!initial.empty() && FAILED(dialog->SetFileName(initial.filename().c_str()))) {
+      return std::nullopt;
+    }
+  } else if (!initial.empty()) {
     ComPtr<IShellItem> initial_folder;
     if (SUCCEEDED(SHCreateItemFromParsingName(initial.c_str(), nullptr, IID_PPV_ARGS(&initial_folder)))) {
       dialog->SetFolder(initial_folder.Get());
@@ -572,6 +575,14 @@ public:
     command_action_ = command.action;
     command_display_ = command.display;
     command_relation_ = command.relationType;
+    status_.recovering = command.resumeType == BOOTSTRAPPER_RESUME_TYPE_INTERRUPTED ||
+                         command.resumeType == BOOTSTRAPPER_RESUME_TYPE_INVALID ||
+                         command.resumeType == BOOTSTRAPPER_RESUME_TYPE_SUSPEND ||
+                         command.resumeType == BOOTSTRAPPER_RESUME_TYPE_REBOOT;
+  }
+
+  bool CanChooseSource() const {
+    return command_display_ == BOOTSTRAPPER_DISPLAY_FULL && command_relation_ == BOOTSTRAPPER_RELATION_NONE;
   }
 
   bool CommandPreemptsInteraction() const {
@@ -615,7 +626,8 @@ public:
     // Written once before package detection starts and read-only afterwards.
     bundle_registered_ = registration_type != BOOTSTRAPPER_REGISTRATION_TYPE_NONE;
     related_version_comparison_.reset();
-    Mutate([](windows::InstallerStatus& status) {
+    Mutate([registration_type](windows::InstallerStatus& status) {
+      status.recovering |= registration_type == BOOTSTRAPPER_REGISTRATION_TYPE_INPROGRESS;
       status.phase = windows::InstallerPhase::Detecting;
       status.product = windows::InstallerProductState::Unknown;
       status.failure.reset();
@@ -694,14 +706,84 @@ public:
     });
   }
 
-  void PackageStarted(const wchar_t* package) {
-    Mutate([name = WideToUtf8(package)](windows::InstallerStatus& status) { status.current_package = name; });
+  std::filesystem::path BundleLog() const {
+    std::lock_guard lock(mutex_);
+    return status_.bundle_log;
+  }
+
+  void SetBundleLog(std::filesystem::path path) {
+    status_.bundle_log = std::move(path);
+  }
+
+  void PackageStarted(const wchar_t* package, bool forward, std::filesystem::path log) {
+    Mutate([&](windows::InstallerStatus& status) {
+      status.current_package = WideToUtf8(package);
+      forward_ = forward;
+      if (forward) {
+        status.package_log = std::move(log);
+      }
+    });
+  }
+
+  bool WaitForInstaller(HRESULT result, BOOTSTRAPPER_APPLY_RESTART restart) {
+    std::unique_lock lock(mutex_);
+    const auto delay = InstallerRetryDelay(static_cast<DWORD>(result), retries_, forward_,
+                                           restart != BOOTSTRAPPER_APPLY_RESTART_NONE,
+                                           command_display_ == BOOTSTRAPPER_DISPLAY_EMBEDDED);
+    if (delay.count() == 0 || cancel_requested_ || ui_closed_) {
+      return false;
+    }
+    status_.busy_retry = ++retries_;
+    SchedulePublishLocked();
+    const bool stopped = prompt_condition_.wait_for(lock, delay, [this] { return cancel_requested_ || ui_closed_; });
+    status_.busy_retry = 0;
+    SchedulePublishLocked();
+    return !stopped;
+  }
+
+  std::optional<std::filesystem::path> ChooseSource(std::filesystem::path suggested) {
+    std::unique_lock lock(mutex_);
+    if (!dispatcher_ || !window_ || ui_closed_ || cancel_requested_ || status_.prompt || choosing_source_) {
+      return std::nullopt;
+    }
+    choosing_source_ = true;
+    dispatcher_([weak = weak_from_this(), suggested = std::move(suggested)] {
+      const auto session = weak.lock();
+      if (!session) {
+        return;
+      }
+      HWND owner = nullptr;
+      {
+        std::lock_guard guard(session->mutex_);
+        if (session->ui_closed_ || session->cancel_requested_) {
+          return;
+        }
+        owner = session->window_;
+      }
+      std::optional<std::filesystem::path> selected;
+      try {
+        selected = ChooseInstallerPath(owner, suggested, false);
+      } catch (const std::exception&) {
+        // Dismissing an unavailable picker must also release the cache callback.
+      }
+      std::lock_guard guard(session->mutex_);
+      session->source_ = std::move(selected);
+      session->choosing_source_ = false;
+      session->prompt_condition_.notify_all();
+    });
+    prompt_condition_.wait(lock, [this] { return !choosing_source_ || cancel_requested_ || ui_closed_; });
+    return cancel_requested_ || ui_closed_ ? std::nullopt : std::move(source_);
   }
 
   void ApplyComplete(HRESULT result, BOOTSTRAPPER_APPLY_RESTART restart, bool allow_restart_prompt) {
-    const DWORD exit_code = InstallerExitCode(result, restart);
+    DWORD exit_code = 0;
     {
       std::lock_guard lock(mutex_);
+      // Declining a package retry leaves the original busy HRESULT in Burn.
+      if (cancel_requested_ && IsInstallerBusy(static_cast<DWORD>(result))) {
+        result = HRESULT_FROM_WIN32(ERROR_INSTALL_USEREXIT);
+      }
+      exit_code = InstallerExitCode(result, restart);
       status_.prompt.reset();
       status_.current_package.clear();
       status_.restart = restart == BOOTSTRAPPER_APPLY_RESTART_NONE ? windows::InstallerRestart::None
@@ -1053,6 +1135,10 @@ private:
   std::optional<windows::InstallerPromptChoice> prompt_response_;
   std::uint64_t next_prompt_id_ = 1;
   bool publish_scheduled_ = false;
+  bool forward_ = false;
+  std::uint32_t retries_ = 0;
+  bool choosing_source_ = false;
+  std::optional<std::filesystem::path> source_;
   bool cancel_requested_ = false;
   bool ui_closed_ = false;
   // Set by the first delivered engine quit so terminal paths racing with the UI exit cannot
@@ -1084,6 +1170,7 @@ public:
         }
         session_->Attach(*this, std::move(roots), EngineVariableString(L"HuxerUIApplications"),
                          EngineVariableString(L"HuxerUIAppClosePolicy"));
+        session_->SetBundleLog(EngineVariableString(L"WixBundleLog"));
         session_->SetBundleVersion(WideToUtf8(EngineVariableString(L"WixBundleVersion").c_str()));
       } catch (const std::system_error& error) {
         return HRESULT_FROM_WIN32(error.code().value());
@@ -1163,9 +1250,46 @@ public:
 
   STDMETHODIMP OnExecutePackageBegin(const wchar_t* package, BOOL execute, BOOTSTRAPPER_ACTION_STATE action,
                                       INSTALLUILEVEL ui_level, BOOL disable_external_ui, BOOL* cancel) override {
-    session_->PackageStarted(package);
+    const auto log = package && execute ? EngineVariableString((std::wstring(L"WixBundleLog_") + package).c_str())
+                                        : std::wstring{};
+    session_->PackageStarted(package, execute != FALSE, log);
     return CBootstrapperApplicationBase::OnExecutePackageBegin(package, execute, action, ui_level, disable_external_ui,
                                                                cancel);
+  }
+
+  STDMETHODIMP OnExecutePackageComplete(const wchar_t* package, HRESULT result, BOOTSTRAPPER_APPLY_RESTART restart,
+                                         BOOTSTRAPPER_EXECUTEPACKAGECOMPLETE_ACTION recommendation,
+                                         BOOTSTRAPPER_EXECUTEPACKAGECOMPLETE_ACTION* action) override {
+    const HRESULT hr = CBootstrapperApplicationBase::OnExecutePackageComplete(package, result, restart,
+                                                                              recommendation, action);
+    if (SUCCEEDED(hr) && IsInstallerBusy(static_cast<DWORD>(result))) {
+      *action = session_->WaitForInstaller(result, restart) ? BOOTSTRAPPER_EXECUTEPACKAGECOMPLETE_ACTION_RETRY
+                                                            : BOOTSTRAPPER_EXECUTEPACKAGECOMPLETE_ACTION_NONE;
+    }
+    return hr;
+  }
+
+  STDMETHODIMP OnCacheAcquireResolving(const wchar_t* package, const wchar_t* payload, const wchar_t** paths,
+                                       DWORD count, BOOL found, DWORD index, const wchar_t* url,
+                                       const wchar_t* container, BOOTSTRAPPER_CACHE_RESOLVE_OPERATION recommendation,
+                                       DWORD* chosen, BOOTSTRAPPER_CACHE_RESOLVE_OPERATION* action,
+                                       BOOL* cancel) override {
+    const HRESULT hr = CBootstrapperApplicationBase::OnCacheAcquireResolving(
+        package, payload, paths, count, found, index, url, container, recommendation, chosen, action, cancel);
+    if (FAILED(hr) || *cancel || *action != BOOTSTRAPPER_CACHE_RESOLVE_NONE ||
+        !session_->CanChooseSource()) {
+      return hr;
+    }
+    const auto path = session_->ChooseSource(paths && index < count && paths[index] ? paths[index] : L"");
+    if (!path) {
+      *cancel = TRUE;
+      return S_OK;
+    }
+    const HRESULT source = m_pEngine->SetLocalSource(package, payload, path->c_str());
+    if (SUCCEEDED(source)) {
+      *action = BOOTSTRAPPER_CACHE_RESOLVE_RETRY;
+    }
+    return source;
   }
 
   STDMETHODIMP OnError(BOOTSTRAPPER_ERROR_TYPE type, const wchar_t* package, DWORD code, const wchar_t* message,
@@ -1386,7 +1510,7 @@ WindowsInstallerSession::ChooseDestination(const std::filesystem::path& initial)
   if (window == nullptr) {
     throw std::logic_error("HuxerUI Windows installer destination picker requires an attached window");
   }
-  return ChooseInstallerDestination(window, initial);
+  return ChooseInstallerPath(window, initial, true);
 }
 
 Task<std::optional<std::filesystem::path>>
@@ -1576,6 +1700,21 @@ void InstallerHandle::Uninstall() const {
 
 void InstallerHandle::Cancel() const {
   session_->Cancel();
+}
+
+bool InstallerHandle::RevealLog() const {
+  const auto path = session_->BundleLog();
+  if (!path.is_absolute()) {
+    return false;
+  }
+  PIDLIST_ABSOLUTE item = nullptr;
+  const HRESULT result = SHParseDisplayName(path.c_str(), nullptr, &item, 0, nullptr);
+  if (FAILED(result) || !item) {
+    return false;
+  }
+  const HRESULT opened = SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+  ILFree(item);
+  return SUCCEEDED(opened);
 }
 
 void InstallerHandle::Respond(std::uint64_t prompt_id, InstallerPromptChoice choice) const {

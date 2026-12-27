@@ -298,6 +298,10 @@ The generated installer uses [Huxer Design](themes-and-presentation.md) by defau
 
 For mcpp, `huxerui package windows` builds the installer from `platform/windows/package/mcpp.toml.in` using the application's resolved HuxerUI dependency. Projects without that template keep the standard WiX interface. Use `mcpp pack --pkg-format msi` to build only the application MSI.
 
+If Windows Installer reports error 1618, the bootstrapper retries the forward package after 1, 2, 4, 8 and 15 seconds, sharing this budget across the operation. Cancel interrupts the wait. If the conflict persists, let the other installation finish or restart Windows before running setup again.
+On relaunch, setup detects the installed product again. When Burn reports a previous interruption or incomplete registration, review the detected state before continuing. Use Repair if this version is already installed.
+If Burn cannot resolve a source, interactive setup lets you locate the original file. Burn still verifies it. On failure, Show log selects the bundle log in Explorer and Copy details copies the error and log paths. Review paths and messages before sharing them.
+
 Before installing an upgrade, repairing or removing an application, the generated setup checks for running copies of the installed executable. Save your work and exit the application, or choose **Close apps** to request a normal exit. Setup continues when the listed processes exit. If an application does not exit within five seconds, setup offers a separate **Force close** confirmation. If Windows blocks the close request, exit the application manually. Forced closure can discard unsaved work. Canceling at either prompt leaves the installed version in place.
 
 To include a background helper, edit the existing variables in `platform/windows/package/Bundle.wxs.in`. Keep the application's main executable first and separate helper paths with semicolons. Only include executables that the application owns.

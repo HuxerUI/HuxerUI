@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <iterator>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -169,6 +170,9 @@ View InstallerContent() {
   const TaskScope tasks = UseTaskScope();
   const ThemeSpec& theme = UseTheme();
   const InstallerStatus status = installer.Status();
+  const auto clipboard = UseApplication().Clipboard();
+  auto copied = UseState(false);
+  auto diagnostic_error = UseState(false);
   auto destination = UseState<std::optional<TextEditingValue>>(std::nullopt);
   auto desktop_shortcut = UseState<std::optional<bool>>(std::nullopt);
   StringVariant eyebrow;
@@ -180,6 +184,9 @@ View InstallerContent() {
   bool is_error_stage = false;
 
   const bool restart_prompt = status.prompt && status.prompt->kind == InstallerPromptKind::Restart;
+  if (status.phase == InstallerPhase::Ready && status.recovering) {
+    details.push_back(Text(installer_strings::recovered).With(Foreground(theme.colors.primary)));
+  }
   if (status.prompt && !restart_prompt) {
     eyebrow = installer_strings::action_required;
     heading = installer_strings::setup_needs_attention;
@@ -314,6 +321,12 @@ View InstallerContent() {
       eyebrow = installer_strings::removing;
       heading = installer_strings::uninstalling_product;
     }
+    if (status.busy_retry && status.phase == InstallerPhase::Applying) {
+      details.push_back(Row {
+        Text(installer_strings::retry_busy),
+        Text(std::to_string(status.busy_retry)),
+      }.With(Spacing(6.0F)));
+    }
     StringVariant progress_message = status.current_package.empty()
                                          ? StringVariant(installer_strings::operation_may_take_a_moment)
                                          : StringVariant(status.current_package);
@@ -356,7 +369,33 @@ View InstallerContent() {
     const bool busy = status.failure->code == 1618 || status.failure->code == 0x80070652U;
     StringVariant message = busy ? StringVariant(installer_strings::installer_busy)
                                  : StringVariant(status.failure->message);
-    details.push_back(Text(std::move(message)).With(Foreground(theme.colors.error)));
+    const auto code = std::format("0x{:08X}", status.failure->code);
+    details.push_back(Text(code).With(Foreground(theme.colors.error)));
+    details.push_back(ScrollView {
+      Text(std::move(message)).With(Foreground(theme.colors.error)),
+    }.With(Grow()));
+    if (diagnostic_error) {
+      details.push_back(Text(installer_strings::diagnostics_failed));
+    }
+    if (!status.bundle_log.empty()) {
+      leading_actions.push_back(SecondaryAction(
+          Button(installer_strings::show_log).OnClick([installer, diagnostic_error] {
+            diagnostic_error = !installer.RevealLog();
+          }), theme
+      ));
+    }
+    if (clipboard) {
+      leading_actions.push_back(SecondaryAction(
+          Button(copied ? installer_strings::copied : installer_strings::copy_details)
+              .OnClick([clipboard, copied, diagnostic_error, code, status] {
+                const bool ok = clipboard->WriteText(code + "\n" + status.failure->message + "\n" +
+                                                     InstallPathText(status.bundle_log) + "\n" +
+                                                     InstallPathText(status.package_log));
+                copied = ok;
+                diagnostic_error = !ok;
+              }), theme
+      ));
+    }
     actions.push_back(
         Button(installer_strings::close).OnClick([window] { window.Close(); }).With(Frame{.min_width = 104.0F})
     );
@@ -379,7 +418,7 @@ View InstallerContent() {
       InstallerHeader(std::move(eyebrow), is_error_stage, theme),
       Divider(),
       Column(std::move(panel)).With(
-          Spacing(14.0F),
+          Spacing(status.recovering ? 7.0F : 14.0F),
           MainAlign(MainAxisAlignment::Start),
           CrossAlign(CrossAxisAlignment::Stretch),
           Grow()
