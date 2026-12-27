@@ -29,7 +29,16 @@ TEST_CASE("HuxerUICliCreatesWindowsPlatformShell") {
     REQUIRE(std::filesystem::is_regular_file(catalog));
     const std::string strings = Read(catalog);
     REQUIRE(strings.find("force_close_warning = ") != std::string::npos);
+    REQUIRE(strings.find("launch_app = ") != std::string::npos);
+    REQUIRE(strings.find("free_space = ") != std::string::npos);
+    REQUIRE(strings.find("approving = ") != std::string::npos);
     REQUIRE(strings.find("installer_busy = ") != std::string::npos);
+    REQUIRE(strings.find("retry_busy = ") != std::string::npos);
+    REQUIRE(strings.find("recovered = ") != std::string::npos);
+    REQUIRE(strings.find("copy_details = ") != std::string::npos);
+    REQUIRE(strings.find("installing_files = ") != std::string::npos);
+    REQUIRE(strings.find("waiting_for_result = ") != std::string::npos);
+    REQUIRE(strings.find("waiting_for_apps = ") != std::string::npos);
   }
   const std::string installer_app = Read(project / "platform/windows/package/src/app.cpp");
   REQUIRE(installer_app.find("HuxerTheme") != std::string::npos);

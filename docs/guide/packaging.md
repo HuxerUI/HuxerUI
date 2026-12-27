@@ -296,7 +296,14 @@ Windows shells include an editable HuxerUI installer under `platform/windows/pac
 
 The generated installer uses [Huxer Design](themes-and-presentation.md) by default. To change its theme independently of your app, edit `InstallerPage()` in `platform/windows/package/src/app.cpp`.
 
+Setup shows the installed and target versions when available. The bundle manifest supplies an estimated installed size. Local fixed drives also show available space. These figures are advisory because upgrades, caching and rollback change peak space requirements. Taskbar progress and a permission prompt indicator keep setup visible while another window has focus.
+After a successful interactive install or upgrade, Launch app starts the first executable in `HuxerUIApplications` from the registered installation directory. Close exits without launching. Setup omits the launch option for elevated bootstrapper processes, automatic runs, repair, removal and pending restarts. A failed launch leaves the installation intact.
+
 For mcpp, `huxerui package windows` builds the installer from `platform/windows/package/mcpp.toml.in` using the application's resolved HuxerUI dependency. Projects without that template keep the standard WiX interface. Use `mcpp pack --pkg-format msi` to build only the application MSI.
+
+If Windows Installer reports error 1618, the bootstrapper retries the forward package after 1, 2, 4, 8 and 15 seconds, sharing this budget across the operation. Cancel interrupts the wait. If the conflict persists, let the other installation finish or restart Windows before running setup again.
+On relaunch, setup detects the installed product again. When Burn reports a previous interruption or incomplete registration, review the detected state before continuing. Use Repair if this version is already installed.
+If Burn cannot resolve a source, interactive setup lets you locate the original file. Burn still verifies it. On failure, Show log selects the bundle log in Explorer and Copy details copies the error and log paths. Review paths and messages before sharing them.
 
 Before installing an upgrade, repairing or removing an application, the generated setup checks for running copies of the installed executable. Save your work and exit the application, or choose **Close apps** to request a normal exit. Setup continues when the listed processes exit. If an application does not exit within five seconds, setup offers a separate **Force close** confirmation. If Windows blocks the close request, exit the application manually. Forced closure can discard unsaved work. Canceling at either prompt leaves the installed version in place.
 
@@ -338,7 +345,7 @@ View InstallerPage() {
       });
     });
   }
-  return ProgressBar(status.progress);
+  return status.progress_known ? ProgressBar(status.progress) : ProgressBar();
 }
 
 const Application application{
@@ -348,6 +355,8 @@ const Application application{
 ```
 
 `InstallerStatus` reports phase, detected product state (`Absent`, `Present`, `SameVersion`, `NewerVersion`), defaults, progress, active package, prompts, failure, and restart requirements. `InstallerHandle` starts install/repair/uninstall, requests cancellation, answers prompts, and opens the folder picker via `ChooseDestinationAsync()`. Full-display launches (including `/uninstall` and `/repair`) wait for confirmation and block downgrades; `/quiet`, `/passive`, and parent-bundle upgrade launches run automatically, return exit code `3010` when a reboot is needed, and resolve prompts without waiting for user interaction. With `/norestart`, interactive completion shows the restart notice without rebooting.
+
+Use `InstallerStatus::step` to localize the current operation, including closing applications, retrying, extracting, verifying and installing files. The default interface shows a percentage while `progress_known` is true and an indeterminate bar while waiting. Progress measures work reported by the installer and does not estimate time remaining. Wait for `InstallerPhase::Completed` before reporting success, even when `progress` reaches 1. Existing projects can adopt the updated interface by updating the framework, installer `src/app.cpp` and installer string catalogs together.
 
 Signing, notarization, store submission, and release credentials belong to your release pipeline.
 

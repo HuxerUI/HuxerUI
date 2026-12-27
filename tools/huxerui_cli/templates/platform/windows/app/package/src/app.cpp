@@ -1,6 +1,10 @@
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
+#include <format>
+#include <cstdint>
 #include <iterator>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -63,13 +67,29 @@ View StagePill(StringVariant label, bool is_error, const ThemeSpec& theme) {
       );
 }
 
-View InstallerHeader(StringVariant stage, bool is_error, const ThemeSpec& theme) {
+std::string DisplaySize(std::uint64_t bytes) {
+  constexpr double mib = 1024.0 * 1024.0;
+  if (bytes >= 1024 * 1024 * 1024) {
+    return std::format("{:.1f} GiB", static_cast<double>(bytes) / (1024.0 * mib));
+  }
+  if (bytes < 1024 * 1024) {
+    return std::format("{} KiB", (bytes + 1023) / 1024);
+  }
+  return std::format("{:.1f} MiB", static_cast<double>(bytes) / mib);
+}
+
+View InstallerHeader(StringVariant stage, bool is_error, const ThemeSpec& theme, const InstallerStatus& status) {
+  std::string version = status.target_version;
+  if (!status.installed_version.empty() && status.phase == InstallerPhase::Ready &&
+      status.installed_version != status.target_version) {
+    version = status.installed_version + " → " + status.target_version;
+  }
   return Row {
     InstallerBadge(theme),
     Column {
       Text(installer_strings::application_setup)
           .Style(TextStyle{Font::System(11.0F).WithWeight(FontWeight::SemiBold), theme.colors.on_surface_variant}),
-      Text("@PROJECT_NAME@")
+      Text("@PROJECT_NAME@  " + version)
           .Style(TextStyle{Font::System(18.0F).WithWeight(FontWeight::SemiBold), theme.colors.on_surface}),
     }.With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Start), Grow()),
     StagePill(std::move(stage), is_error, theme),
@@ -162,6 +182,48 @@ View RestartDialog(const InstallerHandle& installer, const InstallerPrompt& prom
   );
 }
 
+StringVariant ProgressMessage(InstallerStep step) {
+  switch (step) {
+  case InstallerStep::Preparing:
+    return installer_strings::preparing_files;
+  case InstallerStep::ClosingApplications:
+    return installer_strings::waiting_for_apps;
+  case InstallerStep::ForceClosingApplications:
+    return installer_strings::ending_apps;
+  case InstallerStep::Retrying:
+    return installer_strings::retrying;
+  case InstallerStep::Acquiring:
+    return installer_strings::acquiring_files;
+  case InstallerStep::Extracting:
+    return installer_strings::extracting_files;
+  case InstallerStep::Verifying:
+    return installer_strings::verifying_files;
+  case InstallerStep::Executing:
+    return installer_strings::applying_changes;
+  case InstallerStep::Validating:
+    return installer_strings::checking_requirements;
+  case InstallerStep::RemovingPreviousVersion:
+    return installer_strings::removing_previous;
+  case InstallerStep::InstallingFiles:
+    return installer_strings::installing_files;
+  case InstallerStep::RemovingFiles:
+    return installer_strings::removing_files;
+  case InstallerStep::UpdatingShortcuts:
+    return installer_strings::updating_shortcuts;
+  case InstallerStep::UpdatingRegistry:
+    return installer_strings::updating_registry;
+  case InstallerStep::Finalizing:
+    return installer_strings::finalizing_changes;
+  case InstallerStep::RollingBack:
+    return installer_strings::rolling_back;
+  case InstallerStep::WaitingForResult:
+    return installer_strings::waiting_for_result;
+  case InstallerStep::None:
+    return installer_strings::operation_may_take_a_moment;
+  }
+  return installer_strings::operation_may_take_a_moment;
+}
+
 [[huxerui::composable]]
 View InstallerContent() {
   const InstallerHandle installer = UseInstaller();
@@ -169,7 +231,11 @@ View InstallerContent() {
   const TaskScope tasks = UseTaskScope();
   const ThemeSpec& theme = UseTheme();
   const InstallerStatus status = installer.Status();
+  const auto clipboard = UseApplication().Clipboard();
+  auto copied = UseState(false);
+  auto diagnostic_error = UseState(false);
   auto destination = UseState<std::optional<TextEditingValue>>(std::nullopt);
+  auto launch_failed = UseState(false);
   auto desktop_shortcut = UseState<std::optional<bool>>(std::nullopt);
   StringVariant eyebrow;
   StringVariant heading;
@@ -180,6 +246,9 @@ View InstallerContent() {
   bool is_error_stage = false;
 
   const bool restart_prompt = status.prompt && status.prompt->kind == InstallerPromptKind::Restart;
+  if (status.phase == InstallerPhase::Ready && status.recovering) {
+    details.push_back(Text(installer_strings::recovered).With(Foreground(theme.colors.primary)));
+  }
   if (status.prompt && !restart_prompt) {
     eyebrow = installer_strings::action_required;
     heading = installer_strings::setup_needs_attention;
@@ -202,7 +271,7 @@ View InstallerContent() {
     details.push_back(
         Text(installer_strings::checking_installed_version).With(Foreground(theme.colors.on_surface_variant))
     );
-    details.push_back(ProgressBar(status.progress));
+    details.push_back(ProgressBar());
   } else if (status.phase == InstallerPhase::Ready &&
              status.product == InstallerProductState::NewerVersion) {
     eyebrow = installer_strings::version_check;
@@ -271,6 +340,21 @@ View InstallerContent() {
         Spacing(10.0F),
         CrossAlign(destination_path ? CrossAxisAlignment::End : CrossAxisAlignment::Center)
     ));
+    if (status.installed_size) {
+      std::vector<View> sizes{
+          Text(installer_strings::estimated_size),
+          Text(DisplaySize(*status.installed_size)),
+      };
+      if (destination_path) {
+        if (const auto available = InstallerHandle::AvailableSpace(*destination_path)) {
+          sizes.push_back(Text(installer_strings::free_space));
+          sizes.push_back(Text(DisplaySize(*available)).With(
+              Foreground(*available < *status.installed_size ? theme.colors.error : theme.colors.on_surface_variant)
+          ));
+        }
+      }
+      details.push_back(Row(std::move(sizes)).With(Spacing(8.0F), Foreground(theme.colors.on_surface_variant)));
+    }
     details.push_back(Row {
       Checkbox(installer_strings::create_desktop_shortcut, create_desktop_shortcut)
           .OnChanged([desktop_shortcut](bool enabled) { desktop_shortcut = enabled; }),
@@ -313,15 +397,37 @@ View InstallerContent() {
     } else if (status.action == InstallerAction::Uninstall) {
       eyebrow = installer_strings::removing;
       heading = installer_strings::uninstalling_product;
+    } else if (status.product == InstallerProductState::Present) {
+      eyebrow = installer_strings::update_stage;
+      heading = installer_strings::updating_product;
     }
-    StringVariant progress_message = status.current_package.empty()
-                                         ? StringVariant(installer_strings::operation_may_take_a_moment)
-                                         : StringVariant(status.current_package);
-    details.push_back(Text(std::move(progress_message)).With(Foreground(theme.colors.on_surface_variant)));
-    details.push_back(ProgressBar(status.progress));
-    actions.push_back(
-        SecondaryAction(Button(installer_strings::cancel).OnClick([installer] { installer.Cancel(); }), theme)
-    );
+    const bool canceling = status.phase == InstallerPhase::Canceling;
+    StringVariant message = ProgressMessage(canceling ? InstallerStep::RollingBack : status.step);
+    if (status.awaiting_elevation && !canceling) {
+      message = installer_strings::approving;
+    }
+    if (status.busy_retry && !canceling) {
+      details.push_back(Row {
+        Text(installer_strings::retry_busy),
+        Text(std::to_string(status.busy_retry)),
+      }.With(Spacing(6.0F)));
+      details.push_back(ProgressBar());
+    } else if (status.progress_known && !canceling) {
+      const int percent = std::min(99, static_cast<int>(std::lround(status.progress * 100.0F)));
+      details.push_back(Row {
+        Text(std::move(message)).With(Foreground(theme.colors.on_surface_variant), Grow()),
+        Text(std::to_string(percent) + "%").With(Foreground(theme.colors.on_surface_variant)),
+      }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Center)));
+      details.push_back(ProgressBar(status.progress));
+    } else {
+      details.push_back(Text(std::move(message)).With(Foreground(theme.colors.on_surface_variant)));
+      details.push_back(ProgressBar());
+    }
+    if (!canceling && status.step != InstallerStep::RollingBack && status.step != InstallerStep::WaitingForResult) {
+      actions.push_back(
+          SecondaryAction(Button(installer_strings::cancel).OnClick([installer] { installer.Cancel(); }), theme)
+      );
+    }
   } else if (status.phase == InstallerPhase::Completed) {
     eyebrow = installer_strings::complete;
     heading = status.action == InstallerAction::Uninstall ? installer_strings::application_removed
@@ -340,11 +446,24 @@ View InstallerContent() {
     actions.push_back(
         Button(installer_strings::close).OnClick([window] { window.Close(); }).With(Frame{.min_width = 104.0F})
     );
+    if (launch_failed) {
+      details.push_back(Text(installer_strings::launch_failed).With(Foreground(theme.colors.error)));
+    } else if (status.can_launch) {
+      actions.back() = SecondaryAction(std::move(actions.back()), theme);
+      actions.push_back(Button(installer_strings::launch_app).OnClick([installer, window, launch_failed] {
+        if (installer.LaunchApplication()) {
+          window.Close();
+        } else {
+          launch_failed = true;
+        }
+      }));
+    }
   } else if (status.phase == InstallerPhase::Canceled) {
     eyebrow = installer_strings::canceled;
     heading = installer_strings::installation_canceled;
     details.push_back(
-        Text(installer_strings::no_further_changes).With(Foreground(theme.colors.on_surface_variant))
+        Text(status.elevation_canceled ? installer_strings::approval_canceled : installer_strings::no_further_changes)
+            .With(Foreground(theme.colors.on_surface_variant))
     );
     actions.push_back(
         Button(installer_strings::close).OnClick([window] { window.Close(); }).With(Frame{.min_width = 104.0F})
@@ -356,7 +475,33 @@ View InstallerContent() {
     const bool busy = status.failure->code == 1618 || status.failure->code == 0x80070652U;
     StringVariant message = busy ? StringVariant(installer_strings::installer_busy)
                                  : StringVariant(status.failure->message);
-    details.push_back(Text(std::move(message)).With(Foreground(theme.colors.error)));
+    const auto code = std::format("0x{:08X}", status.failure->code);
+    details.push_back(Text(code).With(Foreground(theme.colors.error)));
+    details.push_back(ScrollView {
+      Text(std::move(message)).With(Foreground(theme.colors.error)),
+    }.With(Grow()));
+    if (diagnostic_error) {
+      details.push_back(Text(installer_strings::diagnostics_failed));
+    }
+    if (!status.bundle_log.empty()) {
+      leading_actions.push_back(SecondaryAction(
+          Button(installer_strings::show_log).OnClick([installer, diagnostic_error] {
+            diagnostic_error = !installer.RevealLog();
+          }), theme
+      ));
+    }
+    if (clipboard) {
+      leading_actions.push_back(SecondaryAction(
+          Button(copied ? installer_strings::copied : installer_strings::copy_details)
+              .OnClick([clipboard, copied, diagnostic_error, code, status] {
+                const bool ok = clipboard->WriteText(code + "\n" + status.failure->message + "\n" +
+                                                     InstallPathText(status.bundle_log) + "\n" +
+                                                     InstallPathText(status.package_log));
+                copied = ok;
+                diagnostic_error = !ok;
+              }), theme
+      ));
+    }
     actions.push_back(
         Button(installer_strings::close).OnClick([window] { window.Close(); }).With(Frame{.min_width = 104.0F})
     );
@@ -376,10 +521,10 @@ View InstallerContent() {
   panel.insert(panel.end(), std::make_move_iterator(details.begin()), std::make_move_iterator(details.end()));
 
   std::vector<View> content{
-      InstallerHeader(std::move(eyebrow), is_error_stage, theme),
+      InstallerHeader(std::move(eyebrow), is_error_stage, theme, status),
       Divider(),
       Column(std::move(panel)).With(
-          Spacing(14.0F),
+          Spacing(status.recovering ? 7.0F : 14.0F),
           MainAlign(MainAxisAlignment::Start),
           CrossAlign(CrossAxisAlignment::Stretch),
           Grow()
@@ -430,8 +575,8 @@ const Application application{
     {
         .window = {
             .title = "@PROJECT_NAME@",
-            .initial_size = {640.0F, 420.0F},
-            .minimum_size = Size{600.0F, 400.0F},
+            .initial_size = {660.0F, 476.0F},
+            .minimum_size = Size{620.0F, 460.0F},
         },
         .show_debug_overlay = false,
         .window_hooks = {InstallInstallerSession},

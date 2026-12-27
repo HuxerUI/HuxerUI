@@ -29,6 +29,28 @@ enum class InstallerPhase {
   Failed,
 };
 
+/// Identifies the current operation within a phase without exposing native messages or file paths.
+enum class InstallerStep {
+  None,
+  Preparing,
+  ClosingApplications,
+  ForceClosingApplications,
+  Retrying,
+  Acquiring,
+  Extracting,
+  Verifying,
+  Executing,
+  Validating,
+  RemovingPreviousVersion,
+  InstallingFiles,
+  RemovingFiles,
+  UpdatingShortcuts,
+  UpdatingRegistry,
+  Finalizing,
+  RollingBack,
+  WaitingForResult,
+};
+
 /// Describes the product state detected by the Windows installation engine.
 enum class InstallerProductState {
   /// Detection produced no usable signal yet.
@@ -145,6 +167,29 @@ struct InstallerStatus {
   std::optional<InstallerFailure> failure;
   /// Restart requirement reported by the completed apply operation.
   InstallerRestart restart = InstallerRestart::None;
+  /// Burn found an interrupted operation or an incomplete registration before detection.
+  bool recovering = false;
+  /// One-based automatic retry while Windows Installer is busy, or zero outside a retry wait.
+  std::uint32_t busy_retry = 0;
+  /// Bundle and last forward package log paths when logging is enabled.
+  std::filesystem::path bundle_log;
+  std::filesystem::path package_log;
+  /// Highest installed version seen during detection, if known.
+  std::string installed_version;
+  /// Version of the running bundle.
+  std::string target_version;
+  /// Estimated installed bytes from the bundle manifest. Excludes cache and rollback space.
+  std::optional<std::uint64_t> installed_size;
+  /// Burn is waiting for Windows elevation.
+  bool awaiting_elevation = false;
+  /// Windows elevation was canceled.
+  bool elevation_canceled = false;
+  /// A successful interactive installation can offer an explicit launch.
+  bool can_launch = false;
+  /// Current operation, or None outside an active request.
+  InstallerStep step = InstallerStep::None;
+  /// Whether the UI can show a determinate overall percentage. Only Completed signals success.
+  bool progress_known = false;
 };
 
 /// Controls the root-owned Windows installation session used by a custom HuxerUI bootstrapper interface.
@@ -190,6 +235,12 @@ public:
   /// @throws std::invalid_argument if `options.destination` is nonempty and not absolute.
   void Install(InstallerInstallOptions options = {}) const;
 
+  /// Returns free bytes on the destination drive for local fixed drives, if available.
+  static std::optional<std::uint64_t> AvailableSpace(const std::filesystem::path& destination);
+
+  /// Starts the registered main application once without elevation. Returns false if unavailable or rejected.
+  bool LaunchApplication() const;
+
   /// Plans and applies repair of the detected product.
   void Repair() const;
 
@@ -198,6 +249,9 @@ public:
 
   /// Requests cooperative cancellation and rollback of an active operation.
   void Cancel() const;
+
+  /// Reveals the bundle log in Explorer if available. Returns false if the file cannot be selected.
+  bool RevealLog() const;
 
   /// Answers the currently identified prompt. Stale prompt identities are ignored.
   /// For a restart prompt, Yes requests a restart and No defers it. Both choices close the installer.
