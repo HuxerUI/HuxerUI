@@ -2258,8 +2258,8 @@ void MacRuntime::DrainSingleInstance() noexcept {
   if (!IsInitialized() || stopped_ || single_instance_ == nullptr) return;
   try {
     @autoreleasepool {
-      for (const std::vector<std::string>& batch : single_instance_->DrainPendingConnections()) {
-        for (ApplicationActivation& activation : ParseMacForwardedArguments(batch)) {
+      for (const SingleInstanceMessage& batch : single_instance_->DrainPendingConnections()) {
+        for (ApplicationActivation& activation : ParseMacForwardedArguments(batch.arguments)) {
           Runtime::HandleApplicationActivation(std::move(activation));
         }
       }

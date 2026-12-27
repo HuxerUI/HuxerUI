@@ -23,9 +23,15 @@ std::string ResolvePosixSingleInstanceIdentity(std::string_view app_image_env, s
 
 std::vector<std::string> ParseProcCmdlineArguments(std::span<const char> cmdline);
 
-std::optional<std::vector<std::byte>> EncodeSingleInstanceArguments(std::span<const std::string> arguments);
+struct SingleInstanceMessage {
+  std::vector<std::string> arguments;
+  std::string activation_token;
+};
 
-std::optional<std::vector<std::string>> DecodeSingleInstanceArguments(std::span<const std::byte> payload);
+std::optional<std::vector<std::byte>> EncodeSingleInstanceArguments(
+    std::span<const std::string> arguments, std::string_view activation_token = {});
+
+std::optional<SingleInstanceMessage> DecodeSingleInstanceArguments(std::span<const std::byte> payload);
 
 enum class PosixSingleInstanceAcquireResult {
   Primary,
@@ -47,11 +53,11 @@ public:
 
   PosixSingleInstanceAcquireResult AcquireOrForward(
       const PosixSingleInstancePaths& paths, std::span<const std::string> arguments,
-      std::chrono::milliseconds timeout = std::chrono::milliseconds(2000));
+      std::string_view activation_token = {}, std::chrono::milliseconds timeout = std::chrono::milliseconds(2000));
 
   int ServerFd() const noexcept { return server_fd_; }
 
-  std::vector<std::vector<std::string>> DrainPendingConnections();
+  std::vector<SingleInstanceMessage> DrainPendingConnections();
 
   void Release() noexcept;
 

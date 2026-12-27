@@ -984,13 +984,25 @@ void ApplicationService::Quit() const {
   }
 }
 
-void ApplicationService::Enqueue(ApplicationActivation activation) {
+std::optional<std::string> WindowActivationToken::Take(std::chrono::steady_clock::time_point now) {
+  if (value.empty()) return std::nullopt;
+  std::string token = std::exchange(value, {});
+  if (now > expires_at) return std::nullopt;
+  return token;
+}
+
+void ApplicationService::Enqueue(Runtime& runtime, ApplicationActivation activation, WindowActivationToken token) {
+  const auto& state = runtime.state_;
+  state->RequireThread();
+  if (state->phase != ApplicationRuntimeState::Phase::Running) return;
   ValidateApplicationActivation(activation);
-  if (runtime_ == nullptr) {
-    return;
-  }
-  pending_activations_.push_back(std::move(activation));
-  runtime_->RequestEventDispatch();
+  state->application_service->pending_activations_.push_back({std::move(activation), std::move(token)});
+  runtime.RequestEventDispatch();
+}
+
+WindowActivationToken* ApplicationService::CurrentActivationToken(Runtime& runtime) noexcept {
+  const auto& service = runtime.state_->application_service;
+  return service ? service->current_activation_token_ : nullptr;
 }
 
 void ApplicationService::UpdateLifecycleState(ApplicationLifecycleState lifecycle_state) {
@@ -1020,10 +1032,16 @@ void ApplicationService::DispatchPending() {
   if (activation_handler_) {
     for (std::size_t index = 0; index < activation_count && !pending_activations_.empty() && activation_handler_; ++index) {
       if (!application->accepts_tasks) return;
-      ApplicationActivation activation = std::move(pending_activations_.front());
+      ActivationDelivery delivery = std::move(pending_activations_.front());
       pending_activations_.pop_front();
       auto handler = activation_handler_;
-      handler(std::move(activation));
+      // Discard unused tokens on return or exception and restore any enclosing native dispatch.
+      struct RestoreToken {
+        WindowActivationToken*& slot;
+        WindowActivationToken* previous;
+        ~RestoreToken() { slot = previous; }
+      } restore{current_activation_token_, std::exchange(current_activation_token_, &delivery.token)};
+      handler(std::move(delivery.activation));
     }
   }
   for (std::size_t index = 0; index < lifecycle_count && !pending_lifecycle_states_.empty(); ++index) {

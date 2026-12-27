@@ -1,5 +1,6 @@
 #include "runtime_test_support.h"
 
+#include <chrono>
 #include <deque>
 #include <filesystem>
 #include <future>
@@ -7,6 +8,7 @@
 #include <thread>
 #include <utility>
 
+#include "application/application_internal.h"
 #include "application/platform_registry_internal.h"
 #include "application/single_instance_internal.h"
 #include "macros_internal.h"
@@ -557,6 +559,43 @@ TEST_CASE("Application lifecycle changes recompose only subscribed scopes and ig
   REQUIRE(unrelated_compositions == 1);
 }
 
+TEST_CASE("Window activation tokens belong to one queued delivery and expire before use") {
+  TestPlatform platform;
+  std::vector<std::string> received;
+  Application application(EmptyApplication, {
+      .application_hooks = {
+          [&](ApplicationContext& context) {
+            context.OnActivation([&](ApplicationActivation) {
+              auto* token = detail::ApplicationService::CurrentActivationToken(platform);
+              REQUIRE(token != nullptr);
+              if (received.empty()) {
+                received.push_back("unused");
+                return;
+              }
+              received.push_back(token->Take(platform.TimerNow()).value_or("none"));
+              REQUIRE_FALSE(token->Take(platform.TimerNow()));
+            });
+          },
+      },
+  });
+  RuntimeLifetime runtime(application, platform);
+  const auto deadline = platform.TimerNow() + std::chrono::seconds(5);
+  detail::ApplicationService::Enqueue(platform, LaunchActivation{}, {"discard", deadline});
+  runtime.HandleApplicationActivation(LaunchActivation{});
+  detail::ApplicationService::Enqueue(platform, LaunchActivation{}, {"first", deadline});
+  detail::ApplicationService::Enqueue(platform, UrlActivation{Uri("test:open")}, {"second", deadline});
+  REQUIRE_FALSE(detail::ApplicationService::CurrentActivationToken(platform));
+  platform.RunPlatformModuleTasks();
+  REQUIRE(received == std::vector<std::string>{"unused", "none", "first", "second"});
+  REQUIRE_FALSE(detail::ApplicationService::CurrentActivationToken(platform));
+
+  detail::ApplicationService::Enqueue(platform, LaunchActivation{}, {"expired", deadline});
+  platform.current_time += 6;
+  platform.RunPlatformModuleTasks();
+  REQUIRE(received.size() == 5);
+  REQUIRE(received.back() == "none");
+}
+
 TEST_CASE("Application defers reentrant events to the next dispatch turn") {
   std::deque<std::function<void()>> callbacks;
   TestPlatform platform([&](std::function<void()> callback) { callbacks.push_back(std::move(callback)); });
@@ -607,6 +646,7 @@ TEST_CASE("Application dispatch preserves unrelated task resumes after a callbac
     co_return;
   });
   REQUIRE_THROWS_AS(platform.RunPlatformModuleTasks(), std::runtime_error);
+  REQUIRE_FALSE(detail::ApplicationService::CurrentActivationToken(platform));
   REQUIRE(completed == 1);
   runtime.RequestShutdown();
   platform.RunPlatformModuleTasks();
@@ -865,16 +905,18 @@ TEST_CASE("Single-instance identity hashing, cmdline parsing, and argument frami
   const std::optional<std::vector<std::byte>> empty_encoded = detail::EncodeSingleInstanceArguments({});
   REQUIRE(empty_encoded.has_value());
   REQUIRE(empty_encoded->size() == 4);
-  const std::optional<std::vector<std::string>> empty_decoded = detail::DecodeSingleInstanceArguments(*empty_encoded);
+  const auto empty_decoded = detail::DecodeSingleInstanceArguments(*empty_encoded);
   REQUIRE(empty_decoded.has_value());
-  REQUIRE(empty_decoded->empty());
+  REQUIRE(empty_decoded->arguments.empty());
+  REQUIRE(empty_decoded->activation_token.empty());
 
   const std::vector<std::string> inputs{"huxerui://open/测试", "/tmp/文档.txt"};
   const std::optional<std::vector<std::byte>> encoded = detail::EncodeSingleInstanceArguments(inputs);
   REQUIRE(encoded.has_value());
-  const std::optional<std::vector<std::string>> decoded = detail::DecodeSingleInstanceArguments(*encoded);
+  const auto decoded = detail::DecodeSingleInstanceArguments(*encoded);
   REQUIRE(decoded.has_value());
-  REQUIRE(*decoded == inputs);
+  REQUIRE(decoded->arguments == inputs);
+  REQUIRE(decoded->activation_token.empty());
 
   std::vector<std::byte> truncated = *encoded;
   truncated.pop_back();
@@ -932,6 +974,34 @@ TEST_CASE("Single-instance identity hashing, cmdline parsing, and argument frami
   REQUIRE_FALSE(detail::EncodeSingleInstanceArguments(too_many).has_value());
   const std::vector<std::string> too_large{std::string(detail::single_instance_max_payload_bytes, 'x')};
   REQUIRE_FALSE(detail::EncodeSingleInstanceArguments(too_large).has_value());
+}
+
+TEST_CASE("Single-instance activation tokens are bounded metadata outside the argument list") {
+  const std::vector<std::string> inputs{"huxerui://open/42"};
+  const auto legacy = detail::EncodeSingleInstanceArguments(inputs);
+  const auto encoded = detail::EncodeSingleInstanceArguments(inputs, "token");
+  REQUIRE(legacy);
+  REQUIRE(encoded);
+  REQUIRE((*encoded)[3] == std::byte{0x80});
+  const auto decoded = detail::DecodeSingleInstanceArguments(*encoded);
+  REQUIRE(decoded);
+  REQUIRE(decoded->arguments == inputs);
+  REQUIRE(decoded->activation_token == "token");
+
+  auto invalid = *encoded;
+  invalid.back() = std::byte{0};
+  REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(invalid));
+  invalid.back() = std::byte{0xff};
+  REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(invalid));
+  invalid.pop_back();
+  REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(invalid));
+  REQUIRE(detail::EncodeSingleInstanceArguments(inputs, std::string("a\0b", 3)) == legacy);
+  REQUIRE(detail::EncodeSingleInstanceArguments(inputs, "\xff") == legacy);
+  REQUIRE(detail::EncodeSingleInstanceArguments(inputs, std::string(4097, 'a')) == legacy);
+  const std::vector<std::string> full{std::string(detail::single_instance_max_payload_bytes - 8, 'x')};
+  const auto at_limit = detail::EncodeSingleInstanceArguments(full, "token");
+  REQUIRE(at_limit);
+  REQUIRE(at_limit == detail::EncodeSingleInstanceArguments(full));
 }
 
 TEST_CASE("Application activation delivers subsequent LaunchActivation events without a window") {

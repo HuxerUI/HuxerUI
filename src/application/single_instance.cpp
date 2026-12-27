@@ -80,7 +80,16 @@ std::vector<std::string> ParseProcCmdlineArguments(std::span<const char> cmdline
   return arguments;
 }
 
-std::optional<std::vector<std::byte>> EncodeSingleInstanceArguments(std::span<const std::string> arguments) {
+namespace {
+
+// Legacy receivers reject counts above 1024 and reply with a negative acknowledgement.
+constexpr std::uint32_t activation_token_flag = 1U << 31;
+constexpr std::size_t max_activation_token_bytes = 4096;
+
+} // namespace
+
+std::optional<std::vector<std::byte>> EncodeSingleInstanceArguments(
+    std::span<const std::string> arguments, std::string_view activation_token) {
   if (arguments.size() > single_instance_max_arguments) {
     return std::nullopt;
   }
@@ -96,6 +105,14 @@ std::optional<std::vector<std::byte>> EncodeSingleInstanceArguments(std::span<co
     total_size += sizeof(std::uint32_t) + argument.size();
   }
 
+  // Optional metadata must never prevent forwarding an otherwise valid launch.
+  if (activation_token.size() > max_activation_token_bytes ||
+      total_size + sizeof(std::uint32_t) + activation_token.size() > single_instance_max_payload_bytes ||
+      !IsValidUtf8(activation_token) || activation_token.find('\0') != std::string_view::npos) {
+    activation_token = {};
+  }
+  if (!activation_token.empty()) total_size += sizeof(std::uint32_t) + activation_token.size();
+
   std::vector<std::byte> payload;
   payload.reserve(total_size);
   const auto append_u32 = [&payload](std::uint32_t value) {
@@ -104,17 +121,19 @@ std::optional<std::vector<std::byte>> EncodeSingleInstanceArguments(std::span<co
     payload.push_back(static_cast<std::byte>((value >> 16U) & 0xFFU));
     payload.push_back(static_cast<std::byte>((value >> 24U) & 0xFFU));
   };
-  append_u32(static_cast<std::uint32_t>(arguments.size()));
-  for (const std::string& argument : arguments) {
+  const auto append_string = [&](std::string_view argument) {
     append_u32(static_cast<std::uint32_t>(argument.size()));
     for (const char ch : argument) {
       payload.push_back(static_cast<std::byte>(static_cast<unsigned char>(ch)));
     }
-  }
+  };
+  append_u32(static_cast<std::uint32_t>(arguments.size()) | (activation_token.empty() ? 0U : activation_token_flag));
+  for (const std::string& argument : arguments) append_string(argument);
+  if (!activation_token.empty()) append_string(activation_token);
   return payload;
 }
 
-std::optional<std::vector<std::string>> DecodeSingleInstanceArguments(std::span<const std::byte> payload) {
+std::optional<SingleInstanceMessage> DecodeSingleInstanceArguments(std::span<const std::byte> payload) {
   if (payload.size() < sizeof(std::uint32_t) || payload.size() > single_instance_max_payload_bytes) {
     return std::nullopt;
   }
@@ -129,12 +148,13 @@ std::optional<std::vector<std::string>> DecodeSingleInstanceArguments(std::span<
     return true;
   };
   std::uint32_t count = 0;
-  if (!read_u32(count) || count > single_instance_max_arguments) {
-    return std::nullopt;
-  }
-  std::vector<std::string> arguments;
-  arguments.reserve(count);
-  for (std::uint32_t index = 0; index < count; ++index) {
+  if (!read_u32(count)) return std::nullopt;
+  const bool has_token = (count & activation_token_flag) != 0;
+  count &= ~activation_token_flag;
+  if (count > single_instance_max_arguments) return std::nullopt;
+  SingleInstanceMessage message;
+  message.arguments.reserve(count);
+  for (std::uint32_t index = 0; index < count + (has_token ? 1U : 0U); ++index) {
     std::uint32_t length = 0;
     if (!read_u32(length) || length > payload.size() - offset) {
       return std::nullopt;
@@ -144,12 +164,17 @@ std::optional<std::vector<std::string>> DecodeSingleInstanceArguments(std::span<
     if (!IsValidUtf8(value) || value.find('\0') != std::string::npos) {
       return std::nullopt;
     }
-    arguments.push_back(std::move(value));
+    if (index == count) {
+      if (value.empty() || value.size() > max_activation_token_bytes) return std::nullopt;
+      message.activation_token = std::move(value);
+    } else {
+      message.arguments.push_back(std::move(value));
+    }
   }
   if (offset != payload.size()) {
     return std::nullopt;
   }
-  return arguments;
+  return message;
 }
 
 #if defined(__linux__) || (defined(__APPLE__) && TARGET_OS_OSX)
@@ -226,12 +251,13 @@ bool ReadExactWithTimeout(int fd, std::span<std::byte> buffer, int timeout_ms) n
   return true;
 }
 
-bool TryForwardPosixSingleInstance(std::string_view socket_path, std::span<const std::string> arguments) {
+bool TryForwardPosixSingleInstance(std::string_view socket_path, std::span<const std::string> arguments,
+                                   std::string_view& activation_token) {
   if (socket_path.empty() || socket_path.size() >= sizeof(sockaddr_un::sun_path)) {
     return false;
   }
   const std::vector<std::string> normalized = NormalizePosixForwardedArguments(arguments);
-  const std::optional<std::vector<std::byte>> encoded = EncodeSingleInstanceArguments(normalized);
+  const auto encoded = EncodeSingleInstanceArguments(normalized, activation_token);
   if (!encoded.has_value()) {
     return false;
   }
@@ -267,7 +293,10 @@ bool TryForwardPosixSingleInstance(std::string_view socket_path, std::span<const
     return false;
   }
   std::byte ack{};
-  return ReadExactWithTimeout(client, std::span(&ack, 1), 1500) && ack == std::byte{1};
+  if (!ReadExactWithTimeout(client, std::span(&ack, 1), 1500)) return false;
+  // Only an explicit refusal allows the next attempt to downgrade to an argument-only frame.
+  if (ack == std::byte{0}) activation_token = {};
+  return ack == std::byte{1};
 }
 
 } // namespace
@@ -278,7 +307,7 @@ PosixSingleInstanceHost::~PosixSingleInstanceHost() {
 
 PosixSingleInstanceAcquireResult PosixSingleInstanceHost::AcquireOrForward(
     const PosixSingleInstancePaths& paths, std::span<const std::string> arguments,
-    std::chrono::milliseconds timeout) {
+    std::string_view activation_token, std::chrono::milliseconds timeout) {
   Release();
   if (paths.lock_path.empty() || paths.socket_path.empty() ||
       paths.socket_path.size() >= sizeof(sockaddr_un::sun_path)) {
@@ -304,7 +333,7 @@ PosixSingleInstanceAcquireResult PosixSingleInstanceHost::AcquireOrForward(
       Release();
       return PosixSingleInstanceAcquireResult::Failed;
     }
-    if (TryForwardPosixSingleInstance(paths.socket_path, arguments)) {
+    if (TryForwardPosixSingleInstance(paths.socket_path, arguments, activation_token)) {
       Release();
       return PosixSingleInstanceAcquireResult::Forwarded;
     }
@@ -316,8 +345,8 @@ PosixSingleInstanceAcquireResult PosixSingleInstanceHost::AcquireOrForward(
   }
 }
 
-std::vector<std::vector<std::string>> PosixSingleInstanceHost::DrainPendingConnections() {
-  std::vector<std::vector<std::string>> batches;
+std::vector<SingleInstanceMessage> PosixSingleInstanceHost::DrainPendingConnections() {
+  std::vector<SingleInstanceMessage> batches;
   if (server_fd_ < 0) return batches;
   while (true) {
     const int client = accept(server_fd_, nullptr, nullptr);
@@ -343,7 +372,7 @@ std::vector<std::vector<std::string>> PosixSingleInstanceHost::DrainPendingConne
       if (length >= sizeof(std::uint32_t) && length <= single_instance_max_payload_bytes) {
         std::vector<std::byte> payload(length);
         if (ReadExactWithTimeout(client, payload, 250)) {
-          if (std::optional<std::vector<std::string>> decoded = DecodeSingleInstanceArguments(payload)) {
+          if (auto decoded = DecodeSingleInstanceArguments(payload)) {
             batches.push_back(std::move(*decoded));
             ack = std::byte{1};
           }

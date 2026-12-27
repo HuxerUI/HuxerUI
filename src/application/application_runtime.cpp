@@ -623,10 +623,7 @@ void Runtime::RequestEventDispatch() {
 }
 
 void Runtime::HandleApplicationActivation(ApplicationActivation activation) {
-  state_->RequireThread();
-  if (state_->phase == ApplicationRuntimeState::Phase::Running) {
-    state_->application_service->Enqueue(std::move(activation));
-  }
+  ApplicationService::Enqueue(*this, std::move(activation));
 }
 
 void Runtime::UpdateApplicationLifecycleState(ApplicationLifecycleState lifecycle) {

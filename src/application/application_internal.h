@@ -444,6 +444,14 @@ private:
   std::shared_ptr<AppResources> resources_;
 };
 
+/// A host-issued foreground request, consumed at most once before the host's deadline.
+struct WindowActivationToken {
+  std::string value;
+  std::chrono::steady_clock::time_point expires_at{};
+
+  std::optional<std::string> Take(std::chrono::steady_clock::time_point now);
+};
+
 class ApplicationService final : public std::enable_shared_from_this<ApplicationService> {
 public:
   ApplicationService(Runtime& runtime, std::optional<ApplicationActivation> startup_activation, ApplicationLifecycleState initial_lifecycle,
@@ -513,7 +521,10 @@ public:
   Task<WindowHandle> OpenWindowAsync(ViewFactory content, WindowOptions options) const;
 #endif
 
-  void Enqueue(ApplicationActivation activation);
+  static void Enqueue(Runtime& runtime, ApplicationActivation activation, WindowActivationToken token = {});
+
+  /// Borrows the token slot only during the current activation handler, even for a tokenless launch.
+  static WindowActivationToken* CurrentActivationToken(Runtime& runtime) noexcept;
 
   void UpdateLifecycleState(ApplicationLifecycleState lifecycle_state);
 
@@ -537,7 +548,13 @@ private:
   std::shared_ptr<GlobalShortcutService> global_shortcuts_;
   std::shared_ptr<huxerui::Clipboard> clipboard_;
   std::optional<AppDirectories> directories_;
-  std::deque<ApplicationActivation> pending_activations_;
+  struct ActivationDelivery {
+    ApplicationActivation activation;
+    WindowActivationToken token;
+  };
+  std::deque<ActivationDelivery> pending_activations_;
+  WindowActivationToken* current_activation_token_ = nullptr;
+
   /// One distinct lifecycle transition and the observers connected when it occurred.
   /// Captured recipient identities prevent newly mounted observers from receiving transitions queued before them.
   struct LifecycleDelivery {

@@ -252,12 +252,12 @@ TEST_CASE("PosixSingleInstanceHostAcquiresForwardsRejectsMalformedAndPromotesOnE
   REQUIRE(primary.AcquireOrForward(paths, {}) == detail::PosixSingleInstanceAcquireResult::Primary);
   REQUIRE(primary.ServerFd() >= 0);
 
-  const auto drain_one = [&](std::vector<std::vector<std::string>>& out) {
+  const auto drain_one = [&](std::vector<detail::SingleInstanceMessage>& out) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
     while (out.empty() && std::chrono::steady_clock::now() < deadline) {
       pollfd pfd{.fd = primary.ServerFd(), .events = POLLIN, .revents = 0};
       if (poll(&pfd, 1, 50) > 0) {
-        std::vector<std::vector<std::string>> batches = primary.DrainPendingConnections();
+        auto batches = primary.DrainPendingConnections();
         out.insert(out.end(), std::make_move_iterator(batches.begin()), std::make_move_iterator(batches.end()));
       }
     }
@@ -267,14 +267,15 @@ TEST_CASE("PosixSingleInstanceHostAcquiresForwardsRejectsMalformedAndPromotesOnE
   detail::PosixSingleInstanceAcquireResult empty_result = detail::PosixSingleInstanceAcquireResult::Failed;
   std::thread empty_sender([&] {
     detail::PosixSingleInstanceHost secondary;
-    empty_result = secondary.AcquireOrForward(paths, {}, std::chrono::milliseconds(1500));
+    empty_result = secondary.AcquireOrForward(paths, {}, "launch-token", std::chrono::milliseconds(1500));
   });
-  std::vector<std::vector<std::string>> empty_received;
+  std::vector<detail::SingleInstanceMessage> empty_received;
   drain_one(empty_received);
   empty_sender.join();
   REQUIRE(empty_result == detail::PosixSingleInstanceAcquireResult::Forwarded);
   REQUIRE(empty_received.size() == 1);
-  REQUIRE(empty_received[0].empty());
+  REQUIRE(empty_received[0].arguments.empty());
+  REQUIRE(empty_received[0].activation_token == "launch-token");
 
   // Malformed client payload must receive ACK 0 without producing a batch or breaking subsequent forwards.
   std::byte malformed_ack{1};
@@ -308,20 +309,49 @@ TEST_CASE("PosixSingleInstanceHostAcquiresForwardsRejectsMalformedAndPromotesOnE
   detail::PosixSingleInstanceAcquireResult secondary_result = detail::PosixSingleInstanceAcquireResult::Failed;
   std::thread secondary_thread([&] {
     detail::PosixSingleInstanceHost secondary;
-    secondary_result = secondary.AcquireOrForward(paths, forwarded_args, std::chrono::milliseconds(1500));
+    secondary_result = secondary.AcquireOrForward(paths, forwarded_args, "url-token", std::chrono::milliseconds(1500));
   });
-  std::vector<std::vector<std::string>> received;
+  std::vector<detail::SingleInstanceMessage> received;
   drain_one(received);
   secondary_thread.join();
   REQUIRE(secondary_result == detail::PosixSingleInstanceAcquireResult::Forwarded);
   REQUIRE(received.size() == 1);
-  REQUIRE(received[0] == forwarded_args);
+  REQUIRE(received[0].arguments == forwarded_args);
+  REQUIRE(received[0].activation_token == "url-token");
+
+  // An older primary rejects the extended count before dispatching any arguments.
+  const auto packet = detail::EncodeSingleInstanceArguments(forwarded_args, "retry-token");
+  REQUIRE(packet);
+  std::thread retry_sender([&] {
+    detail::PosixSingleInstanceHost secondary;
+    secondary_result = secondary.AcquireOrForward(paths, forwarded_args, "retry-token");
+  });
+  pollfd incoming{.fd = primary.ServerFd(), .events = POLLIN, .revents = 0};
+  bool rejected = false;
+  if (poll(&incoming, 1, 1500) > 0) {
+    const int client = accept(primary.ServerFd(), nullptr, nullptr);
+    if (client >= 0) {
+      std::vector<std::byte> bytes(4 + packet->size());
+      const std::byte nack{0};
+      rejected = recv(client, bytes.data(), bytes.size(), MSG_WAITALL) == static_cast<ssize_t>(bytes.size()) &&
+                 bytes[7] == std::byte{0x80} && send(client, &nack, 1, MSG_NOSIGNAL) == 1;
+      close(client);
+    }
+  }
+  received.clear();
+  drain_one(received);
+  retry_sender.join();
+  REQUIRE(rejected);
+  REQUIRE(secondary_result == detail::PosixSingleInstanceAcquireResult::Forwarded);
+  REQUIRE(received.size() == 1);
+  REQUIRE(received[0].arguments == forwarded_args);
+  REQUIRE(received[0].activation_token.empty());
 
   // Primary exiting while a secondary is retrying should smoothly promote the secondary to Primary.
   detail::PosixSingleInstanceAcquireResult promoted_result = detail::PosixSingleInstanceAcquireResult::Failed;
   detail::PosixSingleInstanceHost promoted;
   std::thread promoter([&] {
-    promoted_result = promoted.AcquireOrForward(paths, {}, std::chrono::milliseconds(1500));
+    promoted_result = promoted.AcquireOrForward(paths, {}, {}, std::chrono::milliseconds(1500));
   });
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
   primary.Release();
