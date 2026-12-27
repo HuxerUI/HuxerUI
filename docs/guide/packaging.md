@@ -296,6 +296,9 @@ Windows shells include an editable HuxerUI installer under `platform/windows/pac
 
 The generated installer uses [Huxer Design](themes-and-presentation.md) by default. To change its theme independently of your app, edit `InstallerPage()` in `platform/windows/package/src/app.cpp`.
 
+Setup shows the installed and target versions when available. The bundle manifest supplies an estimated installed size. Local fixed drives also show available space. These figures are advisory because upgrades, caching and rollback change peak space requirements. Taskbar progress and a permission prompt indicator keep setup visible while another window has focus.
+After a successful interactive install or upgrade, Launch app starts the first executable in `HuxerUIApplications` from the registered installation directory. Close exits without launching. Setup omits the launch option for elevated bootstrapper processes, automatic runs, repair, removal and pending restarts. A failed launch leaves the installation intact.
+
 For mcpp, `huxerui package windows` builds the installer from `platform/windows/package/mcpp.toml.in` using the application's resolved HuxerUI dependency. Projects without that template keep the standard WiX interface. Use `mcpp pack --pkg-format msi` to build only the application MSI.
 
 Before installing an upgrade, repairing or removing an application, the generated setup checks for running copies of the installed executable. Save your work and exit the application, or choose **Close apps** to request a normal exit. Setup continues when the listed processes exit. If an application does not exit within five seconds, setup offers a separate **Force close** confirmation. If Windows blocks the close request, exit the application manually. Forced closure can discard unsaved work. Canceling at either prompt leaves the installed version in place.

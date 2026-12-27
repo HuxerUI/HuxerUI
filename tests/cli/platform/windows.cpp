@@ -29,6 +29,9 @@ TEST_CASE("HuxerUICliCreatesWindowsPlatformShell") {
     REQUIRE(std::filesystem::is_regular_file(catalog));
     const std::string strings = Read(catalog);
     REQUIRE(strings.find("force_close_warning = ") != std::string::npos);
+    REQUIRE(strings.find("launch_app = ") != std::string::npos);
+    REQUIRE(strings.find("free_space = ") != std::string::npos);
+    REQUIRE(strings.find("approving = ") != std::string::npos);
     REQUIRE(strings.find("installer_busy = ") != std::string::npos);
   }
   const std::string installer_app = Read(project / "platform/windows/package/src/app.cpp");

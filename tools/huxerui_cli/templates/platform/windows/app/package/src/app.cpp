@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <filesystem>
+#include <format>
+#include <cstdint>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -63,13 +65,29 @@ View StagePill(StringVariant label, bool is_error, const ThemeSpec& theme) {
       );
 }
 
-View InstallerHeader(StringVariant stage, bool is_error, const ThemeSpec& theme) {
+std::string DisplaySize(std::uint64_t bytes) {
+  constexpr double mib = 1024.0 * 1024.0;
+  if (bytes >= 1024 * 1024 * 1024) {
+    return std::format("{:.1f} GiB", static_cast<double>(bytes) / (1024.0 * mib));
+  }
+  if (bytes < 1024 * 1024) {
+    return std::format("{} KiB", (bytes + 1023) / 1024);
+  }
+  return std::format("{:.1f} MiB", static_cast<double>(bytes) / mib);
+}
+
+View InstallerHeader(StringVariant stage, bool is_error, const ThemeSpec& theme, const InstallerStatus& status) {
+  std::string version = status.target_version;
+  if (!status.installed_version.empty() && status.phase == InstallerPhase::Ready &&
+      status.installed_version != status.target_version) {
+    version = status.installed_version + " → " + status.target_version;
+  }
   return Row {
     InstallerBadge(theme),
     Column {
       Text(installer_strings::application_setup)
           .Style(TextStyle{Font::System(11.0F).WithWeight(FontWeight::SemiBold), theme.colors.on_surface_variant}),
-      Text("@PROJECT_NAME@")
+      Text("@PROJECT_NAME@  " + version)
           .Style(TextStyle{Font::System(18.0F).WithWeight(FontWeight::SemiBold), theme.colors.on_surface}),
     }.With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Start), Grow()),
     StagePill(std::move(stage), is_error, theme),
@@ -170,6 +188,7 @@ View InstallerContent() {
   const ThemeSpec& theme = UseTheme();
   const InstallerStatus status = installer.Status();
   auto destination = UseState<std::optional<TextEditingValue>>(std::nullopt);
+  auto launch_failed = UseState(false);
   auto desktop_shortcut = UseState<std::optional<bool>>(std::nullopt);
   StringVariant eyebrow;
   StringVariant heading;
@@ -271,6 +290,21 @@ View InstallerContent() {
         Spacing(10.0F),
         CrossAlign(destination_path ? CrossAxisAlignment::End : CrossAxisAlignment::Center)
     ));
+    if (status.installed_size) {
+      std::vector<View> sizes{
+          Text(installer_strings::estimated_size),
+          Text(DisplaySize(*status.installed_size)),
+      };
+      if (destination_path) {
+        if (const auto available = InstallerHandle::AvailableSpace(*destination_path)) {
+          sizes.push_back(Text(installer_strings::free_space));
+          sizes.push_back(Text(DisplaySize(*available)).With(
+              Foreground(*available < *status.installed_size ? theme.colors.error : theme.colors.on_surface_variant)
+          ));
+        }
+      }
+      details.push_back(Row(std::move(sizes)).With(Spacing(8.0F), Foreground(theme.colors.on_surface_variant)));
+    }
     details.push_back(Row {
       Checkbox(installer_strings::create_desktop_shortcut, create_desktop_shortcut)
           .OnChanged([desktop_shortcut](bool enabled) { desktop_shortcut = enabled; }),
@@ -317,6 +351,9 @@ View InstallerContent() {
     StringVariant progress_message = status.current_package.empty()
                                          ? StringVariant(installer_strings::operation_may_take_a_moment)
                                          : StringVariant(status.current_package);
+    if (status.awaiting_elevation && status.phase != InstallerPhase::Canceling) {
+      progress_message = installer_strings::approving;
+    }
     details.push_back(Text(std::move(progress_message)).With(Foreground(theme.colors.on_surface_variant)));
     details.push_back(ProgressBar(status.progress));
     actions.push_back(
@@ -340,11 +377,24 @@ View InstallerContent() {
     actions.push_back(
         Button(installer_strings::close).OnClick([window] { window.Close(); }).With(Frame{.min_width = 104.0F})
     );
+    if (launch_failed) {
+      details.push_back(Text(installer_strings::launch_failed).With(Foreground(theme.colors.error)));
+    } else if (status.can_launch) {
+      actions.back() = SecondaryAction(std::move(actions.back()), theme);
+      actions.push_back(Button(installer_strings::launch_app).OnClick([installer, window, launch_failed] {
+        if (installer.LaunchApplication()) {
+          window.Close();
+        } else {
+          launch_failed = true;
+        }
+      }));
+    }
   } else if (status.phase == InstallerPhase::Canceled) {
     eyebrow = installer_strings::canceled;
     heading = installer_strings::installation_canceled;
     details.push_back(
-        Text(installer_strings::no_further_changes).With(Foreground(theme.colors.on_surface_variant))
+        Text(status.elevation_canceled ? installer_strings::approval_canceled : installer_strings::no_further_changes)
+            .With(Foreground(theme.colors.on_surface_variant))
     );
     actions.push_back(
         Button(installer_strings::close).OnClick([window] { window.Close(); }).With(Frame{.min_width = 104.0F})
@@ -376,7 +426,7 @@ View InstallerContent() {
   panel.insert(panel.end(), std::make_move_iterator(details.begin()), std::make_move_iterator(details.end()));
 
   std::vector<View> content{
-      InstallerHeader(std::move(eyebrow), is_error_stage, theme),
+      InstallerHeader(std::move(eyebrow), is_error_stage, theme, status),
       Divider(),
       Column(std::move(panel)).With(
           Spacing(14.0F),
@@ -430,8 +480,8 @@ const Application application{
     {
         .window = {
             .title = "@PROJECT_NAME@",
-            .initial_size = {640.0F, 420.0F},
-            .minimum_size = Size{600.0F, 400.0F},
+            .initial_size = {660.0F, 476.0F},
+            .minimum_size = Size{620.0F, 460.0F},
         },
         .show_debug_overlay = false,
         .window_hooks = {InstallInstallerSession},

@@ -145,6 +145,18 @@ struct InstallerStatus {
   std::optional<InstallerFailure> failure;
   /// Restart requirement reported by the completed apply operation.
   InstallerRestart restart = InstallerRestart::None;
+  /// Highest installed version seen during detection, if known.
+  std::string installed_version;
+  /// Version of the running bundle.
+  std::string target_version;
+  /// Estimated installed bytes from the bundle manifest. Excludes cache and rollback space.
+  std::optional<std::uint64_t> installed_size;
+  /// Burn is waiting for Windows elevation.
+  bool awaiting_elevation = false;
+  /// Windows elevation was canceled.
+  bool elevation_canceled = false;
+  /// A successful interactive installation can offer an explicit launch.
+  bool can_launch = false;
 };
 
 /// Controls the root-owned Windows installation session used by a custom HuxerUI bootstrapper interface.
@@ -189,6 +201,12 @@ public:
   /// Plans and applies installation with optional overrides for the authored choices.
   /// @throws std::invalid_argument if `options.destination` is nonempty and not absolute.
   void Install(InstallerInstallOptions options = {}) const;
+
+  /// Returns free bytes on the destination drive for local fixed drives, if available.
+  static std::optional<std::uint64_t> AvailableSpace(const std::filesystem::path& destination);
+
+  /// Starts the registered main application once without elevation. Returns false if unavailable or rejected.
+  bool LaunchApplication() const;
 
   /// Plans and applies repair of the detected product.
   void Repair() const;
