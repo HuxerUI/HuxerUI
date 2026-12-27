@@ -88,6 +88,8 @@ The MSI records `ARPINSTALLLOCATION` after directory resolution. The bootstrappe
 
 The session checks `HuxerUIApplications` after planning and before Apply. It keeps process handles while waiting for consent, checks exit before acting and rescans for helpers started during shutdown. An embedded upgrade delegates the check to the parent. Interactive setup waits for user input or manual exit. It posts `WM_CLOSE` on confirmation and requires separate consent to force termination after five seconds. A blocked close request requires manual exit. Automatic runs follow `HuxerUIAppClosePolicy`.
 
+The session combines Burn’s independent cache and execute percentages using the WixStdBA weights (30% and 70%) for a two-phase apply. A single phase uses the full range. Coarse overall ticks provide a fallback until detailed reports arrive. Forward progress never decreases on retry. When cache and execution overlap, the executing package owns the operation label. The session maps known MSI action identifiers from ACTIONSTART records to `InstallerStep` and falls back to a generic operation for unknown or missing identifiers. The default interface omits raw MSI text and package identifiers. Retries, rollback and the wait for ApplyComplete use indeterminate feedback.
+
 Only the bundled MSI invocation disables Restart Manager. Windows Installer still checks for files in use by other processes. The five-minute prompt timeout applies only to files-in-use notifications during execution. Cancellation or closing the UI wakes any waiting callback.
 
 ## Libraries and platform integration

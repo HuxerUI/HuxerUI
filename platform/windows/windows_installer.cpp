@@ -36,6 +36,7 @@
 #include <huxerui/windows/installer.h>
 
 #include "win32_application_runner.h"
+#include "windows_installer_progress.h"
 
 namespace huxerui::detail {
 
@@ -680,22 +681,41 @@ public:
     bundle_version_ = std::move(version);
   }
 
-  void ApplyStarted() {
-    Mutate([this](windows::InstallerStatus& status) {
+  void ApplyStarted(DWORD phases) {
+    Mutate([this, phases](windows::InstallerStatus& status) {
+      progress_ = InstallerProgress(phases);
       status.phase = cancel_requested_ ? windows::InstallerPhase::Canceling : windows::InstallerPhase::Applying;
-      status.progress = 0.0F;
+      progress_.Publish(status);
       status.failure.reset();
     });
   }
 
-  void Progress(DWORD percentage) {
-    Mutate([percentage](windows::InstallerStatus& status) {
-      status.progress = std::clamp(static_cast<float>(percentage) / 100.0F, 0.0F, 1.0F);
+  template <class Update> void UpdateProgress(Update update) {
+    std::lock_guard lock(mutex_);
+    update(progress_);
+    if (progress_.Publish(status_)) {
+      SchedulePublishLocked();
+    }
+  }
+
+  void CacheProgress(windows::InstallerStep step, DWORD percentage) {
+    UpdateProgress([=](InstallerProgress& progress) { progress.Cache(step, percentage); });
+  }
+
+  void PackageStarted(const wchar_t* package, bool forward) {
+    Mutate([this, name = WideToUtf8(package), forward](windows::InstallerStatus& status) {
+      status.current_package = name;
+      progress_.Package(forward);
+      progress_.Publish(status);
     });
   }
 
-  void PackageStarted(const wchar_t* package) {
-    Mutate([name = WideToUtf8(package)](windows::InstallerStatus& status) { status.current_package = name; });
+  void ActionStarted(std::wstring_view action) {
+    UpdateProgress([&](InstallerProgress& progress) {
+      const bool upgrading = status_.action == windows::InstallerAction::Install &&
+                             status_.product == windows::InstallerProductState::Present;
+      progress.Action(MsiActionStep(action, upgrading));
+    });
   }
 
   void ApplyComplete(HRESULT result, BOOTSTRAPPER_APPLY_RESTART restart, bool allow_restart_prompt) {
@@ -704,6 +724,8 @@ public:
       std::lock_guard lock(mutex_);
       status_.prompt.reset();
       status_.current_package.clear();
+      status_.step = windows::InstallerStep::None;
+      status_.progress_known = false;
       status_.restart = restart == BOOTSTRAPPER_APPLY_RESTART_NONE ? windows::InstallerRestart::None
                                                                    : windows::InstallerRestart::Required;
       restart_exit_code_ = restart == BOOTSTRAPPER_APPLY_RESTART_NONE ? std::nullopt : std::optional{exit_code};
@@ -715,6 +737,7 @@ public:
       } else {
         status_.phase = windows::InstallerPhase::Completed;
         status_.progress = 1.0F;
+        status_.progress_known = true;
         status_.failure.reset();
         if (restart == BOOTSTRAPPER_APPLY_RESTART_REQUIRED && allow_restart_prompt && !ui_closed_ &&
             command_display_ == BOOTSTRAPPER_DISPLAY_FULL && command_relation_ == BOOTSTRAPPER_RELATION_NONE) {
@@ -764,6 +787,14 @@ public:
     const windows::InstallerPromptChoice response = prompt_response_.value_or(windows::InstallerPromptChoice::Cancel);
     prompt_response_.reset();
     status_.prompt.reset();
+    if (response == windows::InstallerPromptChoice::Retry || response == windows::InstallerPromptChoice::TryAgain) {
+      if (status_.phase == windows::InstallerPhase::Planning) {
+        status_.step = windows::InstallerStep::Retrying;
+      } else {
+        progress_.Action(windows::InstallerStep::Retrying);
+        progress_.Publish(status_);
+      }
+    }
     SchedulePublishLocked();
     return NativePromptChoice(response);
   }
@@ -879,6 +910,10 @@ private:
         if (answer != IDYES) {
           return canceled;
         }
+        Mutate([force](windows::InstallerStatus& status) {
+          status.step = force ? windows::InstallerStep::ForceClosingApplications
+                              : windows::InstallerStep::ClosingApplications;
+        });
         bool manual_close = false;
         for (const auto& process : processes) {
           {
@@ -994,6 +1029,8 @@ private:
 
   void SetFailureLocked(HRESULT result, std::string message) {
     status_.phase = windows::InstallerPhase::Failed;
+    status_.step = windows::InstallerStep::None;
+    status_.progress_known = false;
     status_.failure = windows::InstallerFailure{static_cast<std::uint32_t>(result), std::move(message)};
   }
 
@@ -1031,6 +1068,7 @@ private:
   mutable std::mutex mutex_;
   std::condition_variable prompt_condition_;
   windows::InstallerStatus status_;
+  InstallerProgress progress_;
   std::optional<DWORD> restart_exit_code_;
   bool restart_confirmed_ = false;
   // Written once by SetCommand before the engine starts detecting and read-only afterwards, so
@@ -1152,20 +1190,80 @@ public:
   }
 
   STDMETHODIMP OnApplyBegin(DWORD phases, BOOL* cancel) override {
-    session_->ApplyStarted();
+    session_->ApplyStarted(phases);
     return CBootstrapperApplicationBase::OnApplyBegin(phases, cancel);
   }
 
   STDMETHODIMP OnProgress(DWORD progress, DWORD overall_progress, BOOL* cancel) override {
-    session_->Progress(overall_progress);
+    session_->UpdateProgress([=](InstallerProgress& value) { value.Overall(overall_progress); });
     return CBootstrapperApplicationBase::OnProgress(progress, overall_progress, cancel);
+  }
+
+  STDMETHODIMP OnCacheAcquireProgress(const wchar_t* package_or_container, const wchar_t* payload, DWORD64 progress,
+                                      DWORD64 total, DWORD overall_percentage, BOOL* cancel) override {
+    session_->CacheProgress(windows::InstallerStep::Acquiring, overall_percentage);
+    return CBootstrapperApplicationBase::OnCacheAcquireProgress(package_or_container, payload, progress, total,
+                                                                overall_percentage, cancel);
+  }
+
+  STDMETHODIMP OnCacheContainerOrPayloadVerifyProgress(const wchar_t* package_or_container, const wchar_t* payload,
+                                                       DWORD64 progress, DWORD64 total, DWORD overall_percentage,
+                                                       BOOL* cancel) override {
+    session_->CacheProgress(windows::InstallerStep::Verifying, overall_percentage);
+    return CBootstrapperApplicationBase::OnCacheContainerOrPayloadVerifyProgress(
+        package_or_container, payload, progress, total, overall_percentage, cancel);
+  }
+
+  STDMETHODIMP OnCachePayloadExtractProgress(const wchar_t* package_or_container, const wchar_t* payload,
+                                             DWORD64 progress, DWORD64 total, DWORD overall_percentage,
+                                             BOOL* cancel) override {
+    session_->CacheProgress(windows::InstallerStep::Extracting, overall_percentage);
+    return CBootstrapperApplicationBase::OnCachePayloadExtractProgress(package_or_container, payload, progress, total,
+                                                                       overall_percentage, cancel);
+  }
+
+  STDMETHODIMP OnCacheVerifyProgress(const wchar_t* package_or_container, const wchar_t* payload, DWORD64 progress,
+                                     DWORD64 total, DWORD overall_percentage, BOOTSTRAPPER_CACHE_VERIFY_STEP step,
+                                     BOOL* cancel) override {
+    session_->CacheProgress(windows::InstallerStep::Verifying, overall_percentage);
+    return CBootstrapperApplicationBase::OnCacheVerifyProgress(package_or_container, payload, progress, total,
+                                                               overall_percentage, step, cancel);
+  }
+
+  STDMETHODIMP OnCacheComplete(HRESULT result) override {
+    if (SUCCEEDED(result)) {
+      session_->CacheProgress(windows::InstallerStep::Preparing, 100);
+    }
+    return CBootstrapperApplicationBase::OnCacheComplete(result);
   }
 
   STDMETHODIMP OnExecutePackageBegin(const wchar_t* package, BOOL execute, BOOTSTRAPPER_ACTION_STATE action,
                                       INSTALLUILEVEL ui_level, BOOL disable_external_ui, BOOL* cancel) override {
-    session_->PackageStarted(package);
+    session_->PackageStarted(package, execute != FALSE);
     return CBootstrapperApplicationBase::OnExecutePackageBegin(package, execute, action, ui_level, disable_external_ui,
                                                                cancel);
+  }
+
+  STDMETHODIMP OnExecuteProgress(const wchar_t* package, DWORD percentage, DWORD overall, BOOL* cancel) override {
+    session_->UpdateProgress([=](InstallerProgress& progress) { progress.Execute(overall); });
+    return CBootstrapperApplicationBase::OnExecuteProgress(package, percentage, overall, cancel);
+  }
+
+  STDMETHODIMP OnExecuteMsiMessage(const wchar_t* package, INSTALLMESSAGE type, DWORD hint, const wchar_t* message,
+                                    DWORD count, const wchar_t** data, int recommendation, int* result) override {
+    // The first ACTIONSTART field is the stable action name. Formatted text can contain private paths.
+    if (type == INSTALLMESSAGE_ACTIONSTART) {
+      session_->ActionStarted(count && data && data[0] ? data[0] : L"");
+    }
+    return CBootstrapperApplicationBase::OnExecuteMsiMessage(package, type, hint, message, count, data,
+                                                             recommendation, result);
+  }
+
+  STDMETHODIMP OnExecuteComplete(HRESULT result) override {
+    if (SUCCEEDED(result)) {
+      session_->UpdateProgress([](InstallerProgress& progress) { progress.Execute(100); });
+    }
+    return CBootstrapperApplicationBase::OnExecuteComplete(result);
   }
 
   STDMETHODIMP OnError(BOOTSTRAPPER_ERROR_TYPE type, const wchar_t* package, DWORD code, const wchar_t* message,
@@ -1424,6 +1522,7 @@ void WindowsInstallerSession::Start(windows::InstallerAction action, windows::In
     application = application_;
     window = window_;
     status_.phase = windows::InstallerPhase::Planning;
+    status_.step = windows::InstallerStep::Preparing;
     status_.action = action;
     status_.progress = 0.0F;
     status_.failure.reset();
@@ -1480,6 +1579,7 @@ void WindowsInstallerSession::PlanComplete(HRESULT result) {
     window = window_;
     canceled = result == HRESULT_FROM_WIN32(ERROR_INSTALL_USEREXIT) || (cancel_requested_ && SUCCEEDED(result));
     if (canceled) {
+      status_.step = windows::InstallerStep::None;
       status_.phase = windows::InstallerPhase::Canceled;
     }
   }
@@ -1496,6 +1596,7 @@ void WindowsInstallerSession::PlanComplete(HRESULT result) {
     Fail(E_UNEXPECTED, "HuxerUI Windows installer engine is not attached");
     return;
   }
+  Mutate([](windows::InstallerStatus& status) { status.step = windows::InstallerStep::Preparing; });
   const HRESULT apply_result = application->Apply(window);
   if (FAILED(apply_result)) {
     Fail(apply_result);
@@ -1512,6 +1613,8 @@ void WindowsInstallerSession::Cancel() {
     }
     cancel_requested_ = true;
     status_.phase = windows::InstallerPhase::Canceling;
+    status_.step = windows::InstallerStep::None;
+    status_.progress_known = false;
     prompt_response_ = windows::InstallerPromptChoice::Cancel;
     prompt_condition_.notify_all();
     application = application_;

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <iterator>
 #include <optional>
@@ -162,6 +163,48 @@ View RestartDialog(const InstallerHandle& installer, const InstallerPrompt& prom
   );
 }
 
+StringVariant ProgressMessage(InstallerStep step) {
+  switch (step) {
+  case InstallerStep::Preparing:
+    return installer_strings::preparing_files;
+  case InstallerStep::ClosingApplications:
+    return installer_strings::waiting_for_apps;
+  case InstallerStep::ForceClosingApplications:
+    return installer_strings::ending_apps;
+  case InstallerStep::Retrying:
+    return installer_strings::retrying;
+  case InstallerStep::Acquiring:
+    return installer_strings::acquiring_files;
+  case InstallerStep::Extracting:
+    return installer_strings::extracting_files;
+  case InstallerStep::Verifying:
+    return installer_strings::verifying_files;
+  case InstallerStep::Executing:
+    return installer_strings::applying_changes;
+  case InstallerStep::Validating:
+    return installer_strings::checking_requirements;
+  case InstallerStep::RemovingPreviousVersion:
+    return installer_strings::removing_previous;
+  case InstallerStep::InstallingFiles:
+    return installer_strings::installing_files;
+  case InstallerStep::RemovingFiles:
+    return installer_strings::removing_files;
+  case InstallerStep::UpdatingShortcuts:
+    return installer_strings::updating_shortcuts;
+  case InstallerStep::UpdatingRegistry:
+    return installer_strings::updating_registry;
+  case InstallerStep::Finalizing:
+    return installer_strings::finalizing_changes;
+  case InstallerStep::RollingBack:
+    return installer_strings::rolling_back;
+  case InstallerStep::WaitingForResult:
+    return installer_strings::waiting_for_result;
+  case InstallerStep::None:
+    return installer_strings::operation_may_take_a_moment;
+  }
+  return installer_strings::operation_may_take_a_moment;
+}
+
 [[huxerui::composable]]
 View InstallerContent() {
   const InstallerHandle installer = UseInstaller();
@@ -202,7 +245,7 @@ View InstallerContent() {
     details.push_back(
         Text(installer_strings::checking_installed_version).With(Foreground(theme.colors.on_surface_variant))
     );
-    details.push_back(ProgressBar(status.progress));
+    details.push_back(ProgressBar());
   } else if (status.phase == InstallerPhase::Ready &&
              status.product == InstallerProductState::NewerVersion) {
     eyebrow = installer_strings::version_check;
@@ -313,15 +356,28 @@ View InstallerContent() {
     } else if (status.action == InstallerAction::Uninstall) {
       eyebrow = installer_strings::removing;
       heading = installer_strings::uninstalling_product;
+    } else if (status.product == InstallerProductState::Present) {
+      eyebrow = installer_strings::update_stage;
+      heading = installer_strings::updating_product;
     }
-    StringVariant progress_message = status.current_package.empty()
-                                         ? StringVariant(installer_strings::operation_may_take_a_moment)
-                                         : StringVariant(status.current_package);
-    details.push_back(Text(std::move(progress_message)).With(Foreground(theme.colors.on_surface_variant)));
-    details.push_back(ProgressBar(status.progress));
-    actions.push_back(
-        SecondaryAction(Button(installer_strings::cancel).OnClick([installer] { installer.Cancel(); }), theme)
-    );
+    const bool canceling = status.phase == InstallerPhase::Canceling;
+    StringVariant message = ProgressMessage(canceling ? InstallerStep::RollingBack : status.step);
+    if (status.progress_known && !canceling) {
+      const int percent = std::min(99, static_cast<int>(std::lround(status.progress * 100.0F)));
+      details.push_back(Row {
+        Text(std::move(message)).With(Foreground(theme.colors.on_surface_variant), Grow()),
+        Text(std::to_string(percent) + "%").With(Foreground(theme.colors.on_surface_variant)),
+      }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Center)));
+      details.push_back(ProgressBar(status.progress));
+    } else {
+      details.push_back(Text(std::move(message)).With(Foreground(theme.colors.on_surface_variant)));
+      details.push_back(ProgressBar());
+    }
+    if (!canceling && status.step != InstallerStep::RollingBack && status.step != InstallerStep::WaitingForResult) {
+      actions.push_back(
+          SecondaryAction(Button(installer_strings::cancel).OnClick([installer] { installer.Cancel(); }), theme)
+      );
+    }
   } else if (status.phase == InstallerPhase::Completed) {
     eyebrow = installer_strings::complete;
     heading = status.action == InstallerAction::Uninstall ? installer_strings::application_removed

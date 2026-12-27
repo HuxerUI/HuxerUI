@@ -338,7 +338,7 @@ View InstallerPage() {
       });
     });
   }
-  return ProgressBar(status.progress);
+  return status.progress_known ? ProgressBar(status.progress) : ProgressBar();
 }
 
 const Application application{
@@ -348,6 +348,8 @@ const Application application{
 ```
 
 `InstallerStatus` reports phase, detected product state (`Absent`, `Present`, `SameVersion`, `NewerVersion`), defaults, progress, active package, prompts, failure, and restart requirements. `InstallerHandle` starts install/repair/uninstall, requests cancellation, answers prompts, and opens the folder picker via `ChooseDestinationAsync()`. Full-display launches (including `/uninstall` and `/repair`) wait for confirmation and block downgrades; `/quiet`, `/passive`, and parent-bundle upgrade launches run automatically, return exit code `3010` when a reboot is needed, and resolve prompts without waiting for user interaction. With `/norestart`, interactive completion shows the restart notice without rebooting.
+
+Use `InstallerStatus::step` to localize the current operation, including closing applications, retrying, extracting, verifying and installing files. The default interface shows a percentage while `progress_known` is true and an indeterminate bar while waiting. Progress measures work reported by the installer and does not estimate time remaining. Wait for `InstallerPhase::Completed` before reporting success, even when `progress` reaches 1. Existing projects can adopt the updated interface by updating the framework, installer `src/app.cpp` and installer string catalogs together.
 
 Signing, notarization, store submission, and release credentials belong to your release pipeline.
 

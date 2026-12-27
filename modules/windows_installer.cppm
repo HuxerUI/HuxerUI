@@ -22,6 +22,7 @@ export namespace huxerui::windows {
     using huxerui::windows::InstallerPromptKind;
     using huxerui::windows::InstallerRestart;
     using huxerui::windows::InstallerStatus;
+    using huxerui::windows::InstallerStep;
     using huxerui::windows::RunInstallerApplication;
     using huxerui::windows::UseInstaller;
 }

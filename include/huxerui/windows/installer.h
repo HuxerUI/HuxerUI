@@ -29,6 +29,28 @@ enum class InstallerPhase {
   Failed,
 };
 
+/// Identifies the current operation within a phase without exposing native messages or file paths.
+enum class InstallerStep {
+  None,
+  Preparing,
+  ClosingApplications,
+  ForceClosingApplications,
+  Retrying,
+  Acquiring,
+  Extracting,
+  Verifying,
+  Executing,
+  Validating,
+  RemovingPreviousVersion,
+  InstallingFiles,
+  RemovingFiles,
+  UpdatingShortcuts,
+  UpdatingRegistry,
+  Finalizing,
+  RollingBack,
+  WaitingForResult,
+};
+
 /// Describes the product state detected by the Windows installation engine.
 enum class InstallerProductState {
   /// Detection produced no usable signal yet.
@@ -145,6 +167,10 @@ struct InstallerStatus {
   std::optional<InstallerFailure> failure;
   /// Restart requirement reported by the completed apply operation.
   InstallerRestart restart = InstallerRestart::None;
+  /// Current operation, or None outside an active request.
+  InstallerStep step = InstallerStep::None;
+  /// Whether the UI can show a determinate overall percentage. Only Completed signals success.
+  bool progress_known = false;
 };
 
 /// Controls the root-owned Windows installation session used by a custom HuxerUI bootstrapper interface.
