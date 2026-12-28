@@ -1,9 +1,11 @@
 #include "ohos_platform_view.h"
 
+#include <ace/xcomponent/native_interface_xcomponent.h>
 #include <arkui/native_interface_focus.h>
 #include <arkui/native_key_event.h>
 #include <arkui/ui_input_event.h>
 #include <hilog/log.h>
+#include <native_buffer/native_buffer.h>
 
 #include <algorithm>
 #include <array>
@@ -307,9 +309,61 @@ struct HostedView {
   bool forwarding_touch = false;
 };
 
+// This node only presents a completed slice. The original XComponent still owns input and accessibility.
+struct ShaderOutput {
+  ShaderOutput(ArkUI_NativeNodeAPI_1& api, ArkUI_NodeHandle root, std::int32_t order)
+      : api(api), root(root), node(CreateNode(api, ARKUI_NODE_XCOMPONENT_TEXTURE)),
+        holder(OH_ArkUI_SurfaceHolder_Create(node.get()), &OH_ArkUI_SurfaceHolder_Dispose) {
+    if (!holder) throw std::runtime_error("HuxerUI could not create the OHOS shader surface holder");
+    Set(api, node.get(), NODE_WIDTH_PERCENT, {.f32 = 1.0F});
+    Set(api, node.get(), NODE_HEIGHT_PERCENT, {.f32 = 1.0F});
+    Set(api, node.get(), NODE_BACKGROUND_COLOR, {.u32 = 0});
+    Set(api, node.get(), NODE_HIT_TEST_BEHAVIOR, {.i32 = ARKUI_HIT_TEST_MODE_NONE});
+    Set(api, node.get(), NODE_Z_INDEX, {.i32 = order});
+    Check(OH_ArkUI_XComponent_SetAutoInitialize(node.get(), false));
+    Check(api.addChild(root, node.get()));
+    if (OH_ArkUI_XComponent_Initialize(node.get()) != 0) {
+      api.removeChild(root, node.get());
+      throw std::runtime_error("HuxerUI could not initialize the OHOS shader surface");
+    }
+  }
+
+  ~ShaderOutput() {
+    OH_ArkUI_XComponent_Finalize(node.get());
+    api.removeChild(root, node.get());
+  }
+
+  OHNativeWindow* Prepare(Size pixels) {
+    auto* window = OH_ArkUI_XComponent_GetNativeWindow(holder.get());
+    if (!window) return nullptr;
+    if (window == current && size == pixels) return window;
+    // Before ArkUI's first layout the surface can be 0x0. Size it now so this transaction includes the first buffer.
+    // RenderService can still hold all buffers during a transition. Bound the wait well below a 60 Hz frame.
+    constexpr int buffer_timeout_ms = 6;
+    constexpr auto gpu_usage = NATIVEBUFFER_USAGE_HW_RENDER | NATIVEBUFFER_USAGE_HW_TEXTURE | NATIVEBUFFER_USAGE_MEM_DMA;
+    std::uint64_t usage = 0;
+    if (OH_NativeWindow_NativeWindowHandleOpt(window, SET_BUFFER_GEOMETRY,
+                                              static_cast<int>(pixels.width), static_cast<int>(pixels.height)) ||
+        OH_NativeWindow_NativeWindowHandleOpt(window, SET_FORMAT, NATIVEBUFFER_PIXEL_FMT_RGBA_8888) ||
+        OH_NativeWindow_NativeWindowHandleOpt(window, SET_TIMEOUT, buffer_timeout_ms) ||
+        OH_NativeWindow_NativeWindowHandleOpt(window, GET_USAGE, &usage) ||
+        OH_NativeWindow_NativeWindowHandleOpt(window, SET_USAGE, usage | gpu_usage)) return nullptr;
+    size = pixels;
+    current = window;
+    return window;
+  }
+
+  ArkUI_NativeNodeAPI_1& api;
+  ArkUI_NodeHandle root;
+  Node node;
+  std::unique_ptr<OH_ArkUI_SurfaceHolder, decltype(&OH_ArkUI_SurfaceHolder_Dispose)> holder;
+  OHNativeWindow* current = nullptr;
+  Size size{};
+};
+
 struct DrawingSlice {
   DrawingSlice(ArkUI_NativeNodeAPI_1& api, ArkUI_NodeHandle root, OhosRenderer& renderer, std::int32_t order)
-      : api(api), root(root), renderer(renderer), node(CreateNode(api, ARKUI_NODE_CUSTOM)) {
+      : api(api), root(root), renderer(renderer), order(order), node(CreateNode(api, ARKUI_NODE_CUSTOM)) {
     Set(api, node.get(), NODE_WIDTH_PERCENT, {.f32 = 1.0F});
     Set(api, node.get(), NODE_HEIGHT_PERCENT, {.f32 = 1.0F});
     Set(api, node.get(), NODE_HIT_TEST_BEHAVIOR, {.i32 = ARKUI_HIT_TEST_MODE_NONE});
@@ -325,12 +379,29 @@ struct DrawingSlice {
     api.removeChild(root, node.get());
   }
 
-  void Commit(const RenderScene& next_scene, std::optional<RenderSlice> next_slice, float next_scale, bool damaged) {
+  void Commit(const RenderScene& next_scene, RenderSlice next_slice, Size pixels, float next_scale, bool damaged,
+              OhosBackdropPlan next_plan) {
     const bool repaint = damaged || slice != next_slice || scale != next_scale;
     scene = next_scene;
     slice = next_slice;
     scale = next_scale;
-    if (repaint) {
+    plan = std::move(next_plan);
+    if (plan.HasShader()) {
+      if (!repaint && output && output->size == pixels) return;
+      try {
+        if (!output) output = std::make_unique<ShaderOutput>(api, root, order);
+        auto* window = output->Prepare(pixels);
+        // ArkUI consumes texture buffers before OnDraw. Posting here keeps the texture in this frame transaction.
+        if (window && renderer.RenderBackdrop(scene, pixels, scale, slice.first_command, plan, window)) {
+          api.markDirty(node.get(), NODE_NEED_RENDER);
+          return;
+        }
+      } catch (const std::exception& error) {
+        Report(error);
+      }
+    }
+    if (repaint || output) {
+      output.reset();
       api.markDirty(node.get(), NODE_NEED_RENDER);
     }
   }
@@ -339,14 +410,10 @@ struct DrawingSlice {
     auto* layer = static_cast<DrawingSlice*>(OH_ArkUI_NodeCustomEvent_GetUserData(event));
     auto* context = OH_ArkUI_NodeCustomEvent_GetDrawContextInDraw(event);
     auto* canvas = context ? static_cast<OH_Drawing_Canvas*>(OH_ArkUI_DrawContext_GetCanvas(context)) : nullptr;
-    if (layer && canvas) {
+    if (layer && canvas && !layer->output) {
       try {
-        if (layer->slice) {
-          layer->renderer.PaintSlice(canvas, layer->scene, layer->scale, layer->slice->first_command,
-                                     layer->slice->command_count);
-        } else {
-          layer->renderer.Paint(canvas, layer->scene, layer->scale);
-        }
+        layer->renderer.PaintSlice(canvas, layer->scene, layer->scale, layer->slice.first_command,
+                                   layer->slice.command_count, layer->plan);
       } catch (const std::exception& error) {
         Report(error);
       }
@@ -356,9 +423,12 @@ struct DrawingSlice {
   ArkUI_NativeNodeAPI_1& api;
   ArkUI_NodeHandle root;
   OhosRenderer& renderer;
+  std::int32_t order;
   Node node;
+  std::unique_ptr<ShaderOutput> output;
   RenderScene scene;
-  std::optional<RenderSlice> slice;
+  RenderSlice slice;
+  OhosBackdropPlan plan;
   float scale = 1.0F;
 };
 
@@ -382,10 +452,10 @@ struct BackdropLayer {
 
   ~BackdropLayer() { api.removeChild(root, node.get()); }
 
-  static std::optional<BackdropDraw> Find(const RenderScene& scene, Size viewport, float scale) {
-    if (!RenderSceneHasBackdrop(scene.root)) return std::nullopt;
-    const auto batches = PlanBackdropBatches(*scene.root, 0, std::numeric_limits<std::size_t>::max(), 1.0F / scale);
-    if (batches.size() < 2) return std::nullopt;
+  static std::optional<BackdropDraw> Find(const RenderScene& scene, Size viewport, float scale,
+                                          const OhosBackdropPlan& plan) {
+    const auto& batches = plan.batches;
+    if (batches.size() < 2 || plan.HasShader()) return std::nullopt;
     // Only the last dependent blur can sample the already composed scene without hiding it from a later filter.
     const auto& draw = batches.back().back();
     const auto& transform = draw.transform;
@@ -527,22 +597,30 @@ void OhosPlatformViews::Commit(const RenderFrame& frame, const SemanticFrame* se
     state.base = std::make_unique<DrawingSlice>(state.api, state.root, state.renderer, 1);
     Set(state.api, state.base->node.get(), NODE_BACKGROUND_COLOR, {.u32 = 0xFFF7F8FA});
   }
+  const Size pixels{std::round(viewport.width * scale), std::round(viewport.height * scale)};
+  const auto commit = [&](DrawingSlice& drawing, RenderSlice slice) {
+    drawing.Commit(frame.scene, slice, pixels, scale, damaged,
+                   OhosBackdropPlan(frame.scene, slice.first_command, slice.command_count, scale));
+  };
   if (!RenderSceneHasPlatformViews(frame.scene.root)) {
     state.slices.clear();
     state.hosted.clear();
-    if (const auto draw = BackdropLayer::Find(frame.scene, viewport, scale)) {
+    const RenderSlice whole{{}, {}, 0, std::numeric_limits<std::size_t>::max()};
+    OhosBackdropPlan plan(frame.scene, 0, whole.command_count, scale);
+    if (!plan.HasShader()) state.renderer.ReleaseBackdrops();
+    if (const auto draw = BackdropLayer::Find(frame.scene, viewport, scale, plan)) {
       if (!state.backdrop) state.backdrop = std::make_unique<BackdropLayer>(state.api, state.root, state.renderer);
       if (state.backdrop->Update(*draw, viewport, scale)) {
         const auto first = draw->command_index + 1;
         const RenderSlice before{{}, {}, 0, draw->command_index};
         const RenderSlice after{{}, {}, first, std::numeric_limits<std::size_t>::max() - first};
-        state.base->Commit(frame.scene, before, scale, damaged);
-        state.backdrop->foreground.Commit(frame.scene, after, scale, damaged);
+        commit(*state.base, before);
+        commit(state.backdrop->foreground, after);
         return;
       }
     }
     state.backdrop.reset();
-    state.base->Commit(frame.scene, std::nullopt, scale, damaged);
+    state.base->Commit(frame.scene, whole, pixels, scale, damaged, std::move(plan));
     return;
   }
   state.backdrop.reset();
@@ -571,13 +649,15 @@ void OhosPlatformViews::Commit(const RenderFrame& frame, const SemanticFrame* se
       if (!drawing) {
         drawing = std::make_unique<DrawingSlice>(state.api, state.root, state.renderer, order + 2);
       }
-      drawing->Commit(frame.scene, slice, scale, damaged);
+      commit(*drawing, slice);
       slices.insert(order);
     }
   }
-  state.base->Commit(frame.scene, base_slice, scale, damaged);
+  commit(*state.base, base_slice);
   std::erase_if(state.hosted, [&views](const auto& entry) { return !views.contains(entry.first); });
   std::erase_if(state.slices, [&slices](const auto& entry) { return !slices.contains(entry.first); });
+  const auto has_output = [](const auto& entry) { return entry.second->output != nullptr; };
+  if (!state.base->output && std::ranges::none_of(state.slices, has_output)) state.renderer.ReleaseBackdrops();
   for (const auto& [identity, hosted] : state.hosted) {
     // A modal or a Semantics modifier can exclude the anchor even while ArkUI still draws the view.
     hosted->SetAccessible(!semantics || std::ranges::any_of(semantics->nodes, [identity](const SemanticNode& node) {
@@ -594,7 +674,14 @@ void OhosPlatformViews::Commit(const RenderFrame& frame, const SemanticFrame* se
   }
 }
 
+void OhosPlatformViews::ReleaseBackdrops() noexcept {
+  if (impl_->base) impl_->base->output.reset();
+  for (auto& entry : impl_->slices) entry.second->output.reset();
+  impl_->renderer.ReleaseBackdrops();
+}
+
 void OhosPlatformViews::Clear() noexcept {
+  ReleaseBackdrops();
   impl_->backdrop.reset();
   impl_->base.reset();
   impl_->slices.clear();

@@ -1,8 +1,11 @@
 #pragma once
 
+#include <native_window/external_window.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -18,8 +21,22 @@ namespace huxerui::detail {
 
 std::uint32_t OhosDrawingColor(Color color);
 
+// The planner borrows commands from a single RenderScene. Only value keys and owned textures survive the next commit.
+struct OhosBackdropPlan {
+  OhosBackdropPlan() = default;
+  OhosBackdropPlan(const RenderScene& scene, std::size_t first, std::size_t count, float scale);
+
+  bool HasShader() const;
+
+  std::vector<BackdropBatch> batches;
+  BackdropReplayBounds replay;
+};
+
 class OhosRenderer final {
 public:
+  OhosRenderer();
+  ~OhosRenderer();
+
   FontMetrics Metrics(const Font& font);
 
   TextRunMetrics MeasureRun(std::string_view text, const TextStyle& style, const TextShapingOptions& options);
@@ -30,10 +47,13 @@ public:
   std::unique_ptr<TextLayoutBackend> CreatePlatformTextLayout(const AttributedText& text, const TextStyle& style,
                                                               float width, const TextLayoutOptions& options);
 
-  void Paint(OH_Drawing_Canvas* canvas, const RenderScene& scene, float scale);
+  void PaintSlice(OH_Drawing_Canvas* canvas, const RenderScene& scene, float scale, std::size_t first,
+                  std::size_t count, const OhosBackdropPlan& plan);
 
-  void PaintSlice(OH_Drawing_Canvas* canvas, const RenderScene& scene, float scale,
-                  std::size_t first_command, std::size_t command_count);
+  bool RenderBackdrop(const RenderScene& scene, Size pixels, float scale, std::size_t first,
+                      const OhosBackdropPlan& plan, OHNativeWindow* window, std::span<std::byte> readback = {});
+
+  void ReleaseBackdrops() noexcept;
 
   Bitmap Rasterize(const RenderFrame& frame, Rect bounds, float scale);
 
@@ -45,9 +65,11 @@ private:
   };
 
   class ScenePainter;
+  struct BackdropGpu;
 
   OH_PixelmapNative* PixelmapFor(const RasterImage& source);
 
+  std::unique_ptr<BackdropGpu> backdrop_gpu_;
   std::vector<CachedImage> images_;
   std::size_t image_bytes_ = 0;
 };

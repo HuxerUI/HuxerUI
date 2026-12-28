@@ -352,6 +352,74 @@ TEST_CASE("OHOS overlapping bitmap filters sample the most recent pixels") {
   CHECK(red(30, 29) == 0);
 }
 
+TEST_CASE("OHOS backdrop shaders use local coordinates, per-draw parameters and the parent clip") {
+  const std::array sources{BackdropShader::Source{BackdropShader::Language::GlslEs300, R"(
+    vec4 huxerui_backdrop(HuxerUIBackdropInput d) {
+      return huxerui_sample_backdrop(d, d.position - vec2(huxerui_parameter(d, 0), 0.0));
+    }
+  )"}};
+  const auto shader = BackdropShader::FromSources(sources, 1);
+  const auto image = Bitmap::Render({64, 40}, 2.0F, [&](PaintContext& paint, Size) {
+    paint.DrawRect(paint.Bounds(), Color::Black());
+    paint.DrawRect({8, 0, 8, 40}, Color::White());
+    paint.PushClip({16, 4, 32, 32}, CornerRadii{8});
+    for (const float shift : {8.0F, 16.0F}) {
+      const auto filter = BackdropFilter::FromShader(shader, std::array{shift}, {.outsets = EdgeInsets::All(8)});
+      paint.DrawBackdrop({16, shift == 8 ? 0.0F : 20.0F, 40, 20}, filter);
+    }
+    paint.PopClip();
+    paint.DrawRect({28, 28, 4, 4}, Color::Black());
+  });
+  REQUIRE(image.Succeeded());
+  const auto red = [&](int x, int y) {
+    return std::to_integer<int>(image->Pixels()[(y * 2 * image->PixelWidth() + x * 2) * 4]);
+  };
+  CHECK(red(16, 4) == 0);
+  CHECK(red(19, 14) == 255);
+  CHECK(red(26, 14) == 0);
+  CHECK(red(26, 26) == 255);
+  CHECK(red(29, 29) == 0);
+  CHECK(red(26, 38) == 0);
+}
+
+TEST_CASE("OHOS mixed filters replace translucent pixels and apply group opacity once") {
+  const std::array sources{BackdropShader::Source{BackdropShader::Language::GlslEs100, R"(
+    vec4 huxerui_backdrop(HuxerUIBackdropInput d) {
+      return huxerui_sample_blurred_backdrop(d, d.position).bgra;
+    }
+  )"}};
+  const auto filter = BackdropFilter::FromShader(BackdropShader::FromSources(sources, 0), {}, {.blur_sigma = 1});
+  const Rect bounds{0, 0, 64, 32};
+  RenderNode root, group, outside;
+  root.children = {&group};
+  group.opacity = 0.5F;
+  // Skipping a fully offscreen child must still close and composite its enclosing opacity group.
+  group.children = {&outside};
+  outside.offset = {128, 0};
+  outside.opacity = 0.5F;
+  PaintContext hidden(outside.content, bounds);
+  hidden.DrawBackdrop(bounds, filter);
+  hidden.Finish();
+  PaintContext background(root.content, bounds);
+  background.DrawRect(bounds, Color::Rgb(255, 0, 0, 0.5F));
+  background.Finish();
+  PaintContext content(group.content, bounds);
+  content.DrawBackdrop({0, 0, 32, 32}, filter);
+  content.DrawBackdrop(bounds, BackdropFilter::GaussianBlur(2));
+  content.Finish();
+  auto renderer = detail::OffscreenRenderer::Create();
+  RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true, .rects = {}}};
+  const auto image = renderer->RenderBitmap(frame, bounds, 1);
+  REQUIRE(image.Succeeded());
+  const auto channel = [&](int x, int c) { return std::to_integer<int>(image->Pixels()[(16 * 64 + x) * 4 + c]); };
+  CHECK(channel(16, 0) == Catch::Approx(128).margin(2));
+  CHECK(channel(16, 2) == Catch::Approx(128).margin(2));
+  CHECK(channel(16, 3) == Catch::Approx(128).margin(2));
+  CHECK(channel(31, 2) > 50);
+  CHECK(channel(31, 2) < 100);
+  CHECK(channel(48, 2) == 0);
+}
+
 TEST_CASE("OHOS unavailable backdrop shaders preserve the background and later paint") {
   const std::array sources{BackdropShader::Source{BackdropShader::Language::GlslEs100, "effect"}};
   const auto filter = BackdropFilter::FromShader(BackdropShader::FromSources(sources, 0));

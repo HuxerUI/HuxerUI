@@ -477,6 +477,7 @@ public:
       RequestFrameAt(Now());
     } else {
       CancelFrame();
+      platform_views_.ReleaseBackdrops();
     }
     if (next != WindowLifecycleState::Active) CancelInput();
   }
@@ -764,6 +765,7 @@ private:
 
   void ReleaseSurface() noexcept {
     CancelFrame();
+    platform_views_.ReleaseBackdrops();
     platform_window_ = nullptr;
     pixel_width_ = 0;
     pixel_height_ = 0;

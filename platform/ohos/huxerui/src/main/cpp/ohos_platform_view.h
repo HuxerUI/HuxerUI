@@ -26,6 +26,10 @@ public:
 
   // Uses visible semantic anchors to decide which embedded views are accessible. A null snapshot uses ArkUI defaults.
   void Commit(const RenderFrame& frame, const SemanticFrame* semantics, Size viewport, float scale);
+
+  // Drop GPU targets without detaching hosted views or resetting their state.
+  void ReleaseBackdrops() noexcept;
+
   void Clear() noexcept;
 
 private:
