@@ -115,6 +115,7 @@ public:
   }
 
   FrameResult OnFrame(ViewNode&, const FrameInfo& frame) override {
+    if (frame.reduced_motion) animate_glider_ = false;
     if (!style_.track_background.has_value() || !glider_initialized_) {
       return {};
     }

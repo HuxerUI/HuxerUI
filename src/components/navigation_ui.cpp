@@ -387,6 +387,7 @@ public:
   }
 
   FrameResult OnFrame(ViewNode&, const FrameInfo& frame) override {
+    if (frame.reduced_motion) animate_glider_ = false;
     if (!sliding_indicator_ || !glider_initialized_) {
       return {};
     }

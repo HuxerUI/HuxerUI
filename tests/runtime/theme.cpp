@@ -196,8 +196,8 @@ TEST_CASE("Default scrolling and navigation match an explicit Huxer theme") {
   REQUIRE(NavigationStyle::Default() == ThemeDefinitionValue<NavigationStyle>(theme));
 }
 
-TEST_CASE("Huxer presentation motion follows the surface and respects reduced motion") {
-  for (auto spec : {HuxerLightThemeSpec(), HuxerDarkThemeSpec()}) {
+TEST_CASE("Huxer presentation motion follows the surface") {
+  for (const auto& spec : {HuxerLightThemeSpec(), HuxerDarkThemeSpec()}) {
     const auto theme = HuxerThemeDefinition(spec);
     const auto popup = ThemeDefinitionValue<PopupStyle>(theme);
     REQUIRE(popup == PopupStyle::Default());
@@ -223,21 +223,42 @@ TEST_CASE("Huxer presentation motion follows the surface and respects reduced mo
     REQUIRE(std::get<TweenSpec>(drawer.motion->close) == TweenSpec{0.21, spec.motion.exit});
     REQUIRE(std::get<TweenSpec>(sheet.exit) == TweenSpec{0.215, spec.motion.exit});
     REQUIRE(std::holds_alternative<SpringSpec>(sheet.settle_motion.value()));
-
-    spec.motion.reduced_motion = true;
-    const auto reduced = HuxerThemeDefinition(spec);
-    REQUIRE_FALSE(ThemeDefinitionValue<PopupStyle>(reduced).motion);
-    REQUIRE_FALSE(ThemeDefinitionValue<MenuStyle>(reduced).motion);
-    REQUIRE_FALSE(ThemeDefinitionValue<DialogStyle>(reduced).motion);
-    REQUIRE_FALSE(ThemeDefinitionValue<ToastStyle>(reduced).motion);
-    REQUIRE_FALSE(ThemeDefinitionValue<SnackBarStyle>(reduced).motion);
-    REQUIRE_FALSE(ThemeDefinitionValue<DrawerStyle>(reduced).motion);
-    const auto still = ThemeDefinitionValue<BottomSheetStyle>(reduced);
-    REQUIRE(std::holds_alternative<SnapSpec>(still.enter));
-    REQUIRE(std::holds_alternative<SnapSpec>(still.exit));
-    REQUIRE(std::holds_alternative<SnapSpec>(still.settle_motion.value()));
   }
-  REQUIRE_FALSE(ThemeDefinitionValue<BottomSheetStyle>(MaterialThemeDefinition()).settle_motion);
+}
+
+TEST_CASE("Built-in themes respect reduced motion for presentation surfaces", "[reduced-motion]") {
+  const bool material = GENERATE(false, true);
+  const bool dark = GENERATE(false, true);
+  CAPTURE(material, dark);
+  auto spec = material ? (dark ? MaterialDarkThemeSpec() : MaterialLightThemeSpec())
+                       : (dark ? HuxerDarkThemeSpec() : HuxerLightThemeSpec());
+  const auto definition = [&] { return material ? MaterialThemeDefinition(spec) : HuxerThemeDefinition(spec); };
+  const auto normal = definition();
+  CHECK(ThemeDefinitionValue<PopupStyle>(normal).motion);
+  CHECK(ThemeDefinitionValue<MenuStyle>(normal).motion == ThemeDefinitionValue<PopupStyle>(normal).motion);
+  CHECK(ThemeDefinitionValue<DialogStyle>(normal).motion);
+  CHECK(ThemeDefinitionValue<ToastStyle>(normal).motion);
+  CHECK(ThemeDefinitionValue<SnackBarStyle>(normal).motion);
+  if (material) {
+    const auto sheet = ThemeDefinitionValue<BottomSheetStyle>(normal);
+    CHECK(std::get<TweenSpec>(sheet.enter).duration == spec.motion.slow);
+    CHECK(std::get<TweenSpec>(sheet.exit).duration == spec.motion.normal);
+    CHECK_FALSE(sheet.settle_motion);
+  }
+
+  spec.motion.reduced_motion = true;
+  const auto reduced = definition();
+  CHECK_FALSE(ThemeDefinitionValue<PopupStyle>(reduced).motion);
+  CHECK_FALSE(ThemeDefinitionValue<MenuStyle>(reduced).motion);
+  CHECK_FALSE(ThemeDefinitionValue<DialogStyle>(reduced).motion);
+  CHECK_FALSE(ThemeDefinitionValue<ToastStyle>(reduced).motion);
+  CHECK_FALSE(ThemeDefinitionValue<SnackBarStyle>(reduced).motion);
+  CHECK_FALSE(ThemeDefinitionValue<DrawerStyle>(reduced).motion);
+  const auto sheet = ThemeDefinitionValue<BottomSheetStyle>(reduced);
+  CHECK(std::holds_alternative<SnapSpec>(sheet.enter));
+  CHECK(std::holds_alternative<SnapSpec>(sheet.exit));
+  CHECK(sheet.settle_motion.has_value() == !material);
+  CHECK(std::holds_alternative<SnapSpec>(sheet.settle_motion.value_or(sheet.enter)));
 }
 
 TEST_CASE("Huxer menu, choice and tree rows share interaction feedback") {

@@ -948,7 +948,7 @@ public:
       return finish({});
     }
     const double interval = style_.caret_blink_interval;
-    if (!std::isfinite(interval) || interval <= 0.0) {
+    if (frame.reduced_motion || !std::isfinite(interval) || interval <= 0.0) {
       caret_epoch_.reset();
       caret_visible_ = true;
       return finish({});

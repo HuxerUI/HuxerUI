@@ -928,6 +928,24 @@ TEST_CASE("SegmentedButton preserves layout and controlled interaction contracts
   }
 }
 
+TEST_CASE("Reduced motion moves the segmented button indicator on the selection frame", "[reduced-motion]") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    auto spec = HuxerLightThemeSpec();
+    spec.motion.reduced_motion = true;
+    return HuxerTheme {spec, SegmentedButtonApp()};
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {360.0F, 240.0F}});
+  const auto fill = SegmentedButtonStyle::Default().selected_background;
+  const auto start = FindPresentedRectWithColor(runtime.BuildFrame(), fill);
+  REQUIRE(start);
+  segmented_button_selection = 1;
+  const auto selected = FindPresentedRectWithColor(runtime.BuildFrame(), fill);
+  REQUIRE(selected);
+  CHECK(selected->x == Catch::Approx(start->x + start->width));
+  CHECK_FALSE(runtime.LastCommit().next_frame_deadline);
+}
+
 TEST_CASE("TestSegmentedButtonPreservesOnlyOuterAsymmetricCorners") {
   TestPlatform platform;
   UiWindow runtime{AsymmetricSegmentedButtonApp, platform};
@@ -1092,6 +1110,36 @@ TEST_CASE("TestTabsSelectionOverflowAndKeyboard") {
 
   scroll = runtime.RootNode()->children[0]->children[0].get();
   REQUIRE(scroll->scroll_state->offset_x > 0.0F);
+}
+
+TEST_CASE("Reduced motion places the tab indicator immediately and still reveals overflow", "[reduced-motion]") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    auto spec = MaterialLightThemeSpec();
+    spec.motion.reduced_motion = true;
+    tabs_selection = UseState<std::size_t>(0);
+    return MaterialTheme {
+      spec,
+      Tabs({"One", "Longer", "Last"}, tabs_selection),
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {360.0F, 64.0F}});
+  runtime.BuildFrame();
+  const auto indicator = ThemeDefinitionValue<TabsStyle>(MaterialThemeDefinition()).indicator;
+  tabs_selection = 1;
+  const auto selected = FindPresentedRectWithColor(runtime.BuildFrame(), indicator);
+  REQUIRE(selected);
+  CHECK(selected->width == Catch::Approx(60.0F));
+  CHECK(selected->x == Catch::Approx(150.0F));
+  CHECK_FALSE(runtime.LastCommit().next_frame_deadline);
+
+  runtime.SetWindowMetrics({.viewport = {100.0F, 64.0F}});
+  tabs_selection = 2;
+  REQUIRE(runtime.BuildCommit().next_frame_deadline == platform.current_time);
+  runtime.BuildFrame();
+  const auto* scroll = FindMountedKind(*runtime.RootNode(), detail::NodeKind::ScrollView);
+  REQUIRE(scroll != nullptr);
+  CHECK(scroll->scroll_state->offset_x > 0.0F);
 }
 
 TEST_CASE("TestMaterialTabsStyleAndValidation") {

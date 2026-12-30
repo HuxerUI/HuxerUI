@@ -16,7 +16,7 @@ AnimationSpec InteractionTween(double duration) {
   return TweenSpec{.duration = duration, .easing = Easing::EaseOut};
 }
 
-AnimationSpec HuxerTiming(const MotionScheme& motion, AnimationSpec animation) {
+AnimationSpec ThemeTiming(const MotionScheme& motion, AnimationSpec animation) {
   if (motion.reduced_motion) return SnapSpec{};
   return animation;
 }
@@ -249,7 +249,7 @@ SegmentedButtonStyle HuxerSegmentedButtonStyle(const ThemeSpec& theme, const Hux
       .minimum_height = 31.0F,
       .indication = HuxerIndication(theme.colors.on_surface, theme, 0.04F, 0.075F),
       .selected_indication = HuxerIndication(theme.colors.on_surface, theme, 0.025F, 0.05F),
-      .selection_animation = HuxerTiming(theme.motion, theme.motion.responsive),
+      .selection_animation = ThemeTiming(theme.motion, theme.motion.responsive),
   };
 }
 
@@ -284,7 +284,7 @@ TabsStyle HuxerTabsStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       .minimum_height = 40.0F,
       .expand_items = false,
       .indication = HuxerIndication(theme.colors.on_surface, theme, 0.04F, 0.08F),
-      .indicator_motion = HuxerTiming(theme.motion, theme.motion.responsive),
+      .indicator_motion = ThemeTiming(theme.motion, theme.motion.responsive),
   };
 }
 
@@ -660,7 +660,7 @@ SwitchStyle HuxerSwitchStyle(const ThemeSpec& theme) {
       .disabled_checked_track_border = Color::Transparent(),
       .disabled_unchecked_thumb = disabled_thumb,
       .disabled_checked_thumb = theme.colors.surface,
-      .motion = HuxerTiming(theme.motion, theme.motion.responsive),
+      .motion = ThemeTiming(theme.motion, theme.motion.responsive),
   };
 }
 
@@ -1004,9 +1004,9 @@ BottomSheetStyle HuxerBottomSheetStyle(const ThemeSpec& theme, const HuxerTokens
       .drag_handle_padding = EdgeInsets{14.0F, 0.0F, 10.0F, 0.0F},
       .maximum_width = 640.0F,
       .hidden_opacity = 1.0F,
-      .enter = HuxerTiming(theme.motion, theme.motion.gentle),
-      .exit = HuxerTiming(theme.motion, TweenSpec{0.215, theme.motion.exit}),
-      .settle_motion = HuxerTiming(theme.motion, theme.motion.gentle),
+      .enter = ThemeTiming(theme.motion, theme.motion.gentle),
+      .exit = ThemeTiming(theme.motion, TweenSpec{0.215, theme.motion.exit}),
+      .settle_motion = ThemeTiming(theme.motion, theme.motion.gentle),
       .scrim_motion = HuxerScrimMotion(theme),
   };
 }
@@ -1108,7 +1108,7 @@ NavigationBarStyle HuxerNavigationBarStyle(const ThemeSpec& theme, const HuxerTo
       .height = 62.0F,
       .show_unselected_labels = true,
       .indication = HuxerIndication(theme.colors.on_surface, theme, 0.04F, 0.08F),
-      .selection_animation = HuxerTiming(theme.motion, theme.motion.responsive),
+      .selection_animation = ThemeTiming(theme.motion, theme.motion.responsive),
   };
 }
 
@@ -1138,7 +1138,7 @@ NavigationPaneStyle HuxerNavigationPaneStyle(const ThemeSpec& theme) {
       .icon_size = 19.0F,
       .icon_spacing = 12.0F,
       .indication = HuxerIndication(theme.colors.on_surface, theme, 0.045F, 0.085F),
-      .selection_animation = HuxerTiming(theme.motion, theme.motion.responsive),
+      .selection_animation = ThemeTiming(theme.motion, theme.motion.responsive),
   };
 }
 
@@ -1857,8 +1857,9 @@ ScrollBarStyle MaterialScrollBarStyle(const ThemeSpec& theme) {
   };
 }
 
-PresentationMotion MaterialMessageMotion(const ThemeSpec& theme) {
-  return {
+std::optional<PresentationMotion> MaterialMessageMotion(const ThemeSpec& theme) {
+  if (theme.motion.reduced_motion) return std::nullopt;
+  return PresentationMotion{
       .enter = PresentationEffect{TweenSpec{theme.motion.normal}}.Opacity(0.0F).Offset({0.0F, 12.0F}),
       .exit = PresentationEffect{TweenSpec{theme.motion.fast}}.Opacity(0.0F).Offset({0.0F, 12.0F}),
   };
@@ -1968,10 +1969,12 @@ DialogStyle MaterialDialogStyle(const ThemeSpec& theme) {
       .content_alignment = HorizontalAlignment::Start,
       .action_layout = Axis::Horizontal,
       .action_alignment = HorizontalAlignment::End,
-      .motion = PresentationMotion{
-          .enter = PresentationEffect{TweenSpec{theme.motion.normal}}.Opacity(0.0F).Scale(0.94F),
-          .exit = PresentationEffect{TweenSpec{theme.motion.fast}}.Opacity(0.0F).Scale(0.94F),
-      },
+      .motion = theme.motion.reduced_motion
+          ? std::nullopt
+          : std::optional{PresentationMotion{
+                .enter = PresentationEffect{TweenSpec{theme.motion.normal}}.Opacity(0.0F).Scale(0.94F),
+                .exit = PresentationEffect{TweenSpec{theme.motion.fast}}.Opacity(0.0F).Scale(0.94F),
+            }},
   };
 }
 
@@ -1988,12 +1991,13 @@ BottomSheetStyle MaterialBottomSheetStyle(const ThemeSpec& theme) {
       .drag_handle_padding =
           EdgeInsets{theme.spacing.medium, 0.0F, theme.spacing.small + theme.spacing.extra_small, 0.0F},
       .maximum_width = 640.0F,
-      .enter = TweenSpec{.duration = theme.motion.slow},
-      .exit = TweenSpec{.duration = theme.motion.normal},
+      .enter = ThemeTiming(theme.motion, TweenSpec{theme.motion.slow}),
+      .exit = ThemeTiming(theme.motion, TweenSpec{theme.motion.normal}),
   };
 }
 
 PopupStyle MaterialPopupStyle(const ThemeSpec& theme) {
+  if (theme.motion.reduced_motion) return {};
   const auto effect = PresentationEffect{TweenSpec{theme.motion.fast}}.Opacity(0.0F).Scale(0.96F);
   return {.motion = PresentationMotion{.enter = effect, .exit = effect}};
 }

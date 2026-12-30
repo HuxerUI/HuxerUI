@@ -709,6 +709,43 @@ TEST_CASE("TestTextFieldUsesThemeCaretWidth") {
   REQUIRE(FindTextFieldCaret(material.BuildFrame(), material_style.caret, material_style.caret_width) != nullptr);
 }
 
+TEST_CASE("Reduced motion keeps the caret visible despite a custom blink interval", "[reduced-motion]") {
+  static State<bool> reduced;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    reduced = UseState(false);
+    auto spec = HuxerLightThemeSpec();
+    spec.motion.reduced_motion = reduced;
+    auto style = TextFieldStyle::Default();
+    style.caret_blink_interval = 0.25;
+    ThemeDefinition theme{spec};
+    theme.Set(style);
+    return Theme {std::move(theme), EmptyTextFieldApp()};
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
+  runtime.BuildFrame();
+  ClickAt(runtime, {20.0F, 20.0F});
+  const auto style = TextFieldStyle::Default();
+  const auto visible = [&] {
+    return FindTextFieldCaret(runtime.BuildFrame(), style.caret, style.caret_width) != nullptr;
+  };
+  REQUIRE(visible());
+  platform.AdvanceTime(0.3);
+  REQUIRE_FALSE(visible());
+
+  reduced = true;
+  CHECK(visible());
+  CHECK_FALSE(runtime.LastCommit().next_frame_deadline);
+  platform.AdvanceTime(0.5);
+  CHECK(visible());
+  CHECK_FALSE(runtime.LastCommit().next_frame_deadline);
+
+  reduced = false;
+  CHECK(visible());
+  platform.AdvanceTime(0.3);
+  CHECK_FALSE(visible());
+}
+
 TEST_CASE("TestTextFieldPaintsTheTrailingCaretInsideTheEditorClip") {
   TestPlatform platform;
   UiWindow runtime{[]() -> View {

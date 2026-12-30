@@ -1634,6 +1634,30 @@ TEST_CASE("TestCapturedReducedMotionSettlesBothLayerAndPresentationMotionImmedia
   REQUIRE_FALSE(runtime.LastCommit().next_frame_deadline.has_value());
 }
 
+TEST_CASE("Reduced motion shows Material layers at full opacity and removes them on dismissal", "[reduced-motion]") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    auto spec = MaterialLightThemeSpec();
+    spec.motion.reduced_motion = true;
+    return MaterialTheme {spec, LayerApp()};
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {360.0F, 240.0F}});
+  runtime.BuildFrame();
+
+  const auto content = [] { return Text("Instant layer"); };
+  const bool popup = GENERATE(false, true);
+  CAPTURE(popup);
+  const LayerId id = popup ? layer_popup->Show(*layer_popup_target, content) : layer_dialogs->Show(content);
+  REQUIRE(ContainsText(runtime.BuildFrame(), "Instant layer"));
+  const auto* label = FindMountedText(*detail::InternalAccess::MountedRoot(runtime.CoreRuntime()), "Instant layer");
+  REQUIRE(label != nullptr);
+  CHECK(label->PresentationOpacity() == 1.0F);
+  CHECK_FALSE(runtime.LastCommit().next_frame_deadline);
+  REQUIRE((popup ? layer_popup->Dismiss(id) : layer_dialogs->Dismiss(id)));
+  CHECK_FALSE(ContainsText(runtime.BuildFrame(), "Instant layer"));
+  CHECK_FALSE(runtime.LastCommit().next_frame_deadline);
+}
+
 TEST_CASE("TestBackStopsAtTopmostConsumingLayer") {
   layer_dialogs.reset();
 

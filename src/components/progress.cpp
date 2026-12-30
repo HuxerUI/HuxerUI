@@ -169,19 +169,12 @@ public:
   }
 
   NodeExtension::FrameResult OnFrame(ViewNode&, const FrameInfo& frame) override {
-    if (progress_.has_value() || !std::isfinite(style_.animation_duration) || style_.animation_duration <= 0.0) {
-      if (phase_.Reset()) {
-        InvalidatePaint();
-      }
-      return {};
-    }
-    if (phase_.Advance(frame, style_.animation_duration)) {
+    const double duration = style_.animation_duration;
+    const bool animate = !progress_ && !frame.reduced_motion && std::isfinite(duration) && duration > 0.0;
+    if (animate ? phase_.Advance(frame, duration) : phase_.Reset()) {
       InvalidatePaint();
     }
-    return {
-        .needs_frame = true,
-        .wake_after = std::nullopt,
-    };
+    return {.needs_frame = animate};
   }
 
   void PaintAboveContent(const ViewNode& node, PaintContext& context) const override {
@@ -221,19 +214,14 @@ public:
   }
 
   NodeExtension::FrameResult OnFrame(ViewNode&, const FrameInfo& frame) override {
-    if (progress_.has_value() || !std::isfinite(style_.animation_duration) || style_.animation_duration <= 0.0) {
-      if (phase_.Reset()) {
-        InvalidatePaint();
-      }
-      return {};
-    }
-    if (phase_.Advance(frame, style_.animation_duration)) {
+    const double duration = style_.animation_duration;
+    const bool animate = !progress_ && !frame.reduced_motion && std::isfinite(duration) && duration > 0.0;
+    const bool changed = animate ? phase_.Advance(frame, duration) : phase_.Reset();
+    if (changed || animating_ != animate) {
+      animating_ = animate;
       InvalidatePaint();
     }
-    return {
-        .needs_frame = true,
-        .wake_after = std::nullopt,
-    };
+    return {.needs_frame = animate};
   }
 
   void PaintAboveContent(const ViewNode& node, PaintContext& context) const override {
@@ -288,7 +276,8 @@ public:
     }
 
     if (style_.indeterminate_motion == ProgressBarIndeterminateMotion::Segmented) {
-      const float phase = style_.animation_duration > 0.0 ? phase_.Value() : 0.5F;
+      // At phase zero only the track is visible. Keep both segments visible when motion is disabled.
+      const float phase = animating_ ? phase_.Value() : 0.5F;
       // One normalized cycle keeps the four coupled timelines intact when a style changes the loop duration.
       const float first_head = SegmentedProgressPosition(phase, 0.0F, 1000.0F / segmented_progress_cycle);
       const float first_tail =
@@ -333,6 +322,7 @@ private:
   ProgressBarStyle style_;
   std::optional<float> progress_;
   LoopingPhase phase_;
+  bool animating_ = false;
 };
 
 const detail::ModifierDescriptor& ProgressBarVisual::Descriptor() {

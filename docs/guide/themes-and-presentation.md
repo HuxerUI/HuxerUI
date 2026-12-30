@@ -18,7 +18,9 @@ return HuxerDarkTheme {
 
 Without an explicit theme, scroll bars and page transitions use the same defaults as `HuxerTheme`. The scroll bar is 3.5 logical pixels wide, and the full-width page slide takes 220 ms in either direction. Explicit scroll bar styles and page transitions take precedence.
 
-`HuxerTheme` opens menus from their anchors, lifts dialogs into place and slides sheets and drawers from the edge. `ThemeSpec::motion` provides the `enter` and `exit` curves and the `gentle` and `responsive` springs. Set `reduced_motion` to skip the animations.
+`HuxerTheme` opens menus from their anchors, lifts dialogs into place and slides sheets and drawers from the edge. `ThemeSpec::motion` provides the `enter` and `exit` curves and the `gentle` and `responsive` springs.
+
+Both built-in themes enable motion by default. Set `spec.motion.reduced_motion = true` before creating the theme to skip presentation transitions and move selection indicators immediately. Indeterminate progress indicators stay still and the focused text caret stays visible even with custom animation timings. Tabs still scroll to reveal a selected item, and messages keep their dismissal timers.
 
 `MenuStyle`, `SelectStyle`, `ComboBoxStyle`, and `TreeViewStyle` use `item_corner_radii` for row highlights and interaction feedback. Huxer Design uses an 8 DIP radius and neutral hover and press colors. The popup surface and the field that opens it keep their own corner radii.
 

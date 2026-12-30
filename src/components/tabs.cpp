@@ -211,6 +211,11 @@ public:
   }
 
   FrameResult OnFrame(ViewNode&, const FrameInfo& frame) override {
+    if (frame.reduced_motion) {
+      // PrepareGeometry can place the indicator now, but revealing an offscreen tab still needs a follow-up frame.
+      animate_geometry_update_ = false;
+      geometry_update_pending_ = geometry_update_pending_ && scroll_controller_.MaxOffset() > 0.0F;
+    }
     const float previous_x = indicator_x_.Value();
     const float previous_width = indicator_width_.Value();
     const MotionAdvanceResult x_result = indicator_x_.Advance(frame);

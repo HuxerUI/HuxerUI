@@ -468,17 +468,25 @@ TEST_CASE("NavigationSelectionControlsEmitTypedChanges") {
   REQUIRE(navigation_selection->Get() == 1);
 }
 
-TEST_CASE("Programmatic navigation selection animates without pointer input") {
+TEST_CASE("Programmatic navigation selection respects reduced motion", "[reduced-motion]") {
   const bool pane = GENERATE(false, true);
   CAPTURE(pane);
   ResetNavigationUiState();
   TestPlatform platform;
-  const auto pane_app = []() -> View {
+  static State<bool> reduced;
+  static constexpr auto themed = [](View content) {
+    reduced = UseState(false);
+    auto spec = HuxerLightThemeSpec();
+    spec.motion.reduced_motion = reduced;
+    return HuxerTheme {spec, std::move(content)};
+  };
+  const RootFactory bar_app = []() -> View { return themed(NavigationBarApp()); };
+  const RootFactory pane_app = []() -> View {
     auto selected = UseState<std::size_t>(0);
     navigation_selection = selected;
-    return NavigationPane({NavigationItem("Home"), NavigationItem("Search")}, selected, true);
+    return themed(NavigationPane({NavigationItem("Home"), NavigationItem("Search")}, selected, true));
   };
-  UiWindow runtime(pane ? pane_app : NavigationBarApp, platform);
+  UiWindow runtime(pane ? pane_app : bar_app, platform);
   runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
   const Color color = pane ? NavigationPaneStyle::Default().indicator : NavigationBarStyle::Default().indicator;
   const auto start = FindPresentedRectWithColor(runtime.BuildFrame(), color);
@@ -493,7 +501,18 @@ TEST_CASE("Programmatic navigation selection animates without pointer input") {
   REQUIRE(moved.has_value());
   REQUIRE((pane ? moved->y > start->y : moved->x > start->x));
   platform.AdvanceTime(2.0);
-  REQUIRE_FALSE(runtime.BuildCommit().next_frame_deadline.has_value());
+  const auto end = FindPresentedRectWithColor(runtime.BuildFrame(), color);
+  REQUIRE(end);
+  REQUIRE_FALSE(runtime.LastCommit().next_frame_deadline);
+
+  reduced = true;
+  *navigation_selection = 0;
+  CHECK(FindPresentedRectWithColor(runtime.BuildFrame(), color) == start);
+
+  // Changing the theme also invalidates its readers. Check scheduling with only the selection changing.
+  *navigation_selection = 1;
+  CHECK(FindPresentedRectWithColor(runtime.BuildFrame(), color) == end);
+  CHECK_FALSE(runtime.LastCommit().next_frame_deadline);
 }
 
 TEST_CASE("NavigationBarKeyboardSelectionSkipsDisabledItems") {

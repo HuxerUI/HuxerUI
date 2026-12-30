@@ -28,7 +28,9 @@ Public animation types live in [animation.h](../../include/huxerui/animation.h).
 
 `MotionController` ([animation.h](../../include/huxerui/animation.h)) is the public retained scalar executor used by built-in and custom `NodeExtension`s. It exposes current value, requested target, velocity, and running state. `Set()` snaps to a new target, `Seek()` sets value and velocity for gesture handoff or predictive interaction, `AnimateTo()` retargets from current state, and `Advance(frame)` returns whether the visible value changed along with frame-scheduling hints (`needs_frame`, `wake_after`). Completing a reversed iteration can leave the visible value at its origin without altering the requested target, so an unchanged declarative target does not restart completed motion.
 
-`UiWindow` resolves `FrameInfo::reduced_motion` node-locally before running extensions; reduced motion snaps active controllers immediately to target. `Animated<T>` pairs a declarative target with `AnimationSpec` and `AnimationPlayback` for built-in presentation modifiers (geometry values use independent scalar controllers internally).
+`UiWindow` resolves `FrameInfo::reduced_motion` for each node before running extensions. `Advance(frame)` snaps active controllers to their targets under reduced motion. Selection indicators that discover their target in `PrepareGeometry()` use `Set()` in that case because `OnFrame()` has already run. Extensions that manage their own timing must also stop scheduling animation frames or blink deadlines.
+
+`Animated<T>` pairs a declarative target with `AnimationSpec` and `AnimationPlayback` for built-in presentation modifiers (geometry values use independent scalar controllers internally).
 
 `ViewMotion` is a retained modifier that projects one shared progress clock onto opacity, offset, scale, and rotation (applied in fixed rotation, scale, offset order) without animating layout, paint structure, or clipping:
 

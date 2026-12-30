@@ -493,6 +493,48 @@ TEST_CASE("TestMaterialProgressBarUsesSeparatedTrackStopAndSegmentedMotion") {
   REQUIRE_FALSE(reduced.LastCommit().next_frame_deadline.has_value());
 }
 
+TEST_CASE("Reduced motion stops custom progress loops without hiding the indicators", "[reduced-motion]") {
+  static State<bool> reduced;
+  TestPlatform platform;
+  platform.platform_resources = BuiltinTestResources();
+  UiWindow runtime{[]() -> View {
+    reduced = UseState(false);
+    auto spec = MaterialLightThemeSpec();
+    spec.motion.reduced_motion = reduced;
+    auto theme = MaterialThemeDefinition(spec);
+    const auto animated = MaterialThemeDefinition();
+    theme.Set(ThemeDefinitionValue<ProgressCircleStyle>(animated));
+    theme.Set(ThemeDefinitionValue<ProgressBarStyle>(animated));
+    return Theme {
+      std::move(theme),
+      Column {
+        ProgressCircle(),
+        ProgressBar(),
+      },
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {300.0F, 120.0F}});
+  REQUIRE(runtime.BuildCommit().next_frame_deadline == platform.current_time);
+  platform.AdvanceTime(0.2);
+  runtime.BuildFrame();
+
+  reduced = true;
+  const auto& scene = runtime.BuildFrame();
+  CHECK_FALSE(runtime.LastCommit().next_frame_deadline);
+  const auto bar = ThemeDefinitionValue<ProgressBarStyle>(MaterialThemeDefinition());
+  const auto rectangles = DrawRectangles(scene);
+  CHECK(std::ranges::count_if(rectangles, [&](const auto& rect) { return rect.brush == bar.indicator; }) == 2);
+  const auto commands = scene.Commands();
+  const auto is_arc = [](const auto& command) { return std::holds_alternative<DrawArcCommand>(command); };
+  CHECK(std::ranges::count_if(commands, is_arc) == 1);
+  platform.AdvanceTime(0.5);
+  CHECK(runtime.BuildFrame().Commands() == commands);
+  CHECK_FALSE(runtime.LastCommit().next_frame_deadline);
+
+  reduced = false;
+  CHECK(runtime.BuildCommit().next_frame_deadline == platform.current_time);
+}
+
 TEST_CASE("TestControlledSliderPointerKeyboardAndDrawing") {
   slider_changes = 0;
   slider_key_events = 0;
