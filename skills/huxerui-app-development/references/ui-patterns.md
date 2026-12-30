@@ -26,13 +26,13 @@ All dimensions below are in logical pixels (dp). There is no built-in `Card` or 
 
 ### Default component heights, hit areas, and radii
 
-Never clamp a control below its theme minimum height (for example, placing a Material `TextField` inside `Frame{.height = 40.0F}` clips its text/padding). Either let controls size intrinsically, override the typed `*Style` intentionally, or choose `HuxerTheme` for dense toolbars.
+A fixed height below the themed minimum can clip text or padding. Let controls size to their contents or adjust the typed style. For a search box or message composer with its own surface, use a [plain editor](components.md#textfield-details) in either theme.
 
 | Component | `HuxerTheme` defaults | `MaterialTheme` defaults |
 | --- | --- | --- |
 | `Button` | min 64×38, padding 20×10, radius 10 | `min=58×40`, `pad=24×8`, `r=20` (pill), 14dp Medium |
 | `IconButton` | icon 20, hit 38, feedback 36 | `icon=24`, `hit=48`, `state=40`, `r=24` |
-| `TextField` | Outlined by default, min 40 plus label above, Standard and Filled min 44 | Default `Filled`; **`min_h=56` across all 3 variants**; `pad=16×16`, 16dp, `icon=24` |
+| `TextField` | Default `Outlined` has min height 40 plus the label above. `Standard` and `Filled` use 44. | Default `Filled` uses 16×16 padding, 16dp text and 24dp icons. `Filled`, `Outlined` and `Standard` have min height 56. |
 | `Checkbox` / `RadioButton` | box 20, hit 36, feedback 34 | `box=18/20`, **`hit=48`**, `state=40`, `label_gap=8` |
 | `Switch` | track 44×24, min hit height 36 | `track=52×32`, **`hit_h=48`**, `r=16` |
 | `Slider` / `RangeSlider` | 200×36, track 6, resting thumb 18×18 | `160×48`, `track_h=16`, `thumb=4×44` |
@@ -120,7 +120,8 @@ When building many conditional branches, collect into `std::vector<View>` and pa
 
 ## High-frequency UI pitfalls
 
-- **Property modifiers do not wrap nodes**: `.With(Padding(16.0F), Background{c})` and `.With(Background{c}, Padding(16.0F))` both paint `Background` outside `Padding`—do not expect Compose/SwiftUI outer-margin ordering; use parent `Spacing`/`Padding` or an outer container for outer margins.
+- **Property modifiers do not wrap nodes (and avoid `Column { inner_column }`)**: `.With(Padding(16.0F), Background{c})` and `.With(Background{c}, Padding(16.0F))` both paint `Background` outside `Padding`—do not expect Compose/SwiftUI outer-margin ordering; use parent `Spacing`/`Padding` or an outer container for outer margins. Never wrap a single `Column` in `Column { inner_column }` (or `Row { inner_row }`), which invokes the C++ move constructor and overwrites the inner node's modifiers; use `Stack { inner }` for single-child wrappers.
+- **Size rows and columns to their contents.** Keep the default `MainAlign(MainAxisAlignment::Start)` and avoid growing children. Other alignments expand to the bounded main-axis maximum. `Spacer()` defaults to `Grow(1.0F)`. For a fixed gap in a row, use `Stack {}.With(Frame{.width = w})` or `Spacer().With(Grow(0.0F), Frame{.width = w})`.
 - **Capture `State<T>` by value in callbacks**: write `[count] { count += 1; }`, never `[&count]`. `State<T>` is a lightweight handle; capturing the local by reference dangles once composition returns.
 - **Sink `State<T>` reads into leaf composables**: pass `State<T>` handles downward instead of reading high-frequency state in the page root ([performance-and-recomposition.md](performance-and-recomposition.md)).
 - **Give scrollables and canvases bounded constraints**: `ScrollView`, `VirtualList`, `VirtualGrid`, `TreeView`, `Canvas`, and `PlatformView` need a bounded viewport—attach `.With(Grow())` inside `Column`/`Row` or an explicit `Frame`. Never nest unbounded same-axis scrollables accidentally.

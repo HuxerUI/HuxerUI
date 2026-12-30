@@ -60,7 +60,7 @@ View App() {
 
 When `theme_override` holds a value, the scope unsubscribes from system changes until reset to `std::nullopt`. Host sources are Apple effective appearance/trait collection, Android `uiMode` (with Force Dark disabled on `HuxerUIView`), Windows `UISettings`, Linux desktop portal color-scheme (read asynchronously, starting as `Light`), and Web `prefers-color-scheme`. Native title bars and embedded platform controls stay host-owned. Open presentation layers keep their captured live `Environment` and update themed surfaces on the same frame while preserving layer IDs, content state, focus, timeouts, and in-progress dismissals (retaining the last values if their provider unmounts).
 
-`TextFieldStyle::label_placement` controls the visual label. Huxer Design uses `TextFieldLabelPlacement::Above` with a 40-unit outlined editor. Material uses `Floating`. Choose `Hidden` to keep the accessible name while hiding the visual label. The optional `TextFieldVariantStyle::focused_shadow` is drawn only when the field is enabled, focused, and valid.
+`TextFieldStyle::label_placement` controls the visual label except in `TextFieldVariant::Plain`, which always uses a hidden label. Huxer Design uses `TextFieldLabelPlacement::Above` with a 40-unit outlined editor. Material uses `Floating`. Choose `Hidden` to keep the accessible name while hiding the visual label. The optional `TextFieldVariantStyle::focused_shadow` is drawn only when the field is enabled, focused, and valid.
 
 `SelectStyle::focused_border` sets the inner outline for visible focus. `SelectStyle::focus_ring` overrides the theme's outer ring. Huxer Design gives the trigger the same outline and subtle halo as an outlined text field. An invalid trigger keeps its error color.
 
@@ -98,7 +98,7 @@ Use `SurfaceStyle` directly in `.With(...)` or as part of a component style. It 
 
 `Shadow`, `PaintContext::DrawShadow()` and `DrawPathShadow()` draw outside the original shape, keeping translucent surfaces clear. `offset` moves the shadow and `spread` expands or shrinks a rectangular shadow before blur. A zero blur radius produces a hard edge. Rectangle fill, border, shadow, and clip commands expose all four normalized radii in `corner_radii`, in clockwise order from the top left.
 
-Buttons and icon buttons use `normal` and `disabled`. Chips apply `normal`, then `selected` when selected. At the disabled boundary they also apply `disabled`, followed by `disabled_selected` for selected chips. A surface foreground overrides the label color. Container styles such as `DialogStyle` and `MenuStyle` use `surface`. `SelectStyle` and `ComboBoxStyle` use `popup_surface` for their choices.
+Buttons and icon buttons use `normal` and `disabled`. `ButtonStyle::icon_size` and `icon_spacing` size the leading icon and its gap to the label. Vector icons follow the label foreground, and raster icons retain their colors. Chips apply `normal`, then `selected` when selected. At the disabled boundary they also apply `disabled`, followed by `disabled_selected` for selected chips. A surface foreground overrides the label color. Container styles such as `DialogStyle` and `MenuStyle` use `surface`. `SelectStyle` and `ComboBoxStyle` use `popup_surface` for their choices.
 
 `ThemeDefinition::Set` replaces the entire typed style. To change just a few fields in a theme, start from the active style inside its subtree.
 

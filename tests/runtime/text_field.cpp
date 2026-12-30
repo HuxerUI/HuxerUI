@@ -973,6 +973,148 @@ TEST_CASE("TestHuxerTextFieldLaysOutAndTintsDecorativeIcons") {
   REQUIRE(FindBorderWithColor(scene, style.standard.border) == nullptr);
 }
 
+TEST_CASE("Plain TextField uses intrinsic content height and keeps label semantics") {
+  for (const bool material : {false, true}) {
+    static bool use_material;
+    use_material = material;
+    TestPlatform platform;
+    UiWindow runtime{[]() -> View {
+      View fields = Column {
+        TextField(TextEditingValue{})
+            .Variant(TextFieldVariant::Plain)
+            .Label("Query")
+            .Placeholder("Search"),
+        TextField(TextEditingValue::FromText("Note"))
+            .With(Padding(EdgeInsets::Top(3.0F)))
+            .Variant(TextFieldVariant::Plain)
+            .LineLimits(TextFieldLineLimits::MultiLine(2, 3)),
+        TextField(TextEditingValue{})
+            .Variant(TextFieldVariant::Plain)
+            .Label("Disabled")
+            .With(Enabled(false)),
+      }.With(CrossAlign(CrossAxisAlignment::Stretch));
+      return use_material ? View{MaterialTheme{fields}} : View{HuxerTheme{fields}};
+    }, platform};
+    runtime.SetWindowMetrics({.viewport = {220.0F, 180.0F}});
+    const auto& scene = runtime.BuildFrame();
+    REQUIRE(FindText(scene, "Query") == nullptr);
+    REQUIRE(FindText(scene, "Search") != nullptr);
+    REQUIRE(FindText(scene, "Disabled") == nullptr);
+    REQUIRE_FALSE(std::ranges::any_of(scene.Commands(), [](const PaintCommand& command) {
+      return std::holds_alternative<DrawBorderCommand>(command) || std::holds_alternative<DrawRectCommand>(command) ||
+             std::holds_alternative<DrawShadowCommand>(command);
+    }));
+    const auto frame = runtime.BuildCommit().semantic_frame;
+    const auto* query = FindSemanticNode(*frame, SemanticRole::TextField, "Query");
+    REQUIRE(query != nullptr);
+    REQUIRE(query->bounds.height == 20.0F);
+    const auto* disabled = FindSemanticNode(*frame, SemanticRole::TextField, "Disabled");
+    REQUIRE(disabled != nullptr);
+    REQUIRE(disabled->bounds.y - query->bounds.y == 20.0F + 43.0F);
+  }
+}
+
+TEST_CASE("Plain TextField preserves editing across variant changes") {
+  static State<bool> plain;
+  static State<TextEditingValue> value;
+  TextFieldPlatformInput input;
+  TestPlatform platform;
+  platform.platform_text_input = &input;
+  UiWindow runtime{[]() -> View {
+    plain = UseState(false);
+    value = UseState(TextEditingValue::FromText("abcd"));
+    return Column {
+      TextField(value)
+          .Variant(plain ? TextFieldVariant::Plain : TextFieldVariant::Outlined)
+          .Label("Title")
+          .OnChanged([](const TextEditingValue& next) { value = next; })
+          .With(Frame{.width = 180.0F}),
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {220.0F, 100.0F}});
+  const auto first = runtime.BuildCommit().semantic_frame;
+  const auto* field = FindSemanticNode(*first, SemanticRole::TextField, "Title");
+  REQUIRE(field != nullptr);
+  REQUIRE(runtime.CoreRuntime().PerformSemanticAction(field->id, {SemanticActionKind::Focus, {}}));
+  TextInputCommand begin;
+  begin.kind = TextInputCommandKind::BeginComposition;
+  begin.target = TextRange{1, 3};
+  REQUIRE(runtime.HandleTextInputCommands({1, {begin}}).result_code == TextInputResultCode::Ok);
+  runtime.BuildFrame();
+  const auto before = runtime.QueryTextInputContext(1, 0, 4);
+  REQUIRE(before.composition == TextRange{1, 3});
+  plain = true;
+  const auto& scene = runtime.BuildFrame();
+  REQUIRE(FindText(scene, "Title") == nullptr);
+  REQUIRE(FindTextFieldCaret(scene, TextFieldStyle::Default().caret, TextFieldStyle::Default().caret_width));
+  REQUIRE(runtime.QueryTextInputContext(1, 0, 4) == before);
+  const auto geometry = runtime.QueryTextInputGeometry(1, {1, 3});
+  REQUIRE(geometry.range_rects.size() == 1);
+  REQUIRE(geometry.range_rects.front().x == 10.0F);
+  plain = false;
+  REQUIRE(FindText(runtime.BuildFrame(), "Title") != nullptr);
+  REQUIRE(runtime.QueryTextInputContext(1, 0, 4) == before);
+  REQUIRE(input.started_sessions.size() == 1);
+  REQUIRE(input.restarted_sessions.empty());
+  REQUIRE(input.stopped_sessions.empty());
+}
+
+TEST_CASE("Themed plain TextField retains icons and validation without an error outline") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    auto style = TextFieldStyle::Default();
+    style.variant = TextFieldVariant::Plain;
+    style.leading_icon_size = 28.0F;
+    return Theme {
+      ThemeDefinition{}.Set(style),
+      Column {
+        TextField(TextEditingValue::FromText("Value"))
+            .LeadingIcon(TextFieldVectorIcon())
+            .Validation(ValidationResult::Invalid("Invalid input"))
+            .With(Frame{.width = 180.0F}, Padding(EdgeInsets::Left(4.0F))),
+      },
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {220.0F, 120.0F}});
+  const auto& scene = runtime.BuildFrame();
+  const auto* text = FindText(scene, "Value");
+  const auto* message = FindText(scene, "Invalid input");
+  REQUIRE(text != nullptr);
+  REQUIRE(message != nullptr);
+  const auto style = TextFieldStyle::Default();
+  REQUIRE(text->rect.x == 4.0F + 28.0F + style.icon_spacing);
+  REQUIRE(message->rect.y == 28.0F + style.validation_spacing);
+  REQUIRE(FindBorderWithColor(scene, style.validation_error) == nullptr);
+  REQUIRE(FindRectWithColor(scene, style.validation_error) == nullptr);
+  const auto frame = runtime.BuildCommit().semantic_frame;
+  const auto* field = FindSemanticNode(*frame, SemanticRole::TextField);
+  REQUIRE(field != nullptr);
+  REQUIRE(field->error == "Invalid input");
+}
+
+TEST_CASE("Plain ComboBox and SpinBox keep their editor and step actions") {
+  TestPlatform platform{BuiltinTestResources()};
+  UiWindow runtime{[]() -> View {
+    return Column {
+      ComboBox(TextEditingValue{}, std::vector<std::string>{"Blue"})
+          .Label("Color")
+          .Placeholder("Choose")
+          .Variant(TextFieldVariant::Plain),
+      SpinBox(3.0).Label("Count").Variant(TextFieldVariant::Plain),
+    }.With(CrossAlign(CrossAxisAlignment::Stretch));
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {240.0F, 160.0F}});
+  const auto& scene = runtime.BuildFrame();
+  REQUIRE(FindText(scene, "Color") == nullptr);
+  REQUIRE(FindText(scene, "Count") == nullptr);
+  REQUIRE(FindText(scene, "Choose") != nullptr);
+  REQUIRE(FindBorderWithColor(scene, TextFieldStyle::Default().outlined.border) == nullptr);
+  const auto frame = runtime.BuildCommit().semantic_frame;
+  REQUIRE(FindSemanticNode(*frame, SemanticRole::ComboBox, "Color") != nullptr);
+  REQUIRE(FindSemanticNode(*frame, SemanticRole::TextField, "Count") != nullptr);
+  REQUIRE(FindSemanticNode(*frame, SemanticRole::Button, "Increment") != nullptr);
+}
+
 TEST_CASE("TestTextFieldCanHideItsVisualLabelWithoutDroppingSemantics") {
   TestPlatform platform;
   UiWindow runtime{HuxerHiddenVisualLabelTextFieldApp, platform};

@@ -22,3 +22,10 @@ TEST_CASE("PointSupportsVectorArithmetic") {
   point /= 3.0F;
   REQUIRE((point == Point{3.0F, 5.0F}));
 }
+
+TEST_CASE("EdgeInsets single-edge factories leave the other edges empty") {
+  STATIC_REQUIRE(EdgeInsets::Top(2.0F) == EdgeInsets{.top = 2.0F});
+  STATIC_REQUIRE(EdgeInsets::Right(3.0F) == EdgeInsets{.right = 3.0F});
+  STATIC_REQUIRE(EdgeInsets::Bottom(4.0F) == EdgeInsets{.bottom = 4.0F});
+  STATIC_REQUIRE(EdgeInsets::Left(5.0F) == EdgeInsets{.left = 5.0F});
+}

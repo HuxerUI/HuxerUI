@@ -141,8 +141,8 @@ Use `Path::Contains(point, fill_rule)` for fill-area hit testing matching the pa
 
 ## Buttons and selection controls
 
-- `Button` emits `OnClick`; `IconButton` requires an icon and semantic label.
-- `Checkbox`, `RadioButton`, and `Switch` take a controlled `bool` and emit `OnChanged`.
+- `Button("Save")` and `Button(icon, "Save")` emit `OnClick`. The icon and label form a single action. Use `IconButton(icon, "Save")` to show only the icon and keep the accessible name.
+- `Checkbox`, `RadioButton`, and `Switch` take a controlled `bool` and emit `OnChanged`. For a select-all header, use `Checkbox("Select all", all_selected).Indeterminate(some_selected && !all_selected)`. The dash indicates a mixed selection. Activation always proposes `!all_selected`, and the owner recomputes both inputs.
 - `Chip` takes an optional icon and controlled selected state; `SegmentedButton` and `Select` take items and a controlled selected index.
 - `ComboBox` takes a controlled `TextEditingValue` and an application-supplied suggestion range.
 - `DatePicker` takes a controlled `std::chrono::year_month_day`; `TimePicker` takes controlled minutes since midnight.
@@ -534,7 +534,11 @@ View NameField() {
 }
 ```
 
-Variants are `Standard`, `Filled`, and `Outlined` (the theme controls visual label display while accessibility always keeps the semantic label). Configure fields with `LeadingIcon`, `TrailingIcon(icon)` (decorative) or `TrailingIcon(icon, semantic_label)` + `OnTrailingIconClick` (interactive), `LineLimits` (default `TextFieldLineLimits::SingleLine()`), `MaxLength`, `Secure`, `InputConfiguration`, `Validation`, `Align(TextAlign::...)`, and `VerticalAlign(TextVerticalAlign::...)` (default `Center` single-line, `Top` multiline). `OnChanged` emits the requested `TextEditingValue`, and `OnSubmitted` reports submission.
+Choose `Standard`, `Filled`, or `Outlined` for a themed surface. Use `.Variant(TextFieldVariant::Plain)` inside a custom search bar, message composer, or table cell. The editor sizes to its contents and has no themed padding, minimum height, background, border, or focus shadow. Its label remains accessible, and placeholders and validation messages still appear. Supply a visible focus cue on the surrounding control and use `Padding` or `Frame` for extra room.
+
+`ComboBox` forwards this variant to its editor. A plain `SpinBox` omits its outer surface and visual label while retaining its step buttons and `SpinBoxStyle` dimensions.
+
+Configure fields with `LeadingIcon`, `TrailingIcon(icon)` (decorative) or `TrailingIcon(icon, semantic_label)` + `OnTrailingIconClick` (interactive), `LineLimits` (default `TextFieldLineLimits::SingleLine()`), `MaxLength`, `Secure`, `InputConfiguration`, `Validation`, `Align(TextAlign::...)`, and `VerticalAlign(TextVerticalAlign::...)` (default `Center` single-line, `Top` multiline). `OnChanged` emits the requested `TextEditingValue`, and `OnSubmitted` reports submission.
 
 ### Software keyboard
 

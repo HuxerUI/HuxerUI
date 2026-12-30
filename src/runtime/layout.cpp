@@ -583,14 +583,10 @@ Size MeasureNode(MountedNode& node, const Constraints& constraints, UiWindow& ui
       content_size = MeasureTextParagraph(node, ui_window, content_constraints);
     }
     break;
-  case NodeKind::Button:
-    content_size =
-        ui_window.MeasureText(node.text, node.properties.text_style, std::numeric_limits<float>::infinity(),
-                             node.properties.text_layout_options).size;
-    break;
   case NodeKind::IconButton:
     content_size = MeasureLabelContent(node, ui_window, content_constraints);
     break;
+  case NodeKind::Button:
   case NodeKind::Chip:
     if (node.image_properties.HasValue()) {
       content_size = MeasureLabelContent(node, ui_window, content_constraints);

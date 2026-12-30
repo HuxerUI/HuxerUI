@@ -810,6 +810,10 @@ public:
 class Button final : public View {
 public:
   explicit Button(StringVariant label);
+
+  /// Places a decorative icon before the label. The non-empty label is the button's accessible name.
+  /// Use IconButton for an action without visible text.
+  Button(ImageVariant icon, StringVariant label);
 };
 
 /// Presents an image-only action with a required accessible label.
@@ -1187,6 +1191,9 @@ enum class TextFieldVariant {
   Filled,
   Outlined,
   Standard,
+  /// Leaves the surrounding surface to the parent. The editor has no themed padding or minimum height.
+  /// The label remains accessible without taking up space. Placeholder and validation text remain visible.
+  Plain,
 };
 
 /// Defines single-line behavior or the intrinsic visible-line range of a multiline TextField.
@@ -1262,7 +1269,7 @@ public:
   /// Adds an image action after the editable text with an accessible label.
   TextField TrailingIcon(ImageVariant icon, StringVariant semantic_label) &&;
 
-  /// Selects the themed filled, outlined, or standard surface.
+  /// Selects the editor surface. Use Plain to embed the editor in a custom surface.
   TextField Variant(TextFieldVariant value) &&;
 
   /// Configures single-line behavior or intrinsic multiline height limits.
@@ -1479,6 +1486,10 @@ public:
   explicit Checkbox(const State<bool>& checked) : Checkbox(checked.Get()) {}
   Checkbox(StringVariant label, bool checked);
   Checkbox(StringVariant label, const State<bool>& checked) : Checkbox(std::move(label), checked.Get()) {}
+
+  /// Shows a dash and exposes a mixed check state while value is true.
+  /// Activation still proposes the inverse of the supplied checked value. The owner controls both values.
+  Checkbox Indeterminate(bool value = true) &&;
 
   /// Handles a requested controlled checked-state change.
   template <class Function> Checkbox OnChanged(Function&& function) && {

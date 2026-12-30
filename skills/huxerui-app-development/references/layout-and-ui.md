@@ -37,7 +37,7 @@ return Row {
 ## Size, padding, and alignment
 
 - `Frame` sets optional exact/min/max width and height; parent constraints always win. Prefer min/max and `Grow` over fixed viewport sizes.
-- `Padding` insets offered content space and adds insets back to measured size.
+- `Padding` insets offered content space and adds insets back to measured size. For a single edge, use `Padding(EdgeInsets::Bottom(8.0F))` or the corresponding `Top`, `Right` or `Left` factory. Combine multiple edges in one `EdgeInsets` value in declaration order (`top`, `right`, `bottom`, `left`).
 - `Text::Align`, `TextField::Align`, and `.VerticalAlign` position paragraphs inside their text box; they do not position the View. Position Views with parent `MainAlign`/`CrossAlign` or `Stack`'s `Align` modifier.
 - Give vertical `Divider` bounded height and give `PlatformView` and `Canvas` bounded constraints (no portable intrinsic size).
 - Handle OS bars, cutouts, and desktop chrome with `WindowContentMode` / `SafeAreaPadding` / `WindowTitleBar`, not hardcoded root padding. Place text fields in a scrollable when narrow viewports or IME can cover them; on mobile windows using `WindowOptions{.keyboard_avoidance = KeyboardAvoidance::Overlay}`, attach `.With(AvoidKeyboard{gap})` to bottom bars or floating inputs so they lift above the software keyboard without changing parent layout, and attach `PreventFocusChange{}` to toolbar/accessory buttons so tapping them preserves editor focus and IME.

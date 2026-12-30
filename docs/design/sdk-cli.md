@@ -37,7 +37,7 @@ HUXERUI_HOME/
   include/           public headers
   lib/               desktop static/import libs, cmake/HuxerUI/
   share/huxerui/
-    skills/huxerui-app-development/
+    skills/            huxerui-app-development/, huxerui-ui-migration/
     platform/        android/ (AAR, ABI static libs), ios/HuxerUI.xcframework (macOS SDK), web/emscripten-<ver>/libhuxerui.a
     resources/       built-in framework resource package
     tools/<host>/<architecture>/

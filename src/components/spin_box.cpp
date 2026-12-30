@@ -281,32 +281,6 @@ TextFieldStyle ResolveTextFieldStyle(const std::shared_ptr<const Environment>& e
   return detail::ResolveStyle(environment, detail::DefaultTextFieldStyle, detail::ResolveThemeSpec(environment));
 }
 
-TextFieldStyle MakeEmbeddedTextFieldStyle(const TextFieldStyle& outer) {
-  TextFieldStyle embedded = outer;
-  embedded.label_placement = TextFieldLabelPlacement::Hidden;
-  embedded.border_width = 0.0F;
-  embedded.focused_border_width = 0.0F;
-  embedded.validation_border_width = 0.0F;
-  embedded.focused_validation_border_width = 0.0F;
-  embedded.padding = {};
-  embedded.standard.background = Color::Transparent();
-  embedded.standard.disabled_background = Color::Transparent();
-  embedded.standard.focused_shadow.reset();
-  embedded.standard.minimum_height = 0.0F;
-  embedded.standard.corner_radii = {};
-  embedded.filled.background = Color::Transparent();
-  embedded.filled.disabled_background = Color::Transparent();
-  embedded.filled.focused_shadow.reset();
-  embedded.filled.minimum_height = 0.0F;
-  embedded.filled.corner_radii = {};
-  embedded.outlined.background = Color::Transparent();
-  embedded.outlined.disabled_background = Color::Transparent();
-  embedded.outlined.focused_shadow.reset();
-  embedded.outlined.minimum_height = 0.0F;
-  embedded.outlined.corner_radii = {};
-  return embedded;
-}
-
 struct SpinBoxSession {
   SpinBoxConfiguration config;
   SpinBoxStyle style;
@@ -570,7 +544,7 @@ public:
 
   void PaintBehindContent(const ViewNode& node, PaintContext& context) const override {
     const Rect bounds = node.Bounds();
-    if (bounds.width <= 0.0F || bounds.height <= 0.0F) {
+    if (variant_ == TextFieldVariant::Plain || bounds.IsEmpty()) {
       return;
     }
     const TextFieldVariantStyle& variant_style = detail::ResolveTextFieldVariantStyle(field_style_, variant_);
@@ -615,6 +589,9 @@ public:
       }
     }
 
+    if (variant_ == TextFieldVariant::Plain) {
+      return;
+    }
     Color border = variant_style.border;
     float border_width = std::max(0.0F, field_style_.border_width);
     if (!enabled) {
@@ -1042,6 +1019,7 @@ std::function<View()> MakeSpinBoxScopeFactory(SpinBoxConfiguration configuration
 
     TextField inner_field(editing_value);
     inner_field = std::move(inner_field)
+                      .Variant(TextFieldVariant::Plain)
                       .Label(configuration.label)
                       .Placeholder(configuration.placeholder)
                       .Align(configuration.text_align)
@@ -1063,9 +1041,6 @@ std::function<View()> MakeSpinBoxScopeFactory(SpinBoxConfiguration configuration
                       .On<ViewEvents::KeyIntercept>(
                           [session](const KeyEvent& event) { return HandleSpinBoxKey(session, event); }
                       );
-
-    ThemeDefinition inner_theme;
-    inner_theme.Set(MakeEmbeddedTextFieldStyle(field_style));
 
     const double step_base = session->EffectiveBaseValue();
     const bool can_increment = CanStepDirection(step_base, 1, configuration);
@@ -1144,11 +1119,10 @@ std::function<View()> MakeSpinBoxScopeFactory(SpinBoxConfiguration configuration
                              }
                          );
 
-    // Wrap the scope root in Theme rather than the embedded TextField directly: Environment nodes cannot carry layout
-    // modifiers such as Grow, and inner_theme overrides only TextFieldStyle for the embedded editor.
-    const bool show_label = has_label && field_style.label_placement != TextFieldLabelPlacement::Hidden;
+    const bool show_label = has_label && variant != TextFieldVariant::Plain &&
+                            field_style.label_placement != TextFieldLabelPlacement::Hidden;
     if (!show_label && !has_validation_message) {
-      return Theme(inner_theme, std::move(field_box));
+      return field_box;
     }
 
     std::vector<View> root_children;
@@ -1176,7 +1150,7 @@ std::function<View()> MakeSpinBoxScopeFactory(SpinBoxConfiguration configuration
               .With(Padding(EdgeInsets{.top = field_style.validation_spacing}))
       );
     }
-    return Theme(inner_theme, Column(std::move(root_children)).With(CrossAlign(CrossAxisAlignment::Stretch)));
+    return Column(std::move(root_children)).With(CrossAlign(CrossAxisAlignment::Stretch));
   };
 }
 

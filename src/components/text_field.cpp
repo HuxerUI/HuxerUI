@@ -281,50 +281,23 @@ Path OutlinedBorderPath(Rect frame, float width, CornerRadii corner_radii, float
 }
 
 bool HasTextFieldIndicator(TextFieldVariant variant) {
-  return variant != TextFieldVariant::Outlined;
+  return variant == TextFieldVariant::Standard || variant == TextFieldVariant::Filled;
 }
 
 struct TextFieldVariantVisual {
-  std::optional<TextFieldVariant> variant;
-  bool clear_node_background = false;
+  TextFieldVariant variant;
 
   static const detail::ModifierDescriptor& Descriptor() {
     static const detail::ModifierDescriptor descriptor{
-        [](detail::ViewSpec& spec,
-           detail::ModifierSpec& modifier,
-           const std::shared_ptr<const Environment>& environment,
-           detail::AppResources& resources) {
-          TextFieldStyle style = TextFieldStyle::Default();
-          const auto found = spec.layout_values.find(typeid(detail::TextFieldStyleBinding));
-          if (found != spec.layout_values.end()) {
-            if (const auto* resolved = std::any_cast<TextFieldStyle>(&found->second.value)) {
-              style = *resolved;
-            }
-          }
-          std::optional<Locale> locale;
-          const auto resolve_fill = [&environment, &resources, &locale](VisualFill& fill) {
-            if (!locale.has_value() && detail::NeedsResourceResolution(fill)) {
-              locale = detail::ResolveResourceLocale(environment, resources);
-            }
-            fill = detail::ResolveVisualFill(fill, resources, locale.value_or(Locale::Default()));
-          };
-          for (TextFieldVariantStyle* variant_style : {&style.standard, &style.filled, &style.outlined}) {
-            resolve_fill(variant_style->background);
-            if (variant_style->disabled_background.has_value()) {
-              resolve_fill(*variant_style->disabled_background);
-            }
-          }
-          spec.layout_values.insert_or_assign(
-              typeid(detail::TextFieldStyleBinding), detail::MakeErasedLayoutValue(style)
+        [](detail::ViewSpec& spec, detail::ModifierSpec& modifier, const std::shared_ptr<const Environment>&,
+           detail::AppResources&) {
+          const auto& style = std::any_cast<const TextFieldStyle&>(
+              spec.layout_values.at(typeid(detail::TextFieldStyleBinding)).value
           );
           const auto* visual = static_cast<const TextFieldVariantVisual*>(modifier.value.get());
-          const TextFieldVariant variant = visual->variant.value_or(style.variant);
-          if (visual->clear_node_background) {
-            spec.properties.background = Color::Transparent();
-          }
-          const TextFieldVariantStyle& variant_style = detail::ResolveTextFieldVariantStyle(style, variant);
-          spec.properties.frame.min_height = std::max(0.0F, variant_style.minimum_height);
-          spec.properties.corner_radii = detail::ResolveTextFieldCornerRadii(style, variant);
+          const auto& surface = detail::ResolveTextFieldVariantStyle(style, visual->variant);
+          spec.properties.frame.min_height = std::max(0.0F, surface.minimum_height);
+          spec.properties.corner_radii = surface.corner_radii;
         },
         nullptr,
         nullptr,
@@ -677,6 +650,17 @@ public:
         editor_height += floating_label_size.height + std::max(0.0F, style_.label_spacing);
       }
     }
+    if (variant_ == TextFieldVariant::Plain) {
+      if (leading_icon_) {
+        editor_height = std::max(editor_height, IconSize(true));
+      }
+      if (trailing_icon_) {
+        editor_height = std::max(editor_height, IconSize(false));
+        if (trailing_icon_semantic_label_) {
+          editor_height = std::max(editor_height, trailing_icon_action_style_.minimum_interactive_size);
+        }
+      }
+    }
     const float intrinsic_editor_height =
         variant_style_.minimum_height + FloatingLabelTopInset() - node.resolved_padding.Vertical();
     const float minimum_editor_height = std::max(0.0F, intrinsic_editor_height);
@@ -730,14 +714,16 @@ public:
     const Rect editor_frame = EditorFrame(node);
     const Rect content = EditorContentRect(node);
     const Point origin = TextOrigin(node);
-    const VisualFill& background = disabled_appearance && variant_style_.disabled_background.has_value()
-                                       ? *variant_style_.disabled_background
-                                       : variant_style_.background;
-    if (enabled && node.interaction.focused && !invalid && variant_style_.focused_shadow) {
-      const auto& shadow = *variant_style_.focused_shadow;
-      context.DrawShadow(editor_frame, shadow.color, shadow.offset, shadow.blur_radius, shadow.spread, corner_radii_);
+    if (variant_ != TextFieldVariant::Plain) {
+      const VisualFill& background = disabled_appearance && variant_style_.disabled_background.has_value()
+                                         ? *variant_style_.disabled_background
+                                         : variant_style_.background;
+      if (enabled && node.interaction.focused && !invalid && variant_style_.focused_shadow) {
+        const auto& shadow = *variant_style_.focused_shadow;
+        context.DrawShadow(editor_frame, shadow.color, shadow.offset, shadow.blur_radius, shadow.spread, corner_radii_);
+      }
+      detail::PaintVisualFill(context, editor_frame, background, corner_radii_);
     }
-    detail::PaintVisualFill(context, editor_frame, background, corner_radii_);
     context.PushClip(editor_frame, corner_radii_);
     context.PushClip(content);
 
@@ -885,7 +871,7 @@ public:
     } else if (hovered) {
       border = variant_style_.hovered_border;
     }
-    if (border_width > 0.0F && border.alpha > 0.0F) {
+    if (variant_ != TextFieldVariant::Plain && border_width > 0.0F && border.alpha > 0.0F) {
       if (HasTextFieldIndicator(variant_)) {
         const float indicator_height = std::min(editor_frame.height, border_width);
         context.DrawRect(
@@ -2732,9 +2718,8 @@ void ApplyTextFieldDefaults(detail::ViewSpec& spec, const std::shared_ptr<const 
   spec.layout_values.insert_or_assign(typeid(detail::TextFieldTrailingIconActionStyleBinding),
                                       detail::MakeErasedLayoutValue(trailing_icon_action_style));
   spec.properties.padding = style.padding;
-  spec.properties.background = variant_style.background;
   spec.properties.text_style = style.text_style;
-  spec.properties.corner_radii = detail::ResolveTextFieldCornerRadii(style, style.variant);
+  spec.properties.corner_radii = variant_style.corner_radii;
   spec.properties.focus_ring.width = 0.0F;
   spec.properties.frame.min_height = std::max(0.0F, variant_style.minimum_height);
   spec.properties.disabled_opacity = 1.0F;
@@ -2752,6 +2737,7 @@ std::shared_ptr<detail::ViewSpec> MakeTextFieldSpec() {
 namespace detail {
 
 TextFieldModifier CompileTextFieldModifier(
+    ViewSpec& spec,
     const TextFieldModifier& declaration,
     const std::shared_ptr<const Environment>& environment,
     AppResources& resources
@@ -2769,6 +2755,22 @@ TextFieldModifier CompileTextFieldModifier(
     }
     return ResolveString(value, resources, resource_locale());
   };
+  auto& style = std::any_cast<TextFieldStyle&>(spec.layout_values.at(typeid(TextFieldStyleBinding)).value);
+  if (declaration.variant.value_or(style.variant) == TextFieldVariant::Plain) {
+    // The editor owns selection and validation, while the enclosing control owns its surface and insets.
+    spec.properties.padding = {};
+    style.label_placement = TextFieldLabelPlacement::Hidden;
+  } else {
+    const auto resolve_fill = [&](VisualFill& fill) {
+      fill = ResolveVisualFill(fill, resources, NeedsResourceResolution(fill) ? resource_locale() : Locale::Default());
+    };
+    for (TextFieldVariantStyle* surface : {&style.standard, &style.filled, &style.outlined}) {
+      resolve_fill(surface->background);
+      if (surface->disabled_background) {
+        resolve_fill(*surface->disabled_background);
+      }
+    }
+  }
   TextFieldModifier compiled = declaration;
   compiled.label = compile_string(declaration.label);
   compiled.placeholder = compile_string(declaration.placeholder);
@@ -2815,13 +2817,13 @@ const ModifierDescriptor& TextFieldModifier::Descriptor() {
   static const ModifierDescriptor descriptor = [] {
     ModifierDescriptor result =
         ModifierDescriptorFor<TextFieldModifier, TextFieldExtension, true, TextFieldModifier::LayoutEquals>();
-    result.compile = [](ViewSpec&,
+    result.compile = [](ViewSpec& spec,
                         ModifierSpec& modifier,
                         const std::shared_ptr<const Environment>& environment,
                         AppResources& resources) {
       const auto& declaration = *static_cast<const TextFieldModifier*>(modifier.value.get());
       modifier.value = std::make_shared<TextFieldModifier>(
-          CompileTextFieldModifier(declaration, environment, resources)
+          CompileTextFieldModifier(spec, declaration, environment, resources)
       );
     };
     return result;
@@ -2861,7 +2863,6 @@ TextField::TextField(TextEditingValue value)
   if (!detail::IsValidTextEditingValue(value_)) {
     throw std::invalid_argument("HuxerUI TextField value is invalid");
   }
-  ApplyModifiers(TextFieldVariantVisual{std::nullopt, true});
   UpdateModifier();
 }
 
@@ -2905,7 +2906,7 @@ TextField TextField::TrailingIcon(ImageVariant icon, StringVariant semantic_labe
 
 TextField TextField::Variant(TextFieldVariant value) && {
   variant_ = value;
-  ApplyModifiers(TextFieldVariantVisual{value, false});
+  ApplyModifiers(TextFieldVariantVisual{value});
   UpdateModifier();
   return std::move(*this);
 }

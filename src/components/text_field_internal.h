@@ -34,11 +34,11 @@ ResolveTextFieldVariantStyle(const TextFieldStyle& style, TextFieldVariant varia
   if (variant == TextFieldVariant::Outlined) {
     return style.outlined;
   }
+  if (variant == TextFieldVariant::Plain) {
+    static const TextFieldVariantStyle plain{.corner_radii = {}, .minimum_height = 0.0F};
+    return plain;
+  }
   return style.standard;
-}
-
-inline CornerRadii ResolveTextFieldCornerRadii(const TextFieldStyle& style, TextFieldVariant variant) noexcept {
-  return ResolveTextFieldVariantStyle(style, variant).corner_radii;
 }
 
 struct ResolvedValidationResult {

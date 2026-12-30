@@ -263,6 +263,10 @@ if (NOT EXISTS "${PROJECT_ROOT}/.agents/skills/huxerui-app-development/reference
     NOT EXISTS "${PROJECT_ROOT}/.agents/skills/huxerui-app-development/references/resources-files-network.md")
     message(FATAL_ERROR "Installed CLI created an incomplete HuxerUI application development skill")
 endif ()
+if (NOT EXISTS "${PROJECT_ROOT}/.agents/skills/huxerui-ui-migration/SKILL.md" OR
+    NOT EXISTS "${PROJECT_ROOT}/.agents/skills/huxerui-ui-migration/references/design-and-visual-parity.md")
+    message(FATAL_ERROR "Installed CLI did not create the complete HuxerUI UI migration skill")
+endif ()
 
 set(APP_SOURCE "${PROJECT_ROOT}/src/app.cpp")
 file(READ "${APP_SOURCE}" APP_SOURCE_CONTENT)

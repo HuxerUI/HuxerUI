@@ -61,9 +61,9 @@ Modal isolation derives from the topmost retained `Layer` focus trap, excluding 
 | Component | Semantic output |
 |---|---|
 | Text / Image | `Text` role and content (`Heading` if declared); `Image` is decorative unless labeled |
-| Button / IconButton / Chip | `Button` role, label (required on `IconButton`), enabled/selected state, `Activate` |
+| Button / IconButton / Chip | One `Button` role with label, enabled/selected state, and `Activate`. An icon requires a label and contributes no separate semantic node. |
 | TopAppBar | Title as `Heading`; leading and action controls as siblings |
-| Checkbox / RadioButton / Switch | Matching role, label, `checked`, `Activate` |
+| Checkbox / RadioButton / Switch | Matching role, label, `checked`, `Activate`. An indeterminate checkbox exposes `Mixed` and retains the controlled boolean for activation. |
 | SegmentedButton | Collection of labeled, checked, selected `RadioButton` items with `Activate` |
 | Select / ComboBox | `ComboBox` owner (`Select` read-only with selected value; `ComboBox` editable `TextField`), expand/collapse actions, popup `List` of `ListItem`s |
 | ProgressCircle / ProgressBar | `ProgressIndicator`, normalized range when determinate or localized `busy` when indeterminate |

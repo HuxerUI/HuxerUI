@@ -596,20 +596,35 @@ std::filesystem::path AgentSkillRoot(AgentSkillDirectory directory) {
   throw std::logic_error("HuxerUI CLI encountered an unknown agent skill directory");
 }
 
-void
-CopyApplicationDevelopmentSkill(const std::filesystem::path& project_root, const std::filesystem::path& skill_source,
-                                std::span<const AgentSkillDirectory> directories) {
+void CopyAgentSkills(const std::filesystem::path& project_root, const std::filesystem::path& skill_source,
+                     std::span<const AgentSkillDirectory> directories) {
   if (directories.empty()) {
     return;
   }
   if (!std::filesystem::is_regular_file(skill_source / "SKILL.md")) {
     throw std::runtime_error("HuxerUI SDK application development skill is missing: " + skill_source.string());
   }
+  std::vector<std::filesystem::path> skills{skill_source};
+  if (const std::filesystem::path skills_root = skill_source.parent_path(); !skills_root.empty()) {
+    std::error_code error;
+    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(skills_root, error)) {
+      if (!entry.is_directory(error)) {
+        continue;
+      }
+      const std::string name = entry.path().filename().string();
+      if (name != skill_source.filename().string() && name.starts_with("huxerui-") &&
+          std::filesystem::is_regular_file(entry.path() / "SKILL.md")) {
+        skills.push_back(entry.path());
+      }
+    }
+    std::ranges::sort(skills, {}, [](const std::filesystem::path& path) { return path.filename().string(); });
+  }
   for (const AgentSkillDirectory directory : directories) {
-    const std::filesystem::path destination =
-        project_root / AgentSkillRoot(directory) / skill_source.filename();
-    std::filesystem::create_directories(destination.parent_path());
-    std::filesystem::copy(skill_source, destination, std::filesystem::copy_options::recursive);
+    const std::filesystem::path root = project_root / AgentSkillRoot(directory);
+    std::filesystem::create_directories(root);
+    for (const std::filesystem::path& skill : skills) {
+      std::filesystem::copy(skill, root / skill.filename(), std::filesystem::copy_options::recursive);
+    }
   }
 }
 
@@ -1286,7 +1301,7 @@ void CreateProject(const std::filesystem::path& destination, const ProjectTempla
       WriteFiles(temporary / "examples/preview/platform" / platform->Id(), platform->CreateShell(preview));
     }
   }
-  CopyApplicationDevelopmentSkill(temporary, skill_source, agent_skill_directories);
+  CopyAgentSkills(temporary, skill_source, agent_skill_directories);
 
   std::filesystem::rename(temporary, destination);
   cleanup.Commit();

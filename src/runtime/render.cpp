@@ -837,10 +837,12 @@ void RecordOriginal(MountedNode& node, PaintPhase phase, Drawing& drawing) {
         }
         content.DrawText(node.ContentBounds(), node.text, text_style, node.properties.text_layout_options);
       }
-    } else if (node.kind == NodeKind::IconButton || (node.kind == NodeKind::Chip && node.image_properties.HasValue())) {
-      PaintLabelContent(node, content, text_style);
-    } else if (node.kind == NodeKind::Button || node.kind == NodeKind::Chip) {
-      content.DrawText(bounds, node.text, text_style, node.properties.text_layout_options);
+    } else if (node.kind == NodeKind::Button || node.kind == NodeKind::Chip || node.kind == NodeKind::IconButton) {
+      if (node.image_properties.HasValue()) {
+        PaintLabelContent(node, content, text_style);
+      } else {
+        content.DrawText(bounds, node.text, text_style, node.properties.text_layout_options);
+      }
     } else if ((node.kind == NodeKind::Checkbox || node.kind == NodeKind::RadioButton ||
                 node.kind == NodeKind::Switch) &&
                !node.text.PlainText().empty()) {

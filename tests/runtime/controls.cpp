@@ -423,6 +423,62 @@ TEST_CASE("TestLabeledToggleGeometryUsesContentBounds") {
   );
 }
 
+TEST_CASE("Checkbox indeterminate presentation preserves controlled activation") {
+  static State<bool> checked;
+  static State<bool> mixed;
+  static State<bool> enabled;
+  static std::vector<bool> proposals;
+  proposals.clear();
+  TestPlatform platform;
+  platform.platform_resources = BuiltinTestResources();
+  UiWindow runtime{[]() -> View {
+    checked = UseState(false);
+    mixed = UseState(true);
+    enabled = UseState(true);
+    return Checkbox("Select all", checked)
+        .Indeterminate(mixed)
+        .With(Enabled(enabled))
+        .OnChanged([](bool value) { proposals.push_back(value); });
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {160.0F, 48.0F}});
+  const CheckboxStyle style = CheckboxStyle::Default();
+  const auto& initial = runtime.BuildFrame();
+  const auto dash = FindPresentedRectWithColor(initial, style.checkmark);
+  REQUIRE(dash);
+  REQUIRE(dash->width > dash->height);
+  REQUIRE_FALSE(FindPresentedStrokePathRect(initial, style.checkmark));
+  const auto frame = runtime.BuildCommit().semantic_frame;
+  const auto* box = FindSemanticNode(*frame, SemanticRole::Checkbox, "Select all");
+  REQUIRE(box != nullptr);
+  REQUIRE(box->checked == SemanticCheckedState::Mixed);
+  ClickAt(runtime, {dash->x, dash->y});
+  REQUIRE(proposals == std::vector<bool>{true});
+  REQUIRE_FALSE(checked.Get());
+
+  mixed = false;
+  REQUIRE_FALSE(FindPresentedRectWithColor(runtime.BuildFrame(), style.checkmark));
+  const auto unchecked_frame = runtime.BuildCommit().semantic_frame;
+  const auto* unchecked = FindSemanticNode(*unchecked_frame, SemanticRole::Checkbox);
+  REQUIRE(unchecked != nullptr);
+  REQUIRE(unchecked->checked == SemanticCheckedState::Unchecked);
+  checked = true;
+  REQUIRE(FindPresentedStrokePathRect(runtime.BuildFrame(), style.checkmark));
+  mixed = true;
+  REQUIRE(FindPresentedRectWithColor(runtime.BuildFrame(), style.checkmark) == dash);
+  REQUIRE(runtime.CoreRuntime().PerformSemanticAction(box->id, {SemanticActionKind::Focus, {}}));
+  runtime.HandleKeyEvent({KeyEventType::Down, Key::Space});
+  runtime.HandleKeyEvent({KeyEventType::Up, Key::Space});
+  REQUIRE(runtime.CoreRuntime().PerformSemanticAction(box->id, {SemanticActionKind::Activate, {}}));
+  REQUIRE(proposals == std::vector<bool>{true, false, false});
+  REQUIRE(checked.Get());
+
+  enabled = false;
+  REQUIRE(FindPresentedRectWithColor(runtime.BuildFrame(), style.disabled_checkmark) == dash);
+  ClickAt(runtime, {dash->x, dash->y});
+  REQUIRE_FALSE(runtime.CoreRuntime().PerformSemanticAction(box->id, {SemanticActionKind::Activate, {}}));
+  REQUIRE(proposals.size() == 3);
+}
+
 TEST_CASE("TestControlledTogglesAndAnimation") {
   checkbox_changes = 0;
   radio_changes = 0;
@@ -1101,6 +1157,58 @@ TEST_CASE("TestMaterialTabsStyleAndValidation") {
   REQUIRE_FALSE(std::ranges::any_of(overflow_rectangles, [&style](const DrawRectCommand& rectangle) {
     return BrushIsColor(rectangle.brush, style.divider_color) && rectangle.rect.height == style.divider_height;
   }));
+}
+
+TEST_CASE("Button centers its icon and label as one accessible action") {
+  REQUIRE_THROWS_AS(Button(ImageAsset{}, "Save"), std::invalid_argument);
+  REQUIRE_THROWS_AS(Button(ControlIcon(), " \t"), std::invalid_argument);
+  static int clicks;
+  clicks = 0;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    auto style = ButtonStyle::Default();
+    style.icon_size = 24.0F;
+    style.icon_spacing = 6.0F;
+    style.padding = {};
+    return Theme {
+      ThemeDefinition{}.Set(style),
+      Column {
+        Button(ControlIcon(), "Save").OnClick([] { ++clicks; }).With(Frame{.width = 140.0F}),
+        Button(ControlIcon(), "Close").With(Enabled(false)).OnClick([] { ++clicks; }),
+        Button(ControlIcon(), "Narrow").With(Frame{.width = 18.0F}),
+      },
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {200.0F, 160.0F}});
+  const auto& scene = runtime.BuildFrame();
+  const auto* button = FindMountedText(*runtime.RootNode(), "Save");
+  REQUIRE(button != nullptr);
+  REQUIRE(button->IsFocusable());
+  REQUIRE(MountedIndication(*button) != nullptr);
+  const auto label = FindPresentedTextRect(scene, "Save");
+  const auto* text = FindText(scene, "Save");
+  REQUIRE(label);
+  REQUIRE(text != nullptr);
+  const auto icon = FindPresentedRectWithColor(scene, text->style.foreground);
+  REQUIRE(icon);
+  // ControlIcon's path is inset by one unit on each side of its 12-unit view box.
+  REQUIRE(icon->width == Catch::Approx(20.0F));
+  REQUIRE(label->x == Catch::Approx(icon->x + icon->width + 2.0F + 6.0F));
+  REQUIRE(icon->x - 2.0F == Catch::Approx(140.0F - label->x - label->width));
+  REQUIRE(FindText(scene, "Narrow") == nullptr);
+  const auto* disabled = FindText(scene, "Close");
+  REQUIRE(disabled != nullptr);
+  REQUIRE(disabled->style.foreground == ButtonStyle::Default().disabled.foreground);
+  REQUIRE(FindPresentedRectWithColor(scene, disabled->style.foreground));
+  const auto frame = runtime.BuildCommit().semantic_frame;
+  REQUIRE(FindSemanticNode(*frame, SemanticRole::Button, "Save") != nullptr);
+  REQUIRE_FALSE(HasSemanticRole(*frame, SemanticRole::Image));
+  ClickAt(runtime, {icon->x, icon->y});
+  ClickAt(runtime, {label->x, label->y});
+  const auto* close = FindSemanticNode(*frame, SemanticRole::Button, "Close");
+  REQUIRE(close != nullptr);
+  ClickAt(runtime, {close->bounds.x + 1.0F, close->bounds.y + 1.0F});
+  REQUIRE(clicks == 2);
 }
 
 TEST_CASE("TestChipAndSegmentedButtonIconContent") {

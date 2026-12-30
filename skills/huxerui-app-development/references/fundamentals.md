@@ -51,7 +51,7 @@ return Column {
 - Write with `=`, supported compound assignments (`+=`, `-=`, etc.), `++`/`--`, or `state.Update([](T& v) { ... })`. Copy one `State` into another through a typed local.
 - Update `State` directly inside UI event callbacks (recomposition runs on a later frame; do not wrap plain writes in `Launch`, `Post`, or `Delay(0)`).
 - `StateList<T>` (created only via `UseStateList(...)` during composition—not directly constructible outside composition; use `State<std::vector<T>>` in app-level services installed by `ApplicationHook`) supports `PushBack`, `Insert`, `Set`, `Erase`, `Move`, `PopBack`, `Clear`. `ForEach` expands ranges into `Views`; attach stable `.Key(...)` to dynamic stateful siblings that insert, remove, or reorder.
-- App models may hold `State<T>` and share it across windows on the app thread; workers return plain data. Store the latest accumulated result in the model (hidden UIs skip frames; `State` is not event history or persistence).
+- App models may hold `State<T>` and share it across windows on the app thread (always value-initialize member handles such as `State<std::vector<Item>> items{std::vector<Item>{}};` because a default-constructed `State<T>` holds no cell and throws `"HuxerUI state is empty"` on read or assignment); workers return plain data. Store the latest accumulated result in the model (hidden UIs skip frames; `State` is not event history or persistence).
 
 ## Events
 

@@ -53,15 +53,27 @@ void ApplyControlSurface(detail::ViewSpec& spec, const SurfaceStyle& normal, con
   spec.properties.disabled_surface = std::move(overrides);
 }
 
+void ApplyLabelLayout(detail::ViewSpec& spec, float icon_size, float icon_spacing) {
+  const bool has_icon = spec.image_properties.HasValue();
+  spec.properties.text_layout_options.align = has_icon ? TextAlign::Leading : TextAlign::Center;
+  spec.properties.text_layout_options.vertical_align = TextVerticalAlign::Center;
+  spec.properties.text_layout_options.wrap = TextWrap::NoWrap;
+  if (has_icon) {
+    const float size = std::max(0.0F, icon_size);
+    spec.layout_values.insert_or_assign(
+        typeid(detail::LabelContentMetrics),
+        detail::MakeErasedLayoutValue(detail::LabelContentMetrics{{size, size}, std::max(0.0F, icon_spacing), true})
+    );
+  }
+}
+
 void ApplyButtonDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment) {
   const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
   const ButtonStyle style = ResolveStyle(environment, detail::DefaultButtonStyle, theme);
   spec.properties.padding = style.padding;
   spec.properties.text_style = style.label_style;
   ApplyControlSurface(spec, style.normal, style.disabled);
-  spec.properties.text_layout_options.align = TextAlign::Center;
-  spec.properties.text_layout_options.vertical_align = TextVerticalAlign::Center;
-  spec.properties.text_layout_options.wrap = TextWrap::NoWrap;
+  ApplyLabelLayout(spec, style.icon_size, style.icon_spacing);
   spec.properties.frame.min_width = std::max(0.0F, style.minimum_width);
   spec.properties.frame.min_height = std::max(0.0F, style.minimum_height);
   if (style.indication) {
@@ -69,6 +81,10 @@ void ApplyButtonDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Env
   }
   spec.properties.disabled_opacity = 1.0F;
   ResolveComponentLabel(spec);
+  if (spec.image_properties.HasValue() &&
+      detail::StringLiteral(spec.text).find_first_not_of(" \t\n\r\f\v") == std::string::npos) {
+    throw std::invalid_argument("HuxerUI Button with an icon requires a non-empty label");
+  }
 }
 
 void ApplyIconButtonDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment) {
@@ -113,20 +129,7 @@ void ApplyChipDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Envir
   spec.properties.text_style = style.label_style;
   ApplyControlSurface(spec, style.normal, style.disabled, selected ? &style.selected : nullptr,
                       selected ? &style.disabled_selected : nullptr);
-  spec.properties.text_layout_options.align =
-      spec.image_properties.HasValue() ? TextAlign::Leading : TextAlign::Center;
-  spec.properties.text_layout_options.vertical_align = TextVerticalAlign::Center;
-  spec.properties.text_layout_options.wrap = TextWrap::NoWrap;
-  if (spec.image_properties.HasValue()) {
-    spec.layout_values.insert_or_assign(
-        typeid(detail::LabelContentMetrics),
-        detail::MakeErasedLayoutValue(detail::LabelContentMetrics{
-            {std::max(0.0F, style.icon_size), std::max(0.0F, style.icon_size)},
-            std::max(0.0F, style.icon_spacing),
-            true,
-        })
-    );
-  }
+  ApplyLabelLayout(spec, style.icon_size, style.icon_spacing);
   spec.properties.frame.min_height = std::max(0.0F, style.minimum_height);
   const auto& indication = selected && style.selected_indication ? style.selected_indication : style.indication;
   if (indication) {
@@ -153,8 +156,15 @@ void ActivateClick(const detail::EventBindings& bindings) {
   detail::EmitEvent<ViewEvents::Click>(bindings);
 }
 
-std::shared_ptr<detail::ViewSpec> MakeButtonSpec(StringVariant label) {
+std::shared_ptr<detail::ViewSpec> MakeButtonSpec(StringVariant label, std::optional<ImageVariant> icon = std::nullopt) {
   auto spec = std::make_shared<detail::ViewSpec>(detail::NodeKind::Button);
+  if (icon) {
+    detail::ValidateImageVariant(*icon);
+    if (detail::IsBlankStringVariantLiteral(label)) {
+      throw std::invalid_argument("HuxerUI Button with an icon requires a non-empty label");
+    }
+    spec->image_properties.SetImage(std::move(*icon));
+  }
   spec->defaults = ApplyButtonDefaults;
   spec->text = std::move(label);
   spec->focusable = true;
@@ -239,6 +249,8 @@ std::shared_ptr<detail::ViewSpec> MakeExternalTextureSpec(std::shared_ptr<Extern
 }
 
 Button::Button(StringVariant label) : View(MakeButtonSpec(std::move(label))) {}
+
+Button::Button(ImageVariant icon, StringVariant label) : View(MakeButtonSpec(std::move(label), std::move(icon))) {}
 
 IconButton::IconButton(ImageVariant icon, StringVariant semantic_label)
     : detail::TypedView<IconButton>([&] {

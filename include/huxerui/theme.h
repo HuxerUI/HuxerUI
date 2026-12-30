@@ -154,6 +154,10 @@ struct ButtonStyle {
   float minimum_width = 0.0F;
   float minimum_height = 0.0F;
   std::optional<Indication> indication{};
+  /// Side length of the optional leading icon in logical pixels.
+  float icon_size = 18.0F;
+  /// Gap between the leading icon and the label in logical pixels.
+  float icon_spacing = 8.0F;
 
   /// Returns the default Huxer Design button style.
   static ButtonStyle Default();

@@ -6,7 +6,6 @@
 #include <optional>
 #include <stdexcept>
 #include <utility>
-#include <variant>
 
 #include <huxerui/semantics.h>
 #include <huxerui/animation.h>
@@ -48,17 +47,12 @@ struct ToggleVisual {
   static const detail::ModifierDescriptor& Descriptor();
 
   ToggleVisualKind kind;
-  bool checked;
-  std::optional<ImageVariant> checkmark;
+  bool checked = false;
+  bool indeterminate = false;
+  VectorAsset checkmark{};
 
   bool operator==(const ToggleVisual&) const = default;
 };
-
-ToggleVisual CompileToggleVisual(
-    const ToggleVisual& declaration,
-    const std::shared_ptr<const Environment>& environment,
-    detail::AppResources& resources
-);
 
 class ToggleVisualExtension final : public NodeExtension {
 public:
@@ -69,16 +63,18 @@ public:
   void Update(ViewNode& node, const ToggleVisual& modifier) {
     kind_ = modifier.kind;
     if (kind_ == ToggleVisualKind::Checkbox) {
-      if (!modifier.checkmark.has_value() || !std::holds_alternative<VectorAsset>(*modifier.checkmark)) {
-        throw std::logic_error("HuxerUI Checkbox checkmark must resolve to a vector image");
+      if (checked_ != modifier.checked || indeterminate_ != modifier.indeterminate) {
+        InvalidatePaint();
       }
-      checkmark_ = std::get<VectorAsset>(*modifier.checkmark);
+      checked_ = modifier.checked;
+      indeterminate_ = modifier.indeterminate;
+      checkmark_ = modifier.checkmark;
       checkbox_style_ = node.LayoutValueOr<CheckboxStyleBinding>(CheckboxStyle::Default());
-    } else if (kind_ == ToggleVisualKind::RadioButton) {
-      checkmark_ = {};
+      return;
+    }
+    if (kind_ == ToggleVisualKind::RadioButton) {
       radio_button_style_ = node.LayoutValueOr<RadioButtonStyleBinding>(RadioButtonStyle::Default());
     } else {
-      checkmark_ = {};
       switch_style_ = node.LayoutValueOr<SwitchStyleBinding>(SwitchStyle::Default());
       if (switch_style_.pressed_thumb_extension <= 0.0F) {
         pressed_ = false;
@@ -114,16 +110,11 @@ public:
   }
 
   NodeExtension::FrameResult OnFrame(ViewNode&, const FrameInfo& frame) override {
-    const float previous_progress = progress_.Value();
-    const float previous_stretch = press_stretch_.Value();
     if (kind_ == ToggleVisualKind::Checkbox) {
-      progress_.Set(checked_ ? 1.0F : 0.0F);
-      target_pending_ = false;
-      if (progress_.Value() != previous_progress) {
-        InvalidatePaint();
-      }
       return {};
     }
+    const float previous_progress = progress_.Value();
+    const float previous_stretch = press_stretch_.Value();
     if (target_pending_) {
       if (kind_ == ToggleVisualKind::Switch) {
         progress_.AnimateTo(checked_ ? 1.0F : 0.0F, switch_style_.motion);
@@ -193,12 +184,19 @@ private:
   void PaintCheckbox(const ViewNode& node, PaintContext& context) const {
     const Rect frame = detail::ResolveToggleControlBounds(static_cast<const detail::MountedNode&>(node));
     const bool disabled = AppliesDisabledAppearance(node);
-    if (checked_) {
+    if (checked_ || indeterminate_) {
       const VisualFill& background =
           disabled ? checkbox_style_.disabled_checked_background : checkbox_style_.checked_background;
       const Color checkmark = disabled ? checkbox_style_.disabled_checkmark : checkbox_style_.checkmark;
       detail::PaintVisualFill(context, frame, background, checkbox_style_.corner_radii);
-      context.DrawImage(checkmark_, frame, checkmark);
+      if (indeterminate_) {
+        const float width = std::min(frame.width, frame.height) * 0.6F;
+        const float height = width * 0.2F;
+        context.DrawRect({frame.x + (frame.width - width) * 0.5F, frame.y + (frame.height - height) * 0.5F,
+                          width, height}, checkmark, CornerRadii{height * 0.5F});
+      } else {
+        context.DrawImage(checkmark_, frame, checkmark);
+      }
       return;
     }
     const Border& border =
@@ -313,6 +311,7 @@ private:
   MotionController progress_;
   MotionController press_stretch_;
   bool checked_ = false;
+  bool indeterminate_ = false;
   bool pressed_ = false;
   bool initialized_ = false;
   bool target_pending_ = false;
@@ -326,49 +325,31 @@ const detail::ModifierDescriptor& ToggleVisual::Descriptor() {
                         const std::shared_ptr<const Environment>& environment,
                         detail::AppResources& resources) {
       const auto& declaration = *static_cast<const ToggleVisual*>(modifier.value.get());
-      if (declaration.kind == ToggleVisualKind::Checkbox) {
-        const auto found = spec.layout_values.find(typeid(CheckboxStyleBinding));
-        if (found != spec.layout_values.end()) {
-          if (const auto* unresolved = std::any_cast<CheckboxStyle>(&found->second.value)) {
-            CheckboxStyle style = *unresolved;
-            const bool needs_locale = detail::NeedsResourceResolution(style.checked_background) ||
-                                      detail::NeedsResourceResolution(style.disabled_checked_background);
-            const Locale locale =
-                needs_locale ? detail::ResolveResourceLocale(environment, resources) : Locale::Default();
-            style.checked_background = detail::ResolveVisualFill(style.checked_background, resources, locale);
-            style.disabled_checked_background =
-                detail::ResolveVisualFill(style.disabled_checked_background, resources, locale);
-            found->second = detail::MakeErasedLayoutValue(std::move(style));
-          }
-        }
+      if (declaration.kind != ToggleVisualKind::Checkbox) {
+        return;
       }
-      if (declaration.checkmark.has_value() && detail::NeedsResourceResolution(*declaration.checkmark)) {
-        modifier.value = std::make_shared<ToggleVisual>(
-            CompileToggleVisual(declaration, environment, resources)
-        );
+      // Indeterminate replaces the visual declaration. The controlled value still drives activation.
+      ToggleVisual compiled = declaration;
+      compiled.checked = spec.component_semantics.checked == SemanticCheckedState::Checked;
+      if (compiled.indeterminate) {
+        spec.component_semantics.checked = SemanticCheckedState::Mixed;
       }
+      auto& style = std::any_cast<CheckboxStyle&>(spec.layout_values.at(typeid(CheckboxStyleBinding)).value);
+      const bool draw_check = compiled.checked && !compiled.indeterminate;
+      const bool needs_locale = draw_check || detail::NeedsResourceResolution(style.checked_background) ||
+                                detail::NeedsResourceResolution(style.disabled_checked_background);
+      const Locale locale = needs_locale ? detail::ResolveResourceLocale(environment, resources) : Locale::Default();
+      style.checked_background = detail::ResolveVisualFill(style.checked_background, resources, locale);
+      style.disabled_checked_background =
+          detail::ResolveVisualFill(style.disabled_checked_background, resources, locale);
+      if (draw_check) {
+        compiled.checkmark = resources.ResolveVector(images::check, locale);
+      }
+      modifier.value = std::make_shared<ToggleVisual>(std::move(compiled));
     };
     return result;
   }();
   return descriptor;
-}
-
-ToggleVisual CompileToggleVisual(
-    const ToggleVisual& declaration,
-    const std::shared_ptr<const Environment>& environment,
-    detail::AppResources& resources
-) {
-  if (!declaration.checkmark.has_value() || !detail::NeedsResourceResolution(*declaration.checkmark)) {
-    return declaration;
-  }
-  const Locale locale = detail::ResolveResourceLocale(environment, resources);
-  detail::ResolvedImageAsset resolved = detail::ResolveImage(*declaration.checkmark, resources, locale);
-  if (!std::holds_alternative<VectorAsset>(resolved)) {
-    throw std::invalid_argument("HuxerUI Checkbox checkmark resource must contain a vector image");
-  }
-  ToggleVisual compiled = declaration;
-  compiled.checkmark = std::get<VectorAsset>(std::move(resolved));
-  return compiled;
 }
 
 void ApplyToggleLayoutDefaults(
@@ -489,13 +470,7 @@ MakeToggleSpec(detail::NodeKind kind, ToggleVisualKind visual_kind, bool checked
     }
     detail::EmitEvent<ToggleEvents::Changed>(bindings, !checked);
   };
-  spec->modifiers.push_back(
-      detail::MakeModifierSpec(ToggleVisual{
-          visual_kind,
-          checked,
-          visual_kind == ToggleVisualKind::Checkbox ? std::optional<ImageVariant>{images::check} : std::nullopt,
-      })
-  );
+  spec->modifiers.push_back(detail::MakeModifierSpec(ToggleVisual{visual_kind, checked}));
   spec->modifiers.push_back(detail::MakeModifierSpec(detail::DefaultIndication{}));
   return spec;
 }
@@ -550,6 +525,11 @@ Checkbox::Checkbox(StringVariant label, bool checked)
           checked,
           std::move(label)
       )) {}
+
+Checkbox Checkbox::Indeterminate(bool value) && {
+  SetModifier(detail::MakeModifierSpec(ToggleVisual{.kind = ToggleVisualKind::Checkbox, .indeterminate = value}));
+  return std::move(*this);
+}
 
 RadioButton::RadioButton(bool selected)
     : detail::TypedView<RadioButton>(

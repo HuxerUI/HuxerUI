@@ -477,6 +477,15 @@ TEST_CASE("HuxerUICliCreatesSelectedPlatformShells") {
   REQUIRE(std::filesystem::is_regular_file(
       project / ".agents/skills/huxerui-app-development/references/resources-files-network.md"
   ));
+  REQUIRE(std::filesystem::is_regular_file(
+      project / ".agents/skills/huxerui-ui-migration/SKILL.md"
+  ));
+  REQUIRE(std::filesystem::is_regular_file(
+      project / ".agents/skills/huxerui-ui-migration/references/cpp-qt-imgui.md"
+  ));
+  REQUIRE(std::filesystem::is_regular_file(
+      project / ".agents/skills/huxerui-ui-migration/references/rust-gpui-iced-egui.md"
+  ));
   REQUIRE_FALSE(std::filesystem::exists(project / "platform/macos"));
   REQUIRE_FALSE(std::filesystem::exists(project / ".huxerui"));
   REQUIRE(Read(project / ".gitignore").find("/.huxerui/") != std::string::npos);
@@ -764,7 +773,13 @@ TEST_CASE("HuxerUICliCreatesSkillsForSelectedAgents") {
       selected_project / ".claude/skills/huxerui-app-development/SKILL.md"
   ));
   REQUIRE(std::filesystem::is_regular_file(
+      selected_project / ".claude/skills/huxerui-ui-migration/SKILL.md"
+  ));
+  REQUIRE(std::filesystem::is_regular_file(
       selected_project / ".zcode/skills/huxerui-app-development/SKILL.md"
+  ));
+  REQUIRE(std::filesystem::is_regular_file(
+      selected_project / ".zcode/skills/huxerui-ui-migration/SKILL.md"
   ));
   REQUIRE_FALSE(std::filesystem::exists(selected_project / ".agents"));
 
@@ -786,6 +801,9 @@ TEST_CASE("HuxerUICliCreatesSkillsForSelectedAgents") {
   REQUIRE(std::filesystem::is_regular_file(
       portable_project / ".agents/skills/huxerui-app-development/SKILL.md"
   ));
+  REQUIRE(std::filesystem::is_regular_file(
+      portable_project / ".agents/skills/huxerui-ui-migration/SKILL.md"
+  ));
   REQUIRE_FALSE(std::filesystem::exists(portable_project / ".claude"));
   REQUIRE_FALSE(std::filesystem::exists(portable_project / ".zcode"));
 
@@ -794,8 +812,11 @@ TEST_CASE("HuxerUICliCreatesSkillsForSelectedAgents") {
   REQUIRE(all.result == 0);
   const std::filesystem::path all_project = temporary.Path() / "all";
   REQUIRE(std::filesystem::is_regular_file(all_project / ".agents/skills/huxerui-app-development/SKILL.md"));
+  REQUIRE(std::filesystem::is_regular_file(all_project / ".agents/skills/huxerui-ui-migration/SKILL.md"));
   REQUIRE(std::filesystem::is_regular_file(all_project / ".claude/skills/huxerui-app-development/SKILL.md"));
+  REQUIRE(std::filesystem::is_regular_file(all_project / ".claude/skills/huxerui-ui-migration/SKILL.md"));
   REQUIRE(std::filesystem::is_regular_file(all_project / ".zcode/skills/huxerui-app-development/SKILL.md"));
+  REQUIRE(std::filesystem::is_regular_file(all_project / ".zcode/skills/huxerui-ui-migration/SKILL.md"));
 
   const Invocation disabled =
       Invoke(temporary.Path(), {"create", "app", "disabled", "--platform", "windows", "--agent", "none"});

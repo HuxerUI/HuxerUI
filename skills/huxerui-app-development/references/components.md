@@ -20,10 +20,11 @@ Constructors accepting `State<T>` only read the current value; bind `.OnChanged(
 
 | Component | Controlled value & events |
 | --- | --- |
-| `Button(label)` | `.OnClick(...)`; disable with `.With(Enabled{false})`. |
+| `Button(label)` / `Button(icon, label)` | One `.OnClick(...)` action. Disable with `.With(Enabled{false})`. A leading icon requires a non-empty label. `ButtonStyle::icon_size` and `icon_spacing` control its size and gap. |
 | `IconButton(icon, semantic_label)` | Non-empty accessible label required; `.OnClick(...)`. |
 | `Chip(label[, selected])` | Optional controlled selection; `.OnChanged(bool)`; icon overloads available. |
-| `Checkbox` / `Switch([label,] checked)` | Controlled `bool`; `.OnChanged(bool)`. |
+| `Checkbox([label,] checked)` | `.Indeterminate(mixed)` shows a dash and exposes `Mixed`. Activation still proposes `!checked` through `.OnChanged(bool)`. Derive both flags from the selection. |
+| `Switch([label,] checked)` | Controlled `bool` with `.OnChanged(bool)`. |
 | `RadioButton([label,] selected)` | Controlled `bool`; group exclusivity is app-owned. |
 | `SegmentedButton(items, selected_index)` | Controlled index; icon-only items require a semantic label. |
 | `Select(items, selected_index, content)` | Finite non-empty range; `.OnChanged(std::size_t)`. |
@@ -70,7 +71,9 @@ Inline controls (not native dialogs; wrap with `UseDialog()` if needed). Both ta
 
 ## TextField details
 
-Configure `.Label`, `.Placeholder`, icons, `.Variant` (`Filled`, `Outlined`, `Standard`), `.LineLimits` (`TextFieldLineLimits::SingleLine()`, `MultiLine(min[, max])`), `.MaxLength`, `.Validation`, `.Secure`, `.Shaping(TextShapingOptions)`, `.Align(TextAlign)`, `.VerticalAlign(TextVerticalAlign)`, and `.InputConfiguration`. Alignment positions the editable paragraph inside its text box, not the `TextField` View itself. `TrailingIcon(icon)` is decorative; `TrailingIcon(icon, semantic_label)` creates an independent action target handled by `.OnTrailingIconClick(...)`. See [text-input-and-semantics.md](text-input-and-semantics.md).
+Configure `.Label`, `.Placeholder`, icons, `.Variant` (`Filled`, `Outlined`, `Standard`, `Plain`), `.LineLimits` (`TextFieldLineLimits::SingleLine()`, `MultiLine(min[, max])`), `.MaxLength`, `.Validation`, `.Secure`, `.Shaping(TextShapingOptions)`, `.Align(TextAlign)`, `.VerticalAlign(TextVerticalAlign)`, and `.InputConfiguration`. Alignment positions the editable paragraph inside its text box, not the `TextField` View itself. `TrailingIcon(icon)` is decorative; `TrailingIcon(icon, semantic_label)` creates an independent action target handled by `.OnTrailingIconClick(...)`. See [text-input-and-semantics.md](text-input-and-semantics.md).
+
+Use `.Variant(TextFieldVariant::Plain)` when the parent draws the field surface. The editor has no themed padding or minimum height. `.Label(...)` supplies the accessible name without taking space. Placeholders, icons and validation messages still appear. Provide a visible focus cue on the parent and add explicit `Padding` where needed.
 
 ```cpp
 auto query = UseState(TextEditingValue{});

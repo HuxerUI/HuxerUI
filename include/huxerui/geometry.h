@@ -179,6 +179,26 @@ struct EdgeInsets {
     return {vertical, horizontal, vertical, horizontal};
   }
 
+  /// Insets only the top edge.
+  static constexpr EdgeInsets Top(float value) noexcept {
+    return {.top = value};
+  }
+
+  /// Insets only the right edge.
+  static constexpr EdgeInsets Right(float value) noexcept {
+    return {.right = value};
+  }
+
+  /// Insets only the bottom edge.
+  static constexpr EdgeInsets Bottom(float value) noexcept {
+    return {.bottom = value};
+  }
+
+  /// Insets only the left edge.
+  static constexpr EdgeInsets Left(float value) noexcept {
+    return {.left = value};
+  }
+
   constexpr float Horizontal() const noexcept {
     return left + right;
   }
