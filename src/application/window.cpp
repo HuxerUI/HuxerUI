@@ -883,7 +883,12 @@ LayoutResult WindowTitleBar::Measure(LayoutContext& context, ViewNode& node, Con
   const LayoutResult content = Row::Measure(context, node, content_constraints);
   LayoutResult result;
   for (const LayoutResult::Placement& placement : content.Placements()) {
-    result.Place(*placement.child, {placement.offset.x + left, placement.offset.y});
+    const Point offset{placement.offset.x + left, placement.offset.y};
+    if (placement.size) {
+      result.Place(*placement.child, offset, *placement.size);
+    } else {
+      result.Place(*placement.child, offset);
+    }
   }
   result.SetSize(constraints.Constrain({content.MeasuredSize().width + reserved_width, content.MeasuredSize().height}));
   return result;

@@ -559,14 +559,35 @@ void MeasureFlowLine(LayoutContext& context, const ViewNode& node, FlowLine& lin
   }
 }
 
-LayoutResult PlaceAxisChildren(ViewNode& node, float target_main, float target_cross, bool vertical) {
+void PlaceStretchedChild(LayoutResult& result, ViewNode& child, Point offset, std::optional<float> width,
+                         std::optional<float> height) {
+  const Size size = child.LayoutSize();
+  const Constraints& limits = *static_cast<const detail::MountedNode&>(child).measured_constraints;
+  // A new upper bound can redistribute nested Grow shares even if the child already fits.
+  if ((width && (size.width != *width || limits.max_width != *width)) ||
+      (height && (size.height != *height || limits.max_height != *height))) {
+    result.Place(child, offset, {width.value_or(size.width), height.value_or(size.height)});
+  } else {
+    result.Place(child, offset);
+  }
+}
+
+LayoutResult PlaceAxisChildren(ViewNode& node, float target_main, float target_cross, bool vertical,
+                               bool stretch_at_placement = false) {
   LayoutResult result;
   const AxisPlacement placement = ResolveAxisPlacement(node, target_main, vertical);
   float main = placement.leading;
   for (ViewNode& child : node.Children()) {
     const Size child_size = child.LayoutSize();
     const float cross = CrossOffset(target_cross, LayoutCrossSize(child_size, vertical), node.CrossAlignment());
-    result.Place(child, vertical ? Point{cross, main} : Point{main, cross});
+    const Point offset = vertical ? Point{cross, main} : Point{main, cross};
+    if (!stretch_at_placement) {
+      result.Place(child, offset);
+    } else if (vertical) {
+      PlaceStretchedChild(result, child, offset, target_cross, std::nullopt);
+    } else {
+      PlaceStretchedChild(result, child, offset, std::nullopt, target_cross);
+    }
     main += LayoutMainSize(child_size, vertical) + placement.gap;
   }
   result.SetSize(MakeAxisSize(target_main, target_cross, vertical));
@@ -767,69 +788,65 @@ LayoutResult MeasureAxisLayout(LayoutContext& context, ViewNode& node, Constrain
   const float minimum_cross = MinimumCross(constraints, vertical);
   const float maximum_cross = MaximumCross(constraints, vertical);
   const bool tight_cross = stretch && std::isfinite(maximum_cross) && minimum_cross == maximum_cross;
-  const Constraints initial = tight_cross ? TightCross(loose, vertical, maximum_cross) : loose;
+  const Constraints initial = stretch ? (vertical ? constraints.LooseHeight() : constraints.LooseWidth()) : loose;
   const float max_main = MaximumMain(constraints, vertical);
-  if (std::isfinite(max_main) && std::ranges::any_of(node.Children(), [](const ViewNode& child) {
-        return child.LayoutValue<LayoutPriority>() != nullptr;
-      })) {
-    return MeasurePriorityAxisLayout(context, node, constraints, initial, vertical, stretch && !tight_cross);
-  }
+  const bool bounded = std::isfinite(max_main);
   float total_grow = 0.0F;
+  if (bounded) {
+    for (const ViewNode& child : node.Children()) {
+      if (child.LayoutValue<LayoutPriority>()) {
+        return MeasurePriorityAxisLayout(context, node, constraints, tight_cross ? initial : loose, vertical,
+                                         stretch && !tight_cross);
+      }
+      total_grow += child.GrowFactor();
+    }
+  }
 
+  const bool has_grow = total_grow > 0.0F;
+  const float spacing = TotalSpacing(node);
+  float measured_main = 0.0F;
   for (ViewNode& child : node.Children()) {
-    total_grow += child.GrowFactor();
-    // Bounded grow children receive their final main size below. Tight stretching already fixes their cross size;
-    // non-stretching layouts recompute it afterward, so a speculative measurement only multiplies subtree work.
-    if (child.GrowFactor() > 0.0F && std::isfinite(max_main) && (!stretch || tight_cross)) {
+    if (has_grow && child.GrowFactor() > 0.0F) {
       continue;
     }
-    context.Measure(child, initial);
-  }
-
-  float target_cross = minimum_cross;
-  if (stretch && !tight_cross) {
-    target_cross = std::clamp(MaxCrossSize(node, vertical), minimum_cross, maximum_cross);
-    for (ViewNode& child : node.Children()) {
-      context.Measure(child, TightCross(loose, vertical, target_cross));
-    }
-  }
-
-  const float spacing = TotalSpacing(node);
-  float fixed_main = 0.0F;
-  for (ViewNode& child : node.Children()) {
-    if (child.GrowFactor() <= 0.0F) {
-      fixed_main += LayoutMainSize(child.LayoutSize(), vertical);
-    }
-  }
-
-  float target_main = fixed_main + spacing;
-  if (total_grow > 0.0F && std::isfinite(max_main)) {
-    target_main = max_main;
-    const float remaining = std::max(0.0F, target_main - fixed_main - spacing);
-    for (ViewNode& child : node.Children()) {
-      if (child.GrowFactor() <= 0.0F) {
-        continue;
+    // A parent tightening the cross axis after wrapping must not enlarge a sibling's main-axis reservation.
+    Constraints limits = initial;
+    if (stretch && has_grow && minimum_cross > 0.0F) {
+      const Frame& frame = static_cast<const detail::MountedNode&>(child).properties.frame;
+      if (!(vertical ? frame.height : frame.width)) {
+        limits = loose;
       }
-      const float share = remaining * child.GrowFactor() / total_grow;
-      Constraints child_constraints = TightMain(loose, vertical, share);
-      if (stretch) {
-        child_constraints = TightCross(child_constraints, vertical, target_cross);
+    }
+    measured_main += LayoutMainSize(context.Measure(child, limits), vertical);
+  }
+
+  // Wrapped content needs its allocated main size before it can determine the cross extent.
+  if (has_grow) {
+    const float remaining = std::max(0.0F, max_main - measured_main - spacing);
+    for (ViewNode& child : node.Children()) {
+      const float grow = child.GrowFactor();
+      if (grow > 0.0F) {
+        context.Measure(child, TightMain(initial, vertical, remaining * grow / total_grow));
       }
-      context.Measure(child, child_constraints);
-    }
-  } else {
-    target_main = SumMainSizes(node, vertical) + spacing;
-    if (node.MainAlignment() != MainAxisAlignment::Start && std::isfinite(max_main)) {
-      target_main = max_main;
     }
   }
 
-  target_main = std::clamp(target_main, MinimumMain(constraints, vertical), max_main);
-  if (!stretch) {
-    target_cross = std::clamp(MaxCrossSize(node, vertical), minimum_cross, maximum_cross);
+  const float target_cross = tight_cross ? maximum_cross
+                                         : std::clamp(MaxCrossSize(node, vertical), minimum_cross, maximum_cross);
+  // Without Grow, stretching can change the main sizes needed to place siblings.
+  if (stretch && !has_grow && !tight_cross) {
+    const Constraints stretched = TightCross(loose, vertical, target_cross);
+    measured_main = 0.0F;
+    for (ViewNode& child : node.Children()) {
+      measured_main += LayoutMainSize(context.Measure(child, stretched), vertical);
+    }
   }
 
-  return PlaceAxisChildren(node, target_main, target_cross, vertical);
+  const bool fill_main = bounded && (has_grow || node.MainAlignment() != MainAxisAlignment::Start);
+  const float target_main = fill_main
+      ? max_main
+      : std::clamp(measured_main + spacing, MinimumMain(constraints, vertical), max_main);
+  return PlaceAxisChildren(node, target_main, target_cross, vertical, stretch && has_grow);
 }
 
 } // namespace
@@ -1199,53 +1216,49 @@ LayoutResult Flow::Measure(LayoutContext& context, ViewNode& node, Constraints c
 LayoutResult Stack::Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
   const bool stretch_width = node.HorizontalAlignmentValue() == HorizontalAlignment::Stretch;
   const bool stretch_height = node.VerticalAlignmentValue() == VerticalAlignment::Stretch;
-  LayoutResult result;
-  if (stretch_width && stretch_height && constraints.HasBoundedWidth() && constraints.HasBoundedHeight() &&
-      constraints.min_width == constraints.max_width && constraints.min_height == constraints.max_height) {
-    // Both extents are fixed, so the children's intrinsic sizes cannot affect their final constraints.
-    for (ViewNode& child : node.Children()) {
-      context.Measure(child, constraints);
-      result.Place(child, {});
-    }
-    result.SetSize({constraints.max_width, constraints.max_height});
-    return result;
-  }
+  const bool resolve_width = stretch_width && constraints.min_width != constraints.max_width;
+  const bool resolve_height = stretch_height && (resolve_width || constraints.min_height != constraints.max_height);
 
-  const Constraints loose = constraints.Loose();
+  Constraints limits = constraints.Loose();
+  if (stretch_width && !resolve_width) {
+    limits.min_width = constraints.min_width;
+  }
+  if (stretch_height && !resolve_height) {
+    limits.min_height = constraints.min_height;
+  }
   for (ViewNode& child : node.Children()) {
-    context.Measure(child, loose);
+    context.Measure(child, limits);
   }
 
-  float width = 0.0F;
-  float height = 0.0F;
-  for (ViewNode& child : node.Children()) {
-    width = std::max(width, child.LayoutSize().width);
-    height = std::max(height, child.LayoutSize().height);
-  }
-  width = constraints.ConstrainWidth(width);
-  height = constraints.ConstrainHeight(height);
-
-  if (stretch_width) {
+  // Resolve width before height so wrapped children contribute their final line count.
+  float width = constraints.ConstrainWidth(MaxCrossSize(node, true));
+  if (resolve_width) {
+    limits = limits.TightWidth(width);
     for (ViewNode& child : node.Children()) {
-      context.Measure(child, loose.TightWidth(width));
-    }
-    height = 0.0F;
-    for (ViewNode& child : node.Children()) {
-      height = std::max(height, child.LayoutSize().height);
-    }
-    height = constraints.ConstrainHeight(height);
-  }
-  if (stretch_height) {
-    for (ViewNode& child : node.Children()) {
-      Constraints child_constraints = loose.TightHeight(height);
-      if (stretch_width) {
-        child_constraints = child_constraints.TightWidth(width);
+      if (!constraints.HasBoundedWidth() || child.LayoutSize().width != width) {
+        context.Measure(child, limits);
       }
-      context.Measure(child, child_constraints);
     }
   }
 
+  const float height = constraints.ConstrainHeight(MaxCrossSize(node, false));
+  if (resolve_height && !stretch_width) {
+    // With a flexible width, the final height can still change the width of an aspect-dependent child.
+    limits = limits.TightHeight(height);
+    for (ViewNode& child : node.Children()) {
+      if (!constraints.HasBoundedHeight() || child.LayoutSize().height != height) {
+        context.Measure(child, limits);
+      }
+    }
+    width = constraints.ConstrainWidth(MaxCrossSize(node, true));
+  }
+
+  LayoutResult result;
   for (ViewNode& child : node.Children()) {
+    if (resolve_height && stretch_width) {
+      PlaceStretchedChild(result, child, {}, width, height);
+      continue;
+    }
     const Size child_size = child.LayoutSize();
     result.Place(
         child,

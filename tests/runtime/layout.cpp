@@ -2,6 +2,7 @@
 
 #include <array>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -216,6 +217,19 @@ public:
     const Size size = constraints.Constrain(node.LayoutValueOr<GrowProbeSize>({110.0F, 40.0F}));
     grow_measured_sizes[id] = size;
     return LayoutResult{}.SetSize(size);
+  }
+};
+
+struct AspectProbe : Layout<AspectProbe> {
+  using Layout::Layout;
+
+  struct Ratio {
+    using Value = float;
+  };
+
+  static LayoutResult Measure(LayoutContext&, ViewNode& node, Constraints constraints) {
+    const float height = constraints.ConstrainHeight(20.0F);
+    return LayoutResult{}.SetSize(constraints.Constrain({node.LayoutValueOr<Ratio>(2.0F) * height, height}));
   }
 };
 
@@ -913,6 +927,29 @@ TEST_CASE("A stretched Stack sizes its loose axis from its children") {
   CHECK(children[1]->LayoutSize() == (Size{30.0F, 60.0F}));
 }
 
+TEST_CASE("A vertically stretched Stack fits the final child widths inside a ScrollView") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return ScrollView(Column {
+      Stack {
+        AspectProbe {},
+        Spacer().With(Frame{.width = 30.0F, .height = 60.0F}),
+      }.With(Align(HorizontalAlignment::End, VerticalAlignment::Stretch)),
+    });
+  }, platform};
+
+  for (const float width : {180.0F, 90.0F}) {
+    CAPTURE(width);
+    runtime.SetWindowMetrics({.viewport = {width, 48.0F}});
+    runtime.BuildFrame();
+    const auto& stack = *runtime.RootNode()->children[0]->children[0];
+    const float expected = std::min(width, 120.0F);
+    CHECK(stack.LayoutSize() == Size{expected, 60.0F});
+    CHECK(stack.children[0]->LayoutSize() == stack.LayoutSize());
+    CHECK(stack.children[1]->layout_offset == Point{expected - 30.0F, 0.0F});
+  }
+}
+
 TEST_CASE("TestTightCrossAxisAvoidsNestedStretchRemeasurement") {
   CountingTextPlatform platform;
   AppOptions options;
@@ -1008,9 +1045,360 @@ TEST_CASE("Stretching grow layouts retain intrinsic cross sizes under loose cons
     UiWindow runtime{DeepGrowLayoutApp, platform};
     runtime.SetWindowMetrics({.viewport = {400.0F, 600.0F}});
     runtime.BuildFrame();
-    REQUIRE(grow_measure_calls[0] > 0);
+    REQUIRE(grow_measure_calls[0] == 2);
     REQUIRE(grow_measured_sizes[0] == (horizontal ? Size{400.0F, 40.0F} : Size{110.0F, 600.0F}));
   }
+}
+
+TEST_CASE("A stretching Row wraps a growing card at its allocated width on every resize", "[grow-measurement]") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return ScrollView(Row {
+      Column {
+        Text("abcdefghij"),
+      }.With(Grow(), Padding(4.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+      Spacer().With(Grow(0.0F), Frame{.width = 20.0F}),
+    }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)));
+  }, platform};
+
+  for (const Size expected : {Size{72.0F, 68.0F}, Size{132.0F, 28.0F}, Size{72.0F, 68.0F}}) {
+    CAPTURE(expected.width);
+    runtime.SetWindowMetrics({.viewport = {expected.width, 48.0F}});
+    runtime.BuildFrame();
+    const auto& row = *runtime.RootNode()->children[0];
+    CHECK(row.LayoutSize() == expected);
+    CHECK(row.children[0]->LayoutSize() == Size{expected.width - 24.0F, expected.height});
+    CHECK(row.children[0]->children[0]->LayoutSize().height == expected.height - 8.0F);
+    CHECK(row.children[1]->LayoutSize() == Size{20.0F, expected.height});
+    CHECK(row.children[1]->layout_offset.x == expected.width - 20.0F);
+  }
+}
+
+TEST_CASE("A stretching Row follows scoped text changes at a fixed viewport", "[grow-measurement]") {
+  static State<bool> expanded;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return ScrollView(Row {
+      Scope([] {
+        expanded = UseState(false);
+        return Text(expanded ? "abcdefghij" : "abc");
+      }).With(Grow()),
+      Spacer().With(Grow(0.0F), Frame{.width = 20.0F}),
+    }.With(CrossAlign(CrossAxisAlignment::Stretch)));
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {60.0F, 80.0F}});
+
+  const auto check_height = [&](float height) {
+    CAPTURE(height);
+    runtime.BuildFrame();
+    const auto& row = *runtime.RootNode()->children.front();
+    CHECK(row.LayoutSize() == Size{60.0F, height});
+    CHECK(row.ChildAt(0).ChildAt(0).LayoutSize() == Size{40.0F, height});
+    CHECK(row.ChildAt(1).LayoutSize() == Size{20.0F, height});
+    const auto revision = row.measure_revision;
+    runtime.BuildFrame();
+    CHECK(row.measure_revision == revision);
+  };
+
+  check_height(20.0F);
+  expanded = true;
+  check_height(60.0F);
+  expanded = false;
+  check_height(20.0F);
+}
+
+TEST_CASE("A stretching Column resolves its width from weighted heights", "[grow-measurement]") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return Stack {
+      Column {
+        AspectProbe {}.With(Grow()),
+        AspectProbe {}.With(Grow(3.0F)),
+      }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    }.With(Align(HorizontalAlignment::Start, VerticalAlignment::Start));
+  }, platform};
+
+  for (const float width : {200.0F, 90.0F}) {
+    CAPTURE(width);
+    runtime.SetWindowMetrics({.viewport = {width, 84.0F}});
+    runtime.BuildFrame();
+    const auto& column = *runtime.RootNode()->children[0];
+    const float expected = std::min(width, 120.0F);
+    CHECK(column.LayoutSize() == Size{expected, 84.0F});
+    CHECK(column.children[0]->LayoutSize() == Size{expected, 20.0F});
+    CHECK(column.children[1]->LayoutSize() == Size{expected, 60.0F});
+    CHECK(column.children[1]->layout_offset.y == 24.0F);
+  }
+}
+
+TEST_CASE("Stretch keeps a non-growing sibling from taking width back from wrapped text", "[grow-measurement]") {
+  static constexpr auto content = []() -> View {
+    return Row {
+      AspectProbe {},
+      Text("abcdefghijklmnopqrst").With(Grow()),
+    }.With(Grow(), CrossAlign(CrossAxisAlignment::Stretch));
+  };
+  const auto check = [](RootFactory factory) {
+    TestPlatform platform;
+    UiWindow runtime{factory, platform};
+    for (const Size expected : {Size{160.0F, 40.0F}, Size{240.0F, 20.0F}, Size{160.0F, 40.0F}}) {
+      CAPTURE(expected.width);
+      runtime.SetWindowMetrics({.viewport = {expected.width, 100.0F}});
+      runtime.BuildFrame();
+      const auto& container = *runtime.RootNode()->children[0];
+      const auto& row = container.children.size() == 1 ? *container.children[0] : container;
+      CHECK(container.LayoutSize() == expected);
+      CHECK(row.LayoutSize() == expected);
+      CHECK(row.children[0]->LayoutSize() == Size{40.0F, expected.height});
+      CHECK(row.children[1]->LayoutSize() == Size{expected.width - 40.0F, expected.height});
+      CHECK(row.children[1]->layout_offset.x == 40.0F);
+    }
+  };
+
+  SECTION("Direct") {
+    check([]() -> View { return ScrollView(content()); });
+  }
+
+  SECTION("Row") {
+    check([]() -> View {
+      return ScrollView(Row {content()}.With(CrossAlign(CrossAxisAlignment::Stretch)));
+    });
+  }
+
+  SECTION("Stack") {
+    check([]() -> View {
+      return ScrollView(Stack {content()}.With(Align(HorizontalAlignment::Stretch, VerticalAlignment::Stretch)));
+    });
+  }
+}
+
+TEST_CASE("Stretch distributes nested Grow shares even when the natural size already fits", "[grow-measurement]") {
+  for (const bool horizontal : {true, false}) {
+    CAPTURE(horizontal);
+    grow_horizontal = horizontal;
+    TestPlatform platform;
+    UiWindow runtime{[]() -> View {
+      const auto item = [](float extent) {
+        return Spacer().With(Grow(), grow_horizontal ? Frame{.height = extent} : Frame{.width = extent});
+      };
+      View inner = grow_horizontal ? View{Column {item(20.0F), item(60.0F)}} : View{Row {item(20.0F), item(60.0F)}};
+      inner = std::move(inner).With(Grow(), CrossAlign(CrossAxisAlignment::Stretch));
+      View outer = grow_horizontal ? View{Row {inner}} : View{Column {inner}};
+      return ScrollView(std::move(outer).With(CrossAlign(CrossAxisAlignment::Stretch)))
+          .ScrollAxis(grow_horizontal ? Axis::Vertical : Axis::Horizontal);
+    }, platform};
+
+    runtime.SetWindowMetrics({.viewport = {200.0F, 200.0F}});
+    runtime.BuildFrame();
+    const auto& inner = *runtime.RootNode()->children[0]->children[0];
+    CHECK(inner.LayoutSize() == (horizontal ? Size{200.0F, 80.0F} : Size{80.0F, 200.0F}));
+    const Size expected = horizontal ? Size{200.0F, 40.0F} : Size{40.0F, 200.0F};
+    CHECK(inner.children[0]->LayoutSize() == expected);
+    CHECK(inner.children[1]->LayoutSize() == expected);
+    CHECK(inner.children[1]->layout_offset == (horizontal ? Point{0.0F, 40.0F} : Point{40.0F, 0.0F}));
+  }
+}
+
+TEST_CASE("Nested Row measurement stays bounded through Columns and Stacks", "[grow-measurement]") {
+  constexpr int depth = 9;
+  static constexpr auto nested = [](std::optional<Align> align) {
+    View child = GrowMeasureProbe {}.LayoutValue<GrowProbeSize>({1000.0F, 40.0F}).With(Grow());
+    for (int i = 0; i < depth; ++i) {
+      View content = align ? View{Stack {child}.With(*align)} : View{Column {child}};
+      child = Row {
+        AspectProbe {}.LayoutValue<AspectProbe::Ratio>(0.25F + 0.0625F * i),
+        std::move(content).With(Grow()),
+      }.With(Grow(), CrossAlign(CrossAxisAlignment::Stretch));
+    }
+    return ScrollView(std::move(child));
+  };
+  const auto check = [](RootFactory factory) {
+    TestPlatform platform;
+    UiWindow runtime{factory, platform};
+    for (const float width : {420.0F, 486.0F, 420.0F}) {
+      CAPTURE(width);
+      grow_measure_calls.fill(0);
+      runtime.SetWindowMetrics({.viewport = {width, 100.0F}});
+      runtime.BuildFrame();
+      // All nine ratios use the natural height, including when an ancestor stretches to 40 DIPs.
+      CHECK(grow_measured_sizes[0] == Size{width - 4.5F * 20.0F, 40.0F});
+      CHECK(grow_measure_calls[0] > 0);
+      CHECK(grow_measure_calls[0] <= 2);
+      grow_measure_calls.fill(0);
+      runtime.BuildFrame();
+      CHECK(grow_measure_calls[0] == 0);
+    }
+  };
+
+  SECTION("Column") {
+    check([]() -> View { return nested(std::nullopt); });
+  }
+
+  SECTION("Stack") {
+    check([]() -> View { return nested(Align(HorizontalAlignment::Start, VerticalAlignment::Start)); });
+  }
+
+  SECTION("Stack with horizontal stretch") {
+    check([]() -> View { return nested(Align(HorizontalAlignment::Stretch, VerticalAlignment::Start)); });
+  }
+
+  SECTION("Stack with both axes stretched") {
+    check([]() -> View { return nested(Align(HorizontalAlignment::Stretch, VerticalAlignment::Stretch)); });
+  }
+}
+
+TEST_CASE("Nested stretching Rows preserve the main sizes assigned at each level", "[grow-measurement]") {
+  constexpr int depth = 9;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    View child = GrowMeasureProbe {}.With(Grow());
+    for (int i = 0; i < depth; ++i) {
+      child = Row {
+        AspectProbe {},
+        child,
+      }.With(Grow(), CrossAlign(CrossAxisAlignment::Stretch));
+    }
+    return ScrollView(std::move(child));
+  }, platform};
+
+  for (const float width : {900.0F, 800.0F}) {
+    CAPTURE(width);
+    grow_measure_calls.fill(0);
+    runtime.SetWindowMetrics({.viewport = {width, 100.0F}});
+    runtime.BuildFrame();
+    CHECK(grow_measure_calls[0] > 0);
+    CHECK(grow_measure_calls[0] <= 2);
+    CHECK(grow_measured_sizes[0] == Size{width - depth * 40.0F, 40.0F});
+  }
+}
+
+TEST_CASE("Stretch measures non-growing subtrees independently of their wrappers", "[grow-measurement]") {
+  constexpr int depth = 10;
+  static constexpr auto nested = [](auto wrap) -> View {
+    View child = GrowMeasureProbe {};
+    for (int i = 0; i < depth; ++i) {
+      const float extent = 120.0F + i * 10.0F;
+      const auto spacer = Spacer().With(grow_horizontal ? Frame{.height = extent} : Frame{.width = extent});
+      View content = wrap(std::move(child));
+      child = grow_horizontal ? View{Row {content, spacer}} : View{Column {content, spacer}};
+      child = std::move(child).With(CrossAlign(CrossAxisAlignment::Stretch));
+    }
+    return child;
+  };
+  const auto check = [](RootFactory factory, bool stretch_cross = true) {
+    for (const bool horizontal : {true, false}) {
+      CAPTURE(horizontal);
+      grow_horizontal = horizontal;
+      TestPlatform platform;
+      UiWindow runtime{factory, platform};
+      for (const Size viewport : {Size{400.0F, 300.0F}, Size{330.0F, 260.0F}}) {
+        CAPTURE(viewport);
+        grow_measure_calls.fill(0);
+        runtime.SetWindowMetrics({.viewport = viewport});
+        runtime.BuildFrame();
+        const Size expected{
+            stretch_cross && !horizontal ? viewport.width : 110.0F,
+            stretch_cross && horizontal ? viewport.height : 40.0F,
+        };
+        CHECK(grow_measured_sizes[0] == expected);
+        CHECK(grow_measure_calls[0] > 0);
+        CHECK(grow_measure_calls[0] <= (stretch_cross ? 2 : depth));
+        grow_measure_calls.fill(0);
+        runtime.BuildFrame();
+        CHECK(grow_measure_calls[0] == 0);
+      }
+    }
+  };
+
+  SECTION("Direct") {
+    check([] { return nested([](View child) { return child; }); });
+  }
+
+  SECTION("Scope") {
+    check([] {
+      return nested([](View child) { return Scope([child] { return child; }); });
+    });
+  }
+
+  SECTION("Environment") {
+    check([] {
+      return nested([](View child) { return ProvideEnvironment(LayoutBoundaryEnvironment{}, std::move(child)); });
+    });
+  }
+
+  SECTION("Stack stretching both axes") {
+    check([] {
+      return nested([](View child) {
+        return Stack {child}.With(Align(HorizontalAlignment::Stretch, VerticalAlignment::Stretch));
+      });
+    });
+  }
+
+  SECTION("Stack stretching only the cross axis") {
+    check([] {
+      return nested([](View child) {
+        return Stack {child}.With(grow_horizontal ? Align(HorizontalAlignment::Start, VerticalAlignment::Stretch)
+                                                 : Align(HorizontalAlignment::Stretch, VerticalAlignment::Start));
+      });
+    });
+  }
+
+  SECTION("Stack stretching only the main axis") {
+    check([] {
+      return nested([](View child) {
+        return Stack {child}.With(grow_horizontal ? Align(HorizontalAlignment::Stretch, VerticalAlignment::Start)
+                                                 : Align(HorizontalAlignment::Start, VerticalAlignment::Stretch));
+      });
+    }, false);
+  }
+}
+
+TEST_CASE("Stretch uses remaining insets and clears on compatible recomposition", "[grow-measurement]") {
+  static State<bool> stretch;
+  TestPlatform platform;
+  AppOptions options;
+  options.window.content_mode = WindowContentMode::EdgeToEdge;
+  UiWindow runtime{[]() -> View {
+    stretch = UseState(true);
+    return Row {
+      Stack {
+        GrowMeasureProbe {},
+      }.With(Align(HorizontalAlignment::Start, VerticalAlignment::Stretch), SafeAreaPadding{}),
+      Spacer(),
+    }.With(
+        Padding(6.0F),
+        SafeAreaPadding{.bottom = false},
+        CrossAlign(stretch ? CrossAxisAlignment::Stretch : CrossAxisAlignment::Start)
+    );
+  }, platform, options};
+  runtime.SetWindowMetrics({.viewport = {240.0F, 100.0F}, .safe_area = {.top = 8.0F, .bottom = 6.0F}});
+  runtime.BuildFrame();
+  const auto& stack = *runtime.RootNode()->children[0];
+  CHECK(stack.layout_offset == Point{6.0F, 14.0F});
+  CHECK(stack.LayoutSize() == Size{110.0F, 80.0F});
+  CHECK(stack.children[0]->LayoutSize() == Size{110.0F, 74.0F});
+  stretch = false;
+  runtime.BuildFrame();
+  CHECK(stack.LayoutSize() == Size{110.0F, 46.0F});
+  CHECK(stack.children[0]->LayoutSize() == Size{110.0F, 40.0F});
+  stretch = true;
+  runtime.BuildFrame();
+  CHECK(stack.children[0]->LayoutSize() == Size{110.0F, 74.0F});
+}
+
+TEST_CASE("FillViewport leaves a single unbounded Grow child at its natural size", "[grow-measurement]") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return ScrollView(Column {
+      GrowMeasureProbe {}.With(Grow()),
+    }.With(MainAlign(MainAxisAlignment::End))).FillViewport();
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {240.0F, 320.0F}});
+  runtime.BuildFrame();
+  const auto& column = *runtime.RootNode()->children.front();
+  CHECK(column.LayoutSize().height == 320.0F);
+  CHECK(column.children.front()->LayoutSize().height == 40.0F);
+  CHECK(column.children.front()->layout_offset.y == 280.0F);
 }
 
 TEST_CASE("Grow layouts retain natural main sizes under unbounded constraints", "[grow-measurement]") {
@@ -1146,15 +1534,6 @@ TEST_CASE("Layout priority uses wrapped text height after compression", "[layout
 }
 
 TEST_CASE("Layout priority allocates space from the stretched child sizes", "[layout-priority]") {
-  struct AspectProbe : Layout<AspectProbe> {
-    using Layout::Layout;
-
-    static LayoutResult Measure(LayoutContext&, ViewNode&, Constraints constraints) {
-      const float height = constraints.ConstrainHeight(20.0F);
-      return LayoutResult{}.SetSize(constraints.Constrain({2.0F * height, height}));
-    }
-  };
-
   TestPlatform platform;
   UiWindow runtime{[]() -> View {
     return Stack {
@@ -1556,6 +1935,227 @@ TEST_CASE("TestCustomLayoutProtocol") {
   REQUIRE(root->children[1]->layout_offset.y == 20.0F);
   REQUIRE(root->children[2]->layout_offset.x == 50.0F);
   REQUIRE(root->children[2]->layout_offset.y == 20.0F);
+}
+
+TEST_CASE("Discarding a Row measurement also discards its stretch placements", "[placement]") {
+  struct TrialRow : Layout<TrialRow> {
+    using Layout::Layout;
+
+    static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
+      const auto trial = Row::Measure(context, node, constraints);
+      REQUIRE(trial.Placements().size() == 2);
+      REQUIRE(trial.Placements().front().size == Size{40.0F, constraints.max_height});
+
+      LayoutResult result;
+      float y = 0.0F;
+      for (ViewNode& child : node.Children()) {
+        const Size size = context.Measure(child, constraints.Loose());
+        result.Place(child, {0.0F, y});
+        y += size.height;
+      }
+      result.SetSize(constraints.Constrain({40.0F, y}));
+      return result;
+    }
+  };
+
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return TrialRow {
+      AspectProbe {},
+      AspectProbe {}.With(Grow()),
+    }.With(CrossAlign(CrossAxisAlignment::Stretch));
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {200.0F, 80.0F}});
+  runtime.BuildFrame();
+  const auto& root = *runtime.RootNode();
+  CHECK(root.ChildAt(0).LayoutSize() == Size{40.0F, 20.0F});
+  CHECK(root.ChildAt(1).LayoutSize() == Size{40.0F, 20.0F});
+  CHECK(root.ChildAt(1).LayoutOffset() == Point{0.0F, 20.0F});
+}
+
+TEST_CASE("Explicit placement sizes are local to each child and update hit testing on resize", "[placement]") {
+  struct Slots : Layout<Slots> {
+    using Layout::Layout;
+
+    static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
+      for (ViewNode& child : node.Children()) {
+        context.Measure(child, constraints.Loose());
+      }
+      LayoutResult result;
+      auto& first = node.ChildAt(0);
+      if (constraints.max_width < 160.0F) {
+        result.Place(first, {4.0F, 8.0F});
+      } else {
+        result.Place(first, {4.0F, 8.0F}, {constraints.max_width * 0.5F, 42.0F});
+      }
+      result.Place(node.ChildAt(1), {4.0F, 70.0F}, {25.0F, 20.0F});
+      result.Place(node.ChildAt(2), {}, {0.0F, 0.0F});
+      CHECK(first.LayoutSize() == Size{44.0F, 24.0F});
+      result.SetSize(constraints.Constrain({200.0F, 120.0F}));
+      return result;
+    }
+  };
+
+  static bool clicked;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return Slots {
+      AspectProbe {}.With(Padding(2.0F)).OnClick([] { clicked = true; }),
+      AspectProbe {},
+      AspectProbe {},
+    };
+  }, platform};
+
+  for (const float width : {200.0F, 120.0F, 180.0F}) {
+    CAPTURE(width);
+    runtime.SetWindowMetrics({.viewport = {width, 120.0F}});
+    runtime.BuildFrame();
+    const auto& root = *runtime.RootNode();
+    const Size expected = width < 160.0F ? Size{44.0F, 24.0F} : Size{width * 0.5F, 42.0F};
+    CHECK(root.ChildAt(0).LayoutSize() == expected);
+    CHECK(root.ChildAt(0).ContentBounds().width == expected.width - 4.0F);
+    CHECK(root.ChildAt(1).LayoutSize() == Size{25.0F, 20.0F});
+    CHECK(root.ChildAt(2).LayoutSize() == Size{});
+    clicked = false;
+    runtime.HandlePointerEvent({PointerEventType::Down, 1, {80.0F, 35.0F}, PointerDeviceKind::Touch});
+    runtime.HandlePointerEvent({PointerEventType::Up, 1, {80.0F, 35.0F}, PointerDeviceKind::Touch});
+    CHECK(clicked == (width >= 160.0F));
+  }
+}
+
+TEST_CASE("Keyed children keep their state and adopt their new placement sizes", "[placement]") {
+  struct SlotRow : Layout<SlotRow> {
+    using Layout::Layout;
+
+    static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
+      LayoutResult result;
+      float x = 0.0F;
+      float width = 80.0F;
+      for (ViewNode& child : node.Children()) {
+        context.Measure(child, constraints.Loose());
+        result.Place(child, {x, 0.0F}, {width, 80.0F});
+        x += width;
+        width += 20.0F;
+      }
+      return result.SetSize(constraints.Constrain({x, 80.0F}));
+    }
+  };
+
+  static State<std::vector<int>> keys;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    keys = UseState(std::vector<int>{1, 2});
+    return SlotRow {
+      ForEach(keys, [](int key) { return LayoutCounter().Key(key); }),
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {300.0F, 80.0F}});
+  runtime.BuildFrame();
+  const auto& children = runtime.RootNode()->children;
+  REQUIRE(children.size() == 2);
+  const auto first = children[0]->identity;
+  const auto second = children[1]->identity;
+  InvokeClick(*children[0]->children[0]->children[1]);
+  runtime.BuildFrame();
+
+  const auto check_slot = [&](std::size_t index, float x, float width, const char* count) {
+    CAPTURE(index);
+    const auto& child = *children[index];
+    CHECK(child.LayoutOffset() == Point{x, 0.0F});
+    CHECK(child.LayoutSize() == Size{width, 80.0F});
+    CHECK(child.children[0]->children[0]->text.PlainText() == count);
+  };
+  keys = std::vector<int>{2, 3, 1};
+  runtime.BuildFrame();
+  REQUIRE(children.size() == 3);
+  CHECK(children[0]->identity == second);
+  CHECK(children[2]->identity == first);
+  check_slot(0, 0.0F, 80.0F, "0");
+  check_slot(1, 80.0F, 100.0F, "0");
+  check_slot(2, 180.0F, 120.0F, "1");
+
+  keys = std::vector<int>{1, 2};
+  runtime.BuildFrame();
+  REQUIRE(children.size() == 2);
+  CHECK(children[0]->identity == first);
+  CHECK(children[1]->identity == second);
+  check_slot(0, 0.0F, 80.0F, "1");
+  check_slot(1, 80.0F, 100.0F, "0");
+}
+
+TEST_CASE("Explicit placement tightens both minima even when the measured size already fits", "[placement]") {
+  struct FixedSlot : Layout<FixedSlot> {
+    using Layout::Layout;
+
+    static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
+      auto& child = node.ChildAt(0);
+      const Size size = context.Measure(child, constraints.Loose());
+      LayoutResult result;
+      result.Place(child, {}, size);
+      result.SetSize(constraints.Constrain(size));
+      return result;
+    }
+  };
+
+  struct MinimumBox : Layout<MinimumBox> {
+    using Layout::Layout;
+
+    static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
+      auto& child = node.ChildAt(0);
+      context.Measure(child, {12.0F, 12.0F, 12.0F, 12.0F});
+      LayoutResult result;
+      result.Place(child, {constraints.min_width * 0.5F, constraints.min_height * 0.5F});
+      result.SetSize(constraints.Constrain({120.0F, 72.0F}));
+      return result;
+    }
+  };
+
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return FixedSlot {
+      MinimumBox {Spacer()},
+    };
+  }, platform};
+  for (const float height : {72.0F, 100.0F, 72.0F}) {
+    CAPTURE(height);
+    runtime.SetWindowMetrics({.viewport = {120.0F, height}});
+    runtime.BuildFrame();
+    const auto& box = runtime.RootNode()->ChildAt(0);
+    CHECK(box.LayoutSize() == Size{120.0F, 72.0F});
+    CHECK(box.ChildAt(0).LayoutOffset() == Point{60.0F, 36.0F});
+  }
+}
+
+TEST_CASE("Placement rejects negative and nonfinite sizes without recording a child", "[placement]") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View { return Column {Spacer()}; }, platform};
+  runtime.SetWindowMetrics({.viewport = {160.0F, 80.0F}});
+  runtime.BuildFrame();
+  auto& child = *runtime.RootNode()->children.front();
+  LayoutResult result;
+  for (const float invalid : {-1.0F, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+    CHECK_THROWS_AS(result.Place(child, {}, {invalid, 4.0F}), std::invalid_argument);
+    CHECK_THROWS_AS(result.Place(child, {}, {3.0F, invalid}), std::invalid_argument);
+  }
+  CHECK(result.Placements().empty());
+}
+
+TEST_CASE("An explicit placement requires a measured child", "[placement]") {
+  struct MissingMeasurement : Layout<MissingMeasurement> {
+    using Layout::Layout;
+
+    static LayoutResult Measure(LayoutContext&, ViewNode& node, Constraints constraints) {
+      LayoutResult result;
+      result.Place(node.ChildAt(0), {}, {10.0F, 10.0F});
+      result.SetSize(constraints.Constrain({}));
+      return result;
+    }
+  };
+
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View { return MissingMeasurement {Spacer()}; }, platform};
+  runtime.SetWindowMetrics({.viewport = {160.0F, 80.0F}});
+  CHECK_THROWS_AS(runtime.BuildFrame(), std::logic_error);
 }
 
 TEST_CASE("ViewNodeChildAccessChecksMutableAndConstBounds") {

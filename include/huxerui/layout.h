@@ -1,6 +1,7 @@
 #pragma once
 
 #include <any>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <iterator>
@@ -435,12 +436,14 @@ private:
 /// @endcode
 class LayoutResult {
 public:
-  /// Records the content-relative origin of one participating direct child.
+  /// Records the content-relative origin and optional final size of a participating direct child.
   struct Placement {
     /// Borrowed child measured through the current LayoutContext.
     ViewNode* child;
     /// Child origin in DIPs relative to the owning layout's content origin, before presentation transforms.
     Point offset;
+    /// Final outer size in DIPs. An empty value keeps the child's last measurement.
+    std::optional<Size> size;
   };
 
   /// Appends a measured child placement without changing its measured size.
@@ -451,7 +454,24 @@ public:
   /// @param offset Finite child origin in DIPs relative to the owning layout's content origin, excluding its Padding.
   /// @return This result for chaining additional placements or SetSize().
   LayoutResult& Place(ViewNode& child, Point offset) {
-    placements_.push_back({&child, offset});
+    placements_.push_back({&child, offset, std::nullopt});
+    return *this;
+  }
+
+  /// Records a fixed outer size for a measured child.
+  ///
+  /// This call leaves LayoutSize() unchanged. At placement, UiWindow measures the child with both axes tight
+  /// to the requested size. Use this overload only when the result cannot affect the parent size or sibling offsets.
+  /// @param child A direct child measured through the current LayoutContext.
+  /// @param offset Finite child origin in DIPs relative to the owning layout's content origin.
+  /// @param size Final width and height in DIPs, including the child's own Padding. Zero is valid on either axis.
+  /// @return This result for chaining additional placements or SetSize().
+  /// @throws std::invalid_argument if either dimension is negative or nonfinite.
+  LayoutResult& Place(ViewNode& child, Point offset, Size size) {
+    if (!std::isfinite(size.width) || !std::isfinite(size.height) || size.width < 0.0F || size.height < 0.0F) {
+      throw std::invalid_argument("HuxerUI placement size must be finite and nonnegative");
+    }
+    placements_.push_back({&child, offset, size});
     return *this;
   }
 

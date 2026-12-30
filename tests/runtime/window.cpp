@@ -854,6 +854,33 @@ TEST_CASE("WindowTitleBarReservesSystemControlsWithoutRecomposition") {
   REQUIRE(title_bar_compositions == 1);
 }
 
+TEST_CASE("WindowTitleBar preserves stretched child sizes when reserving system controls", "[placement]") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    return Column {
+      WindowTitleBar {
+        Text("Title").With(Frame{.height = 12.0F}),
+        Spacer(),
+      }.With(CrossAlign(CrossAxisAlignment::Stretch), Padding(3.0F)),
+      Spacer(),
+    }.With(CrossAlign(CrossAxisAlignment::Stretch));
+  }, platform};
+
+  for (const float height : {43.0F, 51.0F}) {
+    CAPTURE(height);
+    runtime.SetWindowMetrics({
+        .viewport = {320.0F, 180.0F},
+        .title_bar = WindowTitleBarMetrics{.height = height, .left_inset = 24.0F, .right_inset = 40.0F},
+    });
+    runtime.BuildFrame();
+    const auto& bar = runtime.RootNode()->ChildAt(0);
+    CHECK(bar.LayoutSize() == Size{320.0F, height});
+    CHECK(bar.ChildAt(0).LayoutOffset() == Point{27.0F, 3.0F});
+    CHECK(bar.ChildAt(0).LayoutSize().height == height - 6.0F);
+    CHECK(bar.ChildAt(1).LayoutOffset().x + bar.ChildAt(1).LayoutSize().width == 277.0F);
+  }
+}
+
 TEST_CASE("WindowTitleBarDragRegionDefersToInteractiveChildren") {
   TestPlatform platform;
   UiWindow runtime(WindowTitleBarApp, platform);

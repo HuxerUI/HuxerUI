@@ -32,6 +32,8 @@ return Column {
 
 Attach `Grow()` to distribute remaining space in a bounded `Row` or `Column` proportionally by factor (unbounded axes keep natural sizes); `Grow()` propagates through transparent composition and `Environment` boundaries.
 
+With `CrossAlign(CrossAxisAlignment::Stretch)`, a `Row` with flexible height fits text wrapped at each child's allocated width. A `Column` with flexible width likewise uses the widths its children need at their allocated heights. Once `Grow` has divided the remaining space, stretching changes only the cross axis.
+
 ### Layout priority
 
 Attach `LayoutPriority` to children of a bounded `Row` or `Column` so higher-priority items keep their measured size when space is tight (children without an explicit priority default to `0.0F`). Pair priority with overflow handling (`LineLimit`, wrapping) on lower-priority items while keeping `Grow()` for distributing extra space. Custom layouts read the same metadata via `child.LayoutValueOr<LayoutPriority>(0.0F)`. See [Linear allocation](../design/layout.md#linear-allocation).
@@ -264,27 +266,44 @@ auto grid = VirtualGrid(photos, tile)
 
 ## Custom layout
 
-Derive from `Layout<Derived>` to arrange ordinary children. `LayoutContext` already subtracts the node's padding from incoming constraints, so measure children through `context.Measure()`, place them relative to the content origin via `result.Place()`, and return `result.SetSize(constraints.Constrain(...))`. Use `LayoutValue<Key>` for typed child metadata, and never retain borrowed references past `Measure()`.
+Derive from `Layout<Derived>` to arrange ordinary children. Measure each participating child with `context.Measure()` and place it once relative to the content origin. The incoming constraints already exclude the container's padding. Use `LayoutValue<Key>` for typed child metadata and keep borrowed references within `Measure()`.
+
+`result.Place(child, offset)` keeps the child's last measured size. Use `result.Place(child, offset, size)` to fix both outer dimensions, including the child's padding. Each dimension must be finite and nonnegative. The child keeps its measured `LayoutSize()` until placement, so measure it at its assigned width first if wrapping affects the parent height.
+
+This row measures each child at its natural width, then stretches shorter children to the row height while preserving their widths.
 
 ```cpp
-class SimpleRow final : public Layout<SimpleRow> {
+class EqualHeightRow final : public Layout<EqualHeightRow> {
 public:
   using Layout::Layout;
 
   static LayoutResult Measure(LayoutContext& context, ViewNode& node, Constraints constraints) {
-    LayoutResult result;
-    float x = 0.0F;
-    float height = 0.0F;
+    Size content{};
     for (ViewNode& child : node.Children()) {
       const Size size = context.Measure(child, constraints.Loose());
-      result.Place(child, {x, 0.0F});
-      x += size.width;
-      height = std::max(height, size.height);
+      content.width += size.width;
+      content.height = std::max(content.height, size.height);
     }
-    return result.SetSize(constraints.Constrain({x, height}));
+
+    LayoutResult result;
+    const Size row = constraints.Constrain(content);
+    float x = 0.0F;
+    for (ViewNode& child : node.Children()) {
+      const Size size = child.LayoutSize();
+      if (size.height == row.height) {
+        result.Place(child, {x, 0.0F});
+      } else {
+        result.Place(child, {x, 0.0F}, {size.width, row.height});
+      }
+      x += size.width;
+    }
+    result.SetSize(row);
+    return result;
   }
 };
 ```
+
+When adapting the result of another layout such as `Row::Measure()`, preserve each `Placement::size` when translating offsets. Only the placements in the returned result take effect.
 
 ## Custom virtual layouts
 

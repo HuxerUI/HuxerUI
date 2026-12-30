@@ -10,13 +10,21 @@ Runtime subtracts resolved `Padding` (including consumed safe-area edges) from o
 
 The returned `LayoutResult` determines which direct children participate. Measuring a child without placing it leaves that child mounted with its composition state and lifetime intact, but excludes it from drawing, input, focus traversal, and semantics. Ancestor presentation transforms resolve window geometry after placement.
 
+Each `LayoutResult::Placement` stores an offset and an optional final outer size. Only the returned result commits these instructions. Discarding a trial result discards its size requests, although each call to `LayoutContext::Measure()` still updates the child's measured size.
+
+For a placement with a size, Runtime measures the child under tight constraints on both axes before placing it, using the child's inherited safe area and title-bar metrics. The ordinary measurement cache applies. Matching outer dimensions alone cannot establish a cache hit because a different minimum can change descendant positions. A layout can defer this measurement only after the parent size and all offsets are determined.
+
+`Stack` resolves horizontal stretch before vertical stretch. Children that change width contribute their remeasured heights. With both axes stretched, the final height can be applied at placement. With flexible width, vertical stretch still runs during measurement because a child's width can depend on its height.
+
 ## Parent layout metadata
 
 `Grow` and `LayoutPriority` travel through the typed `LayoutValue<Key>` channel. A `Scope` exposes its own value when present and otherwise its single composed child's effective value, so an explicit `0` overrides a child value. An `Environment` boundary exposes its child's value. Lookup crosses only these transparent boundaries while declarations stay on their original nodes. `Frame` and `Padding` are node-local; `Spacing` and alignment belong to the declaring layout.
 
 ## Linear allocation
 
-On a bounded main axis, `Row` and `Column` distribute remaining space after non-growing children and spacing in proportion to positive `Grow` factors. Growing children are measured directly at their allocated main size unless stretching with a loose cross axis, which resolves natural cross size first. An unbounded main axis uses natural child sizes.
+On a bounded main axis, `Row` and `Column` distribute remaining space after non-growing children and spacing in proportion to positive `Grow` factors. An unbounded main axis uses natural child sizes.
+
+With ordinary `Grow` allocation and cross-axis stretch, non-growing children reserve their natural main sizes without the stretch minimum. Growing children receive their assigned main sizes before the layout resolves a loose cross extent. This keeps the space for wrapped text stable when an ancestor tightens the cross axis. A previously unbounded cross axis still needs a finite measurement even if the child already fits, since the new bound can activate nested `Grow` allocation.
 
 A finite main-axis maximum combined with at least one explicit `LayoutPriority` (unspecified defaults to `0`) selects priority allocation. Starting from measured child sizes: if they fit, `Grow` divides surplus up to `Frame` maxima and redistributes leftover space as capped items saturate; if they overflow, the policy reserves each child's minimum up to its measured size and allocates remaining space in descending priority order (ties share proportionally to measured size above reserved minimum). Children remeasure against assigned extents, and a stretched row re-resolves cross extent after compression because wrapped text height can change. Overcommitted minima can still overflow the clamped container.
 
