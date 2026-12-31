@@ -47,7 +47,7 @@ cd sdk_smoke
 huxerui build
 ```
 
-Confirm `.agents/skills/huxerui-app-development/SKILL.md` and `.agents/skills/huxerui-ui-migration/SKILL.md` are copied into the smoke project. On macOS, also create an iOS-only smoke project and run `huxerui build ios --config release` to validate Simulator linking against the XCFramework. Run `HuxerUISdkUpdateTests` to verify local SDK update/rollback/checksum flows without touching public releases or user installs. CMake packaging edits require both an incremental build and a separate clean configure and build.
+Confirm `.agents/skills/huxerui-app-development/SKILL.md` and `.agents/skills/huxerui-rewrite/SKILL.md` are copied into the smoke project. On macOS, also create an iOS-only smoke project and run `huxerui build ios --config release` to validate Simulator linking against the XCFramework. Run `HuxerUISdkUpdateTests` to verify local SDK update/rollback/checksum flows without touching public releases or user installs. CMake packaging edits require both an incremental build and a separate clean configure and build.
 
 ## Publish a release
 

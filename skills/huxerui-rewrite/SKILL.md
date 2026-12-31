@@ -1,11 +1,11 @@
 ---
-name: huxerui-ui-migration
-description: Port an existing UI from another framework to HuxerUI, or reproduce a design from Figma, screenshots, or recordings. Use for migration planning, implementation, and comparisons with the source UI.
+name: huxerui-rewrite
+description: Rewrite or port an application, screen, control, or library from another framework (Compose/Android/ArkUI, SwiftUI/UIKit/AppKit, Flutter, React/Vue/Svelte/Web/Electron/Tauri/React Native, Qt/QML/ImGui, GPUI/iced/egui/Slint, or XAML/WPF/WinUI/Avalonia/MAUI/WinForms) into HuxerUI, or rebuild software from Figma, screenshots, or recordings.
 ---
 
-# Migrate a UI to HuxerUI
+# Rewrite in HuxerUI
 
-Start with the requested unit of work, whether it is one control, a screen, a library, or an application. For a review or migration plan, describe the changes and gaps before writing code. For an incremental port, preserve the surrounding project, public interfaces, and working domain logic.
+Start with the requested unit of work, whether it is a full application rewrite, a screen, one control, or a library. For a review or rewrite plan, describe the architecture, changes, and gaps before writing code. For an incremental port, preserve the surrounding project, public interfaces, and working domain logic.
 
 ## Pick the relevant guide
 
@@ -24,10 +24,10 @@ For HuxerUI project setup, codegen, and API details, use [huxerui-app-developmen
 
 ## Decide what to preserve
 
-- For visual reproduction, preserve measured sizes, typography, assets, and the supplied states. For a functional port, preserve user actions and outcomes. For a native redesign, follow the destination project's conventions where the user allows changes.
+- For visual reproduction, extract exact dimensions, font sizes, fixed-versus-flexible sizing, section order, and verbatim copy from the source stylesheets, layouts, or frames before coding—never eyeball metrics, replace fixed-width items with `Grow()` shares, reorder sections, or invent text. For a functional port, preserve user actions and outcomes. For a native redesign, follow the destination project's conventions where the user allows changes.
 - Identify who owns each value, which actions update it, and what survives navigation, reordering, and removal. Keep reusable models and services. Check [official libraries](../huxerui-app-development/references/official-libraries.md) for specialized features and verify target support before proposing a dependency.
 - Reuse the project's theme, build system, and resource namespace. When starting from scratch, choose the closest [theme and component styles](../huxerui-app-development/references/theme-animation-presentation.md) for the source. Carry over the appearances and breakpoints the product supports.
-- For a dense desktop workbench, try [`ControlDensity::Compact`](../huxerui-app-development/references/theme-animation-presentation.md#control-density) first. Compare control sizes and hit areas with the source before overriding individual dimensions such as `SelectStyle::minimum_width`.
+- For a dense desktop workbench, try [`ControlDensity::Compact`](../huxerui-app-development/references/theme-animation-presentation.md#control-density) first (`Compact` preserves `ThemeSpec::typography` and `spacing`, so align `typography` tokens when the source uses smaller desktop type). Compare control sizes and hit areas with the source before overriding individual dimensions with `*Style` or explicit `Frame` sizes.
 - Use `ThemeDefinition::Set(...)` for component overrides such as control borders or `MenuSeparatorMode::BetweenSections`. In `HuxerTheme`, `colors.outline` sets the enabled `Outlined` button border. Check the relevant control style before assuming other borders use the same token.
 
 ## Translate behavior across frameworks
@@ -41,4 +41,11 @@ For HuxerUI project setup, codegen, and API details, use [huxerui-app-developmen
 - Match the source effect's owner and cancellation point. Call `Lifecycle(setup, dependencies...)` directly during composition. Use its cleanup for subscriptions or tasks tied to a changing dependency. See [state and lifecycle](../huxerui-app-development/references/fundamentals.md).
 - Preserve the source's scroll and clipping boundaries. Use an anchored popup or a window layer for overlays that must escape a scroll viewport. Keep local decorations with their content.
 
-Build and exercise the migrated portion on the applicable targets. Compare it with the source under matching conditions and report verified behavior, intentional changes, and any untested assumptions.
+## Translate application capabilities
+
+- Map network clients (`fetch`, `axios`, `OkHttp`, `URLSession`, `Dio`, `QNetworkAccessManager`, `reqwest`) to `HttpClient` ([resources, files, and HTTP](../huxerui-app-development/references/resources-files-network.md)) or a specialized [official library](../huxerui-app-development/references/official-libraries.md).
+- Map local preferences, caches, and databases (`localStorage`, `IndexedDB`, `SharedPreferences`, `DataStore`, `Room`, `UserDefaults`, `QSettings`, SQLite) to `UseApplication().Directories().data_directory`, `File` streams, `Lib-KV`, or `Lib-SQLite`, preserving existing schemas or import paths when required.
+- Map background threads, isolates, workers, and scheduled jobs (`Web Worker`, `Isolate`, Kotlin coroutines, Swift tasks, `QThread`, `tokio::spawn`) to `UseTaskScope()`, `UseApplicationTaskScope()`, `RunWorker()`, `WorkerSequence`, and `SystemTask` ([tasks and system tasks](../huxerui-app-development/references/fundamentals.md#lifecycle-and-tasks)), updating `State<T>` back on the application thread.
+- Map desktop and mobile shell integrations (Electron/Tauri IPC, custom title bars, multi-window management, menu bars, system tray, global shortcuts, file pickers, drag-and-drop, clipboard, permissions, and notifications) to [windowing and navigation](../huxerui-app-development/references/navigation-and-window.md), [external drag-and-drop](../huxerui-app-development/references/gestures-and-drag-drop.md), [local notifications](../huxerui-app-development/references/local-notifications.md), or `PlatformModule` / `PlatformView` bridges when genuine host interop remains.
+
+Build and exercise the rewritten application or component on the applicable targets. Compare it with the source under matching conditions and report verified behavior, intentional changes, and any untested assumptions.

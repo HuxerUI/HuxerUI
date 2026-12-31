@@ -103,7 +103,7 @@ install(DIRECTORY "${HUXERUI_BUILTIN_RESOURCE_PACKAGE}/"
 )
 install(DIRECTORY
         "${HUXERUI_PROJECT_DIR}/skills/huxerui-app-development"
-        "${HUXERUI_PROJECT_DIR}/skills/huxerui-ui-migration"
+        "${HUXERUI_PROJECT_DIR}/skills/huxerui-rewrite"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/huxerui/skills"
 )
 install(FILES "${HUXERUI_PROJECT_DIR}/LICENSE" DESTINATION ".")

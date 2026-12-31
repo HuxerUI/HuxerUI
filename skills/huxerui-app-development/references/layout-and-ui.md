@@ -36,7 +36,7 @@ return Row {
 
 ## Size, padding, and alignment
 
-- `Frame` sets optional exact/min/max width and height; parent constraints always win. Prefer min/max and `Grow` over fixed viewport sizes.
+- `Frame` sets optional exact/min/max width and height; parent constraints always win. An explicit `width`, `height`, or `max_*` bound on `Frame` caps a control's default themed minimum on that axis (an explicit `min_*` bound replaces it) without scaling inner padding, fonts, or icons. Prefer min/max and `Grow` over fixed viewport sizes.
 - `Padding` insets offered content space and adds insets back to measured size. For a single edge, use `Padding(EdgeInsets::Bottom(8.0F))` or the corresponding `Top`, `Right` or `Left` factory. Combine multiple edges in one `EdgeInsets` value in declaration order (`top`, `right`, `bottom`, `left`).
 - `Text::Align`, `TextField::Align`, and `.VerticalAlign` position paragraphs inside their text box; they do not position the View. Position Views with parent `MainAlign`/`CrossAlign` or `Stack`'s `Align` modifier.
 - Give vertical `Divider` bounded height and give `PlatformView` and `Canvas` bounded constraints (no portable intrinsic size).

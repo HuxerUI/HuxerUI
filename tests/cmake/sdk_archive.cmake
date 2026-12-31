@@ -100,8 +100,8 @@ foreach (required_path IN ITEMS
         "share/huxerui/skills/huxerui-app-development/SKILL.md"
         "share/huxerui/skills/huxerui-app-development/references/project-workflow.md"
         "share/huxerui/skills/huxerui-app-development/references/resources-files-network.md"
-        "share/huxerui/skills/huxerui-ui-migration/SKILL.md"
-        "share/huxerui/skills/huxerui-ui-migration/references/design-and-visual-parity.md"
+        "share/huxerui/skills/huxerui-rewrite/SKILL.md"
+        "share/huxerui/skills/huxerui-rewrite/references/design-and-visual-parity.md"
         "share/huxerui/tools/${HOST_PLATFORM}/${HOST_ARCHITECTURE}/hcg${CLI_SUFFIX}"
         "share/huxerui/tools/${HOST_PLATFORM}/${HOST_ARCHITECTURE}/hrc${CLI_SUFFIX}"
 )

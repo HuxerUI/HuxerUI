@@ -26,7 +26,7 @@ The tables below use `ControlDensity::Standard` and logical pixels (dp). There i
 
 ### Default component heights, hit areas, and radii
 
-A fixed height below the themed minimum can clip text or padding. Let controls size to their contents or adjust the typed style. For a search box or message composer with its own surface, use a [plain editor](components.md#textfield-details) in either theme.
+A fixed height below the themed minimum can clip text or padding. Let controls size to their contents or adjust the typed style. With `ControlDensity::Compact`, default minimums shrink to `Button` 30 (`12×4` padding, `8×4` for `Text`), `TextField`/`Select`/`SpinBox`/`Tabs` 32 (`Select` min width 104, `10×4` padding), `IconButton` 28 (icon 18), `Chip` 26, `Checkbox`/`RadioButton` 24 hit size, `Switch` 36×20 (Material 40×24), and `Select`/`ComboBox`/`Menu`/`TreeView` item height 28, leaving `typography` and `spacing` unchanged. For a search box or message composer with its own surface, use a [plain editor](components.md#textfield-details) in either theme.
 
 | Component | `HuxerTheme` defaults | `MaterialTheme` defaults |
 | --- | --- | --- |

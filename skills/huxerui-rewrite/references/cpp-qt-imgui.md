@@ -27,7 +27,7 @@ For SVGs from `.qrc`, preserve any positioning and inline class-based styles bef
 
 ## QML and Qt Quick
 
-- For `anchors.fill` with margins, use a stretched child inside an inset parent. Use `Stack` alignment for `anchors.centerIn` or edge pins. Express sibling chains such as `anchors.top: header.bottom` with adjacent children in a column.
+- For `anchors.fill` with margins, use a stretched child inside an inset parent. Use `Stack` alignment for `anchors.centerIn` or edge pins. Express sibling chains such as `anchors.top: header.bottom` with adjacent children in a column. Map `font.pixelSize` directly to logical units and convert `font.pointSize` using the source logical DPI (typically `points * 96 / 72` on desktop).
 - Move property bindings into the composition that reads their inputs. Preserve whether an invisible item still participates in layout and retains state.
 - Translate `Repeater` to `ForEach` for a small group and use a virtual layout for a long `ListView` or `GridView`. A 200 ms `Behavior on opacity` maps to `Opacity(AnimateTo(alpha, TweenSpec{0.20, Easing::EaseInOut}))` with a `float` target.
 

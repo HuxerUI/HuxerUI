@@ -48,5 +48,5 @@ Create libraries with `--build-system cmake,mcpp` (the library default) so consu
 - Local OS notifications and native templates: [local-notifications.md](references/local-notifications.md)
 - Non-visual native services (`PlatformModule`), embedded native controls (`PlatformView`), and platform utilities (`android/jni.h` `OpenFileDescriptor`, `GetPlatformWindow`, `BufferReference`, `windows/installer.h`): [platform-modules.md](references/platform-modules.md), [platform-views.md](references/platform-views.md), [platform-interop.md](references/platform-interop.md)
 - Official ecosystem libraries (when to reuse `HuxerUI/Lib-*` instead of building from scratch): [official-libraries.md](references/official-libraries.md)
-- Cross-framework UI migration (Compose/Android/ArkUI, SwiftUI/UIKit/AppKit, Flutter, Web/React/Vue/Electron, Qt/ImGui, GPUI/iced/egui, XAML/WinForms, or Figma/screenshots): [../huxerui-ui-migration/SKILL.md](../huxerui-ui-migration/SKILL.md)
+- Rewriting or porting an app, UI, or design in HuxerUI (Compose/Android/ArkUI, SwiftUI/UIKit/AppKit, Flutter, Web/React/Vue/Electron/Tauri, Qt/ImGui, GPUI/iced/egui, XAML/WinForms, or Figma/screenshots): [../huxerui-rewrite/SKILL.md](../huxerui-rewrite/SKILL.md)
 - Header and symbol lookup: [api-index.md](references/api-index.md)
