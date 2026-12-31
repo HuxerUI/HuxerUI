@@ -514,7 +514,7 @@ return Row {
 
 Use `ContentDropEvents::Entered`, `Moved`, and `Exited` for hover feedback. Physical release ends hover before deferred `Dropped` or `Failed`. Both carry the original `ExternalDropEvent` coordinates. Copy values you need after the callback. Removing the target cancels delivery.
 
-Provide a paste or import action alongside dragging. Windows, macOS, Linux, iOS and Android 24+ negotiate the representations the source and destination support. Android needs a plain alternative for HTML and a readable provider grant for binary content. Android 23 keeps typed in-app drags. Web can publish text, HTML, links and browser-permitted UTF-8 custom strings in a native drag. Binary and file drag-out are unavailable on Web. Incoming PNG and JPEG files can supply image data. A page may offer only an image URL or HTML. Some browsers cannot confirm an external copy at drag end.
+Provide a paste or import action alongside dragging. Windows, macOS, Linux, iOS, Android 24+ and HarmonyOS negotiate the representations the source and destination support. Android needs a plain alternative for HTML and a readable provider grant for binary content. Android 23 keeps typed in-app drags. Web can publish text, HTML, links and browser-permitted UTF-8 custom strings in a native drag. Binary and file drag-out are unavailable on Web. Incoming PNG and JPEG files can supply image data. A page may offer only an image URL or HTML. Some browsers cannot confirm an external copy at drag end.
 
 See the [print studio example](../../examples/gestures/main.cpp) for typed poster moves with an external text offer and a separate content receiver.
 

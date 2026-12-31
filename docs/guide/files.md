@@ -230,6 +230,7 @@ A promise describes one ordinary file. Supply a single filename and an optional 
 | Windows, macOS, Linux | Existing local paths, including folders, and deferred files. References need a local projection. Linux receivers must be able to read the offered URIs. |
 | iOS | A system lift offers file representations to apps that accept the supplied types, including folders where supported. |
 | Android 24+ | Read-only content URIs for ordinary files, promises and transferable documents. Only shareable document tree roots can represent folders. Local folders, subtrees and mixed tree and document grants are unsupported. |
+| HarmonyOS | Local files and folders, references with a shareable URI, and deferred files. A picked folder can be shared at its root when the provider permits it. |
 | Android 23, Web | Typed transfers only. Provide a save or download action for exporting. |
 
 ## Receiving dropped files

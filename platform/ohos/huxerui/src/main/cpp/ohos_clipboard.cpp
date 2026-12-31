@@ -2,7 +2,6 @@
 
 #include <database/pasteboard/oh_pasteboard.h>
 #include <database/pasteboard/oh_pasteboard_err_code.h>
-#include <database/udmf/udmf.h>
 #include <database/udmf/udmf_err_code.h>
 #include <database/udmf/uds.h>
 
@@ -29,8 +28,6 @@ constexpr char hyperlink_type[] = "general.hyperlink";
 constexpr char pixelmap_type[] = "openharmony.pixel-map";
 constexpr char file_uri_type[] = "general.file-uri";
 constexpr std::array image_types{"image/png", "image/jpeg"};
-
-using ClipboardData = std::unique_ptr<OH_UdmfData, decltype(&OH_UdmfData_Destroy)>;
 
 template <class T>
 auto Own(T* value, void (*destroy)(T*)) {
@@ -83,26 +80,26 @@ bool AddCustom(OH_UdmfRecord* record, const std::string& mime, const Bytes& byte
   return AddBytes(record, TransferTypeIdentifier(mime).c_str(), std::span(&empty_marker, 1));
 }
 
-IoResult<ClipboardData> ReadData() {
+IoResult<OhosUdmfData> ReadData() {
   const auto clipboard = Own(OH_Pasteboard_Create(), &OH_Pasteboard_Destroy);
   if (!clipboard) {
-    return TransferFailure<ClipboardData>(IoErrorCode::Unsupported);
+    return TransferFailure<OhosUdmfData>(IoErrorCode::Unsupported);
   }
   if (!OH_Pasteboard_HasData(clipboard.get())) {
-    return TransferFailure<ClipboardData>(IoErrorCode::NotFound);
+    return TransferFailure<OhosUdmfData>(IoErrorCode::NotFound);
   }
   int status = ERR_OK;
-  ClipboardData data(OH_Pasteboard_GetData(clipboard.get(), &status), &OH_UdmfData_Destroy);
+  OhosUdmfData data(OH_Pasteboard_GetData(clipboard.get(), &status), &OH_UdmfData_Destroy);
   if (data) {
-    return IoResult<ClipboardData>::Success(std::move(data));
+    return IoResult<OhosUdmfData>::Success(std::move(data));
   }
   if (status == ERR_PERMISSION_ERROR) {
-    return TransferFailure<ClipboardData>(IoErrorCode::PermissionDenied);
+    return TransferFailure<OhosUdmfData>(IoErrorCode::PermissionDenied);
   }
   if (status == ERR_DEVICE_NOT_SUPPORTED) {
-    return TransferFailure<ClipboardData>(IoErrorCode::Unsupported);
+    return TransferFailure<OhosUdmfData>(IoErrorCode::Unsupported);
   }
-  return TransferFailure<ClipboardData>(status == ERR_OK ? IoErrorCode::NotFound : IoErrorCode::Io);
+  return TransferFailure<OhosUdmfData>(status == ERR_OK ? IoErrorCode::NotFound : IoErrorCode::Io);
 }
 
 IoResult<std::string> ReadString(const char* text) {
@@ -132,7 +129,7 @@ IoResult<Bytes> ReadBytes(OH_UdmfRecord* record, const char* type, std::size_t l
   return IoResult<Bytes>::Success(Bytes(begin, begin + size));
 }
 
-bool HasType(std::span<char* const> types, std::string_view type) {
+bool HasType(std::span<const char* const> types, std::string_view type) {
   return std::ranges::any_of(types, [type](const char* value) { return value && type == value; });
 }
 
@@ -282,6 +279,78 @@ Task<IoResult<std::vector<FileReference>>> OpenClipboardFiles(std::weak_ptr<Ohos
 
 } // namespace
 
+bool AddOhosTransferItem(OH_UdmfData* data, const TransferItem& item) {
+  const auto record = Own(OH_UdmfRecord_Create(), &OH_UdmfRecord_Destroy);
+  if (!record || (item.text && !AddPlainText(record.get(), *item.text)) ||
+      (item.html && !AddHtml(record.get(), *item.html, item.text)) ||
+      (item.uri && !AddLink(record.get(), *item.uri)) ||
+      (item.image && !AddImage(record.get(), *item.image))) {
+    return false;
+  }
+  for (const auto& [mime, bytes] : item.custom_formats) {
+    if (!AddCustom(record.get(), mime, bytes)) return false;
+  }
+  return OH_UdmfData_AddRecord(data, record.get()) == UDMF_E_OK;
+}
+
+bool AddOhosFileUri(OH_UdmfData* data, const std::string& uri) {
+  const auto value = Own(OH_UdsFileUri_Create(), &OH_UdsFileUri_Destroy);
+  const auto record = Own(OH_UdmfRecord_Create(), &OH_UdmfRecord_Destroy);
+  return value && record && OH_UdsFileUri_SetFileUri(value.get(), uri.c_str()) == UDMF_E_OK &&
+         OH_UdmfRecord_AddFileUri(record.get(), value.get()) == UDMF_E_OK &&
+         OH_UdmfData_AddRecord(data, record.get()) == UDMF_E_OK;
+}
+
+DropFormats OhosDropFormats(std::span<const char* const> types, ExternalDropOffer& offer) {
+  // ArkUI can advertise a file by its specific type rather than general.file-uri.
+  bool files = types.empty();
+  std::vector<std::string> custom;
+  static const auto custom_prefix = TransferTypeIdentifier({});
+  for (const char* value : types) {
+    if (!value) continue;
+    std::string_view type(value);
+    if (type == plain_text_type) type = "text/plain";
+    else if (type == html_type) type = "text/html";
+    else if (type == hyperlink_type) type = "text/uri-list";
+    else if (type == pixelmap_type) type = "image/png";
+    if (type.starts_with(custom_prefix)) {
+      custom.emplace_back(type);
+    } else if (type.find('/') == type.npos) {
+      files = true;
+    } else if (std::ranges::find(offer.content_types, type) == offer.content_types.end()) {
+      offer.content_types.emplace_back(type);
+    }
+  }
+  // ArkUI may omit hover metadata. Keep both routes eligible until the drop validates the actual records.
+  if (types.empty()) return {true, [](const TransferFormats&) { return true; }};
+  return {files, [mimes = offer.content_types, custom = std::move(custom)](const TransferFormats& formats) {
+    for (const auto& mime : mimes) {
+      if (MatchesTransferFormat(formats, mime)) return true;
+    }
+    return !custom.empty() && std::ranges::any_of(formats.custom_mime_types, [&](const auto& mime) {
+      return std::ranges::find(custom, TransferTypeIdentifier(mime)) != custom.end();
+    });
+  }};
+}
+
+IoResult<std::vector<TransferItem>> ReadOhosDropItems(OH_UdmfData* data, const TransferFormats& formats) {
+  unsigned int count = 0;
+  auto** records = OH_UdmfData_GetRecords(data, &count);
+  if (!records || !count) return TransferFailure<std::vector<TransferItem>>(IoErrorCode::NotFound);
+  if (count > 4096) return TransferFailure<std::vector<TransferItem>>(IoErrorCode::TooLarge);
+  std::vector<TransferItem> items;
+  items.reserve(count);
+  for (unsigned int index = 0; index < count; ++index) {
+    unsigned int type_count = 0;
+    auto** types = OH_UdmfRecord_GetTypes(records[index], &type_count);
+    if (!types) return TransferFailure<std::vector<TransferItem>>(IoErrorCode::Io);
+    auto item = ReadRecord(records[index], {types, type_count}, formats);
+    if (!item.Succeeded()) return IoResult<std::vector<TransferItem>>::Failure(std::move(item).Error());
+    items.push_back(std::move(item).Value());
+  }
+  return IoResult<std::vector<TransferItem>>::Success(std::move(items));
+}
+
 OhosClipboard::OhosClipboard(std::weak_ptr<OhosFileAccess> file_access) : file_access_(std::move(file_access)) {}
 
 std::optional<std::string> OhosClipboard::ReadText() {
@@ -306,20 +375,8 @@ bool OhosClipboard::WriteText(std::string_view text) {
 
 bool OhosClipboard::WriteItem(TransferItem item) {
   const auto clipboard = Own(OH_Pasteboard_Create(), &OH_Pasteboard_Destroy);
-  const ClipboardData data(OH_UdmfData_Create(), &OH_UdmfData_Destroy);
-  const auto record = Own(OH_UdmfRecord_Create(), &OH_UdmfRecord_Destroy);
-  if (!clipboard || !data || !record || (item.text && !AddPlainText(record.get(), *item.text)) ||
-      (item.html && !AddHtml(record.get(), *item.html, item.text)) ||
-      (item.uri && !AddLink(record.get(), *item.uri)) ||
-      (item.image && !AddImage(record.get(), *item.image))) {
-    return false;
-  }
-  for (const auto& [mime, bytes] : item.custom_formats) {
-    if (!AddCustom(record.get(), mime, bytes)) {
-      return false;
-    }
-  }
-  return OH_UdmfData_AddRecord(data.get(), record.get()) == UDMF_E_OK &&
+  const OhosUdmfData data(OH_UdmfData_Create(), &OH_UdmfData_Destroy);
+  return clipboard && data && AddOhosTransferItem(data.get(), item) &&
          OH_Pasteboard_SetData(clipboard.get(), data.get()) == ERR_OK;
 }
 
@@ -329,20 +386,14 @@ Task<IoResult<TransferItem>> OhosClipboard::ReadItemAsync(TransferFormats option
 
 bool OhosClipboard::WriteFiles(ClipboardFiles files) {
   const auto clipboard = Own(OH_Pasteboard_Create(), &OH_Pasteboard_Destroy);
-  const ClipboardData data(OH_UdmfData_Create(), &OH_UdmfData_Destroy);
+  const OhosUdmfData data(OH_UdmfData_Create(), &OH_UdmfData_Destroy);
   if (!clipboard || !data) {
     return false;
   }
   const bool added = std::visit([&](const auto& entries) {
     for (const auto& entry : entries) {
       const auto uri = OhosFileUri(entry);
-      const auto value = Own(OH_UdsFileUri_Create(), &OH_UdsFileUri_Destroy);
-      const auto record = Own(OH_UdmfRecord_Create(), &OH_UdmfRecord_Destroy);
-      if (!uri || !value || !record || OH_UdsFileUri_SetFileUri(value.get(), uri->c_str()) != UDMF_E_OK ||
-          OH_UdmfRecord_AddFileUri(record.get(), value.get()) != UDMF_E_OK ||
-          OH_UdmfData_AddRecord(data.get(), record.get()) != UDMF_E_OK) {
-        return false;
-      }
+      if (!uri || !AddOhosFileUri(data.get(), *uri)) return false;
     }
     return true;
   }, files);

@@ -73,6 +73,8 @@ The source freezes entries at recognition. UIKit can lift a pending or recognize
 
 Windows advertises paths through `CF_HDROP` or descriptors and indexed file streams through OLE. A synchronous stream request pumps only application task messages while waiting. Linux publishes a GDK file list or generates a URI list on demand. UIKit retains item providers. Android publishes read-only URIs and permits waiting for a writer only off the UI thread. Windows and Android bound synchronous waits to five minutes. Linux retains staged URIs for five minutes after delivery and Android retains accepted publications for five minutes after the drag ends to allow delayed opens.
 
+HarmonyOS publishes a UDMF record per item through an ArkUI drag action. During a promised file drag, HuxerUI disables data prefetch on its own drop nodes so a typed drop cannot invoke the writer. The system loader waits off the application thread for up to five minutes per batch. Accepted exports retain their staging files for five minutes after the drag ends.
+
 ## External drops
 
 [External drop targets](../../include/huxerui/external_drop.h) receive [content](../guide/components.md#dragging-content-between-applications) or [files and directories](../guide/files.md#receiving-dropped-files).
@@ -99,6 +101,6 @@ Host adapters negotiate `Copy` only. File targets use the existing [file backend
 - **macOS** captures access to AppKit file URLs before returning from the drag callback and retains it through the shared reference backend.
 - **Linux** reads a GTK file list asynchronously and requires a local path for every entry. The drop controller finishes each accepted native operation once.
 - **Android (API 24+)** shares one temporary grant per batch, bounded by the granting `Activity`. `HuxerUIActivity` wires it automatically. Embedded hosts configure `HuxerUIView.setFileDropPermissionRequester` to return an `AutoCloseable` lease and clear it during teardown. Directories require a readable document tree. A grant limited to one directory document may cover its listing URI while excluding the child documents.
-- **HarmonyOS** captures file URI records during the ArkUI drop callback and keeps the drop pending while the application host opens the granted files. The shared receiver delivers the prepared read-only references asynchronously.
+- **HarmonyOS** captures UDMF data during the ArkUI drop callback and decodes requested content on a worker. File drops stay pending while the host opens the granted files or folders. The receiver retains read-only descriptors without persisting the grant.
 - **iOS** requests in-place access to folders. A provider's temporary directory disappears after its callback, so the receiver rejects it with `Unsupported`. Temporary ordinary files are copied into reference-owned storage before the callback returns.
 - **Web** captures file snapshots and requests directory handles synchronously inside the drop event, then resolves the batch asynchronously. A directory requires a readable `FileSystemDirectoryHandle`. Browsers without `getAsFileSystemHandle()` can still deliver identifiable ordinary files.

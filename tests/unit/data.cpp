@@ -13,6 +13,11 @@
 
 #include <huxerui/data.h>
 
+#if defined(__OHOS__)
+#include "image_test_support.h"
+#include "../../platform/ohos/huxerui/src/main/cpp/ohos_clipboard.h"
+#endif
+
 namespace huxerui::test {
 
 static_assert(std::is_same_v<Bytes, std::vector<std::byte>>);
@@ -241,5 +246,64 @@ TEST_CASE("UriParseReturnsNoValueOnlyForValidationFailure") {
   REQUIRE(parsed->Authority() == "[::1]:8443");
   REQUIRE_FALSE(Uri::Parse("not a URI").has_value());
 }
+
+#if defined(__OHOS__)
+TEST_CASE("OHOS drops preserve alternate representations and reject partially readable batches") {
+  const detail::OhosUdmfData data(OH_UdmfData_Create(), &OH_UdmfData_Destroy);
+  REQUIRE(data);
+  const TransferItem item{
+      .text = "First",
+      .html = "<b>First</b>",
+      .image = ImageAsset::FromEncoded(MakeTestPng(4, 2)),
+      .uri = Uri("https://example.org/"),
+      .custom_formats = {{"application/x-test", Bytes{std::byte{42}}}, {"application/x-empty", {}}},
+  };
+  REQUIRE(detail::AddOhosTransferItem(data.get(), item));
+  REQUIRE(detail::AddOhosTransferItem(data.get(), {.text = "Second"}));
+  const TransferFormats formats{
+      .text = true, .html = true, .image = true, .uri = true,
+      .custom_mime_types = {"application/x-test", "application/x-empty"},
+  };
+  const auto selection = detail::ReadOhosDropItems(data.get(), formats);
+  REQUIRE(selection.Succeeded());
+  REQUIRE(selection->size() == 2);
+  REQUIRE(selection->front().text == item.text);
+  REQUIRE(selection->front().html == item.html);
+  REQUIRE(selection->front().image);
+  REQUIRE(selection->front().image->PixelWidth() == 4);
+  REQUIRE(selection->front().uri == item.uri);
+  REQUIRE(selection->front().custom_formats == item.custom_formats);
+
+  const auto text = detail::ReadOhosDropItems(data.get(), {.text = true});
+  REQUIRE(text.Succeeded());
+  REQUIRE(text->size() == 2);
+  REQUIRE(text->front().text == "First");
+  REQUIRE_FALSE(text->front().html);
+  REQUIRE(text->back().text == "Second");
+  REQUIRE_FALSE(detail::ReadOhosDropItems(data.get(), {.html = true}).Succeeded());
+}
+
+TEST_CASE("OHOS drag hover distinguishes file grants from transferable links and content") {
+  const char* content[]{"general.hyperlink", "general.html", "openharmony.pixel-map", "image/png"};
+  ExternalDropOffer offer;
+  const auto formats = detail::OhosDropFormats(content, offer);
+  REQUIRE_FALSE(formats.files);
+  REQUIRE(formats.content({.uri = true}));
+  REQUIRE(formats.content({.html = true}));
+  REQUIRE(formats.content({.image = true}));
+  REQUIRE_FALSE(formats.content({.text = true}));
+  REQUIRE(offer.content_types == std::vector<std::string>{"text/uri-list", "text/html", "image/png"});
+
+  const char* files[]{"general.file-uri"};
+  offer = {};
+  const auto file_formats = detail::OhosDropFormats(files, offer);
+  REQUIRE(file_formats.files);
+  REQUIRE_FALSE(file_formats.content({.uri = true}));
+  const detail::OhosUdmfData data(OH_UdmfData_Create(), &OH_UdmfData_Destroy);
+  REQUIRE(data);
+  REQUIRE(detail::AddOhosFileUri(data.get(), "file://example.org/report.txt"));
+  REQUIRE_FALSE(detail::ReadOhosDropItems(data.get(), {.uri = true}).Succeeded());
+}
+#endif
 
 } // namespace huxerui::test

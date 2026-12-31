@@ -19,6 +19,8 @@
 
 #include "io/stream_internal.h"
 
+#include "ohos_clipboard.h"
+
 namespace huxerui::detail {
 namespace {
 
@@ -165,10 +167,13 @@ public:
 
   std::function<void()> OpenWrite(FileReferenceOutputStreamCompletion completion) override {
     EnqueueFileOperation([file = *this, completion = std::move(completion)]() mutable {
-      using Result = IoResult<std::shared_ptr<AsyncOutputStreamBackend>>;
       auto output = file.OpenOutput();
-      completion(output.Succeeded() ? Result::Success(MakeDescriptorAsyncOutputStream(std::move(output).Value()))
-                                    : Result::Failure(std::move(output).Error()));
+      if (output.Succeeded()) {
+        completion(IoResult<std::shared_ptr<AsyncOutputStreamBackend>>::Success(
+            MakeDescriptorAsyncOutputStream(std::move(output).Value())));
+      } else {
+        completion(IoResult<std::shared_ptr<AsyncOutputStreamBackend>>::Failure(std::move(output).Error()));
+      }
     });
     return {};
   }
@@ -287,7 +292,7 @@ std::optional<FileReference> ReadDirectory(ReferenceDescriptor descriptor, std::
   }
 }
 
-std::optional<FileReference> ReadSelection(napi_env env, napi_value result, bool can_persist) {
+std::optional<FileReference> ReadSelection(napi_env env, napi_value result, bool can_persist, bool drop) {
   std::int32_t fd = -1;
   Check(napi_get_value_int32(env, Property(env, result, "fd"), &fd));
   ReferenceDescriptor descriptor(fcntl(fd, F_DUPFD_CLOEXEC, 0));
@@ -300,6 +305,10 @@ std::optional<FileReference> ReadSelection(napi_env env, napi_value result, bool
   auto uri = ReadString(env, Property(env, result, "uri"));
   bool writable = false;
   Check(napi_get_value_bool(env, Property(env, result, "writable"), &writable));
+  if (drop && S_ISDIR(info.st_mode)) {
+    // A drop grants access through the open descriptor only, without a persistent picker bookmark.
+    return MakeDescriptorDirectoryReference(std::move(metadata.name), std::move(descriptor), false, {});
+  }
   if (S_ISDIR(info.st_mode) && can_persist) {
     return ReadDirectory(std::move(descriptor), std::move(metadata.name), uri, writable);
   }
@@ -312,13 +321,14 @@ std::optional<FileReference> ReadSelection(napi_env env, napi_value result, bool
     metadata.content_type = std::move(mime);
   }
   const int flags = fcntl(descriptor.Get(), F_GETFL);
-  writable = writable && flags >= 0 && (flags & O_ACCMODE) == O_RDWR;
+  writable = !drop && writable && flags >= 0 && (flags & O_ACCMODE) == O_RDWR;
   metadata.can_write = writable;
   return MakeFileReference(std::move(metadata),
                            std::make_shared<PickedFile>(std::move(descriptor), std::move(uri), can_persist, writable));
 }
 
-std::optional<std::vector<FileReference>> ReadSelections(napi_env env, napi_value results, bool can_persist) {
+std::optional<std::vector<FileReference>> ReadSelections(napi_env env, napi_value results, bool can_persist,
+                                                         bool drop = false) {
   std::uint32_t length = 0;
   Check(napi_get_array_length(env, results, &length));
   std::vector<FileReference> files;
@@ -326,7 +336,7 @@ std::optional<std::vector<FileReference>> ReadSelections(napi_env env, napi_valu
   for (std::uint32_t index = 0; index < length; ++index) {
     napi_value result;
     Check(napi_get_element(env, results, index, &result));
-    auto file = ReadSelection(env, result, can_persist);
+    auto file = ReadSelection(env, result, can_persist, drop);
     if (!file) {
       return std::nullopt;
     }
@@ -340,37 +350,39 @@ IoError FileAccessError(IoErrorCode code) {
 }
 
 IoResult<std::vector<std::string>> ReadDroppedUris(ArkUI_DragEvent& event) {
-  using Result = IoResult<std::vector<std::string>>;
-  const std::unique_ptr<OH_UdmfData, decltype(&OH_UdmfData_Destroy)> data(OH_UdmfData_Create(), &OH_UdmfData_Destroy);
+  const OhosUdmfData data(OH_UdmfData_Create(), &OH_UdmfData_Destroy);
   if (!data || OH_ArkUI_DragEvent_GetUdmfData(&event, data.get()) != 0) {
-    return Result::Failure({IoErrorCode::Io, "HuxerUI could not read the OHOS file drop data"});
+    return IoResult<std::vector<std::string>>::Failure(
+        {IoErrorCode::Io, "HuxerUI could not read the OHOS file drop data"});
   }
   unsigned int count = 0;
   auto** records = OH_UdmfData_GetRecords(data.get(), &count);
   if (!records || count == 0) {
-    return Result::Failure(FileAccessError(IoErrorCode::NotFound));
+    return IoResult<std::vector<std::string>>::Failure(FileAccessError(IoErrorCode::NotFound));
   }
   if (count > 4096) {
-    return Result::Failure(FileAccessError(IoErrorCode::TooLarge));
+    return IoResult<std::vector<std::string>>::Failure(FileAccessError(IoErrorCode::TooLarge));
   }
   const std::unique_ptr<OH_UdsFileUri, decltype(&OH_UdsFileUri_Destroy)> value(
       OH_UdsFileUri_Create(), &OH_UdsFileUri_Destroy);
   if (!value) {
-    return Result::Failure(FileAccessError(IoErrorCode::Io));
+    return IoResult<std::vector<std::string>>::Failure(FileAccessError(IoErrorCode::Io));
   }
   std::vector<std::string> uris;
   uris.reserve(count);
   for (unsigned int index = 0; index < count; ++index) {
     if (OH_UdmfRecord_GetFileUri(records[index], value.get()) != UDMF_E_OK) {
-      return Result::Failure({IoErrorCode::Unsupported, "HuxerUI OHOS drop did not contain ordinary files"});
+      return IoResult<std::vector<std::string>>::Failure(
+          {IoErrorCode::Unsupported, "HuxerUI OHOS drop did not contain a file or directory URI"});
     }
     const auto* uri = OH_UdsFileUri_GetFileUri(value.get());
     if (!uri || (!std::string_view(uri).starts_with("file://") && !std::string_view(uri).starts_with("datashare://"))) {
-      return Result::Failure({IoErrorCode::Unsupported, "HuxerUI OHOS drop did not provide a file URI"});
+      return IoResult<std::vector<std::string>>::Failure(
+          {IoErrorCode::Unsupported, "HuxerUI OHOS drop did not provide a file URI"});
     }
     uris.emplace_back(uri);
   }
-  return Result::Success(std::move(uris));
+  return IoResult<std::vector<std::string>>::Success(std::move(uris));
 }
 
 Task<IoResult<void>> WithoutFiles(Task<IoResult<std::vector<FileReference>>> operation) {
@@ -394,9 +406,10 @@ Task<IoResult<FileReference>> RestoredFile(Task<IoResult<std::vector<FileReferen
 
 } // namespace
 
-std::optional<std::string> OhosFileUri(const File& file) {
+std::optional<std::string> OhosFileUri(const File& file, bool allow_directory) {
   const auto& path = file.Path();
-  if (path.size() > std::numeric_limits<unsigned int>::max() || !file.IsFile()) {
+  if (path.size() > std::numeric_limits<unsigned int>::max() ||
+      (!file.IsFile() && !(allow_directory && file.IsDirectory()))) {
     return std::nullopt;
   }
   char* uri = nullptr;
@@ -405,13 +418,20 @@ std::optional<std::string> OhosFileUri(const File& file) {
   return status == ERR_OK && owned ? std::optional<std::string>(owned.get()) : std::nullopt;
 }
 
-std::optional<std::string> OhosFileUri(const FileReference& reference) {
+std::optional<std::string> OhosFileUri(const FileReference& reference, bool allow_directory) {
   const auto backend = FileReferenceBackend::Of(reference);
   if (const auto* file = dynamic_cast<const PickedFile*>(backend.get()); file && !file->Uri().empty()) {
     return file->Uri();
   }
-  const auto file = reference.AsFile();
-  return file ? OhosFileUri(*file) : std::nullopt;
+  if (const auto file = reference.AsFile()) return OhosFileUri(*file, allow_directory);
+  if (allow_directory && reference.Type() == FileType::Directory) {
+    // Only a picked root has a shareable URI. Never invent a path for one of its descendants.
+    if (auto bookmark = backend->MakeBookmark(); bookmark.Succeeded() && !bookmark->empty()) {
+      std::string uri(reinterpret_cast<const char*>(bookmark->data()), bookmark->size());
+      if (uri.starts_with("file://") || uri.starts_with("datashare://")) return uri;
+    }
+  }
+  return std::nullopt;
 }
 
 std::optional<std::vector<FileReference>> ReadOhosGrantedFiles(napi_env env, napi_value files) {
@@ -449,7 +469,7 @@ Task<IoResult<void>> OhosFileAccess::Forget(std::string key) {
   return WithoutFiles(Start("forget", std::move(key)));
 }
 
-Task<OhosFileAccess::Files> OhosFileAccess::OpenUris(std::vector<std::string> uris) {
+Task<IoResult<std::vector<FileReference>>> OhosFileAccess::OpenUris(std::vector<std::string> uris) {
   return Start("open", {}, std::move(uris));
 }
 
@@ -459,13 +479,14 @@ FileDropPreparation OhosFileAccess::PrepareDrop(ArkUI_DragEvent& event) {
     auto uris = ReadDroppedUris(event);
     if (!uris.Succeeded()) {
       OH_ArkUI_DragEvent_SetDragResult(&event, ARKUI_DRAG_RESULT_FAILED);
-      completion(Files::Failure(std::move(uris).Error()));
+      completion(IoResult<std::vector<FileReference>>::Failure(std::move(uris).Error()));
       return {};
     }
     auto request = std::make_shared<std::optional<std::int32_t>>(0);
     if (OH_ArkUI_DragEvent_RequestDragEndPending(&event, &**request) != 0) {
       OH_ArkUI_DragEvent_SetDragResult(&event, ARKUI_DRAG_RESULT_FAILED);
-      completion(Files::Failure({IoErrorCode::Io, "HuxerUI could not keep the OHOS file drop pending"}));
+      completion(IoResult<std::vector<FileReference>>::Failure(
+          {IoErrorCode::Io, "HuxerUI could not keep the OHOS file drop pending"}));
       return {};
     }
     const auto finish = [request](ArkUI_DragResult result) {
@@ -475,10 +496,10 @@ FileDropPreparation OhosFileAccess::PrepareDrop(ArkUI_DragEvent& event) {
       }
     };
     auto cancel = Start("open", {}, std::move(uris).Value(),
-        [finish, completion = std::move(completion)](Files result) {
+        [finish, completion = std::move(completion)](auto result) {
           finish(result.Succeeded() ? ARKUI_DRAG_RESULT_SUCCESSFUL : ARKUI_DRAG_RESULT_FAILED);
           completion(std::move(result));
-        });
+        }, true);
     if (!cancel) {
       return {};
     }
@@ -496,7 +517,7 @@ ExternalOpenCapabilities OhosFileAccess::Capabilities() const noexcept {
 
 std::function<void()> OhosFileAccess::OpenUri(Uri uri, ExternalOpenCompletion completion) {
   return Start("viewUri", {}, {uri.ToString()},
-               [completion = std::move(completion)](Files result) { completion(result.Succeeded()); });
+               [completion = std::move(completion)](auto result) { completion(result.Succeeded()); });
 }
 
 std::function<void()> OhosFileAccess::OpenFile(File file, ExternalOpenCompletion completion) {
@@ -531,21 +552,27 @@ napi_value OhosFileAccess::Complete(napi_callback_info info) {
   bool can_persist = false;
   Check(napi_get_value_int32(env_, args[2], &status));
   Check(napi_get_value_bool(env_, args[3], &can_persist));
+  const auto& request = node.mapped();
+  IoErrorCode error = IoErrorCode::Io;
   switch (static_cast<AccessStatus>(status)) {
   case AccessStatus::Success: {
     std::optional<std::vector<FileReference>> files;
     try {
-      files = ReadSelections(env_, args[1], can_persist);
+      files = ReadSelections(env_, args[1], can_persist && !request.drop, request.drop);
     } catch (const std::exception&) {}
-    node.mapped()(files ? Files::Success(std::move(*files)) : Files::Failure(FileAccessError(IoErrorCode::Io)));
+    if (files) {
+      request.complete(IoResult<std::vector<FileReference>>::Success(std::move(*files)));
+      return nullptr;
+    }
     break;
   }
-  case AccessStatus::NotFound: node.mapped()(Files::Failure(FileAccessError(IoErrorCode::NotFound))); break;
-  case AccessStatus::Denied: node.mapped()(Files::Failure(FileAccessError(IoErrorCode::PermissionDenied))); break;
-  case AccessStatus::Unsupported: node.mapped()(Files::Failure(FileAccessError(IoErrorCode::Unsupported))); break;
-  case AccessStatus::TooLarge: node.mapped()(Files::Failure(FileAccessError(IoErrorCode::TooLarge))); break;
-  default: node.mapped()(Files::Failure(FileAccessError(IoErrorCode::Io))); break;
+  case AccessStatus::NotFound: error = IoErrorCode::NotFound; break;
+  case AccessStatus::Denied: error = IoErrorCode::PermissionDenied; break;
+  case AccessStatus::Unsupported: error = IoErrorCode::Unsupported; break;
+  case AccessStatus::TooLarge: error = IoErrorCode::TooLarge; break;
+  default: break;
   }
+  request.complete(IoResult<std::vector<FileReference>>::Failure(FileAccessError(error)));
   return nullptr;
 }
 
@@ -553,8 +580,8 @@ void OhosFileAccess::Disconnect() noexcept {
   if (host_) {
     napi_delete_reference(env_, std::exchange(host_, nullptr));
   }
-  for (const auto& [token, completion] : std::exchange(pending_, {})) {
-    completion(Files::Failure(FileAccessError(IoErrorCode::Unsupported)));
+  for (const auto& [token, request] : std::exchange(pending_, {})) {
+    request.complete(IoResult<std::vector<FileReference>>::Failure(FileAccessError(IoErrorCode::Unsupported)));
   }
 }
 
@@ -565,28 +592,28 @@ std::function<void()> OhosFileAccess::ViewFile(std::optional<std::string> uri, s
     return {};
   }
   return Start("viewFile", mime, {std::move(*uri)},
-               [completion = std::move(completion)](Files result) { completion(result.Succeeded()); });
+               [completion = std::move(completion)](auto result) { completion(result.Succeeded()); });
 }
 
-Task<OhosFileAccess::Files> OhosFileAccess::Start(std::string operation, std::string key,
-                                                 std::vector<std::string> uris) {
-  return AwaitCallback<Files>(
+Task<IoResult<std::vector<FileReference>>> OhosFileAccess::Start(std::string operation, std::string key,
+                                                                 std::vector<std::string> uris) {
+  return AwaitCallback<IoResult<std::vector<FileReference>>>(
       [owner = weak_from_this(), operation = std::move(operation), key = std::move(key), uris = std::move(uris)]
-      (CallbackCompletion<Files> completion) -> std::function<void()> {
+      (CallbackCompletion<IoResult<std::vector<FileReference>>> completion) -> std::function<void()> {
         const auto access = owner.lock();
         if (!access) {
-          completion.Complete(Files::Failure(FileAccessError(IoErrorCode::Unsupported)));
+          completion.Complete(IoResult<std::vector<FileReference>>::Failure(FileAccessError(IoErrorCode::Unsupported)));
           return {};
         }
         return access->Start(operation, key, std::move(uris),
-                             [completion](Files result) { completion.Complete(std::move(result)); });
+                             [completion](auto result) { completion.Complete(std::move(result)); });
       });
 }
 
 std::function<void()> OhosFileAccess::Start(std::string_view operation, std::string_view key,
-                                            std::vector<std::string> uris, FileDropCompletion completion) {
+                                            std::vector<std::string> uris, FileDropCompletion completion, bool drop) {
   if (!host_) {
-    completion(Files::Failure(FileAccessError(IoErrorCode::Unsupported)));
+    completion(IoResult<std::vector<FileReference>>::Failure(FileAccessError(IoErrorCode::Unsupported)));
     return {};
   }
   const auto token = std::to_string(++next_request);
@@ -597,11 +624,11 @@ std::function<void()> OhosFileAccess::Start(std::string_view operation, std::str
     for (std::size_t index = 0; index < uris.size(); ++index) {
       Check(napi_set_element(env_, list, index, String(env_, uris[index])));
     }
-    pending_.emplace(token, completion);
+    pending_.emplace(token, Request{completion, drop});
     Call(env_, host_, "accessFiles", {String(env_, token), String(env_, operation), String(env_, key), list});
   } catch (const std::exception&) {
     pending_.erase(token);
-    completion(Files::Failure(FileAccessError(IoErrorCode::Io)));
+    completion(IoResult<std::vector<FileReference>>::Failure(FileAccessError(IoErrorCode::Io)));
     return {};
   }
   return [owner = weak_from_this(), token] {

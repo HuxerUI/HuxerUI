@@ -89,7 +89,9 @@ The clipboard publishes plain text, HTML, links, images as system PixelMaps, and
 
 The system document picker selects files and exports local files. `SaveFileResult::destination` is available when the provider allows access after saving. A picked file supports in-place writing when its provider grants write access. Check `FilePicker::CanOpenDirectories()` for directory selection, which requires a device and system version that expose [folder selection](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides/select-user-file/). Selected directories retain an open descriptor for access to their children. Picked items have no local path projection.
 
-To remember read access across launches, declare `ohos.permission.FILE_ACCESS_PERSIST` and use a device and provider that support [persistent file authorization](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides/file-persistpermission/). `FileDropTarget` receives ordinary files as read-only references through ArkUI drag events.
+To remember read access across launches, declare `ohos.permission.FILE_ACCESS_PERSIST` and use a device and provider that support [persistent file authorization](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides/file-persistpermission/).
+
+`DragSource` can offer [content](../../docs/guide/components.md#dragging-content-between-applications) and [files](../../docs/guide/files.md#dragging-files-out) to other applications through ArkUI. Use `ContentDropTarget` for text, HTML, links, images or custom MIME bytes and `FileDropTarget` for read-only file and directory references. Dragging does not access the system clipboard.
 
 HTTP uses Remote Communication Kit for buffered and streaming requests, including server-sent events. A redirect that requires replaying a streamed upload returns `HttpErrorCode::Unsupported`. Declare `ohos.permission.INTERNET` in the application module.
 

@@ -18,8 +18,8 @@ struct ArkUI_DragEvent;
 
 namespace huxerui::detail {
 
-std::optional<std::string> OhosFileUri(const File& file);
-std::optional<std::string> OhosFileUri(const FileReference& reference);
+std::optional<std::string> OhosFileUri(const File& file, bool allow_directory = false);
+std::optional<std::string> OhosFileUri(const FileReference& reference, bool allow_directory = false);
 std::optional<std::vector<FileReference>> ReadOhosGrantedFiles(napi_env env, napi_value files);
 
 class OhosFileAccess final : public FileAccessStore, public ExternalOpenTransport,
@@ -44,16 +44,21 @@ public:
   void Disconnect() noexcept;
 
 private:
-  using Files = IoResult<std::vector<FileReference>>;
+  struct Request {
+    FileDropCompletion complete;
+    bool drop;
+  };
+
   std::function<void()> ViewFile(std::optional<std::string> uri, std::string mime, ExternalOpenCompletion completion);
-  Task<Files> Start(std::string operation, std::string key, std::vector<std::string> uris = {});
+  Task<IoResult<std::vector<FileReference>>> Start(std::string operation, std::string key,
+                                                   std::vector<std::string> uris = {});
   std::function<void()> Start(std::string_view operation, std::string_view key, std::vector<std::string> uris,
-                              FileDropCompletion completion);
+                              FileDropCompletion completion, bool drop = false);
 
   napi_env env_;
   napi_ref host_ = nullptr;
   bool can_open_external_ = false;
-  std::map<std::string, FileDropCompletion, std::less<>> pending_;
+  std::map<std::string, Request, std::less<>> pending_;
 };
 
 class OhosFilePicker final : public FilePickerTransport {

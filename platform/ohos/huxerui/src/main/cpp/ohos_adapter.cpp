@@ -16,32 +16,39 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include <huxerui/app.h>
 #include <huxerui/file.h>
+#include <huxerui/paint.h>
 #include <huxerui/resource.h>
 #include <huxerui/stream.h>
 
 #include "application/application_internal.h"
 #include "application/window_internal.h"
 #include "internal_access.h"
+#include "runtime/gesture_internal.h"
 #include "text/text_internal.h"
 
 #include "ohos_accessibility.h"
 #include "ohos_background_tasks.h"
+#include "ohos_bitmap.h"
 #include "ohos_clipboard.h"
 #include "ohos_file_picker.h"
 #include "ohos_http.h"
@@ -58,7 +65,7 @@ constexpr unsigned int log_domain = 0xCAFE;
 constexpr const char* log_tag = "HuxerUI";
 constexpr std::array input_events{NODE_TOUCH_EVENT, NODE_ON_MOUSE, NODE_ON_HOVER, NODE_ON_AXIS,
                                  NODE_ON_KEY_EVENT, NODE_ON_BLUR};
-constexpr std::array file_drop_events{NODE_ON_DRAG_ENTER, NODE_ON_DRAG_MOVE, NODE_ON_DRAG_LEAVE, NODE_ON_DROP};
+constexpr std::array drop_events{NODE_ON_DRAG_ENTER, NODE_ON_DRAG_MOVE, NODE_ON_DRAG_LEAVE, NODE_ON_DROP};
 constexpr std::int64_t mouse_pointer_id = std::numeric_limits<std::int64_t>::min();
 
 Key TranslateKey(int code) {
@@ -272,6 +279,9 @@ public:
   void SendWindowCommand(const std::string& id, std::string_view command, Size size = {});
   void DisableCallbacks() noexcept;
 
+  bool StartDrag(ArkUI_NodeHandle node, float scale, std::shared_ptr<WindowDrag> drag);
+  std::shared_ptr<WindowDrag> ActiveDrag() const { return drag_; }
+
   std::uintptr_t RegisterFrame(OhosUiWindow& window);
   OhosUiWindow* FindFrame(std::uintptr_t token) const noexcept;
   void ForgetFrame(std::uintptr_t token) noexcept { frames_.erase(token); }
@@ -286,6 +296,9 @@ private:
   };
 
   void FinishOpenWindow(const std::string& id);
+
+  static void OnDragStatus(ArkUI_DragAndDropInfo* info, void* token) noexcept;
+  void ReleaseDrag(bool copied);
 
   std::optional<AppDirectories> CreateAppDirectories() override { return directories_; }
 
@@ -318,6 +331,8 @@ private:
   std::string main_window_id_;
   std::unordered_map<std::string, std::unique_ptr<OhosUiWindow>> windows_;
   std::unordered_map<std::string, OpenRequest> open_requests_;
+  std::shared_ptr<WindowDrag> drag_;
+  std::uintptr_t drag_token_ = 0;
   std::unordered_map<std::uintptr_t, OhosUiWindow*> frames_;
   bool active_ = false;
 };
@@ -336,6 +351,7 @@ ArkUI_NativeNodeAPI_1* GetNodeApi() {
 
 std::unique_ptr<OhosRuntime> runtime;
 std::uint64_t next_window_id = 0;
+std::uintptr_t next_drag_token = 0;
 std::uintptr_t next_frame_token = 0;
 bool in_frame_callback = false;
 
@@ -397,7 +413,7 @@ public:
     }
     if (drop_receiver_added_) {
       for (std::size_t index = 0; index < drop_events_registered_; ++index) {
-        node_api_->unregisterNodeEvent(root_.get(), file_drop_events[index]);
+        node_api_->unregisterNodeEvent(root_.get(), drop_events[index]);
       }
       node_api_->removeNodeEventReceiver(root_.get(), OnDropEvent);
     }
@@ -441,11 +457,11 @@ public:
     // ArkUI can advertise a file's content type instead of its URI type. Validate the records at drop time.
     Require(OH_ArkUI_AllowNodeAllDropDataTypes(root_.get()) == 0 &&
                 node_api_->addNodeEventReceiver(root_.get(), OnDropEvent) == 0,
-            "HuxerUI could not set up the OHOS file drop receiver");
+            "HuxerUI could not set up the OHOS drop receiver");
     drop_receiver_added_ = true;
-    for (const auto type : file_drop_events) {
+    for (const auto type : drop_events) {
       Require(node_api_->registerNodeEvent(root_.get(), type, type, this) == 0,
-              "HuxerUI could not register OHOS file drop input");
+              "HuxerUI could not register OHOS drop input");
       ++drop_events_registered_;
     }
     Require(node_api_->addChild(root_.get(), node_.get()) == 0, "HuxerUI could not parent the OHOS surface node");
@@ -580,6 +596,29 @@ public:
 
   ArkTsPlatformHost& ApplicationArkTsHost() { return static_cast<OhosRuntime&>(ApplicationRuntime()).ArkTsHost(); }
 
+  void SetLocalFileDrag(bool active) {
+    // Otherwise ArkUI reads deferred files before onDrop, even for a typed in-app target.
+    OH_ArkUI_DisableDropDataPrefetchOnNode(root_.get(), active);
+  }
+
+  bool BeginApplicationDrag(std::shared_ptr<WindowDrag> drag) override {
+    if (!drag->Offer()) return false;
+    try {
+      if (!application_.StartDrag(node_.get(), scale_, drag)) return false;
+    } catch (const std::exception& error) {
+      LogError(error.what());
+      return false;
+    }
+    // ArkUI takes the initiating pointer. Its touch cancellation is not a drag cancellation.
+    if (drag->PointerId() == mouse_pointer_id) {
+      mouse_position_.reset();
+      mouse_buttons_ = PointerButton::None;
+    } else {
+      touches_.erase(drag->PointerId());
+    }
+    return true;
+  }
+
   bool Scroll(Point position, Point delta, bool touchpad, std::int32_t action, KeyModifiers modifiers) {
     if (lifecycle_ == WindowLifecycleState::Background || !HasViewport()) {
       return false;
@@ -713,32 +752,78 @@ private:
     }
   }
 
-  void HandleDropEvent(ArkUI_NodeEventType type, ArkUI_DragEvent& drag) {
-    if (type == NODE_ON_DRAG_LEAVE) {
-      if (std::exchange(file_drag_active_, false)) {
-        HandleExternalDragExited(file_drag_session_);
+  static DropFormats ReadDropFormats(ArkUI_DragEvent& drag, ExternalDropOffer& offer) {
+    std::int32_t count = 0;
+    if (OH_ArkUI_DragEvent_GetDataTypeCount(&drag, &count) || count <= 0 || count > 256) {
+      return OhosDropFormats({}, offer);
+    }
+    constexpr int capacity = 1024;
+    std::vector<std::array<char, capacity>> names(count);
+    std::vector<char*> types;
+    for (auto& name : names) types.push_back(name.data());
+    if (OH_ArkUI_DragEvent_GetDataTypes(&drag, types.data(), count, capacity)) types.clear();
+    return OhosDropFormats(types, offer);
+  }
+
+  static ContentDropPreparation PrepareContent(ArkUI_DragEvent& drag) {
+    return [&drag](TransferFormats formats) {
+      // ArkUI owns the event only during onDrop. Keep the UDMF data, never the event, for worker decoding.
+      OhosUdmfData data(OH_UdmfData_Create(), &OH_UdmfData_Destroy);
+      if (!data || OH_ArkUI_DragEvent_GetUdmfData(&drag, data.get()) != 0) {
+        OH_ArkUI_DragEvent_SetDragResult(&drag, ARKUI_DRAG_RESULT_FAILED);
+        return TransferResult(TransferFailure<std::vector<TransferItem>>(IoErrorCode::Io));
       }
+      OH_ArkUI_DragEvent_SetDragResult(&drag, ARKUI_DRAG_RESULT_SUCCESSFUL);
+      return RunWorker([data = std::move(data), formats = std::move(formats)] {
+        return ReadOhosDropItems(data.get(), formats);
+      });
+    };
+  }
+
+  void HandleDropEvent(ArkUI_NodeEventType type, ArkUI_DragEvent& drag) {
+    const auto local = application_.ActiveDrag();
+    if (type == NODE_ON_DRAG_LEAVE) {
+      if (local) local->Leave(*this);
+      if (std::exchange(drop_active_, false)) HandleExternalDragExited(drop_session_);
       return;
     }
     ArkUI_IntOffset origin{};
     Require(OH_ArkUI_NodeUtils_GetLayoutPositionInWindow(root_.get(), &origin) == 0,
-            "HuxerUI could not locate the OHOS file drop receiver");
+            "HuxerUI could not locate the OHOS drop receiver");
     const Point position{(OH_ArkUI_DragEvent_GetTouchPointXToWindow(&drag) - origin.x) / scale_,
                          (OH_ArkUI_DragEvent_GetTouchPointYToWindow(&drag) - origin.y) / scale_};
-    if (!std::exchange(file_drag_active_, true)) {
-      if (HandleExternalDragEntered(++file_drag_session_, {}, position)) {
+    if (local) {
+      // A return to a HuxerUI window must use the original typed payload, not its public copy.
+      if (type == NODE_ON_DROP) {
+        OH_ArkUI_DragEvent_SetSuggestedDropOperation(&drag, ARKUI_DROP_OPERATION_COPY);
+        const bool accepted = local->Drop(*this, position);
+        OH_ArkUI_DragEvent_SetDragResult(&drag, accepted ? ARKUI_DRAG_RESULT_SUCCESSFUL : ARKUI_DRAG_RESULT_FAILED);
+      } else if (local->Move(*this, position)) {
         OH_ArkUI_DragEvent_SetSuggestedDropOperation(&drag, ARKUI_DROP_OPERATION_COPY);
       }
-    } else if (type != NODE_ON_DROP && HandleExternalDragMoved(file_drag_session_, {}, position)) {
-      OH_ArkUI_DragEvent_SetSuggestedDropOperation(&drag, ARKUI_DROP_OPERATION_COPY);
+      return;
     }
-    if (type == NODE_ON_DROP) {
-      file_drag_active_ = false;
-      if (runtime && OH_ArkUI_DragEvent_SetSuggestedDropOperation(&drag, ARKUI_DROP_OPERATION_COPY) == 0 &&
-          HandleExternalDrop(file_drag_session_, {}, position, runtime->FileAccess().PrepareDrop(drag))) {
-        return;
-      }
-      HandleExternalDragExited(file_drag_session_);
+    const bool entered = !drop_active_ || type == NODE_ON_DRAG_ENTER;
+    if (entered || type == NODE_ON_DROP) {
+      drop_offer_ = {};
+      drop_formats_ = ReadDropFormats(drag, drop_offer_);
+    }
+    bool accepted = false;
+    if (entered) {
+      drop_active_ = true;
+      accepted = HandleExternalDragEntered(++drop_session_, drop_offer_, position, drop_formats_);
+    } else if (type != NODE_ON_DROP) {
+      accepted = HandleExternalDragMoved(drop_session_, drop_offer_, position, drop_formats_);
+    }
+    if (type != NODE_ON_DROP) {
+      if (accepted) OH_ArkUI_DragEvent_SetSuggestedDropOperation(&drag, ARKUI_DROP_OPERATION_COPY);
+      return;
+    }
+    drop_active_ = false;
+    if (OH_ArkUI_DragEvent_SetSuggestedDropOperation(&drag, ARKUI_DROP_OPERATION_COPY) ||
+        !HandleExternalDrop(drop_session_, std::move(drop_offer_), position,
+            application_.FileAccess().PrepareDrop(drag), PrepareContent(drag), std::move(drop_formats_))) {
+      HandleExternalDragExited(drop_session_);
       OH_ArkUI_DragEvent_SetDragResult(&drag, ARKUI_DRAG_RESULT_FAILED);
     }
   }
@@ -1001,10 +1086,8 @@ private:
   bool callback_added_ = false;
   bool receiver_added_ = false;
   bool drop_receiver_added_ = false;
-  bool file_drag_active_ = false;
   std::size_t input_events_registered_ = 0;
   std::size_t drop_events_registered_ = 0;
-  std::uint64_t file_drag_session_ = 0;
   OHNativeWindow* platform_window_ = nullptr;
   OhosRenderer renderer_;
   OhosPlatformViews platform_views_;
@@ -1020,12 +1103,17 @@ private:
   std::optional<Point> mouse_position_;
   PointerButton mouse_buttons_ = PointerButton::None;
   std::unordered_set<std::int32_t> pressed_keys_;
+  bool drop_active_ = false;
+  std::uint64_t drop_session_ = 0;
+  ExternalDropOffer drop_offer_;
+  DropFormats drop_formats_;
   std::uintptr_t frame_token_ = 0;
   std::function<void()> cancel_timer_;
   double timer_deadline_ = 0.0;
 };
 
 OhosRuntime::~OhosRuntime() {
+  ReleaseDrag(false);
   CloseWindowStage();
   Retire();
   arkts_host_.Close();
@@ -1141,6 +1229,7 @@ std::optional<std::pair<ViewFactory, WindowOptions>> OhosRuntime::WindowContent(
 }
 
 void OhosRuntime::AttachWindow(const std::string& id, std::unique_ptr<OhosUiWindow> window) {
+  if (drag_ && drag_->Offer()->Promises()) window->SetLocalFileDrag(true);
   windows_.emplace(id, std::move(window));
   FinishOpenWindow(id);
 }
@@ -1178,6 +1267,169 @@ void OhosRuntime::DisableCallbacks() noexcept {
   arkts_host_.DisableCallbacks();
   http_->ReleaseHost();
   system_tasks_->ReleaseHost();
+}
+
+class PromisedFiles {
+public:
+  explicit PromisedFiles(const std::vector<FilePromise>& promises) {
+    for (const auto& promise : promises) writers_.push_back(std::make_shared<FilePromiseWriter>(promise));
+  }
+
+  static std::shared_ptr<PromisedFiles> ExchangeCurrent(std::shared_ptr<PromisedFiles> files) {
+    std::lock_guard lock(mutex_);
+    return std::exchange(current_, std::move(files));
+  }
+
+  static OH_UdmfData* Load(OH_UdmfDataLoadInfo*) noexcept;
+
+private:
+  // UDMF's delay loader has no user data. Only the current system drag can supply a batch.
+  inline static std::mutex mutex_;
+  inline static std::shared_ptr<PromisedFiles> current_;
+
+  std::thread::id application_thread_ = std::this_thread::get_id();
+  std::vector<std::shared_ptr<FilePromiseWriter>> writers_;
+  std::once_flag load_;
+  OhosUdmfData data_{nullptr, &OH_UdmfData_Destroy};
+};
+
+OH_UdmfData* PromisedFiles::Load(OH_UdmfDataLoadInfo*) noexcept {
+  std::shared_ptr<PromisedFiles> files;
+  {
+    std::lock_guard lock(mutex_);
+    files = current_;
+  }
+  // FilePromiseWriter posts to the application thread. Waiting there would block the writer itself.
+  if (!files || files->application_thread_ == std::this_thread::get_id()) return nullptr;
+  try {
+    // Repeated requests for the same drag must share one batch of staged files and UDMF records.
+    std::call_once(files->load_, [&] {
+      OhosUdmfData data(OH_UdmfData_Create(), &OH_UdmfData_Destroy);
+      if (!data) return;
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+      for (const auto& writer : files->writers_) {
+        {
+          std::lock_guard lock(mutex_);
+          if (files != current_) return;
+        }
+        auto result = std::make_shared<std::promise<std::optional<File>>>();
+        auto pending = result->get_future();
+        writer->Request([result](std::optional<File> file) { result->set_value(std::move(file)); });
+        if (pending.wait_until(deadline) != std::future_status::ready) return;
+        const auto file = pending.get();
+        const auto uri = file ? OhosFileUri(*file) : std::nullopt;
+        if (!uri || !AddOhosFileUri(data.get(), *uri)) return;
+      }
+      files->data_ = std::move(data);
+    });
+    // A writer may finish after the user canceled the drag or the source window closed.
+    std::lock_guard lock(mutex_);
+    return files == current_ ? files->data_.get() : nullptr;
+  } catch (const std::exception& error) {
+    LogError(error.what());
+    return nullptr;
+  }
+}
+
+bool AddOhosDragOffer(OH_UdmfData* data, const DragOffer& offer) {
+  if (const auto* item = offer.Content()) return AddOhosTransferItem(data, *item);
+  const auto add_files = [data](const auto& files) {
+    for (const auto& file : files) {
+      const auto uri = OhosFileUri(file, true);
+      if (!uri || !AddOhosFileUri(data, *uri)) return false;
+    }
+    return true;
+  };
+  if (const auto* files = std::get_if<std::vector<File>>(&offer.entries)) return add_files(*files);
+  if (const auto* references = std::get_if<std::vector<FileReference>>(&offer.entries)) return add_files(*references);
+  return false;
+}
+
+bool OhosRuntime::StartDrag(ArkUI_NodeHandle node, float scale, std::shared_ptr<WindowDrag> drag) {
+  if (drag_) return false;
+  const auto& offer = *drag->Offer();
+  const std::unique_ptr<ArkUI_DragAction, decltype(&OH_ArkUI_DragAction_Dispose)> action(
+      OH_ArkUI_CreateDragActionWithNode(node), &OH_ArkUI_DragAction_Dispose);
+  const auto pointer = drag->PointerId() == mouse_pointer_id ? 0 : static_cast<int>(drag->PointerId());
+  if (!action || OH_ArkUI_DragAction_SetPointerId(action.get(), pointer)) return false;
+  const auto image = Bitmap::Render({36, 36}, scale, [](PaintContext& paint, Size) {
+    paint.DrawRect({0, 0, 36, 36}, Color::Rgb(36, 108, 218), CornerRadii{8});
+    paint.DrawRect({8, 12, 20, 3}, Color::White(), CornerRadii{1.5F});
+    paint.DrawRect({8, 21, 13, 3}, Color::White(), CornerRadii{1.5F});
+  });
+  if (!image.Succeeded()) return false;
+  auto preview = CreateOhosPixelmap(image.Value());
+  auto* pixelmap = preview.get();
+  const auto token = ++next_drag_token;
+  if (!pixelmap || OH_ArkUI_DragAction_SetPixelMaps(action.get(), &pixelmap, 1) ||
+      OH_ArkUI_DragAction_RegisterStatusListener(action.get(), reinterpret_cast<void*>(token), OnDragStatus)) {
+    return false;
+  }
+  if (const auto* promises = offer.Promises()) {
+    const std::unique_ptr<OH_UdmfDataLoadInfo, decltype(&OH_UdmfDataLoadInfo_Destroy)> info(
+        OH_UdmfDataLoadInfo_Create(), &OH_UdmfDataLoadInfo_Destroy);
+    const std::unique_ptr<OH_UdmfDataLoadParams, decltype(&OH_UdmfDataLoadParams_Destroy)> params(
+        OH_UdmfDataLoadParams_Create(), &OH_UdmfDataLoadParams_Destroy);
+    if (!info || !params) return false;
+    if (promises->size() > std::numeric_limits<unsigned int>::max()) return false;
+    OH_UdmfDataLoadInfo_SetRecordCount(info.get(), static_cast<unsigned int>(promises->size()));
+    OH_UdmfDataLoadInfo_SetType(info.get(), "general.file-uri");
+    OH_UdmfDataLoadParams_SetDataLoadInfo(params.get(), info.get());
+    OH_UdmfDataLoadParams_SetLoadHandler(params.get(), PromisedFiles::Load);
+    auto files = std::make_shared<PromisedFiles>(*promises);
+    if (OH_ArkUI_DragAction_SetDataLoadParams(action.get(), params.get()) || OH_ArkUI_StartDrag(action.get())) {
+      return false;
+    }
+    PromisedFiles::ExchangeCurrent(std::move(files));
+    for (const auto& [id, window] : windows_) window->SetLocalFileDrag(true);
+  } else {
+    OhosUdmfData data(OH_UdmfData_Create(), &OH_UdmfData_Destroy);
+    if (!data || !AddOhosDragOffer(data.get(), offer) || OH_ArkUI_DragAction_SetData(action.get(), data.get()) ||
+        OH_ArkUI_StartDrag(action.get())) return false;
+  }
+  drag_token_ = token;
+  drag_ = std::move(drag);
+  drag_->SetPlatformCancel([token] {
+    if (runtime && runtime->drag_token_ == token) runtime->ReleaseDrag(false);
+  });
+  return true;
+}
+
+void OhosRuntime::OnDragStatus(ArkUI_DragAndDropInfo* info, void* token) noexcept {
+  if (!runtime || OH_ArkUI_DragAndDropInfo_GetDragStatus(info) != ARKUI_DRAG_STATUS_ENDED) return;
+  ArkUI_DragResult result = ARKUI_DRAG_RESULT_FAILED;
+  if (auto* event = OH_ArkUI_DragAndDropInfo_GetDragEvent(info)) {
+    OH_ArkUI_DragEvent_GetDragResult(event, &result);
+    ArkUI_DropOperation operation = ARKUI_DROP_OPERATION_COPY;
+    if (result == ARKUI_DRAG_RESULT_SUCCESSFUL && OH_ArkUI_DragEvent_GetDropOperation(event, &operation) == 0 &&
+        operation == ARKUI_DROP_OPERATION_MOVE) {
+      result = ARKUI_DRAG_RESULT_FAILED;
+    }
+  }
+  try {
+    // StartDrag can synchronously report failure. Finish only after the pointer recognizer has returned.
+    runtime->DispatchToApplicationThread([id = reinterpret_cast<std::uintptr_t>(token), result] {
+      if (!runtime || runtime->drag_token_ != id) return;
+      const auto drag = runtime->ActiveDrag();
+      if (!drag) return;
+      // ArkUI also reports success for a typed in-app drop. That drag has already left the active state.
+      const bool copied = result == ARKUI_DRAG_RESULT_SUCCESSFUL && drag->Active();
+      runtime->ReleaseDrag(copied);
+      if (copied) drag->FinishCopy();
+      else drag->Finish(result == ARKUI_DRAG_RESULT_CANCELED);
+    });
+  } catch (const std::exception& error) {
+    LogError(error.what());
+  }
+}
+
+void OhosRuntime::ReleaseDrag(bool copied) {
+  const auto drag = std::exchange(drag_, {});
+  if (!drag || !drag->Offer()->Promises()) return;
+  for (const auto& [id, window] : windows_) window->SetLocalFileDrag(false);
+  auto files = PromisedFiles::ExchangeCurrent(nullptr);
+  // A system copy can finish before the destination opens the granted URIs.
+  if (copied) ScheduleTimerAt(TimerNow() + std::chrono::minutes(5), [files = std::move(files)] {});
 }
 
 std::uintptr_t OhosRuntime::RegisterFrame(OhosUiWindow& window) {
