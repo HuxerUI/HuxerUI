@@ -251,7 +251,7 @@ bool IsPngChunk(std::span<const std::byte> bytes, std::size_t offset, std::strin
          );
 }
 
-std::pair<std::uint32_t, std::uint32_t> ImageSize(const std::vector<std::byte>& bytes) {
+std::pair<std::uint32_t, std::uint32_t> ImageSize(std::span<const std::byte> bytes) {
   constexpr std::byte png_signature[] = {
       std::byte{0x89},
       std::byte{'P'},
@@ -310,7 +310,7 @@ std::pair<std::uint32_t, std::uint32_t> ImageSize(const std::vector<std::byte>& 
         break;
       }
       const std::uint16_t segment_size = BigEndian16(bytes.data() + offset);
-      if (segment_size < 2 || offset + segment_size > bytes.size()) {
+      if (segment_size < 2 || segment_size > bytes.size() - offset) {
         break;
       }
       const bool frame = (marker >= 0xC0 && marker <= 0xC3) || (marker >= 0xC5 && marker <= 0xC7) ||
@@ -325,8 +325,8 @@ std::pair<std::uint32_t, std::uint32_t> ImageSize(const std::vector<std::byte>& 
         }
       }
       if (marker == 0xDA) {
-        if (size.first != 0 && size.second != 0 && bytes.size() >= 2 && bytes[bytes.size() - 2] == std::byte{0xFF} &&
-            bytes.back() == std::byte{0xD9}) {
+        if (size.first != 0 && size.second != 0 &&
+            resource_format::HasJpegEndMarker(bytes.subspan(offset + segment_size))) {
           return size;
         }
         break;
@@ -714,12 +714,14 @@ void CollectImage(std::filesystem::path relative, Entry entry, std::vector<Entry
     entry.content_hash = resource_format::ContentHash(entry.generated_payload);
   } else {
     const auto bytes = ReadBytes(entry.source_path);
-    const auto [width, height] = ImageSize(bytes);
+    try {
+      std::tie(entry.pixel_width, entry.pixel_height) = ImageSize(bytes);
+    } catch (const std::runtime_error& error) {
+      throw std::runtime_error(Utf8PathString(entry.source_path) + ": " + error.what());
+    }
     entry.mime_type = MimeType(entry.source_path);
-    entry.pixel_width = width;
-    entry.pixel_height = height;
-    entry.intrinsic_width = static_cast<float>(width) / entry.scale;
-    entry.intrinsic_height = static_cast<float>(height) / entry.scale;
+    entry.intrinsic_width = static_cast<float>(entry.pixel_width) / entry.scale;
+    entry.intrinsic_height = static_cast<float>(entry.pixel_height) / entry.scale;
     entry.content_hash = resource_format::ContentHash(bytes);
   }
   entry.package_path += GenericPath(relative);

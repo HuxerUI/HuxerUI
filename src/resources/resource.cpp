@@ -12,6 +12,7 @@
 #include <huxerui/file.h>
 #include <huxerui/paint.h>
 
+#include "resource_format.h"
 #include "resource_internal.h"
 #include "graphics/bitmap_internal.h"
 #include "internal_access.h"
@@ -231,8 +232,8 @@ ImageMetadata ReadImageMetadata(std::span<const std::byte> bytes) {
         }
       }
       if (marker == 0xDA) {
-        if (width != 0 && height != 0 && bytes.size() >= 2 && bytes[bytes.size() - 2] == std::byte{0xFF} &&
-            bytes.back() == std::byte{0xD9}) {
+        if (width != 0 && height != 0 &&
+            detail::resource_format::HasJpegEndMarker(bytes.subspan(offset + segment_size))) {
           return {ImageFormat::Jpeg, width, height, "image/jpeg", ReadExifOrientation(exif)};
         }
         break;

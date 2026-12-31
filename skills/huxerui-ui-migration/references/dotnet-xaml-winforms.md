@@ -14,6 +14,8 @@ Translate the row and column sizing policies of a XAML `Grid` before choosing a 
 | `WrapPanel` | `Flow { ... }.With(Spacing(gap))` uses the same gap between items and lines. |
 | Uniform or adaptive card collection | `VirtualGrid(items, factory).Columns(GridColumns::Fixed(n))` or `.Columns(GridColumns::Adaptive(min_width))` |
 
+For equal-height cards, apply `CrossAlign(CrossAxisAlignment::Stretch)` to the `Row` and put a `Spacer()` above each card’s actions. On a scrolling page, a vertical `ScrollView` lets the tallest card set the row height. A bounded parent may give the spacers the remaining window height instead.
+
 Convert `Thickness(left, top, right, bottom)` to `EdgeInsets{top, right, bottom, left}`. For `BorderThickness="1,0,0,0"` use `Border::Left(color)`. Include the source border's reserved space in the inset calculation because HuxerUI paints borders without reducing the content area.
 
 ## MVVM, templates, and controls

@@ -50,6 +50,8 @@ Lookup falls back per key. For example, `zh-TW` tries `zh-TW`, `zh-Hant-TW`, `zh
 
 Use the same relative path for each localized raw file and the same relative stem for each localized image. For PNG and JPEG images, HuxerUI selects the locale first and then the density. A Chinese `images-zh/logo.png` wins over `images/logo@2x.png` on a 2x display. Densities within one locale must agree on logical size. Sizes may vary by locale. Keep each key either raster or [SVG](../design/resources.md#rawresource-raster-and-vector-assets), with one scale-independent SVG per locale.
 
+`hrc` reports the input path when it cannot read PNG or JPEG metadata. JPEG files may contain trailing ASCII whitespace after the end marker. Packaging preserves the original bytes.
+
 ## Localized strings
 
 Split UTF-8 `.properties` files by feature in any subdirectory. Only the key determines the generated name. Each key must be unique within a root and locale, and translations can group keys differently. Define the default messages and their positional placeholders in files such as `strings/common.properties`.

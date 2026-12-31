@@ -663,7 +663,8 @@ View BuildBarItem(
         style.selection_animation
     ));
   }
-  if (selected || style.show_unselected_labels) {
+  if (style.label_mode == NavigationBarLabelMode::All ||
+      (selected && style.label_mode == NavigationBarLabelMode::SelectedOnly)) {
     TextStyle label_style = style.label_style;
     label_style.foreground = content;
     if (selected && style.sliding_indicator) {

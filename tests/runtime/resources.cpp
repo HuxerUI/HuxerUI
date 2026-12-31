@@ -1832,6 +1832,7 @@ TEST_CASE("BitmapCodecRoundTripsAndSavesEncodedAssetsWithoutRewriting") {
       const auto app1 = std::as_bytes(std::span(app1_header));
       jpeg.insert(jpeg.begin() + 2, app1.begin(), app1.end());
       jpeg.insert(jpeg.begin() + 2 + app1.size(), tiff.begin(), tiff.end());
+      jpeg.insert(jpeg.end(), 32, std::byte{' '});
       const auto oriented_jpeg = co_await ImageAsset::FromEncoded(std::move(jpeg)).DecodeAsync();
       REQUIRE(oriented_jpeg.IntrinsicSize() == Size{1.0F, 2.0F});
 

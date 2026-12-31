@@ -250,7 +250,7 @@ NSCursor* MacPointerCursor(huxerui::PointerCursorKind kind) {
 
 @implementation HuxerUIFrameScheduler {
   __weak HuxerUIView* _view;
-  __strong CADisplayLink* _displayLink;
+  __strong CADisplayLink* _displayLink API_AVAILABLE(macos(14.0));
   NSUInteger _generation;
 }
 
@@ -289,9 +289,11 @@ NSCursor* MacPointerCursor(huxerui::PointerCursorKind kind) {
   if (_generation != generation) {
     return;
   }
-  if (_displayLink != nil) {
-    _displayLink.paused = NO;
-    return;
+  if (@available(macOS 14.0, *)) {
+    if (_displayLink != nil) {
+      _displayLink.paused = NO;
+      return;
+    }
   }
 
   __weak HuxerUIFrameScheduler* scheduler = self;
@@ -303,7 +305,7 @@ NSCursor* MacPointerCursor(huxerui::PointerCursorKind kind) {
   });
 }
 
-- (void)displayLinkDidFire:(CADisplayLink*)displayLink {
+- (void)displayLinkDidFire:(CADisplayLink*)displayLink API_AVAILABLE(macos(14.0)) {
   displayLink.paused = YES;
   [self display];
 }
@@ -317,8 +319,10 @@ NSCursor* MacPointerCursor(huxerui::PointerCursorKind kind) {
 
 - (void)shutdown {
   ++_generation;
-  [_displayLink invalidate];
-  _displayLink = nil;
+  if (@available(macOS 14.0, *)) {
+    [_displayLink invalidate];
+    _displayLink = nil;
+  }
   _view = nil;
 }
 
@@ -2646,11 +2650,11 @@ NSWindow* GetAppKitWindow(UiWindow& ui_window) {
 
 - (void)resetCursorRects {
   [super resetCursorRects];
-  [self addCursorRect:self.bounds cursor:huxeruiPointerCursor ?: NSCursor.arrowCursor];
+  [self addCursorRect:self.bounds cursor:huxeruiPointerCursor != nil ? huxeruiPointerCursor : NSCursor.arrowCursor];
 }
 
 - (void)setHuxerUIPointerCursor:(NSCursor*)cursor {
-  NSCursor* resolved = cursor ?: NSCursor.arrowCursor;
+  NSCursor* resolved = cursor != nil ? cursor : NSCursor.arrowCursor;
   if (huxeruiPointerCursor == resolved) {
     return;
   }

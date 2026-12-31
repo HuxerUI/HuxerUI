@@ -157,10 +157,20 @@ struct TopAppBarStyle {
   bool operator==(const TopAppBarStyle&) const = default;
 };
 
+/// Controls which NavigationBar destinations display text below their icons.
+enum class NavigationBarLabelMode {
+  /// Show every label.
+  All,
+  /// Show only the selected destination's label.
+  SelectedOnly,
+  /// Show icons only.
+  None,
+};
+
 /// Configures the horizontal controlled NavigationBar through the active Environment.
 /// @code
-/// NavigationBarStyle style = NavigationBarStyle::Default();
-/// style.show_unselected_labels = false;
+/// auto style = UseEnvironment<NavigationBarStyle>();
+/// style.label_mode = NavigationBarLabelMode::None;
 /// @endcode
 struct NavigationBarStyle {
   /// Container appearance, including optional background filtering.
@@ -199,8 +209,8 @@ struct NavigationBarStyle {
   float minimum_item_width = 64.0F;
   /// Preferred bar height in logical units.
   float height = 64.0F;
-  /// Whether unselected items retain visible labels.
-  bool show_unselected_labels = true;
+  /// Controls visible text only. Every item still requires a non-blank label for accessibility.
+  NavigationBarLabelMode label_mode = NavigationBarLabelMode::All;
   /// Optional pointer and keyboard interaction feedback; absence disables the indication.
   std::optional<Indication> indication;
   /// Timing used when the controlled selected item changes.

@@ -414,6 +414,8 @@ return NavigationPane(destinations, selected, true).OnChanged([selected](std::si
 });
 ```
 
+Both built-in themes show all `NavigationBar` labels by default (`NavigationBarLabelMode::All`). Set `NavigationBarStyle::label_mode` to `NavigationBarLabelMode::SelectedOnly` to show just the selected label or `NavigationBarLabelMode::None` for centered icons only. Supply an icon and a non-blank label for every destination so screen readers can announce it in every mode.
+
 `DrawerLayout` pairs main content with controlled `StartDrawer` and/or `EndDrawer`, switching responsively between persistent and modal presentation from viewport width (passing an empty `StartDrawer(View{})` or `EndDrawer(View{})` omits that panel cleanly). `TopAppBar` displays a title, optional leading content, and actions; wire its button to open a drawer in application code.
 
 ## NavigationStack

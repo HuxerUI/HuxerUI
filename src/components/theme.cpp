@@ -1109,7 +1109,6 @@ NavigationBarStyle HuxerNavigationBarStyle(const ThemeSpec& theme, const HuxerTo
       .icon_spacing = 3.0F,
       .minimum_item_width = 76.0F,
       .height = 62.0F,
-      .show_unselected_labels = true,
       .indication = HuxerIndication(theme.colors.on_surface, theme, 0.04F, 0.08F),
       .selection_animation = ThemeTiming(theme.motion, theme.motion.responsive),
   };
@@ -2081,7 +2080,6 @@ NavigationBarStyle MaterialNavigationBarStyle(const ThemeSpec& theme) {
       .icon_spacing = theme.spacing.extra_small,
       .minimum_item_width = 64.0F,
       .height = 80.0F,
-      .show_unselected_labels = true,
       .indication = MaterialIndication(theme.colors.on_secondary_container, theme),
       .selection_animation = TweenSpec{.duration = theme.motion.normal},
   };

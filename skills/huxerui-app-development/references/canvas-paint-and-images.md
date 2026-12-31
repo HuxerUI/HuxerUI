@@ -2,7 +2,7 @@
 
 ## Colors, fills, and image sources
 
-- `Color` stores normalized RGBA (`Color::Rgb(...)`, `Transparent()`, `Black()`, `White()`, `Rgba32(0xRRGGBBAA)`, `Argb32(0xAARRGGBB)`).
+- `Color` stores normalized RGBA (`Color::Rgb(...)`, `Transparent()`, `Black()`, `White()`, `Rgba32(0xRRGGBBAA)`, `Argb32(0xAARRGGBB)`). `color.WithAlpha(0.5F)` copies the RGB channels and replaces the previous alpha with 0.5. For a single-color fade, end at `color.WithAlpha(0.0F)` to avoid a dark fringe on renderers that interpolate RGB toward transparent black.
 - `Brush` holds `Color`, `LinearGradient`, or `RadialGradient` (stops in `[0, 1]`, geometry normalized to painted bounds, optional `transform`). `VisualFill` wraps `Brush` or `ImageFill` (fit, alignment, sampling, optional tint, opacity).
 - Place static icons/logos under `resources/images` (prefer SVG + `currentColor` for tint; never translate static SVGs into C++ paths) and pass generated `ImageResource` directly to `Image`, icons, or `VisualFill`. Use `UseVectorImage(...)` only when `VectorAsset` is required, `VectorAsset::Create(Size, [](VectorBuilder& builder) { ... })` (supporting `FillPath`, `StrokePath`, `PushClip`/`PopClip`, `PushTransform`/`PopTransform`; draw with `Color::White()` so component `IconTint` works) only for runtime-generated vectors, and `ExternalTexture` for live external frames.
 
@@ -21,7 +21,7 @@ return Canvas([theme](PaintContext& paint, Size size) {
   Path area = Path{}.MoveTo({0.0F, size.height}).LineTo({size.width * 0.5F, 12.0F})
                     .LineTo({size.width, size.height}).Close();
   paint.FillPath(area, LinearGradient{.start = {0.0F, 0.0F}, .end = {0.0F, 1.0F},
-                                      .stops = {{0.0F, theme.colors.primary}, {1.0F, Color::Transparent()}}});
+                                      .stops = {{0.0F, theme.colors.primary}, {1.0F, theme.colors.primary.WithAlpha(0.0F)}}});
   paint.DrawLine({0.0F, size.height - 1.0F}, {size.width, size.height - 1.0F}, theme.colors.outline,
                  StrokeStyle{.width = 1.0F, .cap = StrokeCap::Round, .dash_pattern = {6.0F, 4.0F}});
 }).With(Frame{.height = 180.0F});

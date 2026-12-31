@@ -26,14 +26,17 @@ return Stack {
 | `Row` with spaced, vertically centered items | `Row { ... }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center))` |
 | `weight(1f)`, `fillMaxWidth()` | `Grow()` for a row child's share of remaining width. For children filling a column's width, set `CrossAlign(CrossAxisAlignment::Stretch)` on the column. |
 | `Box(contentAlignment = Alignment.Center)` | `Stack { ... }.With(Align(HorizontalAlignment::Center, VerticalAlignment::Center))` |
+| `Image(Modifier.clip(CircleShape))` | `ClipChildren()` clips descendants only. Use `Stack { Image(photo).Fit(ImageFit::Cover) }.With(Frame{.width = side, .height = side}, Align(HorizontalAlignment::Stretch, VerticalAlignment::Stretch), CornerRadius(side * 0.5F), ClipChildren())`. |
+| `FontWeight.Normal` | `FontWeight::Regular` (400) |
 | `FlowRow` | `Flow { ... }.With(Spacing(8.0F))` uses one gap for both axes. Use a custom layout for independent gaps. |
 | `drawBehind`, `drawWithContent` | Use `NodeExtension::PaintBehindContent` or `PaintAboveContent` for decoration, and paint interception for replacement. |
-| `offset`, `scale`, `rotate`, `alpha` | `Offset(dx, dy)`, `Scale(factor)`, `Rotation(degrees)`, `Opacity(alpha)` affect presentation. |
+| `offset`, `scale`, `rotate`, `alpha` | `Offset({dx, dy})`, `Scale(factor)`, `Rotation(degrees)`, `Opacity(alpha)` affect presentation. |
 | `LazyColumn`, `LazyRow` | `VirtualList(items, row_factory).EstimatedItemExtent(56.0F)`, adding `.ScrollAxis(Axis::Horizontal)` for a row |
 | `LazyVerticalGrid` | `VirtualGrid(items, cell_factory).Columns(GridColumns::Fixed(n))` or `.Columns(GridColumns::Adaptive(min_width))`. Use `RowExtent` or `EstimatedRowExtent` for grid rows. |
 | `HorizontalPager`, `VerticalPager` | `Pager(pages, selected_index).OnChanged(...)` with `.ScrollAxis(Axis::Vertical)` for vertical paging |
 | `PullToRefreshBox` | `RefreshBox(content, refreshing).OnRefresh(...)` with the owner controlling `refreshing` |
 | `Scaffold`, `NavHost` | Place bars around a flexible body and use `NavigationStack` with `UseNavigation<Route>()` for typed routes. |
+| Icon-only `NavigationBarItem` | Keep each `NavigationItem` label for accessibility and set `NavigationBarStyle::label_mode` to `NavigationBarLabelMode::None`. |
 
 ### State and effects
 

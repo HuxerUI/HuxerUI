@@ -604,8 +604,55 @@ TEST_CASE("ResourceCompilerRejectsUnsafeGeneratedStringLiteralsAndTruncatedImage
   Write(root / "images" / "broken.png", truncated);
   REQUIRE_THROWS_WITH(
       huxerui::resource_compiler::Compile({root, temporary.Path() / "truncated", "test_app"}),
-      Catch::Matchers::ContainsSubstring("invalid IHDR")
+      Catch::Matchers::ContainsSubstring("images/broken.png: PNG image resource has an invalid IHDR")
   );
+}
+
+TEST_CASE("JPEG metadata accepts only ASCII whitespace after the end marker") {
+  using namespace huxerui;
+  TemporaryDirectory temporary;
+  const auto root = temporary.Path() / "assets";
+  const auto output = temporary.Path() / "output";
+  const auto path = root / "images" / "people" / "avatar.jpg";
+  // A single-component frame and scan exercise metadata parsing without a platform decoder.
+  constexpr unsigned char scan[]{
+      0xFF, 0xD8,
+      0xFF, 0xC0, 0, 11, 8, 0, 4, 0, 8, 1, 1, 0x11, 0,
+      0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0, 0x2B,
+  };
+  const auto bytes = std::as_bytes(std::span(scan));
+  Bytes jpeg(bytes.begin(), bytes.end());
+  SECTION("Original package bytes and dimensions survive padding") {
+    jpeg.insert(jpeg.end(), {std::byte{0xFF}, std::byte{0xD9}});
+    const bool padded = GENERATE(false, true);
+    if (padded) {
+      jpeg.insert(jpeg.end(), 8192, std::byte{' '});
+      for (char c : std::string_view("\t\n\v\f\r")) {
+        jpeg.push_back(static_cast<std::byte>(c));
+      }
+    }
+    Write(path, jpeg);
+    resource_compiler::Compile({root, output, "test_app"});
+    const auto package = Resources::OpenPackage(File((output / "package").generic_u8string()));
+    const auto image = package.GetImage(ImageResource("test_app", "images/people/avatar"));
+    CHECK(image.Format() == ImageFormat::Jpeg);
+    CHECK(image.IntrinsicSize() == Size{8.0F, 4.0F});
+    CHECK(std::ranges::equal(image.EncodedBytes(), jpeg));
+  }
+  SECTION("Malformed endings are rejected by the compiler and runtime") {
+    SECTION("Incomplete end marker") {
+      jpeg.insert(jpeg.end(), {std::byte{0xFF}, std::byte{' '}});
+    }
+    SECTION("Non-whitespace suffix") {
+      jpeg.insert(jpeg.end(), {std::byte{0xFF}, std::byte{0xD9}, std::byte{0}, std::byte{' '}});
+    }
+    Write(path, jpeg);
+    REQUIRE_THROWS_WITH(
+        resource_compiler::Compile({root, output, "test_app"}),
+        Catch::Matchers::ContainsSubstring("images/people/avatar.jpg: image resource must be a supported PNG or JPEG")
+    );
+    REQUIRE_THROWS_AS(ImageAsset::CopyEncoded(jpeg), std::invalid_argument);
+  }
 }
 
 TEST_CASE("GeneratedPackagesRoundTripThroughRuntimeResolution") {

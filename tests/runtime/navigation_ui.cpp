@@ -468,6 +468,71 @@ TEST_CASE("NavigationSelectionControlsEmitTypedChanges") {
   REQUIRE(navigation_selection->Get() == 1);
 }
 
+TEST_CASE("NavigationBar label modes preserve item geometry, semantics and input") {
+  ResetNavigationUiState();
+  static bool material;
+  material = GENERATE(false, true);
+  CAPTURE(material);
+  static State<NavigationBarLabelMode> mode;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    mode = UseState(NavigationBarLabelMode::SelectedOnly);
+    auto theme = material ? MaterialThemeDefinition() : HuxerThemeDefinition();
+    auto style = ThemeDefinitionValue<NavigationBarStyle>(theme);
+    style.label_mode = mode;
+    theme.Set(style);
+    return Theme {theme, NavigationBarApp()};
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {360.0F, 120.0F}});
+  const auto& initial = runtime.BuildFrame();
+  CHECK(ContainsText(initial, "Home"));
+  CHECK_FALSE(ContainsText(initial, "Search"));
+  CHECK_FALSE(ContainsText(initial, "Disabled"));
+  REQUIRE(navigation_selection);
+  *navigation_selection = 1;
+  const auto& changed = runtime.BuildFrame();
+  CHECK_FALSE(ContainsText(changed, "Home"));
+  CHECK(ContainsText(changed, "Search"));
+  const auto before = runtime.LastCommit().semantic_frame;
+  REQUIRE(before);
+  const auto* previous = FindSemanticNode(*before, "Home");
+  REQUIRE(previous);
+
+  mode = NavigationBarLabelMode::None;
+  const auto& icons = runtime.BuildFrame();
+  CHECK_FALSE(ContainsText(icons, "Home"));
+  CHECK_FALSE(ContainsText(icons, "Search"));
+  CHECK_FALSE(ContainsText(icons, "Disabled"));
+  const auto frame = runtime.LastCommit().semantic_frame;
+  REQUIRE(frame);
+  const auto* home = FindSemanticNode(*frame, SemanticRole::Button, "Home");
+  const auto* search = FindSemanticNode(*frame, SemanticRole::Button, "Search");
+  const auto* disabled = FindSemanticNode(*frame, SemanticRole::Button, "Disabled");
+  REQUIRE(home);
+  REQUIRE(search);
+  REQUIRE(disabled);
+  CHECK(home->id == previous->id);
+  CHECK(home->bounds == previous->bounds);
+  CHECK(home->selected == false);
+  CHECK(search->selected == true);
+  CHECK_FALSE(disabled->enabled);
+  const auto* icon = FindMountedKind(*runtime.RootNode(), detail::NodeKind::Image);
+  REQUIRE(icon);
+  const auto center = [](Rect rect) { return Point{rect.x + rect.width * 0.5F, rect.y + rect.height * 0.5F}; };
+  CHECK(center(icon->PresentationBounds()) == center(home->bounds));
+  ClickAt(runtime, center(home->bounds));
+  REQUIRE(navigation_selection->Get() == 0);
+  runtime.BuildFrame();
+  REQUIRE(runtime.HandleKeyEvent({KeyEventType::Down, Key::ArrowLeft}));
+  CHECK(navigation_selection->Get() == 1);
+
+  mode = NavigationBarLabelMode::All;
+  const auto& all = runtime.BuildFrame();
+  CHECK(ContainsText(all, "Home"));
+  CHECK(ContainsText(all, "Search"));
+  CHECK(ContainsText(all, "Disabled"));
+}
+
 TEST_CASE("Programmatic navigation selection respects reduced motion", "[reduced-motion]") {
   const bool pane = GENERATE(false, true);
   CAPTURE(pane);
@@ -993,6 +1058,7 @@ TEST_CASE("NavigationUiValidatesRequiredConfiguration") {
   REQUIRE_THROWS_AS(huxerui::NavigationBar(std::vector<huxerui::NavigationItem>{}, 0), std::invalid_argument);
   REQUIRE_THROWS_AS(huxerui::NavigationBar({huxerui::NavigationItem("Home")}, 1), std::invalid_argument);
   REQUIRE_THROWS_AS(huxerui::NavigationBar({huxerui::NavigationItem("Home")}, 0), std::invalid_argument);
+  REQUIRE_THROWS_AS(NavigationBar({NavigationItem(NavigationTestIcon(), "  ")}, 0), std::invalid_argument);
   REQUIRE_THROWS_AS(huxerui::DrawerLayout(View{}), std::invalid_argument);
   REQUIRE_THROWS_AS(huxerui::DrawerLayout(View{}, huxerui::StartDrawer(Text("Start"))), std::invalid_argument);
   REQUIRE_NOTHROW(huxerui::DrawerLayout(Text("Content"), huxerui::StartDrawer{}, huxerui::EndDrawer{}));
@@ -1016,6 +1082,8 @@ TEST_CASE("BuiltInThemesProvideNavigationSelectionAndDrawerStyles") {
   REQUIRE(huxer_top_bar.surface.backdrop.has_value());
   REQUIRE(material_top_bar.surface.background == MaterialLightThemeSpec().colors.surface);
   REQUIRE(huxer_bar.height < material_bar.height);
+  REQUIRE(huxer_bar.label_mode == NavigationBarLabelMode::All);
+  REQUIRE(material_bar.label_mode == NavigationBarLabelMode::All);
   REQUIRE(
       huxer_bar.minimum_item_width >=
       huxer_bar.indicator_size.width + huxer_bar.item_padding.left + huxer_bar.item_padding.right

@@ -306,6 +306,7 @@ export namespace huxerui {
     using huxerui::MultiTapEvents;
     using huxerui::MultiTapGesture;
     using huxerui::NavigationBar;
+    using huxerui::NavigationBarLabelMode;
     using huxerui::NavigationBarStyle;
     using huxerui::NavigationController;
     using huxerui::NavigationEvents;

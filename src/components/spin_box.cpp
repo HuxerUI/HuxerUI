@@ -132,7 +132,7 @@ std::string FormatSpinBoxValue(double value, const SpinBoxConfiguration& config)
     const int written = std::snprintf(buffer, sizeof(buffer), "%.*f", static_cast<int>(*config.decimals), value);
     if (written > 0) {
       std::string result(buffer, static_cast<std::size_t>(written));
-      if (result == "-0" || result.starts_with("-0.") && value == 0.0) {
+      if (result == "-0" || (result.starts_with("-0.") && value == 0.0)) {
         result.erase(result.begin());
       }
       return result;

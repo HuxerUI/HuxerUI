@@ -23,6 +23,8 @@ return Row {
 
 Leave `Container.margin` on the parent or an outer layout. Keep separate nodes when the gesture region extends beyond the clipped decoration, or when inner and outer boxes use different constraints.
 
+Map `FilledButton` to `Button(label)`, `FilledButton.tonal` to `.Variant(ButtonVariant::Tonal)`, `OutlinedButton` to `.Variant(ButtonVariant::Outlined)` and `TextButton` to `.Variant(ButtonVariant::Text)`. For disabled actions, use `.With(Enabled{false})` so the theme supplies the disabled appearance.
+
 ## Flex, scrolling, and pages
 
 | Flutter | HuxerUI |
@@ -47,6 +49,6 @@ Leave `Container.margin` on the parent or an outer layout. Keep separate nodes w
 
 ## Stateful widgets and stores
 
-Map `initState` and `dispose` to `Lifecycle(setup)` with a cleanup callback. Include the inputs that should recreate a subscription as dependencies. Model `ScrollController` with `UseScrollController()`, focus requests with a bound `UseViewHandle()`, `MouseRegion` hover transitions with `ViewEvents::Hover` (`HoverEvent`), and `Focus(onFocusChange)` with `ViewEvents::FocusChanged` (`bool`). When styling outlined or text `Button`s via `.With(Background(Color::Transparent()), ...)`, override `ButtonStyle::disabled` in a local `Theme` if disabled buttons should remain unfilled rather than inheriting `MaterialTheme`'s filled disabled pill.
+Map `initState` and `dispose` to `Lifecycle(setup)` with a cleanup callback. Include the inputs that should recreate a subscription as dependencies. Model `ScrollController` with `UseScrollController()`, focus requests with a bound `UseViewHandle()`, `MouseRegion` hover transitions with `ViewEvents::Hover` (`HoverEvent`), and `Focus(onFocusChange)` with `ViewEvents::FocusChanged` (`bool`).
 
 Keep Riverpod or Bloc ownership boundaries. A store shared across windows can be installed with `ApplicationContext::Provide` and read through `UseService<T>()` (value-initializing every `State<T>` member as `State<T> field{T{}};` so it allocates a cell). A subtree provider can carry a shared model via `ProvideEnvironment`. Preserve loading, error, and data transitions and match the task lifetime to the owner.

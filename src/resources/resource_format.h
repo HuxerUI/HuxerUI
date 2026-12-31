@@ -26,6 +26,19 @@ enum class EntryKind : std::uint8_t {
   String = 3,
 };
 
+inline bool HasJpegEndMarker(std::span<const std::byte> scan) noexcept {
+  // Some exporters pad the file after EOI. Ignore only ASCII whitespace and keep the original payload intact.
+  std::size_t end = scan.size();
+  while (end > 0) {
+    const auto value = std::to_integer<unsigned char>(scan[end - 1]);
+    if (value != ' ' && (value < '\t' || value > '\r')) {
+      break;
+    }
+    --end;
+  }
+  return end >= 2 && scan[end - 2] == std::byte{0xFF} && scan[end - 1] == std::byte{0xD9};
+}
+
 inline std::uint64_t ContentHash(std::span<const std::byte> bytes) noexcept {
   std::uint64_t hash = 14695981039346656037ULL;
   for (std::byte byte : bytes) {

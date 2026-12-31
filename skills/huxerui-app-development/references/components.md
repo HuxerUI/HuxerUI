@@ -20,7 +20,7 @@ Constructors accepting `State<T>` only read the current value; bind `.OnChanged(
 
 | Component | Controlled value & events |
 | --- | --- |
-| `Button(label)` / `Button(icon, label)` | One `.OnClick(...)` action. Disable with `.With(Enabled{false})`. A leading icon requires a non-empty label. `ButtonStyle::icon_size` and `icon_spacing` control its size and gap. |
+| `Button(label)` / `Button(icon, label)` | One `.OnClick(...)` action. Disable with `.With(Enabled{false})`. A leading icon requires a non-empty label. The active style controls `icon_size` and `icon_spacing`. |
 | `IconButton(icon, semantic_label)` | Non-empty accessible label required; `.OnClick(...)`. |
 | `Chip(label[, selected])` | Optional controlled selection; `.OnChanged(bool)`; icon overloads available. |
 | `Checkbox([label,] checked)` | `.Indeterminate(mixed)` shows a dash and exposes `Mixed`. Activation still proposes `!checked` through `.OnChanged(bool)`. Derive both flags from the selection. |
@@ -39,6 +39,8 @@ Constructors accepting `State<T>` only read the current value; bind `.OnChanged(
 | `TimePicker(value)` | Controlled `std::chrono::minutes` in `[0, 1440)`; `.OnChanged`. |
 | `TextField(TextEditingValue)` | Controlled complete `TextEditingValue`; `.OnChanged`, `.OnSubmitted`. |
 | `ProgressCircle` / `ProgressBar` | Default ctor = indeterminate; `float` ctor = determinate. |
+
+Both button constructors default to `ButtonVariant::Filled`. Use `Button("Cancel").Variant(ButtonVariant::Outlined)` for a secondary action. The last `.Variant(...)` selects the [base style](theme-animation-presentation.md#typed-component-styles) before local modifiers, even if `.With(...)` comes first. Both built-in themes keep `Outlined` and `Text` buttons unfilled when disabled.
 
 ## Select
 
