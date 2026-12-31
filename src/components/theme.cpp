@@ -21,6 +21,94 @@ AnimationSpec ThemeTiming(const MotionScheme& motion, AnimationSpec animation) {
   return animation;
 }
 
+constexpr float compact_button_height = 30.0F;
+constexpr float compact_icon_spacing = 6.0F;
+constexpr float compact_field_height = 32.0F;
+constexpr EdgeInsets compact_field_padding = EdgeInsets::Symmetric(10.0F, 4.0F);
+constexpr float compact_item_height = 28.0F;
+constexpr EdgeInsets compact_item_padding = EdgeInsets::Symmetric(8.0F, 4.0F);
+constexpr float compact_toggle_size = 24.0F;
+
+template <ButtonVariant Variant> void ApplyCompactSize(ButtonStyleFor<Variant>& style) {
+  style.padding = EdgeInsets::Symmetric(Variant == ButtonVariant::Text ? 8.0F : 12.0F, 4.0F);
+  style.minimum_height = compact_button_height;
+  style.icon_size = 16.0F;
+  style.icon_spacing = compact_icon_spacing;
+}
+
+void ApplyCompactSize(IconButtonStyle& style) {
+  style.icon_size = 18.0F;
+  style.minimum_interactive_size = 28.0F;
+  style.state_layer_size = 26.0F;
+}
+
+void ApplyCompactSize(ChipStyle& style) {
+  style.padding = EdgeInsets::Symmetric(10.0F, 3.0F);
+  style.icon_size = 16.0F;
+  style.icon_spacing = compact_icon_spacing;
+  style.minimum_height = 26.0F;
+}
+
+void ApplyCompactSize(SegmentedButtonStyle& style) {
+  style.padding = EdgeInsets::Symmetric(8.0F, 3.0F);
+  style.icon_size = 16.0F;
+  style.icon_spacing = compact_icon_spacing;
+  style.minimum_segment_width = 36.0F;
+  // The track adds its own padding outside the segments.
+  style.minimum_height = compact_button_height - style.track_padding.Vertical();
+}
+
+void ApplyCompactSize(TabsStyle& style) {
+  style.item_padding = EdgeInsets::Symmetric(10.0F, 4.0F);
+  style.icon_size = 18.0F;
+  style.icon_spacing = compact_icon_spacing;
+  style.minimum_item_width = 48.0F;
+  style.minimum_height = 32.0F;
+}
+
+void ApplyCompactSize(SelectStyle& style) {
+  style.trigger_padding = compact_field_padding;
+  style.item_padding = compact_item_padding;
+  style.minimum_width = 104.0F;
+  style.minimum_height = compact_field_height;
+  style.minimum_item_height = compact_item_height;
+  style.indicator_size = 16.0F;
+}
+
+void ApplyCompactSize(TextFieldStyle& style) {
+  style.standard.minimum_height = compact_field_height;
+  style.filled.minimum_height = compact_field_height;
+  style.outlined.minimum_height = compact_field_height;
+  style.padding = compact_field_padding;
+  style.leading_icon_size = 18.0F;
+  style.trailing_icon_size = 18.0F;
+  style.icon_spacing = compact_icon_spacing;
+}
+
+void ApplyCompactSize(ComboBoxStyle& style) {
+  style.item_padding = compact_item_padding;
+  style.minimum_item_height = compact_item_height;
+}
+
+void ApplyCompactToggleSize(auto& style) {
+  style.minimum_interactive_size = compact_toggle_size;
+  style.state_layer_size = compact_toggle_size;
+}
+
+void ApplyCompactSize(SpinBoxStyle& style) {
+  style.minimum_height = compact_field_height;
+  style.padding = compact_field_padding;
+  style.button_width = 24.0F;
+  style.split_button_width = 28.0F;
+  style.icon_size = 10.0F;
+}
+
+void ApplyCompactSize(MenuStyle& style) {
+  style.item_padding = compact_item_padding;
+  style.icon_size = 16.0F;
+  style.minimum_item_height = compact_item_height;
+}
+
 constexpr float huxer_item_radius = 8.0F;
 constexpr float huxer_popup_item_height = 38.0F;
 
@@ -173,13 +261,16 @@ template <ButtonVariant Variant> ButtonStyleFor<Variant> HuxerButtonStyle(const 
     }
     style.indication = HuxerIndication(style.label_style.foreground, theme);
   }
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
   return style;
 }
 
 IconButtonStyle HuxerIconButtonStyle(const ThemeSpec& theme) {
   Color disabled = theme.colors.on_surface;
   disabled.alpha *= theme.interactions.disabled_opacity;
-  return {
+  IconButtonStyle style{
       .normal = {
           .foreground = theme.colors.on_surface_variant,
           .corner_radii = CornerRadii{19.0F},
@@ -190,6 +281,10 @@ IconButtonStyle HuxerIconButtonStyle(const ThemeSpec& theme) {
       .state_layer_size = 36.0F,
       .indication = HuxerIndication(theme.colors.on_surface, theme, 0.06F, 0.11F),
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 ChipStyle HuxerChipStyle(const ThemeSpec& theme, const HuxerTokens& c) {
@@ -199,7 +294,7 @@ ChipStyle HuxerChipStyle(const ThemeSpec& theme, const HuxerTokens& c) {
   disabled_sel_bg.alpha *= 0.09F;
   Color disabled_text = theme.colors.on_surface;
   disabled_text.alpha *= theme.interactions.disabled_opacity;
-  return {
+  ChipStyle style{
       .normal = {
           .background = c.soft,
           .corner_radii = CornerRadii{theme.shapes.full},
@@ -224,10 +319,14 @@ ChipStyle HuxerChipStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       .indication = HuxerIndication(theme.colors.on_surface, theme, 0.05F, 0.10F),
       .selected_indication = HuxerIndication(theme.colors.primary, theme, 0.07F, 0.13F),
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 SegmentedButtonStyle HuxerSegmentedButtonStyle(const ThemeSpec& theme, const HuxerTokens& c) {
-  return {
+  SegmentedButtonStyle style{
       .track_background = c.soft,
       .track_border = std::nullopt,
       .corner_radii = CornerRadii{theme.shapes.full},
@@ -254,12 +353,17 @@ SegmentedButtonStyle HuxerSegmentedButtonStyle(const ThemeSpec& theme, const Hux
       .selected_indication = HuxerIndication(theme.colors.on_surface, theme, 0.025F, 0.05F),
       .selection_animation = ThemeTiming(theme.motion, theme.motion.responsive),
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    style.track_padding = EdgeInsets::All(2.0F);
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 TabsStyle HuxerTabsStyle(const ThemeSpec& theme, const HuxerTokens& c) {
   Color disabled = theme.colors.on_surface;
   disabled.alpha *= theme.interactions.disabled_opacity;
-  return {
+  TabsStyle style{
       .background = Color::Transparent(),
       .container_border = std::nullopt,
       .container_corner_radii = {},
@@ -289,12 +393,16 @@ TabsStyle HuxerTabsStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       .indication = HuxerIndication(theme.colors.on_surface, theme, 0.04F, 0.08F),
       .indicator_motion = ThemeTiming(theme.motion, theme.motion.responsive),
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 TreeViewStyle HuxerTreeViewStyle(const ThemeSpec& theme, const HuxerTokens& c) {
   Color disabled = theme.colors.on_surface;
   disabled.alpha *= theme.interactions.disabled_opacity;
-  return {
+  TreeViewStyle style{
       .background = Color::Transparent(),
       .foreground = theme.colors.on_surface,
       .disabled_foreground = disabled,
@@ -318,6 +426,12 @@ TreeViewStyle HuxerTreeViewStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       },
       .indication = HuxerItemIndication(theme),
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    style.item_extent = compact_item_height;
+    style.indentation = 16.0F;
+    style.item_padding = 8.0F;
+  }
+  return style;
 }
 
 FocusRing HuxerFieldFocusRing(const ThemeSpec& theme) {
@@ -325,7 +439,7 @@ FocusRing HuxerFieldFocusRing(const ThemeSpec& theme) {
 }
 
 SelectStyle HuxerSelectStyle(const ThemeSpec& theme, const HuxerTokens& c) {
-  return {
+  SelectStyle style{
       .background = theme.colors.surface,
       .foreground = theme.colors.on_surface,
       .border = Border{c.line_strong, 1.0F},
@@ -361,6 +475,10 @@ SelectStyle HuxerSelectStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       .indication = std::nullopt,
       .item_indication = HuxerItemIndication(theme),
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 DatePickerStyle HuxerDatePickerStyle(const ThemeSpec& theme, const HuxerTokens& c) {
@@ -482,7 +600,7 @@ TextFieldStyle HuxerTextFieldStyle(const ThemeSpec& theme, const HuxerTokens& c)
   Color disabled_container = c.soft;
   Color placeholder = theme.colors.on_surface_variant;
   placeholder.alpha *= 0.72F;
-  return {
+  TextFieldStyle style{
       .variant = TextFieldVariant::Outlined,
       .label_placement = TextFieldLabelPlacement::Above,
       .standard = {
@@ -569,10 +687,15 @@ TextFieldStyle HuxerTextFieldStyle(const ThemeSpec& theme, const HuxerTokens& c)
       },
       .validation_spacing = 4.0F,
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+    style.label_spacing = 4.0F;
+  }
+  return style;
 }
 
 ComboBoxStyle HuxerComboBoxStyle(const ThemeSpec& theme, const HuxerTokens& c) {
-  return {
+  ComboBoxStyle style{
       .popup_surface = {
           .background = c.floating_background,
           .border = Border{c.line_strong, 1.0F},
@@ -589,6 +712,10 @@ ComboBoxStyle HuxerComboBoxStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       .item_corner_radii = CornerRadii{huxer_item_radius},
       .item_indication = HuxerItemIndication(theme),
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 CheckboxStyle HuxerCheckboxStyle(const ThemeSpec& theme) {
@@ -597,7 +724,7 @@ CheckboxStyle HuxerCheckboxStyle(const ThemeSpec& theme) {
   Color unchecked_border = theme.brightness == ThemeBrightness::Dark
       ? Color::Rgb(255, 255, 255, 0.28F)
       : Color::Rgb(17, 24, 39, 0.24F);
-  return {
+  CheckboxStyle style{
       .size = 20.0F,
       .minimum_interactive_size = 36.0F,
       .state_layer_size = 34.0F,
@@ -609,6 +736,10 @@ CheckboxStyle HuxerCheckboxStyle(const ThemeSpec& theme) {
       .disabled_unchecked_border = Border{disabled, 1.5F},
       .corner_radii = CornerRadii{6.5F},
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactToggleSize(style);
+  }
+  return style;
 }
 
 RadioButtonStyle HuxerRadioButtonStyle(const ThemeSpec& theme) {
@@ -617,7 +748,7 @@ RadioButtonStyle HuxerRadioButtonStyle(const ThemeSpec& theme) {
   Color unselected = theme.brightness == ThemeBrightness::Dark
       ? Color::Rgb(255, 255, 255, 0.28F)
       : Color::Rgb(17, 24, 39, 0.24F);
-  return {
+  RadioButtonStyle style{
       .size = 20.0F,
       .minimum_interactive_size = 36.0F,
       .state_layer_size = 34.0F,
@@ -629,6 +760,10 @@ RadioButtonStyle HuxerRadioButtonStyle(const ThemeSpec& theme) {
       .dot_radius = 5.0F,
       .animation_duration = theme.motion.reduced_motion ? 0.0 : theme.motion.fast,
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactToggleSize(style);
+  }
+  return style;
 }
 
 SwitchStyle HuxerSwitchStyle(const ThemeSpec& theme) {
@@ -639,7 +774,7 @@ SwitchStyle HuxerSwitchStyle(const ThemeSpec& theme) {
   Color off_track = theme.brightness == ThemeBrightness::Dark
       ? Color::Rgb(255, 255, 255, 0.16F)
       : Color::Rgb(15, 32, 68, 0.14F);
-  return {
+  SwitchStyle style{
       .width = 44.0F,
       .height = 24.0F,
       .minimum_interactive_height = 36.0F,
@@ -665,6 +800,16 @@ SwitchStyle HuxerSwitchStyle(const ThemeSpec& theme) {
       .disabled_checked_thumb = theme.colors.surface,
       .motion = ThemeTiming(theme.motion, theme.motion.responsive),
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    style.width = 36.0F;
+    style.height = 20.0F;
+    style.minimum_interactive_height = compact_toggle_size;
+    style.state_layer_size = compact_toggle_size;
+    style.corner_radius = 10.0F;
+    style.unchecked_thumb_radius = 7.0F;
+    style.checked_thumb_radius = 7.0F;
+  }
+  return style;
 }
 
 ProgressCircleStyle HuxerProgressCircleStyle(const ThemeSpec& theme, const HuxerTokens& c) {
@@ -763,7 +908,7 @@ SliderStyle HuxerSliderStyle(const ThemeSpec& theme, const HuxerTokens& c) {
 SpinBoxStyle HuxerSpinBoxStyle(const ThemeSpec& theme, const HuxerTokens& c) {
   Color disabled = theme.colors.on_surface;
   disabled.alpha *= theme.interactions.disabled_opacity;
-  return {
+  SpinBoxStyle style{
       .variant = TextFieldVariant::Outlined,
       .button_placement = SpinBoxButtonPlacement::Compact,
       .minimum_height = 40.0F,
@@ -784,6 +929,10 @@ SpinBoxStyle HuxerSpinBoxStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       .repeat_delay = 0.4,
       .repeat_interval = 0.075,
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 BreadcrumbStyle HuxerBreadcrumbStyle(const ThemeSpec& theme, const HuxerTokens& c) {
@@ -1025,7 +1174,7 @@ std::optional<PresentationMotion> HuxerPopupMotion(const ThemeSpec& theme) {
 }
 
 MenuStyle HuxerMenuStyle(const ThemeSpec& theme, const HuxerTokens& c) {
-  return {
+  MenuStyle style{
       .surface = {
           .background = c.floating_background,
           .border = Border{c.line_strong, 1.0F},
@@ -1051,6 +1200,10 @@ MenuStyle HuxerMenuStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       .minimum_item_height = huxer_popup_item_height,
       .motion = HuxerPopupMotion(theme),
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 NavigationStyle HuxerNavigationStyle(const ThemeSpec& theme) {
@@ -1273,13 +1426,16 @@ template <ButtonVariant Variant> ButtonStyleFor<Variant> MaterialButtonStyle(con
     style.disabled.border = Border{disabled_background};
   }
   style.indication = MaterialIndication(style.label_style.foreground, theme);
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
   return style;
 }
 
 IconButtonStyle MaterialIconButtonStyle(const ThemeSpec& theme) {
   Color disabled_foreground = theme.colors.on_surface;
   disabled_foreground.alpha *= 0.38F;
-  return {
+  IconButtonStyle style{
       .normal = {
           .foreground = theme.colors.on_surface_variant,
           .corner_radii = CornerRadii{24.0F},
@@ -1290,6 +1446,10 @@ IconButtonStyle MaterialIconButtonStyle(const ThemeSpec& theme) {
       .state_layer_size = 40.0F,
       .indication = MaterialIndication(theme.colors.on_surface_variant, theme),
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 ChipStyle MaterialChipStyle(const ThemeSpec& theme) {
@@ -1299,7 +1459,7 @@ ChipStyle MaterialChipStyle(const ThemeSpec& theme) {
   disabled_content.alpha *= 0.38F;
   Color disabled_border = theme.colors.on_surface;
   disabled_border.alpha *= 0.12F;
-  return {
+  ChipStyle style{
       .normal = {
           .background = Color::Transparent(),
           .border = Border{theme.colors.outline, 1.0F},
@@ -1328,10 +1488,14 @@ ChipStyle MaterialChipStyle(const ThemeSpec& theme) {
       .indication = MaterialIndication(theme.colors.on_surface_variant, theme),
       .selected_indication = MaterialIndication(theme.colors.on_secondary_container, theme),
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 SegmentedButtonStyle MaterialSegmentedButtonStyle(const ThemeSpec& theme) {
-  return {
+  SegmentedButtonStyle style{
       .corner_radii = CornerRadii{20.0F},
       .background = Color::Transparent(),
       .selected_background = theme.colors.secondary_container,
@@ -1348,6 +1512,10 @@ SegmentedButtonStyle MaterialSegmentedButtonStyle(const ThemeSpec& theme) {
       .indication = MaterialIndication(theme.colors.on_surface, theme),
       .selected_indication = MaterialIndication(theme.colors.on_secondary_container, theme),
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 TabsStyle MaterialTabsStyle(const ThemeSpec& theme) {
@@ -1355,7 +1523,7 @@ TabsStyle MaterialTabsStyle(const ThemeSpec& theme) {
   disabled_label.alpha *= 0.38F;
   Color divider_color = theme.colors.outline;
   divider_color.alpha *= 0.4F;
-  return {
+  TabsStyle style{
       .background = theme.colors.surface,
       .label_style =
           TextStyle{
@@ -1380,6 +1548,10 @@ TabsStyle MaterialTabsStyle(const ThemeSpec& theme) {
       .indication = MaterialIndication(theme.colors.primary, theme),
       .indicator_motion = TweenSpec{.duration = theme.motion.reduced_motion ? 0.0 : theme.motion.normal},
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 SelectStyle MaterialSelectStyle(const ThemeSpec& theme) {
@@ -1387,7 +1559,7 @@ SelectStyle MaterialSelectStyle(const ThemeSpec& theme) {
   active_item_background.alpha *= 0.08F;
   Color selected_item_background = theme.colors.primary;
   selected_item_background.alpha *= 0.12F;
-  return {
+  SelectStyle style{
       .background = theme.colors.surface_container_highest,
       .foreground = theme.colors.on_surface,
       .border = Border{theme.colors.outline, 1.0F},
@@ -1416,6 +1588,10 @@ SelectStyle MaterialSelectStyle(const ThemeSpec& theme) {
       .indication = MaterialIndication(theme.colors.on_surface, theme),
       .item_indication = MaterialIndication(theme.colors.on_surface, theme),
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 DatePickerStyle MaterialDatePickerStyle(const ThemeSpec& theme) {
@@ -1529,7 +1705,7 @@ TextFieldStyle MaterialTextFieldStyle(const ThemeSpec& theme) {
   disabled_outline.alpha *= 0.12F;
   Color disabled_container = theme.colors.on_surface;
   disabled_container.alpha *= 0.04F;
-  return {
+  TextFieldStyle style{
       .variant = TextFieldVariant::Filled,
       .label_placement = TextFieldLabelPlacement::Floating,
       .standard =
@@ -1613,12 +1789,17 @@ TextFieldStyle MaterialTextFieldStyle(const ThemeSpec& theme) {
           TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_small), theme.colors.error},
       .validation_spacing = theme.spacing.extra_small,
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+    style.label_spacing = 2.0F;
+  }
+  return style;
 }
 
 ComboBoxStyle MaterialComboBoxStyle(const ThemeSpec& theme) {
   Color active_item_background = theme.colors.primary;
   active_item_background.alpha *= 0.08F;
-  return {
+  ComboBoxStyle style{
       .popup_surface = {
           .background = theme.colors.surface_container,
           .corner_radii = CornerRadii{theme.shapes.small},
@@ -1632,12 +1813,16 @@ ComboBoxStyle MaterialComboBoxStyle(const ThemeSpec& theme) {
       .maximum_popup_height = 320.0F,
       .item_indication = MaterialIndication(theme.colors.on_surface, theme),
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 CheckboxStyle MaterialCheckboxStyle(const ThemeSpec& theme) {
   Color disabled = theme.colors.on_surface;
   disabled.alpha *= 0.38F;
-  return {
+  CheckboxStyle style{
       .size = 18.0F,
       .minimum_interactive_size = 48.0F,
       .state_layer_size = 40.0F,
@@ -1649,12 +1834,16 @@ CheckboxStyle MaterialCheckboxStyle(const ThemeSpec& theme) {
       .disabled_unchecked_border = Border{disabled, 2.0F},
       .corner_radii = CornerRadii{2.0F},
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactToggleSize(style);
+  }
+  return style;
 }
 
 RadioButtonStyle MaterialRadioButtonStyle(const ThemeSpec& theme) {
   Color disabled = theme.colors.on_surface;
   disabled.alpha *= 0.38F;
-  return {
+  RadioButtonStyle style{
       .size = 20.0F,
       .minimum_interactive_size = 48.0F,
       .state_layer_size = 40.0F,
@@ -1666,6 +1855,10 @@ RadioButtonStyle MaterialRadioButtonStyle(const ThemeSpec& theme) {
       .dot_radius = 5.0F,
       .animation_duration = theme.motion.reduced_motion ? 0.0 : theme.motion.fast,
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactToggleSize(style);
+  }
+  return style;
 }
 
 SwitchStyle MaterialSwitchStyle(const ThemeSpec& theme) {
@@ -1673,7 +1866,7 @@ SwitchStyle MaterialSwitchStyle(const ThemeSpec& theme) {
   disabled_track.alpha *= 0.12F;
   Color disabled_thumb = theme.colors.on_surface;
   disabled_thumb.alpha *= 0.38F;
-  return {
+  SwitchStyle style{
       .width = 52.0F,
       .height = 32.0F,
       .minimum_interactive_height = 48.0F,
@@ -1696,6 +1889,16 @@ SwitchStyle MaterialSwitchStyle(const ThemeSpec& theme) {
       .disabled_checked_thumb = theme.colors.surface,
       .motion = TweenSpec{.duration = theme.motion.reduced_motion ? 0.0 : theme.motion.normal},
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    style.width = 40.0F;
+    style.height = 24.0F;
+    style.minimum_interactive_height = 28.0F;
+    style.state_layer_size = 28.0F;
+    style.corner_radius = 12.0F;
+    style.unchecked_thumb_radius = 6.0F;
+    style.checked_thumb_radius = 9.0F;
+  }
+  return style;
 }
 
 ProgressCircleStyle MaterialProgressCircleStyle(const ThemeSpec& theme) {
@@ -1792,7 +1995,7 @@ SpinBoxStyle MaterialSpinBoxStyle(const ThemeSpec& theme) {
   press_bg.alpha *= 0.12F;
   Color divider = theme.colors.outline;
   divider.alpha *= 0.4F;
-  return {
+  SpinBoxStyle style{
       .variant = TextFieldVariant::Filled,
       .button_placement = SpinBoxButtonPlacement::Compact,
       .minimum_height = 44.0F,
@@ -1813,6 +2016,10 @@ SpinBoxStyle MaterialSpinBoxStyle(const ThemeSpec& theme) {
       .repeat_delay = 0.4,
       .repeat_interval = 0.075,
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 BreadcrumbStyle MaterialBreadcrumbStyle(const ThemeSpec& theme) {
@@ -2012,11 +2219,12 @@ PopupStyle MaterialPopupStyle(const ThemeSpec& theme) {
 }
 
 MenuStyle MaterialMenuStyle(const ThemeSpec& theme) {
+  const float horizontal_padding = theme.spacing.small + theme.spacing.extra_small;
   Color separator = theme.colors.on_surface;
   separator.alpha *= 0.12F;
   Color shortcut_foreground = theme.colors.on_surface_variant;
   shortcut_foreground.alpha *= 0.68F;
-  return {
+  MenuStyle style{
       .surface = {
           .background = theme.colors.surface_container,
           .corner_radii = CornerRadii{theme.shapes.extra_small},
@@ -2031,7 +2239,7 @@ MenuStyle MaterialMenuStyle(const ThemeSpec& theme) {
       .separator_thickness = 1.0F,
       .separator_padding = {},
       .content_padding = {},
-      .item_padding = EdgeInsets::Symmetric(theme.spacing.small + theme.spacing.extra_small, theme.spacing.small),
+      .item_padding = EdgeInsets::Symmetric(horizontal_padding, theme.spacing.small),
       .item_content_spacing = theme.spacing.small,
       .shortcut_spacing = theme.spacing.large,
       .icon_size = 24.0F,
@@ -2039,6 +2247,10 @@ MenuStyle MaterialMenuStyle(const ThemeSpec& theme) {
       .minimum_item_height = 48.0F,
       .motion = MaterialPopupStyle(theme).motion,
   };
+  if (theme.control_density == ControlDensity::Compact) {
+    ApplyCompactSize(style);
+  }
+  return style;
 }
 
 NavigationStyle MaterialNavigationStyle(const ThemeSpec& theme) {

@@ -634,7 +634,8 @@ public:
         std::max({text_size.width, inline_label.width, floating_label_size.width, placeholder_size.width}) +
         IconContentWidth();
     const float content_width = std::max({editor_content_width, label_size.width, validation_size.width});
-    const float full_editor_height = std::max({text_size.height, inline_label.height, placeholder_size.height});
+    const float input_height = std::max(text_size.height, placeholder_size.height);
+    const float full_editor_height = std::max(input_height, inline_label.height);
     if (node.scroll_state) {
       node.scroll_state->content_width = configuration_.multiline ? text_size.width : SingleLineContentWidth();
       node.scroll_state->content_height = full_editor_height + ValidationAreaHeight();
@@ -646,9 +647,19 @@ public:
       if (max_lines_.has_value()) {
         editor_height = std::min(editor_height, line_height * static_cast<float>(*max_lines_));
       }
-      if (HasTextFieldIndicator(variant_) && floating_label_layout_) {
-        editor_height += floating_label_size.height + std::max(0.0F, style_.label_spacing);
+    }
+    // Reserve the floated position even while the label is resting, so focus never resizes the field.
+    const float label_inset = FloatingLabelTopInset();
+    if (HasTextFieldIndicator(variant_) && floating_label_layout_) {
+      const float gap = std::max(0.0F, style_.label_spacing);
+      if (configuration_.multiline) {
+        editor_height += floating_label_size.height + gap;
+      } else {
+        const float stack_height = floating_label_size.height + gap + input_height;
+        editor_height = std::max(editor_height, stack_height + 2.0F * gap - node.resolved_padding.Vertical());
       }
+    } else if (label_inset > 0.0F) {
+      editor_height += label_inset + OutlineLabelClearance(node.resolved_padding.top, label_inset);
     }
     if (variant_ == TextFieldVariant::Plain) {
       if (leading_icon_) {
@@ -661,10 +672,8 @@ public:
         }
       }
     }
-    const float intrinsic_editor_height =
-        variant_style_.minimum_height + FloatingLabelTopInset() - node.resolved_padding.Vertical();
-    const float minimum_editor_height = std::max(0.0F, intrinsic_editor_height);
-    editor_height = std::max(editor_height, minimum_editor_height);
+    const float minimum_height = variant_style_.minimum_height + label_inset - node.resolved_padding.Vertical();
+    editor_height = std::max(editor_height, minimum_height);
     if (above) {
       editor_height += AboveLabelHeight();
     }
@@ -1577,7 +1586,7 @@ private:
   Rect EditorInnerRect(const detail::MountedNode& node) const {
     const Rect frame = EditorFrame(node);
     const EdgeInsets padding = node.resolved_padding;
-    const float top_padding = std::max(0.0F, padding.top);
+    const float top_padding = std::max(0.0F, padding.top) + OutlineLabelClearance(padding.top, FloatingLabelTopInset());
     const float bottom_padding = HasTextFieldIndicator(variant_) && floating_label_layout_
                                      ? std::max(0.0F, padding.bottom * 0.5F)
                                      : padding.bottom;
@@ -1602,6 +1611,11 @@ private:
     return variant_ == TextFieldVariant::Outlined && floating_label_layout_
                ? floating_label_layout_->Measure().height * 0.5F
                : 0.0F;
+  }
+
+  float OutlineLabelClearance(float top_padding, float inset) const {
+    // The lower half of the cutout label can extend beyond the editor's top padding.
+    return inset > 0.0F ? std::max(0.0F, inset + style_.label_spacing - top_padding) : 0.0F;
   }
 
   float IconSize(bool leading) const {

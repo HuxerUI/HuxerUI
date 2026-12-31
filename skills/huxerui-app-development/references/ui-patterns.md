@@ -4,14 +4,14 @@ Practical rules for building crisp, cohesive, theme-aware, responsive HuxerUI in
 
 ## Choosing between `HuxerTheme` and `MaterialTheme`
 
-Choose one theme family per app surface and respect its geometry and density.
+Choose the theme family and [control density](theme-animation-presentation.md#control-density) independently. Prefer standard sizing for touch input and consider compact sizing for mouse and keyboard work. `ViewportClass::Compact` describes a narrow window and does not change control density.
 
-- **`HuxerTheme` / `HuxerDarkTheme`** provide compact controls, softly rounded surfaces, subtle shadows, and glass on floating surfaces by default. Prefer `SurfaceStyle` for reusable container appearance.
+- **`HuxerTheme` / `HuxerDarkTheme`** provide softly rounded surfaces, subtle shadows, and glass on floating surfaces by default. Prefer `SurfaceStyle` for reusable container appearance.
 - **`MaterialTheme` / `MaterialDarkTheme`**: Material 3 touch-first ergonomics (48dp touch targets, 56dp `TextField`, pill `Button`, 28dp dialogs/sheets, tonal container hierarchy, ripple + built-in overlay motion). Best for mobile apps, consumer apps, settings, and cross-platform forms.
 
 ## Built-in theme metrics reference
 
-All dimensions below are in logical pixels (dp). There is no built-in `Card` or `Badge` primitive in Core—compose cards and badges with `Column`/`Row` + `Background` + `CornerRadius` + `Border`/`Shadow` + `Padding` using `UseTheme()` tokens.
+The tables below use `ControlDensity::Standard` and logical pixels (dp). There is no built-in `Card` or `Badge` primitive in Core—compose cards and badges with `Column`/`Row` + `Background` + `CornerRadius` + `Border`/`Shadow` + `Padding` using `UseTheme()` tokens.
 
 ### Core `ThemeSpec` scales
 
@@ -22,7 +22,7 @@ All dimensions below are in logical pixels (dp). There is no built-in `Card` or 
 | `shapes` | 6 / 8 / 10 / 14 / 18 / full | `extra_small` 4, `small` 8, `medium` 12, **`large` 16**, `extra_large` 28, `full` 10000 |
 | `elevation` | 2 / 12 / 24 | `low` 1, `medium` 3, `high` 6 (rendered at ×4 → 4 / 12 / 24 blur px) |
 | `motion` | 0.12s / 0.22s / 0.34s | `fast` 0.10s, `normal` 0.20s, `slow` 0.35s |
-| `interactions` | 2dp primary focus ring, disabled opacity 0.40 | `focus_ring` 3dp `secondary`, `disabled_opacity` 0.38, `RippleEffect` |
+| `interactions` | 2dp primary focus ring, disabled opacity 0.42 | `focus_ring` 3dp `secondary`, `disabled_opacity` 0.38, `RippleEffect` |
 
 ### Default component heights, hit areas, and radii
 
@@ -49,7 +49,7 @@ A fixed height below the themed minimum can clip text or padding. Let controls s
 | `TreeView` / `RefreshBox` | row 34, indent 20 / refresh container 38 | Same `TreeView`; `RefreshBox=40` |
 | `DatePicker` / `TimePicker` | cell 36 / dial 232, header 68 | `cell=40, r=28` / `dial=256, header_h=80` |
 | `Dialog` / `BottomSheet` | dialog max width 480, padding 26, radius 20 / sheet top radius 22 | `Dialog 280..560, pad=24, r=28`; `Sheet r=Top 28`, `32×4` handle |
-| `Popup` / `Menu` / `Toast` / `SnackBar` | menu item min height 36, animated surfaces | `Menu item_h=48, sep=None`; built-in `scale+fade` / `slide+fade` |
+| `Popup` / `Menu` / `Toast` / `SnackBar` | menu item min height 38, animated surfaces | `Menu item_h=48, sep=None`; built-in `scale+fade` / `slide+fade` |
 
 ## Visual hierarchy, spacing, and typography polish
 

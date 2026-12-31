@@ -42,6 +42,25 @@ return MaterialTheme {
 
 This assumes `raw/brand_regular.ttf` and `raw/brand_bold.ttf` in the resource directory. Create file/byte families once and reuse them (resource families are cached by `Resources`); explicit `TextStyle::font` and full span `Font` overrides keep their own family, while size/weight/slant overrides preserve the inherited one (see [custom fonts](components.md#custom-fonts)). `ColorScheme::primary_container`/`on_primary_container` and `tertiary_container`/`on_tertiary_container` (used by Material TimePicker's AM/PM selector) define tonal surfaces—customize each container and its foreground together to keep readable contrast.
 
+## Control density
+
+Both themes use `ControlDensity::Standard` on every platform. For a toolbar, inspector, or other workspace used with a mouse and keyboard, set `ThemeSpec::control_density` before building the theme.
+
+```cpp
+auto theme = MaterialLightThemeSpec();
+theme.control_density = ControlDensity::Compact;
+return MaterialTheme {
+  std::move(theme),
+  Inspector(),
+};
+```
+
+Use the same field with `HuxerTheme` and either dark palette. The [theme example](../../examples/theme/main.cpp) switches both previews together. Custom composables can read `UseTheme().control_density`.
+
+Compact sizing adjusts buttons, chips, segmented buttons, tabs, selection controls, text fields, selects, combo boxes, spin boxes, menu items, and tree rows. It preserves font sizes and page spacing. Labels, validation messages, and multiline input may increase the measured height. Local styles and explicit [frame constraints](layout.md#constraints) still apply.
+
+Smaller controls also have smaller hit areas. Keep standard sizing for touch-oriented panels. Window width and display scale do not select a density.
+
 ## System light and dark appearance
 
 `UseSystemThemeBrightness()` reads and observes the current window host's `ThemeBrightness` (`Light` or `Dark`, defaulting to `Light` when unavailable and respecting per-window overrides). It allocates no ordered state slot and may be called conditionally, but throws `std::logic_error` outside composition. `UseTheme().brightness` reports the inherited HuxerUI theme independently (setting `brightness` alone does not recolor a palette, and default `Theme`/`HuxerTheme`/`MaterialTheme` stay light). Combine an optional user override with the system preference:
@@ -62,7 +81,7 @@ View App() {
 
 When `theme_override` holds a value, the scope unsubscribes from system changes until reset to `std::nullopt`. Host sources are Apple effective appearance/trait collection, Android `uiMode` (with Force Dark disabled on `HuxerUIView`), Windows `UISettings`, Linux desktop portal color-scheme (read asynchronously, starting as `Light`), and Web `prefers-color-scheme`. Native title bars and embedded platform controls stay host-owned. Open presentation layers keep their captured live `Environment` and update themed surfaces on the same frame while preserving layer IDs, content state, focus, timeouts, and in-progress dismissals (retaining the last values if their provider unmounts).
 
-`TextFieldStyle::label_placement` controls the visual label except in `TextFieldVariant::Plain`, which always uses a hidden label. Huxer Design uses `TextFieldLabelPlacement::Above` with a 40-unit outlined editor. Material uses `Floating`. Choose `Hidden` to keep the accessible name while hiding the visual label. The optional `TextFieldVariantStyle::focused_shadow` is drawn only when the field is enabled, focused, and valid.
+`TextFieldStyle::label_placement` controls the visual label except in `TextFieldVariant::Plain`, which always uses a hidden label. Huxer Design uses `TextFieldLabelPlacement::Above` with an outlined editor. Material uses `Floating`. Choose `Hidden` to keep the accessible name while hiding the visual label. The optional `TextFieldVariantStyle::focused_shadow` is drawn only when the field is enabled, focused, and valid.
 
 `SelectStyle::focused_border` sets the inner outline for visible focus. `SelectStyle::focus_ring` overrides the theme's outer ring. Huxer Design gives the trigger the same outline and subtle halo as an outlined text field. An invalid trigger keeps its error color.
 

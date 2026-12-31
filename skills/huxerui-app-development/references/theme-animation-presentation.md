@@ -2,9 +2,13 @@
 
 ## Theme
 
-`ThemeSpec` groups color, typography, shape, spacing, elevation, motion, interaction (focus ring), and semantic brightness. Built-in boundaries: `HuxerTheme`, `HuxerDarkTheme`, `MaterialTheme`, `MaterialDarkTheme`. Never use `ThemeDefinition{ThemeSpec}` to construct Huxer Design or Material—it omits their component-style mappings.
+`ThemeSpec` groups color, typography, shape, spacing, elevation, motion, interaction (focus ring), semantic brightness, and control density. Built-in boundaries: `HuxerTheme`, `HuxerDarkTheme`, `MaterialTheme`, `MaterialDarkTheme`. Never use `ThemeDefinition{ThemeSpec}` to construct Huxer Design or Material—it omits their component-style mappings.
 
 Customization order: built-in theme → customize built-in `ThemeSpec` tokens → override a complete typed component style → define a new typed style for a custom app component → build a new theme system. Read tokens with `UseTheme()` and avoid hardcoding Material visuals under Huxer Design or custom themes.
+
+## Control density
+
+Both themes default to `ControlDensity::Standard`. For a dense toolbar or inspector, set `spec.control_density = ControlDensity::Compact;` before passing the light or dark `ThemeSpec` to `HuxerTheme` or `MaterialTheme`. This reduces control padding and hit areas while preserving font sizes and page spacing. Custom composables can read `UseTheme().control_density`.
 
 ## System appearance
 
@@ -39,7 +43,7 @@ Component styles are typed `Environment` values (verify fields in active SDK hea
 | System bars | `SystemBarsAppearance` | `window.h` |
 
 - Surface types: `VisualFill` (color/gradient/image fill), `Border` / `std::optional<Border>`, and `CornerRadii` (plain geometry, distinct from the `CornerRadius` modifier in [modifiers.md](modifiers.md#borders-corner-radii-and-shadows)). Use `Color` for text, icons, indicators, dividers, scrims, and tracks. Preserve `TimePickerStyle`'s distinct active-field, AM/PM, and dial selection roles.
-- `ThemeDefinition::Set(value)` replaces a complete style, including layout fields. `NavigationBarStyle::Default()` returns Huxer Design light defaults. To preserve Material or dark theme settings, copy `auto style = UseEnvironment<NavigationBarStyle>();` inside the themed subtree before making a local override. Each `SurfaceStyle` preserves unspecified fields when resolving states or applying it in `.With(...)`. Chips also support `selected` and `disabled_selected`.
+- `ThemeDefinition::Set(value)` replaces a complete style, including layout fields. The theme does not reapply density to overrides. To preserve the active theme and sizing, copy the resolved style inside the themed subtree with `auto style = UseEnvironment<ButtonStyle>();` before editing it. `ButtonStyle::Default()` returns Huxer Design light defaults at standard density. Each `SurfaceStyle` preserves unspecified fields when resolving states or applying it in `.With(...)`. Chips also support `selected` and `disabled_selected`.
 - Each `ButtonStyleFor<Variant>` has its own theme entry. `ButtonStyle` applies to filled buttons only. Use `TonalButtonStyle`, `OutlinedButtonStyle` or `TextButtonStyle` for the other variants. Read the active style with `UseEnvironment<OutlinedButtonStyle>()` before editing `normal` or `disabled`.
 - Huxer Design is the default. Use `HuxerThemeDefinition(tokens, {.glass = false})` for opaque floating surfaces. Customize `DialogStyle::surface`, `MenuStyle::surface` or `SelectStyle::popup_surface` for local changes.
   - App-wide override: start from `MaterialThemeDefinition(tokens)` / `MaterialDarkThemeDefinition()` or `HuxerThemeDefinition(tokens)` / `HuxerDarkThemeDefinition()`, call `.Set(...)`, wrap in `Theme { definition, AppContent() }`.

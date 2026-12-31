@@ -1,8 +1,11 @@
 #include "runtime_test_support.h"
 #include "font_test_support.h"
 
+#include <array>
 #include <limits>
 #include <thread>
+
+#include "image_test_support.h"
 
 namespace huxerui::test {
 namespace {
@@ -283,6 +286,128 @@ TEST_CASE("Huxer presentation motion follows the surface") {
     REQUIRE(std::get<TweenSpec>(sheet.exit) == TweenSpec{0.215, spec.motion.exit});
     REQUIRE(std::holds_alternative<SpringSpec>(sheet.settle_motion.value()));
   }
+}
+
+TEST_CASE("Compact control styles preserve the palette, typography and interaction feedback", "[control-density]") {
+  const bool material = GENERATE(false, true);
+  const bool dark = GENERATE(false, true);
+  CAPTURE(material, dark);
+  auto spec = material ? (dark ? MaterialDarkThemeSpec() : MaterialLightThemeSpec())
+                       : (dark ? HuxerDarkThemeSpec() : HuxerLightThemeSpec());
+  const auto definition = [&] { return material ? MaterialThemeDefinition(spec) : HuxerThemeDefinition(spec); };
+  REQUIRE(spec.control_density == ControlDensity::Standard);
+  const auto standard = definition();
+  spec.control_density = ControlDensity::Compact;
+  const auto compact = definition();
+  CHECK(ThemeDefinitionValue<ThemeSpec>(compact) == spec);
+  const auto check_button = [&]<class Style>(const Style& after) {
+    const auto before = ThemeDefinitionValue<Style>(standard);
+    CHECK(after.padding.Vertical() < before.padding.Vertical());
+    CHECK(after.minimum_height == 30.0F);
+    CHECK(after.label_style == before.label_style);
+    CHECK(after.normal == before.normal);
+    CHECK(after.disabled == before.disabled);
+    CHECK(after.indication == before.indication);
+  };
+  check_button(ThemeDefinitionValue<ButtonStyle>(compact));
+  check_button(ThemeDefinitionValue<TonalButtonStyle>(compact));
+  check_button(ThemeDefinitionValue<OutlinedButtonStyle>(compact));
+  check_button(ThemeDefinitionValue<TextButtonStyle>(compact));
+
+  const auto select = ThemeDefinitionValue<SelectStyle>(compact);
+  const auto combo = ThemeDefinitionValue<ComboBoxStyle>(compact);
+  const auto menu = ThemeDefinitionValue<MenuStyle>(compact);
+  CHECK(menu.minimum_item_height == 28.0F);
+  CHECK(select.minimum_item_height == menu.minimum_item_height);
+  CHECK(combo.minimum_item_height == menu.minimum_item_height);
+  CHECK(select.item_padding == menu.item_padding);
+  CHECK(combo.item_padding == menu.item_padding);
+  CHECK(ThemeDefinitionValue<TreeViewStyle>(compact).item_extent == 28.0F);
+  CHECK(ThemeDefinitionValue<IconButtonStyle>(compact).state_layer_size <= 28.0F);
+  CHECK(ThemeDefinitionValue<CheckboxStyle>(compact).state_layer_size <= 24.0F);
+  CHECK(ThemeDefinitionValue<RadioButtonStyle>(compact).state_layer_size <= 24.0F);
+}
+
+TEST_CASE("Compact controls shrink together without overriding explicit sizes", "[control-density]") {
+  static bool material;
+  material = GENERATE(false, true);
+  CAPTURE(material);
+  TestPlatform platform{BuiltinTestResources()};
+  UiWindow runtime{[]() -> View {
+    auto spec = material ? MaterialLightThemeSpec() : HuxerLightThemeSpec();
+    spec.control_density = ControlDensity::Compact;
+    const auto icon = ImageAsset::FromEncoded(MakeTestPng(16, 16));
+    View content = Column {
+      Button(icon, "Save"),
+      IconButton(icon, "Open"),
+      Chip(icon, "Tag"),
+      SegmentedButton({"Day", "Week"}, 0),
+      Tabs({"One", "Two"}, 0),
+      TextField(TextEditingValue{}),
+      Select(std::array{"One", "Two"}, 0, [](const char* item) { return Text(item); }),
+      ComboBox(TextEditingValue{}, {"One", "Two"}),
+      SpinBox(1.0),
+      Checkbox(false),
+      RadioButton(true),
+      Switch(false),
+      Button("Small").With(Frame{.height = 26.0F}),
+      Button("Tall").With(Padding(12.0F)),
+    };
+    return material ? View{MaterialTheme {spec, content}} : View{HuxerTheme {spec, content}};
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {320.0F, 720.0F}});
+  runtime.BuildFrame();
+  const auto& controls = runtime.RootNode()->children.front()->children;
+  REQUIRE(controls.size() == 14);
+  CHECK(controls[0]->bounds.height == 30.0F);
+  CHECK(controls[1]->measured_size == Size{28.0F, 28.0F});
+  CHECK(controls[2]->bounds.height == 26.0F);
+  CHECK(controls[3]->bounds.height == 30.0F);
+  for (std::size_t i = 4; i <= 8; ++i) {
+    CAPTURE(i);
+    CHECK(controls[i]->bounds.height == 32.0F);
+  }
+  CHECK(controls[9]->measured_size == Size{24.0F, 24.0F});
+  CHECK(controls[10]->measured_size == Size{24.0F, 24.0F});
+  CHECK(controls[11]->bounds.height == (material ? 28.0F : 24.0F));
+  CHECK(controls[12]->bounds.height == 26.0F);
+  CHECK(controls[13]->bounds.height == 44.0F);
+}
+
+TEST_CASE("A local style keeps its size when the inherited density changes", "[control-density]") {
+  static State<ControlDensity> density;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    density = UseState(ControlDensity::Standard);
+    auto spec = HuxerLightThemeSpec();
+    spec.control_density = density;
+    auto custom = ButtonStyle::Default();
+    custom.minimum_height = 50.0F;
+    return Theme {
+      ThemeDefinition{spec}.Set(custom),
+      Scope([]() -> View {
+        return Column {
+          Text(UseTheme().control_density == ControlDensity::Compact ? "Compact" : "Standard"),
+          Button("Custom"),
+          Button("Default").Variant(ButtonVariant::Outlined),
+        };
+      }),
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {240.0F, 180.0F}});
+  const auto check = [&](const char* label, float height) {
+    const auto& scene = runtime.BuildFrame();
+    REQUIRE(FindText(scene, label) != nullptr);
+    const auto& controls = runtime.RootNode()->children.front()->children.front()->children;
+    REQUIRE(controls.size() == 3);
+    CHECK(controls[1]->bounds.height == 50.0F);
+    CHECK(controls[2]->bounds.height == height);
+  };
+  check("Standard", 40.0F);
+  density = ControlDensity::Compact;
+  check("Compact", 30.0F);
+  density = ControlDensity::Standard;
+  check("Standard", 40.0F);
 }
 
 TEST_CASE("Built-in themes respect reduced motion for presentation surfaces", "[reduced-motion]") {

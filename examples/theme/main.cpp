@@ -56,15 +56,24 @@ View Preview(std::string name, State<TextEditingValue> title, State<bool> remind
 
 View App() {
   auto dark = UseState(false);
+  auto compact = UseState(false);
   auto title = UseState(TextEditingValue::FromText("Studio visit"));
   auto reminders = UseState(true);
-  const bool compact = UseViewportClass() == ViewportClass::Compact;
-  auto huxer = Theme(dark ? HuxerDarkThemeDefinition() : HuxerThemeDefinition(),
-                     Preview("Huxer Design", title, reminders).With(Grow()));
-  auto material = Theme(dark ? MaterialDarkThemeDefinition() : MaterialThemeDefinition(),
-                        Preview("Material 3", title, reminders).With(Grow()));
+  const auto density = compact ? ControlDensity::Compact : ControlDensity::Standard;
+  auto huxer_spec = dark ? HuxerDarkThemeSpec() : HuxerLightThemeSpec();
+  auto material_spec = dark ? MaterialDarkThemeSpec() : MaterialLightThemeSpec();
+  huxer_spec.control_density = density;
+  material_spec.control_density = density;
+  auto huxer = HuxerTheme {
+    std::move(huxer_spec),
+    Preview("Huxer Design", title, reminders).With(Grow()),
+  };
+  auto material = MaterialTheme {
+    std::move(material_spec),
+    Preview("Material 3", title, reminders).With(Grow()),
+  };
   View comparison;
-  if (compact) {
+  if (UseViewportClass() == ViewportClass::Compact) {
     comparison = Column {
       std::move(huxer),
       std::move(material),
@@ -78,7 +87,10 @@ View App() {
   return ScrollView {
     Column {
       Text("One event, two themes", TextRole::Title),
-      Switch("Dark previews", dark).OnChanged([=](bool on) { dark = on; }),
+      Flow {
+        Switch("Dark previews", dark).OnChanged([=](bool on) { dark = on; }),
+        Switch("Compact controls", compact).OnChanged([=](bool on) { compact = on; }),
+      }.With(Spacing(16)),
       std::move(comparison),
     }.With(Padding(18), Spacing(16), CrossAlign(CrossAxisAlignment::Stretch)),
   }.With(ScrollBar(), Background(UseTheme().colors.background));

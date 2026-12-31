@@ -876,6 +876,59 @@ TEST_CASE("TestReducedMotionTextFieldFloatsLabelWithoutTransition") {
   REQUIRE(FindText(focused, "name@example.com") != nullptr);
 }
 
+TEST_CASE("Compact fields keep labels clear of the editor across density changes", "[control-density]") {
+  static bool material;
+  static bool multiline;
+  static TextFieldVariant variant;
+  static State<ControlDensity> density;
+  material = GENERATE(false, true);
+  multiline = GENERATE(false, true);
+  variant = GENERATE(TextFieldVariant::Filled, TextFieldVariant::Standard, TextFieldVariant::Outlined);
+  CAPTURE(material, multiline, variant);
+  TextFieldPlatformInput input;
+  TestPlatform platform;
+  platform.platform_text_input = &input;
+  UiWindow runtime{[]() -> View {
+    density = UseState(ControlDensity::Compact);
+    auto spec = material ? MaterialLightThemeSpec() : HuxerLightThemeSpec();
+    spec.control_density = density;
+    spec.motion.reduced_motion = true;
+    View content = Column {
+      TextField(TextEditingValue::FromText(multiline ? "Hello\nWorld" : ""))
+          .Label("Email")
+          .Placeholder("name@example.com")
+          .Variant(variant)
+          .LineLimits(multiline ? TextFieldLineLimits::MultiLine() : TextFieldLineLimits::SingleLine())
+          .With(Frame{.width = 200.0F}),
+    };
+    return material ? View{MaterialTheme {spec, content}} : View{HuxerTheme {spec, content}};
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {240.0F, 120.0F}});
+  runtime.BuildFrame();
+  const auto* field = FindMountedKind(*runtime.RootNode(), detail::NodeKind::TextField);
+  REQUIRE(field != nullptr);
+  const float compact_height = field->bounds.height;
+  TextFieldPointer(runtime, PointerEventType::Down, 40.0F, compact_height - 16.0F);
+  TextFieldPointer(runtime, PointerEventType::Up, 40.0F, compact_height - 16.0F);
+  const auto& scene = runtime.BuildFrame();
+  const auto* label = FindText(scene, "Email");
+  const auto* content = FindText(scene, multiline ? "Hello\nWorld" : "name@example.com");
+  REQUIRE(label != nullptr);
+  REQUIRE(content != nullptr);
+  CHECK(field->bounds.height == compact_height);
+  CHECK(label->rect.y + label->rect.height < content->rect.y);
+  CHECK(content->rect.y + content->rect.height < compact_height);
+  density = ControlDensity::Standard;
+  runtime.BuildFrame();
+  CHECK(field->bounds.height > compact_height);
+  density = ControlDensity::Compact;
+  runtime.BuildFrame();
+  CHECK(field->bounds.height == compact_height);
+  CHECK(input.started_sessions.size() == 1);
+  CHECK(input.restarted_sessions.empty());
+  CHECK(input.stopped_sessions.empty());
+}
+
 TEST_CASE("TestMaterialTextFieldSupportsOutlinedVariant") {
   TestPlatform platform;
   UiWindow runtime{MaterialOutlinedLabeledTextFieldApp, platform};

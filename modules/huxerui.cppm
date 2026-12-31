@@ -90,6 +90,7 @@ export namespace huxerui {
     using huxerui::ContentDropOptions;
     using huxerui::ContentDropTarget;
     using huxerui::ContinuedTask;
+    using huxerui::ControlDensity;
     using huxerui::CornerRadii;
     using huxerui::CornerRadius;
     using huxerui::CrossAlign;

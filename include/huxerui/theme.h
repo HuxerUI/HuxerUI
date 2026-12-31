@@ -127,6 +127,14 @@ struct InteractionScheme {
   bool operator==(const InteractionScheme&) const = default;
 };
 
+/// Selects the default sizing of controls within a theme.
+enum class ControlDensity {
+  /// Use the theme's regular control sizes and spacing.
+  Standard,
+  /// Reduce control padding and interaction areas for precise pointer input.
+  Compact,
+};
+
 struct ThemeSpec {
   ColorScheme colors;
   TypographyScheme typography;
@@ -137,6 +145,8 @@ struct ThemeSpec {
   InteractionScheme interactions;
   /// Semantic theme appearance; changing this value does not transform the palette.
   ThemeBrightness brightness = ThemeBrightness::Light;
+  /// Controls the sizing of generated component styles without scaling fonts or page spacing.
+  ControlDensity control_density = ControlDensity::Standard;
 
   static ThemeSpec Default();
 
