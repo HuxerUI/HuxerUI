@@ -65,6 +65,8 @@ export namespace huxerui {
     using huxerui::BufferReference;
     using huxerui::Button;
     using huxerui::ButtonStyle;
+    using huxerui::ButtonStyleFor;
+    using huxerui::ButtonVariant;
     using huxerui::Bytes;
     using huxerui::CallbackCompletion;
     using huxerui::Canvas;
@@ -320,6 +322,7 @@ export namespace huxerui {
     using huxerui::OngoingTask;
     using huxerui::Opacity;
     using huxerui::OpenPlatformModule;
+    using huxerui::OutlinedButtonStyle;
     using huxerui::OutputStream;
     using huxerui::OverscrollMode;
     using huxerui::Padding;
@@ -522,6 +525,7 @@ export namespace huxerui {
     using huxerui::TextAffinity;
     using huxerui::TextAlign;
     using huxerui::TextBlockId;
+    using huxerui::TextButtonStyle;
     using huxerui::TextCapitalization;
     using huxerui::TextDecoration;
     using huxerui::TextDirection;
@@ -597,6 +601,7 @@ export namespace huxerui {
     using huxerui::ToastOptions;
     using huxerui::ToastStyle;
     using huxerui::ToggleEvents;
+    using huxerui::TonalButtonStyle;
     using huxerui::Tooltip;
     using huxerui::TooltipStyle;
     using huxerui::TopAppBar;

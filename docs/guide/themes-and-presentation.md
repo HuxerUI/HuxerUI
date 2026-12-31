@@ -96,6 +96,22 @@ ThemeDefinition definition;
 definition.Set(style);
 ```
 
+Each `ButtonStyleFor<Variant>` specialization has its own theme entry. `ButtonStyle` is the alias for `ButtonStyleFor<ButtonVariant::Filled>` and applies when no variant is specified. The other aliases are `TonalButtonStyle`, `OutlinedButtonStyle` and `TextButtonStyle`. The last `Variant()` call selects the base style before local modifiers run, even when `.With(...)` comes first.
+
+For example, copy the active outlined style during composition to change its border while preserving the theme's feedback and disabled appearance. The filled button continues to inherit its style.
+
+```cpp
+auto outlined = UseEnvironment<OutlinedButtonStyle>();
+outlined.normal.border = Border{UseTheme().colors.primary};
+return Theme {
+  ThemeDefinition{}.Set(std::move(outlined)),
+  Row {
+    Button("Cancel").Variant(ButtonVariant::Outlined),
+    Button("Save"),
+  }.With(Spacing(8.0F)),
+};
+```
+
 Use `SurfaceStyle` directly in `.With(...)` or as part of a component style. It groups `background`, `foreground`, `border`, `corner_radii`, `shadow`, and `backdrop`. Omitted properties preserve earlier values. Use a zero-width border, transparent shadow, or zero-radius blur to remove the corresponding effect.
 
 `Shadow`, `PaintContext::DrawShadow()` and `DrawPathShadow()` draw outside the original shape, keeping translucent surfaces clear. `offset` moves the shadow and `spread` expands or shrinks a rectangular shadow before blur. A zero blur radius produces a hard edge. Rectangle fill, border, shadow, and clip commands expose all four normalized radii in `corner_radii`, in clockwise order from the top left.

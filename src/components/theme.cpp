@@ -140,37 +140,45 @@ VisualFill HuxerButtonFill(Color accent) {
   };
 }
 
-ButtonStyle HuxerButtonStyle(const ThemeSpec& theme) {
+template <ButtonVariant Variant> ButtonStyleFor<Variant> HuxerButtonStyle(const ThemeSpec& theme) {
   const bool dark = theme.brightness == ThemeBrightness::Dark;
   Color disabled_bg = theme.colors.on_surface;
   disabled_bg.alpha *= dark ? 0.085F : 0.06F;
   Color disabled_label = theme.colors.on_surface;
   disabled_label.alpha *= theme.interactions.disabled_opacity;
-  Indication indication = theme.interactions.indication;
-  if (indication.hover && !indication.hover->shadow) {
-    indication.hover->shadow = Shadow{HuxerAlpha(theme.colors.primary, 0.26F), {0.0F, 3.0F}, 9.0F, -1.0F};
-  }
-  if (indication.press && !indication.press->shadow) {
-    indication.press->shadow = Shadow{Color::Transparent()};
-  }
-  return {
-      .normal = {
-          .background = HuxerButtonFill(theme.colors.primary),
-          .corner_radii = CornerRadii{10.0F},
-          .shadow = Shadow{HuxerAlpha(theme.colors.primary, 0.20F), {0.0F, 2.0F}, 6.0F, -1.0F},
-      },
-      .disabled = {
-          .background = disabled_bg,
-          .foreground = disabled_label,
-          .shadow = Shadow{Color::Transparent()},
-      },
-      .label_style = TextStyle{
+  ButtonStyleFor<Variant> style{
+      .normal = {.corner_radii = CornerRadii{10.0F}},
+      .disabled = {.foreground = disabled_label},
+      .label_style = {
           Font::FromFamily(theme.typography.family, theme.typography.label_large).WithWeight(FontWeight::SemiBold),
-          theme.colors.on_primary,
+          Variant == ButtonVariant::Filled ? theme.colors.on_primary : theme.colors.on_primary_container,
       },
-      .padding = EdgeInsets::Symmetric(20.0F, 10.0F),
-      .indication = std::move(indication),
+      .padding = EdgeInsets::Symmetric(Variant == ButtonVariant::Text ? 12.0F : 20.0F, 10.0F),
   };
+  if constexpr (Variant == ButtonVariant::Filled) {
+    style.normal.background = HuxerButtonFill(theme.colors.primary);
+    style.normal.shadow = Shadow{HuxerAlpha(theme.colors.primary, 0.20F), {0.0F, 2.0F}, 6.0F, -1.0F};
+    style.disabled.background = disabled_bg;
+    style.disabled.shadow = Shadow{Color::Transparent()};
+    style.indication = theme.interactions.indication;
+    auto& indication = *style.indication;
+    if (indication.hover && !indication.hover->shadow) {
+      indication.hover->shadow = Shadow{HuxerAlpha(theme.colors.primary, 0.26F), {0.0F, 3.0F}, 9.0F, -1.0F};
+    }
+    if (indication.press && !indication.press->shadow) {
+      indication.press->shadow = Shadow{Color::Transparent()};
+    }
+  } else {
+    if constexpr (Variant == ButtonVariant::Tonal) {
+      style.normal.background = theme.colors.primary_container;
+      style.disabled.background = disabled_bg;
+    } else if constexpr (Variant == ButtonVariant::Outlined) {
+      style.normal.border = Border{theme.colors.outline};
+      style.disabled.border = Border{disabled_bg};
+    }
+    style.indication = HuxerIndication(style.label_style.foreground, theme);
+  }
+  return style;
 }
 
 IconButtonStyle HuxerIconButtonStyle(const ThemeSpec& theme) {
@@ -1175,7 +1183,10 @@ ThemeDefinition HuxerDefinition(ThemeSpec theme, HuxerThemeOptions options) {
       .navigation_bar_background = theme.colors.surface,
   });
   definition.Set(HuxerSurfaceStyle(theme, c));
-  definition.Set(HuxerButtonStyle(theme));
+  definition.Set(HuxerButtonStyle<ButtonVariant::Filled>(theme));
+  definition.Set(HuxerButtonStyle<ButtonVariant::Tonal>(theme));
+  definition.Set(HuxerButtonStyle<ButtonVariant::Outlined>(theme));
+  definition.Set(HuxerButtonStyle<ButtonVariant::Text>(theme));
   definition.Set(HuxerIconButtonStyle(theme));
   definition.Set(HuxerChipStyle(theme, c));
   definition.Set(HuxerSegmentedButtonStyle(theme, c));
@@ -1242,29 +1253,33 @@ Shadow MaterialShadow(Color color, float elevation) {
   return {color, {}, elevation * material_shadow_blur_per_elevation, 0.0F};
 }
 
-ButtonStyle MaterialButtonStyle(const ThemeSpec& theme) {
+template <ButtonVariant Variant> ButtonStyleFor<Variant> MaterialButtonStyle(const ThemeSpec& theme) {
   Color disabled_background = theme.colors.on_surface;
   disabled_background.alpha *= 0.12F;
   Color disabled_label = theme.colors.on_surface;
   disabled_label.alpha *= 0.38F;
-  return {
-      .normal = {
-          .background = theme.colors.primary,
-          .corner_radii = CornerRadii{20.0F},
+  ButtonStyleFor<Variant> style{
+      .normal = {.corner_radii = CornerRadii{20.0F}},
+      .disabled = {.foreground = disabled_label},
+      .label_style = {
+          Font::FromFamily(theme.typography.family, theme.typography.label_large).WithWeight(FontWeight::Medium),
+          theme.colors.primary,
       },
-      .disabled = {
-          .background = disabled_background,
-          .foreground = disabled_label,
-      },
-      .label_style =
-          TextStyle{
-              Font::FromFamily(theme.typography.family, theme.typography.label_large).WithWeight(FontWeight::Medium),
-              theme.colors.on_primary},
-      .padding = EdgeInsets::Symmetric(24.0F, 8.0F),
+      .padding = EdgeInsets::Symmetric(Variant == ButtonVariant::Text ? 12.0F : 24.0F, 8.0F),
       .minimum_width = 58.0F,
       .minimum_height = 40.0F,
-      .indication = MaterialIndication(theme.colors.on_primary, theme),
   };
+  if constexpr (Variant == ButtonVariant::Filled || Variant == ButtonVariant::Tonal) {
+    constexpr bool tonal = Variant == ButtonVariant::Tonal;
+    style.normal.background = tonal ? theme.colors.secondary_container : theme.colors.primary;
+    style.label_style.foreground = tonal ? theme.colors.on_secondary_container : theme.colors.on_primary;
+    style.disabled.background = disabled_background;
+  } else if constexpr (Variant == ButtonVariant::Outlined) {
+    style.normal.border = Border{theme.colors.outline};
+    style.disabled.border = Border{disabled_background};
+  }
+  style.indication = MaterialIndication(style.label_style.foreground, theme);
+  return style;
 }
 
 IconButtonStyle MaterialIconButtonStyle(const ThemeSpec& theme) {
@@ -2130,7 +2145,10 @@ ThemeDefinition MaterialDefinition(ThemeSpec theme) {
           .navigation_bar_background = theme.colors.surface_container,
       }
   );
-  definition.Set(MaterialButtonStyle(theme));
+  definition.Set(MaterialButtonStyle<ButtonVariant::Filled>(theme));
+  definition.Set(MaterialButtonStyle<ButtonVariant::Tonal>(theme));
+  definition.Set(MaterialButtonStyle<ButtonVariant::Outlined>(theme));
+  definition.Set(MaterialButtonStyle<ButtonVariant::Text>(theme));
   definition.Set(MaterialIconButtonStyle(theme));
   definition.Set(MaterialChipStyle(theme));
   definition.Set(MaterialSegmentedButtonStyle(theme));
@@ -2226,9 +2244,14 @@ TextStyle DefaultTextStyle(const ThemeSpec& theme, TextRole role) {
   };
 }
 
-ButtonStyle DefaultButtonStyle(const ThemeSpec& theme) {
-  return HuxerButtonStyle(theme);
+template <ButtonVariant Variant> ButtonStyleFor<Variant> DefaultButtonStyle(const ThemeSpec& theme) {
+  return HuxerButtonStyle<Variant>(theme);
 }
+
+template ButtonStyle DefaultButtonStyle<ButtonVariant::Filled>(const ThemeSpec&);
+template TonalButtonStyle DefaultButtonStyle<ButtonVariant::Tonal>(const ThemeSpec&);
+template OutlinedButtonStyle DefaultButtonStyle<ButtonVariant::Outlined>(const ThemeSpec&);
+template TextButtonStyle DefaultButtonStyle<ButtonVariant::Text>(const ThemeSpec&);
 
 IconButtonStyle DefaultIconButtonStyle(const ThemeSpec& theme) {
   return HuxerIconButtonStyle(theme);
@@ -2318,10 +2341,6 @@ ScrollBarStyle DefaultScrollBarStyle(const ThemeSpec& theme) {
 
 TextStyle TextStyle::Default() {
   return detail::DefaultTextStyle(ThemeSpec::Default());
-}
-
-ButtonStyle ButtonStyle::Default() {
-  return detail::DefaultButtonStyle(ThemeSpec::Default());
 }
 
 IconButtonStyle IconButtonStyle::Default() {

@@ -196,6 +196,65 @@ TEST_CASE("Default scrolling and navigation match an explicit Huxer theme") {
   REQUIRE(NavigationStyle::Default() == ThemeDefinitionValue<NavigationStyle>(theme));
 }
 
+TEST_CASE("Button styles have independent environment defaults and overrides", "[button-variant]") {
+  const auto theme = HuxerThemeDefinition();
+  CHECK(ThemeDefinitionValue<ButtonStyle>(theme) == ButtonStyleFor<ButtonVariant::Filled>::Default());
+  CHECK(ThemeDefinitionValue<TonalButtonStyle>(theme) == ButtonStyleFor<ButtonVariant::Tonal>::Default());
+  CHECK(ThemeDefinitionValue<OutlinedButtonStyle>(theme) == ButtonStyleFor<ButtonVariant::Outlined>::Default());
+  CHECK(ThemeDefinitionValue<TextButtonStyle>(theme) == ButtonStyleFor<ButtonVariant::Text>::Default());
+
+  static State<ButtonVariant> variant;
+  static State<bool> enabled;
+  static State<Color> accent;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    variant = UseState(ButtonVariant::Filled);
+    enabled = UseState(true);
+    accent = UseState(Color::Rgb(15, 125, 100));
+    return MaterialTheme {
+      Scope([]() -> View {
+        auto outlined = UseEnvironment<OutlinedButtonStyle>();
+        outlined.normal.foreground = accent;
+        outlined.disabled.foreground = Color::Black();
+        ThemeDefinition local;
+        local.Set(std::move(outlined)).Set(TextButtonStyle{.normal = {.foreground = Color::White()}});
+        return Theme {
+          std::move(local),
+          Button("Action").With(Enabled{enabled}).Variant(variant),
+        };
+      }),
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {200.0F, 64.0F}});
+  const auto check_label = [&](Color expected) {
+    const auto* text = FindText(runtime.BuildFrame(), "Action");
+    REQUIRE(text);
+    CHECK(text->style.foreground == expected);
+  };
+  const auto colors = MaterialLightThemeSpec().colors;
+  check_label(colors.on_primary);
+  const auto* button = FindMountedText(*runtime.RootNode(), "Action");
+  REQUIRE(button);
+  const auto identity = button->identity;
+  variant = ButtonVariant::Outlined;
+  check_label(accent);
+  CHECK(FindBorderWithColor(runtime.BuildFrame(), colors.outline));
+  accent = Color::Rgb(180, 60, 80);
+  check_label(accent);
+  enabled = false;
+  check_label(Color::Black());
+  enabled = true;
+  variant = ButtonVariant::Tonal;
+  check_label(colors.on_secondary_container);
+  variant = ButtonVariant::Text;
+  check_label(Color::White());
+  variant = ButtonVariant::Filled;
+  check_label(colors.on_primary);
+  const auto* current = FindMountedText(*runtime.RootNode(), "Action");
+  REQUIRE(current);
+  CHECK(current->identity == identity);
+}
+
 TEST_CASE("Huxer presentation motion follows the surface") {
   for (const auto& spec : {HuxerLightThemeSpec(), HuxerDarkThemeSpec()}) {
     const auto theme = HuxerThemeDefinition(spec);

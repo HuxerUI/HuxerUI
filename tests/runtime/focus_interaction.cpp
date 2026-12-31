@@ -372,10 +372,10 @@ TEST_CASE("TestVisualFillIndicationAndFocusRingValidateDuringViewResolution") {
     }});
   });
   rejects(+[] { return Spacer().With(Background{ImageFill{.source = ImageAsset{}}}); });
-  rejects(+[] {
+  rejects(+[]() -> View {
     return Button("invalid indication").With(Indication{.geometry = {.layer_size = Size{-1.0F, 20.0F}}});
   });
-  rejects(+[] {
+  rejects(+[]() -> View {
     return Button("invalid ripple")
         .With(Indication{
             .ripple = RippleEffect{
@@ -809,7 +809,7 @@ TEST_CASE("Composition, duplicate targets, and cross-window focus bindings are r
     original.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
     original.BuildFrame();
     TestPlatform other_platform;
-    UiWindow other{[] {
+    UiWindow other{[]() -> View {
       return Button("foreign target").With(*programmatic_focus[0]);
     }, other_platform};
     other.SetWindowMetrics({.viewport = {320.0F, 240.0F}});

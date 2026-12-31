@@ -67,9 +67,10 @@ void ApplyLabelLayout(detail::ViewSpec& spec, float icon_size, float icon_spacin
   }
 }
 
+template <ButtonVariant Variant>
 void ApplyButtonDefaults(detail::ViewSpec& spec, const std::shared_ptr<const Environment>& environment) {
   const ThemeSpec& theme = detail::ResolveThemeSpec(environment);
-  const ButtonStyle style = ResolveStyle(environment, detail::DefaultButtonStyle, theme);
+  const auto style = ResolveStyle(environment, detail::DefaultButtonStyle<Variant>, theme);
   spec.properties.padding = style.padding;
   spec.properties.text_style = style.label_style;
   ApplyControlSurface(spec, style.normal, style.disabled);
@@ -165,7 +166,7 @@ std::shared_ptr<detail::ViewSpec> MakeButtonSpec(StringVariant label, std::optio
     }
     spec->image_properties.SetImage(std::move(*icon));
   }
-  spec->defaults = ApplyButtonDefaults;
+  spec->defaults = ApplyButtonDefaults<ButtonVariant::Filled>;
   spec->text = std::move(label);
   spec->focusable = true;
   spec->activation = ActivateClick;
@@ -248,9 +249,32 @@ std::shared_ptr<detail::ViewSpec> MakeExternalTextureSpec(std::shared_ptr<Extern
   return spec;
 }
 
-Button::Button(StringVariant label) : View(MakeButtonSpec(std::move(label))) {}
+Button::Button(StringVariant label) : detail::TypedView<Button>(MakeButtonSpec(std::move(label))) {}
 
-Button::Button(ImageVariant icon, StringVariant label) : View(MakeButtonSpec(std::move(label), std::move(icon))) {}
+Button::Button(ImageVariant icon, StringVariant label)
+    : detail::TypedView<Button>(MakeButtonSpec(std::move(label), std::move(icon))) {}
+
+Button Button::Variant(ButtonVariant value) && {
+  EnsureUniqueSpec();
+  // Defaults run before the modifier list, including modifiers declared before Variant().
+  switch (value) {
+  case ButtonVariant::Filled:
+    spec_->defaults = ApplyButtonDefaults<ButtonVariant::Filled>;
+    break;
+  case ButtonVariant::Tonal:
+    spec_->defaults = ApplyButtonDefaults<ButtonVariant::Tonal>;
+    break;
+  case ButtonVariant::Outlined:
+    spec_->defaults = ApplyButtonDefaults<ButtonVariant::Outlined>;
+    break;
+  case ButtonVariant::Text:
+    spec_->defaults = ApplyButtonDefaults<ButtonVariant::Text>;
+    break;
+  default:
+    throw std::invalid_argument("HuxerUI Button variant must be a known value");
+  }
+  return std::move(*this);
+}
 
 IconButton::IconButton(ImageVariant icon, StringVariant semantic_label)
     : detail::TypedView<IconButton>([&] {

@@ -143,27 +143,45 @@ struct ThemeSpec {
   bool operator==(const ThemeSpec&) const = default;
 };
 
-/// Button surfaces, label metrics and transient feedback.
-struct ButtonStyle {
+/// Surface, label and interaction feedback for one Button variant.
+/// Each specialization has its own theme entry. Use the named aliases for fixed variants.
+template <ButtonVariant Variant> struct ButtonStyleFor {
   /// Base appearance before local modifiers and interaction feedback.
   SurfaceStyle normal{};
   /// Overrides applied at the disabled boundary.
   SurfaceStyle disabled{};
+  /// Label typography and default foreground for text and vector icons.
   TextStyle label_style{Font::System(14.0F), Color::White()};
+  /// Insets around the combined icon and label.
   EdgeInsets padding = EdgeInsets::Symmetric(14.0F, 8.0F);
+  /// Minimum button width in logical pixels.
   float minimum_width = 0.0F;
+  /// Minimum button height in logical pixels.
   float minimum_height = 0.0F;
+  /// Transient feedback. An absent value inherits the theme indication.
   std::optional<Indication> indication{};
   /// Side length of the optional leading icon in logical pixels.
   float icon_size = 18.0F;
   /// Gap between the leading icon and the label in logical pixels.
   float icon_spacing = 8.0F;
 
-  /// Returns the default Huxer Design button style.
-  static ButtonStyle Default();
+  /// Returns the default Huxer Design style for this variant.
+  static ButtonStyleFor Default();
 
-  bool operator==(const ButtonStyle&) const = default;
+  bool operator==(const ButtonStyleFor&) const = default;
 };
+
+/// Style for ButtonVariant::Filled, including buttons with no explicit variant.
+using ButtonStyle = ButtonStyleFor<ButtonVariant::Filled>;
+
+/// Style for ButtonVariant::Tonal.
+using TonalButtonStyle = ButtonStyleFor<ButtonVariant::Tonal>;
+
+/// Style for ButtonVariant::Outlined.
+using OutlinedButtonStyle = ButtonStyleFor<ButtonVariant::Outlined>;
+
+/// Style for ButtonVariant::Text.
+using TextButtonStyle = ButtonStyleFor<ButtonVariant::Text>;
 
 /// Icon button surfaces and independent hit and feedback dimensions.
 struct IconButtonStyle {
@@ -931,7 +949,8 @@ const std::any* FindThemeStyleValue(std::shared_ptr<const Environment> environme
 
 TextStyle DefaultTextStyle(const ThemeSpec& theme, TextRole role = TextRole::Body);
 
-ButtonStyle DefaultButtonStyle(const ThemeSpec& theme);
+template <ButtonVariant Variant = ButtonVariant::Filled>
+ButtonStyleFor<Variant> DefaultButtonStyle(const ThemeSpec& theme);
 
 IconButtonStyle DefaultIconButtonStyle(const ThemeSpec& theme);
 
@@ -976,5 +995,9 @@ BreadcrumbStyle DefaultBreadcrumbStyle(const ThemeSpec& theme);
 ScrollBarStyle DefaultScrollBarStyle(const ThemeSpec& theme);
 
 } // namespace detail
+
+template <ButtonVariant Variant> ButtonStyleFor<Variant> ButtonStyleFor<Variant>::Default() {
+  return detail::DefaultButtonStyle<Variant>(ThemeSpec::Default());
+}
 
 } // namespace huxerui

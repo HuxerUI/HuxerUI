@@ -52,6 +52,8 @@ Gradient coordinates use normalized destination bounds and include an identity-b
 
 ## Indication composition and state resolution
 
+`Button::Variant()` selects the declaration's defaults function. Before compiling modifiers, that function resolves one typed button style from the theme and applies its surface, disabled overrides and default indication together. Changing variants preserves the mounted button. An explicit `Indication` replaces the default regardless of where `Variant()` appears in the chain.
+
 `Indication` ([indication.h](../../include/huxerui/indication.h)) is both a Theme/style value and a retained View modifier. It contains an `IndicationGeometry` (`layer_size`, `clip_corner_radii`), optional `focus`, `hover`, and `press` `IndicationLayer`s (optional fill, foreground, border, corner radii, shadow, backdrop, `IndicationPlacement`, and `enter`/`exit` `AnimationSpec`s), and an optional color-based `RippleEffect` (`color`, `placement`, `expansion`, `fade_out`, defaulting to linear curves). Passing an empty `Indication{}` disables built-in layers and ripples; component styles wrap it in `std::optional<Indication>` so `std::nullopt` inherits from Theme, a populated value overrides it, and `Indication{}` disables it.
 
 `InteractionScheme` in [theme.h](../../include/huxerui/theme.h) stores the default `Indication`, `FocusRing` (`color`, `width`, and `offset` as the clear gap from the surface boundary to the inner edge of the centered stroke; zero width suppresses the ring), and `disabled_opacity`. Huxer Design uses hover and press layers with an independent keyboard focus ring; Material themes pair focus and hover layers with `RippleEffect` and a secondary-colored 3-unit-wide focus ring offset by 2 units.

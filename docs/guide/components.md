@@ -142,6 +142,7 @@ Use `Path::Contains(point, fill_rule)` for fill-area hit testing matching the pa
 ## Buttons and selection controls
 
 - `Button("Save")` and `Button(icon, "Save")` emit `OnClick`. The icon and label form a single action. Use `IconButton(icon, "Save")` to show only the icon and keep the accessible name.
+- Buttons default to `ButtonVariant::Filled`. Choose `.Variant(ButtonVariant::Tonal)` for a softer fill, `Outlined` for a border or `Text` for a low-emphasis action. Both built-in themes keep outlined and text buttons unfilled when disabled. See [component styles](themes-and-presentation.md#component-styles) for per-variant overrides.
 - `Checkbox`, `RadioButton`, and `Switch` take a controlled `bool` and emit `OnChanged`. For a select-all header, use `Checkbox("Select all", all_selected).Indeterminate(some_selected && !all_selected)`. The dash indicates a mixed selection. Activation always proposes `!all_selected`, and the owner recomputes both inputs.
 - `Chip` takes an optional icon and controlled selected state; `SegmentedButton` and `Select` take items and a controlled selected index.
 - `ComboBox` takes a controlled `TextEditingValue` and an application-supplied suggestion range.

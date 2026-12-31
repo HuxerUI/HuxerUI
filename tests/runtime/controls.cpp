@@ -1207,6 +1207,158 @@ TEST_CASE("TestMaterialTabsStyleAndValidation") {
   }));
 }
 
+TEST_CASE("Button variants draw themed feedback and clear it when disabled during a press", "[button-variant]") {
+  static bool material;
+  static ThemeSpec spec;
+  static ButtonVariant variant;
+  static State<bool> enabled;
+  static int clicks;
+  material = GENERATE(false, true);
+  const bool dark = GENERATE(false, true);
+  variant = GENERATE(ButtonVariant::Filled, ButtonVariant::Tonal, ButtonVariant::Outlined, ButtonVariant::Text);
+  CAPTURE(material, dark, variant);
+  spec = material ? (dark ? MaterialDarkThemeSpec() : MaterialLightThemeSpec())
+                  : (dark ? HuxerDarkThemeSpec() : HuxerLightThemeSpec());
+  clicks = 0;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    enabled = UseState(true);
+    return Theme {
+      material ? MaterialThemeDefinition(spec) : HuxerThemeDefinition(spec),
+      Button("Action").Variant(variant).With(Enabled{enabled}).OnClick([] { ++clicks; }),
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {160.0F, 64.0F}});
+
+  const bool filled = variant == ButtonVariant::Filled;
+  const bool tonal = variant == ButtonVariant::Tonal;
+  const bool outlined = variant == ButtonVariant::Outlined;
+  const auto& colors = spec.colors;
+  const Color material_label = tonal ? colors.on_secondary_container : colors.primary;
+  const Color label = filled ? colors.on_primary : (material ? material_label : colors.on_primary_container);
+  const auto& initial = runtime.BuildFrame();
+  const auto* text = FindText(initial, "Action");
+  REQUIRE(text);
+  CHECK(text->style.foreground == label);
+  CHECK((FindBorderWithColor(initial, colors.outline) != nullptr) == outlined);
+  CHECK(DrawRectangles(initial).size() == (filled || tonal ? 1U : 0U));
+  if (tonal) {
+    CHECK(FindRectWithColor(initial, material ? colors.secondary_container : colors.primary_container));
+  }
+
+  const Point center{80.0F, 32.0F};
+  runtime.HandlePointerEvent({PointerEventType::Move, 1, center});
+  runtime.BuildFrame();
+  platform.AdvanceTime(0.2);
+  const auto& hovered = runtime.BuildFrame();
+  const auto* button = FindMountedText(*runtime.RootNode(), "Action");
+  REQUIRE(button);
+  CHECK(button->resolved_surface.shadow.has_value() == (!material && filled));
+  const auto* indication = MountedIndication(*button);
+  REQUIRE(indication);
+  REQUIRE(LayerFillColor(indication->hover));
+  const Color hover = *LayerFillColor(indication->hover);
+  CHECK(FindRectWithColor(hovered, hover));
+
+  runtime.HandlePointerEvent({PointerEventType::Down, 1, center});
+  runtime.BuildFrame();
+  platform.AdvanceTime(0.1);
+  const auto& pressed = runtime.BuildFrame();
+  if (material) {
+    Color ripple = label;
+    ripple.alpha *= 0.12F;
+    CHECK(std::ranges::any_of(pressed.Commands(), [&](const auto& command) {
+      const auto* circle = std::get_if<DrawCircleCommand>(&command);
+      return circle && circle->radius > 0.0F && circle->color == ripple;
+    }));
+  } else {
+    REQUIRE(LayerFillColor(indication->press));
+    CHECK(FindRectWithColor(pressed, *LayerFillColor(indication->press)));
+  }
+
+  enabled = false;
+  const auto& disabled = runtime.BuildFrame();
+  const auto* disabled_text = FindText(disabled, "Action");
+  REQUIRE(disabled_text);
+  Color disabled_label = colors.on_surface;
+  disabled_label.alpha *= material ? 0.38F : spec.interactions.disabled_opacity;
+  CHECK(disabled_text->style.foreground == disabled_label);
+  CHECK_FALSE(FindRectWithColor(disabled, hover));
+  CHECK(std::ranges::none_of(disabled.Commands(), [](const auto& command) {
+    return std::holds_alternative<DrawCircleCommand>(command) || std::holds_alternative<DrawShadowCommand>(command);
+  }));
+  Color muted = colors.on_surface;
+  muted.alpha *= material ? 0.12F : (dark ? 0.085F : 0.06F);
+  CHECK((FindBorderWithColor(disabled, muted) != nullptr) == outlined);
+  CHECK(DrawRectangles(disabled).size() == (filled || tonal ? 1U : 0U));
+  if (filled || tonal) CHECK(FindRectWithColor(disabled, muted));
+  runtime.HandlePointerEvent({PointerEventType::Up, 1, center});
+  ClickAt(runtime, center);
+  CHECK(clicks == 0);
+
+  enabled = true;
+  runtime.BuildFrame();
+  runtime.HandleKeyEvent({KeyEventType::Down, Key::Tab});
+  CHECK(FindBorderWithColor(runtime.BuildFrame(), spec.interactions.focus_ring.color));
+  runtime.HandleKeyEvent({KeyEventType::Down, Key::Space});
+  runtime.HandleKeyEvent({KeyEventType::Up, Key::Space});
+  CHECK(clicks == 1);
+}
+
+TEST_CASE("Button variant selection precedes local modifiers and preserves copied declarations", "[button-variant]") {
+  REQUIRE_THROWS_AS(Button("Invalid").Variant(static_cast<ButtonVariant>(-1)), std::invalid_argument);
+  static int clicks;
+  clicks = 0;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    const auto base = Button(ControlIcon(), "Copy");
+    const auto activate = [] { ++clicks; };
+    const auto tint = Foreground(Color::Rgb(15, 125, 100));
+    return MaterialTheme {
+      Column {
+        Button(base)
+            .Variant(ButtonVariant::Outlined)
+            .With(CornerRadius(5.0F), tint, Indication{})
+            .OnClick(activate),
+        Button(base)
+            .With(CornerRadius(5.0F), tint, Indication{})
+            .OnClick(activate)
+            .Key("copy")
+            .Variant(ButtonVariant::Outlined),
+        Button(base).Variant(ButtonVariant::Text).Variant(ButtonVariant::Filled),
+        base,
+      },
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {240.0F, 240.0F}});
+  const auto& scene = runtime.BuildFrame();
+  const auto* column = FindMountedKind(*runtime.RootNode(), detail::NodeKind::Layout);
+  REQUIRE(column);
+  REQUIRE(column->ChildCount() == 4);
+  const auto colors = MaterialLightThemeSpec().colors;
+  CHECK(column->children[0]->measured_size == column->children[1]->measured_size);
+  for (const auto index : {0U, 1U}) {
+    const auto& node = *column->children[index];
+    CHECK(node.resolved_surface.corner_radii == CornerRadii{5.0F});
+    CHECK(node.resolved_surface.border == Border{colors.outline});
+    REQUIRE(MountedIndication(node));
+    CHECK(*MountedIndication(node) == Indication{});
+    InvokeClick(node);
+  }
+  CHECK(clicks == 2);
+  const auto* label = FindText(scene, "Copy");
+  REQUIRE(label);
+  CHECK(label->style.foreground == Color::Rgb(15, 125, 100));
+  CHECK(FindPresentedRectWithColor(scene, label->style.foreground));
+  for (const auto index : {2U, 3U}) {
+    const auto& node = *column->children[index];
+    CHECK_FALSE(node.properties.border);
+    CHECK(node.properties.background == VisualFill{colors.primary});
+    REQUIRE(MountedIndication(node));
+    CHECK(MountedIndication(node)->ripple);
+  }
+}
+
 TEST_CASE("Button centers its icon and label as one accessible action") {
   REQUIRE_THROWS_AS(Button(ImageAsset{}, "Save"), std::invalid_argument);
   REQUIRE_THROWS_AS(Button(ControlIcon(), " \t"), std::invalid_argument);

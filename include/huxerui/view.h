@@ -230,6 +230,7 @@ private:
   friend View ProvideEnvironment(Environment environment, View content);
   friend class Scope;
   friend class Text;
+  friend class Button;
   friend class UiWindow;
   friend class detail::VirtualMeasureSession;
   friend struct detail::InternalAccess;
@@ -801,19 +802,39 @@ public:
   explicit Text(const State<T>& value, TextRole role = TextRole::Body) : Text(detail::FormatText(value), role) {}
 };
 
+/// Selects a Button's themed surface, label and interaction feedback.
+enum class ButtonVariant {
+  /// Prominent filled action, used by default.
+  Filled,
+  /// Secondary action with a subdued fill.
+  Tonal,
+  /// Bordered action with no resting fill.
+  Outlined,
+  /// Low-emphasis action without a resting fill or border.
+  Text,
+};
+
 /// Presents a labeled semantic action control.
 ///
 /// Bind activation with OnClick and use Enabled to control interaction.
 /// @code
 /// return Button("Save").OnClick([] { SaveDocument(); }).With(Enabled{can_save});
 /// @endcode
-class Button final : public View {
+class Button final : public detail::TypedView<Button> {
 public:
+  /// Creates a button with a visible label.
   explicit Button(StringVariant label);
 
   /// Places a decorative icon before the label. The non-empty label is the button's accessible name.
   /// Use IconButton for an action without visible text.
   Button(ImageVariant icon, StringVariant label);
+
+  /// Selects the base style before local modifiers, regardless of the order of Variant() and With().
+  /// The last call wins. Both constructors default to ButtonVariant::Filled.
+  /// @code
+  /// return Button("Cancel").Variant(ButtonVariant::Outlined).OnClick(Cancel);
+  /// @endcode
+  Button Variant(ButtonVariant value) &&;
 };
 
 /// Presents an image-only action with a required accessible label.

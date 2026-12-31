@@ -8,10 +8,20 @@ using namespace huxerui;
 [[huxerui::composable]]
 View Preview(std::string name, State<TextEditingValue> title, State<bool> reminders) {
   const auto& theme = UseTheme();
-  auto reset = UseEnvironment<ButtonStyle>();
-  reset.normal.background = theme.colors.surface;
+  auto reset = UseEnvironment<OutlinedButtonStyle>();
+  reset.normal.border = Border{theme.colors.error};
   reset.normal.foreground = theme.colors.error;
-  reset.normal.corner_radii = CornerRadii{6.0F};
+
+  auto feedback = UseState(std::string("Try an enabled button."));
+  const auto button_row = [feedback](ButtonVariant variant, std::string label) {
+    return Row {
+      Button(label)
+          .Variant(variant)
+          .OnClick([=] { feedback = label + " pressed."; })
+          .With(Grow()),
+      Button(label).Variant(variant).With(Grow(), Enabled{false}),
+    }.With(Spacing(12), CrossAlign(CrossAxisAlignment::Center));
+  };
 
   return Column {
     Text(name, TextRole::Title),
@@ -20,12 +30,24 @@ View Preview(std::string name, State<TextEditingValue> title, State<bool> remind
     Button("Use suggestion").OnClick([=] { title = TextEditingValue::FromText("Design review"); }),
     Theme {
       ThemeDefinition{}.Set(std::move(reset)),
-      Button("Clear").OnClick([=] {
-        title = TextEditingValue{};
-        reminders = false;
-      }),
+      Button("Clear")
+          .Variant(ButtonVariant::Outlined)
+          .OnClick([=] {
+            title = TextEditingValue{};
+            reminders = false;
+          }),
     },
-    Text("Only Clear overrides the inherited button style.").With(Foreground(theme.colors.on_surface_variant)),
+    Text("Clear overrides only the border and label colors.").With(Foreground(theme.colors.on_surface_variant)),
+    Divider(),
+    Row {
+      Text("Enabled", TextRole::Label).Align(TextAlign::Center).With(Grow()),
+      Text("Disabled", TextRole::Label).Align(TextAlign::Center).With(Grow()),
+    }.With(Spacing(12)),
+    button_row(ButtonVariant::Filled, "Filled"),
+    button_row(ButtonVariant::Tonal, "Tonal"),
+    button_row(ButtonVariant::Outlined, "Outlined"),
+    button_row(ButtonVariant::Text, "Text"),
+    Text(feedback).Align(TextAlign::Center).With(Foreground(theme.colors.on_surface_variant)),
   }.With(
       Padding(18), Spacing(14), CornerRadius(18), Background(theme.colors.surface_container_low),
       CrossAlign(CrossAxisAlignment::Stretch)
@@ -62,4 +84,4 @@ View App() {
   }.With(ScrollBar(), Background(UseTheme().colors.background));
 }
 
-const Application application{App, {.window = {.title = "Themes", .initial_size = {780.0F, 540.0F}}}};
+const Application application{App, {.window = {.title = "Themes", .initial_size = {840.0F, 780.0F}}}};

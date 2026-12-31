@@ -738,7 +738,7 @@ TEST_CASE("Windowless input observations expose composition and reject ended ses
 }
 
 TEST_CASE("Windowless taps use the visible portion of clipped nodes", "[ui-testing]") {
-  Application application([] {
+  Application application([]() -> View {
     count = UseState(0);
     return Button("Clipped").OnClick([value = count]() mutable { value += 1; })
         .With(Frame{100.0F, 40.0F}, Offset{Point{-75.0F, 0.0F}});
