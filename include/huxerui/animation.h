@@ -430,10 +430,13 @@ struct Opacity {
 /// return std::move(content).With(Offset(AnimateTo(expanded ? Point{} : Point{0.0F, 12.0F}, TweenSpec{})));
 /// @endcode
 struct Offset {
-  /// Constructs an immediate translation.
+  /// Constructs an immediate translation, including Offset({x, y}).
   explicit Offset(Point value) : value(value) {}
+
   /// Constructs a retained animated translation.
-  explicit Offset(Animated<Point> value) : value(std::move(value)) {}
+  /// The template breaks ties in favor of Point for {x, y}. Keeping the parameter type
+  /// fixed preserves implicit conversions from State<Animated<Point>>.
+  template <class = void> explicit Offset(Animated<Point> value) : value(std::move(value)) {}
 
   /// Returns the retained-modifier descriptor used by View::With().
   /// @return The framework modifier descriptor; attach the value through With().

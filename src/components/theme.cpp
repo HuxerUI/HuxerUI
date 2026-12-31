@@ -21,11 +21,6 @@ AnimationSpec ThemeTiming(const MotionScheme& motion, AnimationSpec animation) {
   return animation;
 }
 
-Color HuxerAlpha(Color color, float alpha) {
-  color.alpha = alpha;
-  return color;
-}
-
 constexpr float huxer_item_radius = 8.0F;
 constexpr float huxer_popup_item_height = 38.0F;
 
@@ -59,16 +54,16 @@ HuxerTokens ResolveHuxerTokens(const ThemeSpec& theme, HuxerThemeOptions options
   const Color accent = theme.colors.primary;
   if (theme.brightness == ThemeBrightness::Dark) {
     return {
-        .bar_background = HuxerAlpha(theme.colors.surface_container_low, options.glass ? 0.62F : 1.0F),
+        .bar_background = theme.colors.surface_container_low.WithAlpha(options.glass ? 0.62F : 1.0F),
         .card_background = theme.colors.surface,
         .card_border = Color::Rgb(208, 223, 255, 0.11F),
-        .floating_background = HuxerAlpha(theme.colors.surface, options.glass ? 0.84F : 1.0F),
+        .floating_background = theme.colors.surface.WithAlpha(options.glass ? 0.84F : 1.0F),
         .glass_border = Color::Rgb(255, 255, 255, 0.135F),
         .line = Color::Rgb(255, 255, 255, 0.075F),
         .line_strong = Color::Rgb(255, 255, 255, 0.13F),
         .soft = Color::Rgb(255, 255, 255, 0.062F),
         .soft_hover = Color::Rgb(255, 255, 255, 0.11F),
-        .accent_soft = HuxerAlpha(accent, 0.18F),
+        .accent_soft = accent.WithAlpha(0.18F),
         .accent_ink = theme.colors.on_primary_container,
         .glider_fill = theme.colors.surface_container_highest,
         .shadow_card = std::nullopt,
@@ -79,16 +74,16 @@ HuxerTokens ResolveHuxerTokens(const ThemeSpec& theme, HuxerThemeOptions options
     };
   }
   return {
-      .bar_background = HuxerAlpha(theme.colors.surface_container_low, options.glass ? 0.72F : 1.0F),
+      .bar_background = theme.colors.surface_container_low.WithAlpha(options.glass ? 0.72F : 1.0F),
       .card_background = theme.colors.surface,
       .card_border = Color::Rgb(24, 42, 68, 0.09F),
-      .floating_background = HuxerAlpha(theme.colors.surface, options.glass ? 0.82F : 1.0F),
+      .floating_background = theme.colors.surface.WithAlpha(options.glass ? 0.82F : 1.0F),
       .glass_border = Color::Rgb(255, 255, 255, 0.92F),
       .line = Color::Rgb(0, 0, 0, 0.07F),
       .line_strong = Color::Rgb(0, 0, 0, 0.12F),
       .soft = Color::Rgb(0, 0, 0, 0.045F),
       .soft_hover = Color::Rgb(0, 0, 0, 0.08F),
-      .accent_soft = HuxerAlpha(accent, 0.10F),
+      .accent_soft = accent.WithAlpha(0.10F),
       .accent_ink = theme.colors.on_primary_container,
       .glider_fill = Color::White(),
       .shadow_card = Shadow{Color::Rgb(0, 0, 0, 0.04F), {0.0F, 1.0F}, 3.0F, 0.0F},
@@ -157,13 +152,13 @@ template <ButtonVariant Variant> ButtonStyleFor<Variant> HuxerButtonStyle(const 
   };
   if constexpr (Variant == ButtonVariant::Filled) {
     style.normal.background = HuxerButtonFill(theme.colors.primary);
-    style.normal.shadow = Shadow{HuxerAlpha(theme.colors.primary, 0.20F), {0.0F, 2.0F}, 6.0F, -1.0F};
+    style.normal.shadow = Shadow{theme.colors.primary.WithAlpha(0.20F), {0.0F, 2.0F}, 6.0F, -1.0F};
     style.disabled.background = disabled_bg;
     style.disabled.shadow = Shadow{Color::Transparent()};
     style.indication = theme.interactions.indication;
     auto& indication = *style.indication;
     if (indication.hover && !indication.hover->shadow) {
-      indication.hover->shadow = Shadow{HuxerAlpha(theme.colors.primary, 0.26F), {0.0F, 3.0F}, 9.0F, -1.0F};
+      indication.hover->shadow = Shadow{theme.colors.primary.WithAlpha(0.26F), {0.0F, 3.0F}, 9.0F, -1.0F};
     }
     if (indication.press && !indication.press->shadow) {
       indication.press->shadow = Shadow{Color::Transparent()};
@@ -326,7 +321,7 @@ TreeViewStyle HuxerTreeViewStyle(const ThemeSpec& theme, const HuxerTokens& c) {
 }
 
 FocusRing HuxerFieldFocusRing(const ThemeSpec& theme) {
-  return {HuxerAlpha(theme.colors.primary, 0.12F), 3.0F, 0.0F};
+  return {theme.colors.primary.WithAlpha(0.12F), 3.0F, 0.0F};
 }
 
 SelectStyle HuxerSelectStyle(const ThemeSpec& theme, const HuxerTokens& c) {
@@ -550,7 +545,7 @@ TextFieldStyle HuxerTextFieldStyle(const ThemeSpec& theme, const HuxerTokens& c)
       .focused_trailing_icon = theme.colors.on_surface,
       .disabled_trailing_icon = disabled_content,
       .error_trailing_icon = theme.colors.error,
-      .selection = HuxerAlpha(theme.colors.primary, 0.24F),
+      .selection = theme.colors.primary.WithAlpha(0.24F),
       .caret = theme.colors.primary,
       .error_caret = theme.colors.error,
       .composition = theme.colors.primary,
@@ -743,7 +738,7 @@ SliderStyle HuxerSliderStyle(const ThemeSpec& theme, const HuxerTokens& c) {
       },
       .stop_indicator = Color::Transparent(),
       .active_tick = Color::Rgb(255, 255, 255, 0.55F),
-      .inactive_tick = HuxerAlpha(theme.colors.on_surface_variant, 0.30F),
+      .inactive_tick = theme.colors.on_surface_variant.WithAlpha(0.30F),
       .disabled_inactive_track = disabled_inactive,
       .disabled_active_track = disabled_active,
       .disabled_thumb = disabled_active,
@@ -807,7 +802,7 @@ BreadcrumbStyle HuxerBreadcrumbStyle(const ThemeSpec& theme, const HuxerTokens& 
       .disabled_foreground = disabled,
       .hover_background = c.soft,
       .press_background = c.accent_soft,
-      .separator_color = HuxerAlpha(theme.colors.on_surface_variant, 0.46F),
+      .separator_color = theme.colors.on_surface_variant.WithAlpha(0.46F),
       .minimum_item_height = 32.0F,
       .item_padding = EdgeInsets::Symmetric(10.0F, 6.0F),
       .icon_spacing = 6.0F,
@@ -1007,7 +1002,7 @@ BottomSheetStyle HuxerBottomSheetStyle(const ThemeSpec& theme, const HuxerTokens
           .shadow = c.shadow_float,
           .backdrop = c.blur_overlay,
       },
-      .drag_handle = HuxerAlpha(theme.colors.on_surface_variant, 0.30F),
+      .drag_handle = theme.colors.on_surface_variant.WithAlpha(0.30F),
       .drag_handle_size = {38.0F, 4.0F},
       .drag_handle_padding = EdgeInsets{14.0F, 0.0F, 10.0F, 0.0F},
       .maximum_width = 640.0F,
@@ -1039,7 +1034,7 @@ MenuStyle HuxerMenuStyle(const ThemeSpec& theme, const HuxerTokens& c) {
           .backdrop = c.blur_overlay,
       },
       .foreground = theme.colors.on_surface,
-      .shortcut_foreground = HuxerAlpha(theme.colors.on_surface_variant, 0.65F),
+      .shortcut_foreground = theme.colors.on_surface_variant.WithAlpha(0.65F),
       .icon_tint = theme.colors.on_surface_variant,
       .item_indication = HuxerItemIndication(theme),
       .separator_color = c.line,

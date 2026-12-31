@@ -1704,6 +1704,19 @@ void EnsureWebPlatformLinked() {}
 
 } // namespace huxerui::detail
 
+namespace huxerui {
+
+KeyModifiers KeyModifiers::Primary() noexcept {
+  const bool command = EM_ASM_INT({
+    const nav = globalThis.navigator;
+    const platform = nav?.userAgentData?.platform || nav?.platform || "";
+    return /^(Mac|iPhone|iPad|iPod|iOS)/i.test(platform);
+  });
+  return command ? KeyModifiers{.meta = true} : KeyModifiers{.control = true};
+}
+
+} // namespace huxerui
+
 namespace huxerui::web {
 
 emscripten::val GetWindowRootElement(const WindowHandle& window) {

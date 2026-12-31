@@ -511,12 +511,23 @@ template <class T> StateList<T> UseStateListValues(std::vector<T> initial, const
 
 } // namespace detail
 
+/// Remembers the initial value across recompositions at this call site in the current scope.
+/// Deduced arguments are stored by value. Rvalues can initialize move-only state.
 template <class T>
 State<std::decay_t<T>> UseState(T&& initial, const std::source_location& location = std::source_location::current()) {
   using Value = std::decay_t<T>;
   auto candidate = std::make_shared<detail::StateCell<Value>>(std::forward<T>(initial));
   auto cell = detail::UseStateCell(typeid(Value), location, std::move(candidate));
   return State<Value>{std::static_pointer_cast<detail::StateCell<Value>>(std::move(cell))};
+}
+
+/// Copies an lvalue when the state type is explicit, as in UseState<std::size_t>(index).
+/// The non-deduced parameter leaves ordinary UseState(value) calls on the forwarding overload.
+template <class T>
+  requires std::is_copy_constructible_v<T>
+State<std::decay_t<T>> UseState(const std::type_identity_t<T>& initial,
+                                const std::source_location& location = std::source_location::current()) {
+  return UseState(initial, location);
 }
 
 template <class T> StateList<T> UseStateList(const std::source_location& location = std::source_location::current()) {

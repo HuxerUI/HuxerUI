@@ -104,7 +104,7 @@ For streaming output, keep generation outside virtual rows, share completed bloc
 
 ### Images and custom drawing
 
-`Color::Rgb(r, g, b, alpha)` takes byte channels and normalized alpha; `Color::Rgba32(0xRRGGBBAA)` and `Color::Argb32(0xAARRGGBB)` make packed 32-bit byte order unambiguous:
+`Color::Rgb(r, g, b, alpha)` takes byte channels and normalized alpha. `color.WithAlpha(0.5F)` returns a copy with the same RGB channels and an alpha of 0.5, regardless of its previous alpha. `Color::Rgba32(0xRRGGBBAA)` and `Color::Argb32(0xAARRGGBB)` specify the byte order of a packed color.
 
 ```cpp
 const Color rgba_accent = Color::Rgba32(0x6750A4FFU);

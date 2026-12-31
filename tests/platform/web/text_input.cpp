@@ -85,6 +85,13 @@ struct BoundedEditorInput {
 };
 
 // clang-format off
+EM_JS(void, InstallShortcutTestNavigator, (const char* platform, const char* hint), {
+  Module.savedNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const nav = platform ? {platform: UTF8ToString(platform)} : undefined;
+  if (hint) nav.userAgentData = {platform: UTF8ToString(hint)};
+  Object.defineProperty(globalThis, "navigator", {value: nav, configurable: true});
+});
+
 EM_JS(void, InstallTextInputTestDom, (), {
   Module.textInputTestSaved = { document: globalThis.document, sessions: Module.huxerUIWebSessions };
   Module.huxerUIWebSessions = new Map([[1, {
@@ -115,6 +122,31 @@ EM_JS(void, InstallTextInputTestDom, (), {
   };
 });
 // clang-format on
+
+TEST_CASE("Web primary shortcuts follow the browser platform") {
+  const auto primary = [](const char* platform, const char* hint = nullptr) {
+    InstallShortcutTestNavigator(platform, hint);
+    const auto modifiers = KeyModifiers::Primary();
+    EM_ASM({
+      if (Module.savedNavigator) Object.defineProperty(globalThis, "navigator", Module.savedNavigator);
+      else delete globalThis.navigator;
+      delete Module.savedNavigator;
+    });
+    return modifiers;
+  };
+  constexpr KeyModifiers command{.meta = true};
+  constexpr KeyModifiers control{.control = true};
+  CHECK(primary("MacIntel") == command);
+  CHECK(primary("iPad") == command);
+  CHECK(primary("iPhone") == command);
+  CHECK(primary("Win32", "macOS") == command);
+  CHECK(primary("MacIntel", "") == command);
+  CHECK(primary("MacIntel", "Windows") == control);
+  CHECK(primary("Win32") == control);
+  CHECK(primary("Linux x86_64") == control);
+  CHECK(primary("", "Android") == control);
+  CHECK(primary(nullptr) == control);
+}
 
 TEST_CASE("Web text input maps a bounded UTF-16 context through replacement and composition") {
   InstallTextInputTestDom();

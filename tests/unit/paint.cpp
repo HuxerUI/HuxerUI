@@ -207,6 +207,13 @@ TEST_CASE("ColorDecodesPackedRgbaAndArgbChannels") {
   STATIC_REQUIRE(Color::Rgba32(0xFFFFFFFFU) == Color::White());
 }
 
+TEST_CASE("WithAlpha replaces the alpha channel without changing RGB") {
+  constexpr Color color = Color::Rgb(10, 20, 30, 0.5F);
+  STATIC_REQUIRE(color.WithAlpha(0.25F) == Color::Rgb(10, 20, 30, 0.25F));
+  STATIC_REQUIRE(color.WithAlpha(0.0F).WithAlpha(1.0F) == Color::Rgb(10, 20, 30));
+  STATIC_REQUIRE(color.WithAlpha(1.25F).alpha == 1.25F);
+}
+
 TEST_CASE("PaintAggregatesPreserveOmittedImageAndStrokeDefaults") {
   STATIC_REQUIRE(std::is_aggregate_v<ImageFill>);
   STATIC_REQUIRE(std::is_aggregate_v<StrokeStyle>);

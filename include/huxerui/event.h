@@ -197,6 +197,23 @@ struct KeyModifiers {
   /// Whether the platform Meta, Command, or Windows modifier is active.
   bool meta = false;
 
+  /// Returns the primary shortcut modifier alone: Command on Apple platforms, Control elsewhere.
+  /// Web uses the browser's reported platform and falls back to Control when it is unknown.
+  /// @code
+  /// window.OnShortcut(Key::S, KeyModifiers::Primary(), Save);
+  /// @endcode
+#if defined(__EMSCRIPTEN__)
+  static KeyModifiers Primary() noexcept;
+#elif defined(__APPLE__)
+  static constexpr KeyModifiers Primary() noexcept {
+    return {.meta = true};
+  }
+#else
+  static constexpr KeyModifiers Primary() noexcept {
+    return {.control = true};
+  }
+#endif
+
   bool operator==(const KeyModifiers&) const = default;
 };
 

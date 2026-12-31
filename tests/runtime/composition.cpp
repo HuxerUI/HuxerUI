@@ -777,6 +777,49 @@ TEST_CASE("TestUseStateAndStateUpdate") {
   REQUIRE(runtime.RootNode()->identity == root_identity);
 }
 
+TEST_CASE("UseState keeps explicit lvalue initializers at the caller's state slot") {
+  static State<bool> extra;
+  static State<std::size_t> selected;
+  static State<std::size_t> shared;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    extra = UseState(false);
+    std::size_t index = 7;
+    const std::size_t other = 3;
+    if (extra) {
+      HUXERUI_DISCARD(UseState<std::size_t>(other));
+    }
+    selected = UseState<std::size_t>(index);
+    const auto location = std::source_location::current();
+    shared = extra ? UseState(other, location) : UseState<std::size_t>(other, location);
+    return Text(std::to_string(selected.Get()) + "/" + std::to_string(shared.Get()));
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
+  REQUIRE(FirstText(runtime.BuildFrame()) == "7/3");
+  selected = 11;
+  shared = 13;
+  extra = true;
+  REQUIRE(FirstText(runtime.BuildFrame()) == "11/13");
+  extra = false;
+  REQUIRE(FirstText(runtime.BuildFrame()) == "11/13");
+}
+
+TEST_CASE("UseState preserves deduction, conversions and move-only initializers") {
+  static_assert(std::same_as<decltype(UseState("text")), State<const char*>>);
+  static_assert(std::same_as<decltype(UseState<std::string>("text")), State<std::string>>);
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    std::string label = "original";
+    const auto copy = UseState<std::string>(label);
+    label = "changed";
+    const auto separator = UseState<std::string>(":");
+    const auto value = UseState<std::unique_ptr<int>>(std::make_unique<int>(42));
+    return Text(copy.Get() + separator.Get() + std::to_string(*value.Get()));
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {320.0F, 240.0F}});
+  REQUIRE(FirstText(runtime.BuildFrame()) == "original:42");
+}
+
 TEST_CASE("TestStateOperatorsUseTheEqualityAwareWritePath") {
   operator_state = State<int>{};
   operator_state_compositions = 0;

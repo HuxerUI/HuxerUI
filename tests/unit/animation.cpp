@@ -1,11 +1,29 @@
 #include <catch2/catch_amalgamated.hpp>
 
+#include <concepts>
 #include <limits>
+#include <variant>
 
 #include <huxerui/animation.h>
 #include <huxerui/paint.h>
+#include <huxerui/state.h>
 
 namespace huxerui::test {
+
+TEST_CASE("Offset distinguishes coordinate pairs from animated points") {
+  const Point point{12.0F, -4.0F};
+  CHECK(Offset({12.0F, -4.0F}) == Offset(point));
+  CHECK(Offset({}) == Offset(Point{}));
+  CHECK(std::get<Point>(Offset({12, -4}).value) == point);
+
+  const auto animated = AnimateTo(point, TweenSpec{}, AnimationPlayback{.delay = 0.25});
+  CHECK(std::get<Animated<Point>>(Offset(animated).value) == animated);
+  CHECK(Offset(AnimateTo(point, TweenSpec{})) == Offset({point, TweenSpec{}, {}}));
+
+  static_assert(std::constructible_from<Offset, const State<Point>&>);
+  static_assert(std::constructible_from<Offset, const State<Animated<Point>>&>);
+  static_assert(!std::constructible_from<Offset, Animated<float>>);
+}
 
 TEST_CASE("MotionControllerAdvancesDelayedRepeatedTween") {
   MotionController motion{0.0F};

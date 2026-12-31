@@ -1095,6 +1095,31 @@ View ShortcutLifetimeApp() {
 
 } // namespace
 
+TEST_CASE("Primary shortcuts match only the host's exact modifier combination") {
+  const auto primary = KeyModifiers::Primary();
+#if defined(__APPLE__)
+  static_assert(KeyModifiers::Primary() == KeyModifiers{.meta = true});
+#elif !defined(__EMSCRIPTEN__)
+  static_assert(KeyModifiers::Primary() == KeyModifiers{.control = true});
+#endif
+  TestPlatform platform;
+  UiWindow ui{[]() -> View {
+    UseWindow().OnShortcut(Key::S, KeyModifiers::Primary(), [] { return true; });
+    return Spacer();
+  }, platform};
+  ui.BuildFrame();
+  const auto press = [&](KeyModifiers modifiers) {
+    return ui.HandleKeyEvent({.key = Key::S, .modifiers = modifiers});
+  };
+  CHECK(press(primary));
+  CHECK_FALSE(press({}));
+  CHECK_FALSE(press({.control = primary.meta, .meta = primary.control}));
+  CHECK_FALSE(press({.control = true, .meta = true}));
+  auto shifted = primary;
+  shifted.shift = true;
+  CHECK_FALSE(press(shifted));
+}
+
 TEST_CASE("Window shortcuts run between focused controls and default actions") {
   shortcut_calls = 0;
   button_clicks = 0;

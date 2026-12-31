@@ -53,6 +53,8 @@ Wheel deltas normalize pixel, line, and page units into logical pixels; `prevent
 
 Keyboard events on the focusable composition root (and non-composing keys on the active hidden input control, without inferred character text) map browser `code`, repeat, and modifiers to `KeyEvent` and control `preventDefault()` from `Runtime`'s consumption result. A PlatformView subtree owns keys until Tab reaches its boundary, returning traversal to `Runtime`.
 
+`KeyModifiers::Primary()` reads `navigator.userAgentData.platform` when available and falls back to `navigator.platform`. Apple hosts select Meta (Command). Other or unidentified hosts select Control. The adapter forwards the actual modifier flags unchanged.
+
 `WebRuntime` provides async `PlatformClipboard` through `Task`, initiating browser clipboard access during the triggering user gesture (requires a secure context; synchronous clipboard service calls are unavailable; trusted copy/cut/paste events on the hidden input handle browser-managed text editing).
 
 ## Browser text input and IME

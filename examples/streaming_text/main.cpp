@@ -16,11 +16,6 @@ using namespace huxerui;
 
 constexpr Color success_color = Color::Rgb(46, 109, 79);
 
-Color WithAlpha(Color color, float alpha) {
-  color.alpha = alpha;
-  return color;
-}
-
 const ThemeSpec& ChatThemeSpec() {
   static const ThemeSpec theme = [] {
     auto value = MaterialLightThemeSpec();
@@ -50,8 +45,8 @@ const ThemeSpec& ChatThemeSpec() {
       .error = Color::Rgb(163, 56, 53),
     };
     // Material's base interaction colors are captured values, not live references to the palette.
-    value.interactions.indication.hover->fill = WithAlpha(value.colors.primary, 0.08F);
-    value.interactions.indication.ripple->color = WithAlpha(value.colors.primary, 0.12F);
+    value.interactions.indication.hover->fill = value.colors.primary.WithAlpha(0.08F);
+    value.interactions.indication.ripple->color = value.colors.primary.WithAlpha(0.12F);
     value.interactions.focus_ring = {value.colors.primary, 2.0F, 2.0F};
     return value;
   }();
@@ -708,8 +703,8 @@ const auto& ConceptImages() {
       rect({0, 0, 640, 360}, colors.surface_container, 16);
       rect({18, 18, 116, 324}, colors.inverse_surface);
       rect({34, 38, 78, 10}, colors.primary_container);
-      rect({34, 62, 59, 6}, WithAlpha(colors.inverse_on_surface, 0.45F));
-      rect({34, 80, 70, 6}, WithAlpha(colors.inverse_on_surface, 0.45F));
+      rect({34, 62, 59, 6}, colors.inverse_on_surface.WithAlpha(0.45F));
+      rect({34, 80, 70, 6}, colors.inverse_on_surface.WithAlpha(0.45F));
       rect({152, 18, 470, 144}, colors.surface);
       rect({174, 38, 28, 28}, colors.primary);
       rect({216, 40, 166, 8}, colors.on_surface);
@@ -729,13 +724,13 @@ const auto& ConceptImages() {
         builder.FillPath(Path::RoundedRect(bounds, CornerRadii{radius}), color);
       };
       rect({0, 0, 480, 300}, colors.inverse_surface, 16);
-      rect({20, 20, 440, 38}, WithAlpha(colors.inverse_on_surface, 0.08F));
+      rect({20, 20, 440, 38}, colors.inverse_on_surface.WithAlpha(0.08F));
       rect({34, 34, 180, 8}, colors.inverse_on_surface);
-      rect({378, 30, 66, 18}, WithAlpha(colors.primary_container, 0.30F));
+      rect({378, 30, 66, 18}, colors.primary_container.WithAlpha(0.30F));
       rect({24, 82, 12, 10}, colors.primary_container);
       rect({48, 82, 342, 10}, colors.primary_container);
       for (int line = 0; line < 6; ++line) {
-        rect({24, 114.0F + line * 22.0F, 340.0F - (line % 3) * 46.0F, 7}, WithAlpha(colors.inverse_on_surface, 0.65F));
+        rect({24, 114.0F + line * 22.0F, 340.0F - (line % 3) * 46.0F, 7}, colors.inverse_on_surface.WithAlpha(0.65F));
       }
       rect({24, 262, 200, 8}, colors.primary_container);
     }),
@@ -751,7 +746,7 @@ const auto& ConceptImages() {
         const bool removed = line == 2 || line == 3;
         const bool added = line >= 4 && line <= 6;
         if (removed || added) {
-          rect({16, y - 4, 368, 23}, removed ? WithAlpha(colors.error, 0.10F) : WithAlpha(success_color, 0.12F));
+          rect({16, y - 4, 368, 23}, removed ? colors.error.WithAlpha(0.10F) : success_color.WithAlpha(0.12F));
         }
         rect({28, y + 3, 12, 6}, colors.outline);
         rect({56, y + 3, 274.0F - (line % 3) * 38.0F, 6}, colors.secondary);
@@ -804,8 +799,8 @@ View ChangePreview(DialogContext dialog, std::optional<std::size_t> selected) {
     for (const auto& line : change.lines) {
       const std::string old_number = line.marker == '+' ? "" : std::to_string(old_line++);
       const std::string new_number = line.marker == '-' ? "" : std::to_string(new_line++);
-      const Color background = line.marker == '+' ? WithAlpha(success_color, 0.12F)
-          : line.marker == '-' ? WithAlpha(colors.error, 0.10F) : Color::Transparent();
+      const Color background = line.marker == '+' ? success_color.WithAlpha(0.12F)
+          : line.marker == '-' ? colors.error.WithAlpha(0.10F) : Color::Transparent();
       lines.push_back(Row {
         Text(old_number).Style(code_style).Align(TextAlign::Center).With(
             Frame{.width = 36.0F}, Foreground(colors.on_surface_variant), Semantics{.hidden = true}),
@@ -905,7 +900,7 @@ View ResultTable(std::shared_ptr<StreamModel> model, std::shared_ptr<const Messa
     ).Key(row));
   }
   return ScrollView(Column(std::move(rows)).With(
-      Border{WithAlpha(colors.outline, 0.22F)}, CornerRadius(10.0F), ClipChildren()
+      Border{colors.outline.WithAlpha(0.22F)}, CornerRadius(10.0F), ClipChildren()
   )).ScrollAxis(Axis::Horizontal).With(ScrollBar());
 }
 
@@ -956,7 +951,7 @@ View MessageRow(std::shared_ptr<StreamModel> model, TaskScope tasks, std::shared
       images.push_back(Column {
         Image(image).Fit(ImageFit::Contain).With(
             Frame{.height = 180.0F}, CornerRadius(10.0F), ClipChildren(),
-            Background(colors.surface), Border{WithAlpha(colors.outline, 0.22F)},
+            Background(colors.surface), Border{colors.outline.WithAlpha(0.22F)},
             Focusable{}, PointerCursor(PointerCursorKind::Hand),
             Semantics{.role = SemanticRole::Button, .label = caption, .hint = "Open larger image"}
         ).OnClick([dialog, image, caption] { dialog.Show(ImagePreview, image, caption); }),
@@ -988,7 +983,7 @@ View MessageRow(std::shared_ptr<StreamModel> model, TaskScope tasks, std::shared
       Text("C++ / select text to copy", TextRole::Label).With(Foreground(colors.on_surface_variant)),
       ScrollView(DocumentText(model, row)).ScrollAxis(Axis::Horizontal).With(ScrollBar()),
     }.With(Spacing(12.0F), Padding(14.0F), Background(colors.surface_container_low),
-        Border{WithAlpha(colors.outline, 0.22F)}, CornerRadius(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
+        Border{colors.outline.WithAlpha(0.22F)}, CornerRadius(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
     break;
   case BlockKind::Tool: {
     const bool active = model->active_id == row->id + row->text.size() - 1;
@@ -1015,7 +1010,7 @@ View MessageRow(std::shared_ptr<StreamModel> model, TaskScope tasks, std::shared
       }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Stretch)))
           .ScrollAxis(Axis::Horizontal).With(ScrollBar()),
     }.With(Spacing(8.0F), Padding(14.0F), Background(colors.surface),
-        Border{WithAlpha(colors.outline, 0.22F)}, CornerRadius(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
+        Border{colors.outline.WithAlpha(0.22F)}, CornerRadius(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
     break;
   }
   case BlockKind::Files: {
@@ -1054,7 +1049,7 @@ View MessageRow(std::shared_ptr<StreamModel> model, TaskScope tasks, std::shared
   case BlockKind::Question:
     content = QuestionForm(model, tasks, row).With(
         Padding(14.0F), Background(colors.surface_container_low),
-        Border{WithAlpha(colors.outline, 0.22F)}, CornerRadius(12.0F));
+        Border{colors.outline.WithAlpha(0.22F)}, CornerRadius(12.0F));
     break;
   }
   return Column {
@@ -1110,7 +1105,7 @@ View Composer(std::shared_ptr<StreamModel> model, TaskScope tasks) {
                     .OnClick([=] { SendDraft(model, tasks, colors); }).Key("send"),
     }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
   }.With(Spacing(8.0F), Padding(12.0F), Background(colors.surface),
-      Border{WithAlpha(colors.outline, 0.22F)}, CornerRadius(16.0F), CrossAlign(CrossAxisAlignment::Stretch));
+      Border{colors.outline.WithAlpha(0.22F)}, CornerRadius(16.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
 [[huxerui::composable]]

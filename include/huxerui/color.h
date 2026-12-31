@@ -12,6 +12,11 @@ struct Color {
 
   bool operator==(const Color&) const = default;
 
+  /// Returns the same RGB channels with the alpha channel replaced, without scaling or clamping.
+  constexpr Color WithAlpha(float alpha) const noexcept {
+    return {red, green, blue, alpha};
+  }
+
   static constexpr Color Rgb(int red, int green, int blue, float alpha = 1.0F) noexcept {
     return {
         static_cast<float>(red) / 255.0F,

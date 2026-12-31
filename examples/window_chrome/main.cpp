@@ -120,11 +120,6 @@ View WindowChromeDemo() {
   auto note = UseState(TextEditingValue::FromText(sample_note));
   auto menu_style = UseEnvironment<MenuStyle>();
   menu_style.separator_mode = MenuSeparatorMode::BetweenSections;
-#if defined(__APPLE__) && TARGET_OS_OSX
-  constexpr KeyModifiers command{.meta = true};
-#else
-  constexpr KeyModifiers command{.control = true};
-#endif
 
   return Column {
     Theme(
@@ -133,13 +128,13 @@ View WindowChromeDemo() {
           MenuBar({
               MenuItem("File", {
                   MenuItem(window_chrome::images::new_note, "New Note", [note] { note = TextEditingValue{}; })
-                      .Shortcut(Key::N, command),
+                      .Shortcut(Key::N, KeyModifiers::Primary()),
                   MenuItem(window_chrome::images::restore_sample, "Restore Sample", [note] {
                     note = TextEditingValue::FromText(sample_note);
                   }),
                   MenuSection{},
                   MenuItem(window_chrome::images::close_window, "Close Window", [window] { window.Close(); })
-                      .Shortcut(Key::W, command),
+                      .Shortcut(Key::W, KeyModifiers::Primary()),
               }),
               MenuItem("Edit", {
                   MenuItem(TextEditingAction::Cut),
@@ -179,7 +174,7 @@ const Application application{
         .menu_bar = {
             MenuItem("File", {
                 MenuItem("New Window", [] { UseApplication().OpenWindow(App, note_window_options); })
-                    .Shortcut(Key::N, {.meta = true}),
+                    .Shortcut(Key::N, KeyModifiers::Primary()),
             }),
         },
 #endif

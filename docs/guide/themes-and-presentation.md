@@ -156,6 +156,8 @@ Gaussian sigma is in logical pixels. `PaintContext::DrawBackdrop(rect, filter, r
 
 ## Animation
 
+Use `.With(Offset({12.0F, -4.0F}))` for immediate translation or `.With(Offset(AnimateTo(target, TweenSpec{})))` to animate changes to a `Point` target. Both preserve the original layout.
+
 Use `ViewMotion` for a single View driven by one progress value. Use `PresentationMotion` to define separate hidden endpoints for an overlay. Each `PresentationEffect` animates between its hidden values and the unmodified visible content. An optional timing on a property overrides the shared timing for that property.
 
 ```cpp
@@ -366,7 +368,7 @@ Declare one `MenuBar(menus)` per window composition using top-level `MenuItem` s
 return Column {
   WindowTitleBar {
     MenuBar({
-        MenuItem("File", {MenuItem("Save", SaveDocument).Shortcut(Key::S, save_modifiers)}),
+        MenuItem("File", {MenuItem("Save", SaveDocument).Shortcut(Key::S, KeyModifiers::Primary())}),
         MenuItem("Edit", {MenuItem(TextEditingAction::Copy), MenuItem(TextEditingAction::Paste)}),
         MenuItem("Help", {MenuItem("Documentation", OpenDocumentation)}).Role(MenuRole::Help),
     }),
