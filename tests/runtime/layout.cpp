@@ -1469,6 +1469,38 @@ TEST_CASE("Layout priority protects measured sizes across the Grow threshold", "
   }
 }
 
+TEST_CASE("LayoutPriority reserves only the effective control minimum", "[layout-priority][frame]") {
+  grow_horizontal = GENERATE(false, true);
+  CAPTURE(grow_horizontal);
+  static State<Frame> limits;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    limits = UseState(Frame{64.0F, 64.0F});
+    const Frame current = limits;
+    View button = Button("Save").With(Frame{28.0F, 28.0F}, current);
+    View title = Text("Title").With(Frame{60.0F, 60.0F}, LayoutPriority(1.0F));
+    return MaterialTheme {
+      grow_horizontal ? View{Row {button, title}} : View{Column {button, title}},
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {80.0F, 80.0F}});
+  const auto check = [&](float button_extent) {
+    runtime.BuildFrame();
+    const auto& children = runtime.RootNode()->children.front()->children;
+    REQUIRE(children.size() == 2);
+    const auto extent = [](Rect bounds) { return grow_horizontal ? bounds.width : bounds.height; };
+    CHECK(extent(children[0]->bounds) == button_extent);
+    CHECK(extent(children[1]->bounds) == 80.0F - button_extent);
+  };
+  check(grow_horizontal ? 58.0F : 40.0F);
+  limits = Frame{28.0F, 28.0F};
+  check(28.0F);
+  limits = Frame{.width = 64.0F, .height = 64.0F, .min_width = 0.0F, .min_height = 0.0F};
+  check(20.0F);
+  limits = Frame{.width = 64.0F, .height = 64.0F, .max_width = 32.0F, .max_height = 32.0F};
+  check(32.0F);
+}
+
 TEST_CASE("Equal layout priorities share only the size above Frame minima", "[layout-priority]") {
   TestPlatform platform;
   UiWindow runtime{[]() -> View {
@@ -1665,6 +1697,66 @@ TEST_CASE("TestFrameConstraintsRespectParentAndBoundContainers") {
   REQUIRE(root->children[1]->measured_size.height == 60.0F);
 }
 
+TEST_CASE("Frame dimensions narrow control defaults without changing the other axis", "[frame]") {
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    const auto icon = ImageAsset::FromEncoded(MakeTestPng(16, 16));
+    return MaterialTheme {
+      Column {
+        IconButton(icon, "Open").With(Frame{.width = 28.0F}),
+        IconButton(icon, "Close").With(Frame{.height = 28.0F}),
+        Chip("Tag").With(Frame{.height = 24.0F}),
+        Checkbox("Check", false).With(Frame{.height = 24.0F}),
+        RadioButton("Radio", true).With(Frame{.height = 24.0F}),
+        Switch("Switch", false).With(Frame{.height = 32.0F}),
+        Checkbox(false).With(Frame{24.0F, 24.0F}),
+      },
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {240.0F, 400.0F}});
+  runtime.BuildFrame();
+  const auto& controls = runtime.RootNode()->children.front()->children;
+  REQUIRE(controls.size() == 7);
+  CHECK(controls[0]->measured_size == Size{28.0F, 48.0F});
+  CHECK(controls[1]->measured_size == Size{48.0F, 28.0F});
+  CHECK(controls[2]->bounds.height == 24.0F);
+  CHECK(controls[3]->bounds.height == 24.0F);
+  CHECK(controls[4]->bounds.height == 24.0F);
+  CHECK(controls[5]->bounds.height == 32.0F);
+  CHECK(controls[6]->measured_size == Size{24.0F, 24.0F});
+}
+
+TEST_CASE("Frame merges explicit bounds before applying themed minima", "[frame]") {
+  struct Compact {
+    void Configure(ModifierContext& context) const {
+      context.Apply(Frame{.width = 48.0F, .height = 28.0F});
+    }
+  };
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    const Frame bounds{.max_width = 44.0F, .min_height = 36.0F};
+    return MaterialTheme {
+      Column {
+        Button("A").With(bounds, Compact{}),
+        Button("B").With(Compact{}, bounds),
+        Button("C").With(Frame{.max_width = 36.0F}, Frame{.max_height = 26.0F}),
+        Button("D").With(Frame{.height = 28.0F}, Frame{.min_height = 36.0F}, Frame{.min_height = 24.0F}),
+      },
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {200.0F, 240.0F}});
+  runtime.BuildFrame();
+  const auto& controls = runtime.RootNode()->children.front()->children;
+  REQUIRE(controls.size() == 4);
+  CHECK(controls[0]->measured_size == Size{44.0F, 36.0F});
+  CHECK(controls[1]->measured_size == controls[0]->measured_size);
+  CHECK(controls[2]->measured_size == Size{36.0F, 26.0F});
+  CHECK(controls[3]->bounds.height == 28.0F);
+  runtime.SetWindowMetrics({.viewport = {32.0F, 240.0F}});
+  runtime.BuildFrame();
+  CHECK(controls[0]->bounds.width == 32.0F);
+}
+
 TEST_CASE("TestFrameConstraintValidation") {
   {
     TestPlatform platform;
@@ -1682,6 +1774,15 @@ TEST_CASE("TestFrameConstraintValidation") {
         [] { return Text("A").With(Frame{.min_height = 50.0F}, Frame{.max_height = 40.0F}); },
         platform,
     };
+    REQUIRE_THROWS_AS(runtime.BuildFrame(), std::invalid_argument);
+  }
+  {
+    TestPlatform platform;
+    UiWindow runtime{[]() -> View {
+      return MaterialTheme {
+        Button("Save").With(Frame{.max_height = 28.0F}, Frame{.height = 24.0F, .min_height = 32.0F}),
+      };
+    }, platform};
     REQUIRE_THROWS_AS(runtime.BuildFrame(), std::invalid_argument);
   }
 }

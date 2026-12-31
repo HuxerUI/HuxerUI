@@ -550,10 +550,6 @@ void ValidateFrameConstraints(const Frame& frame) {
   }
 }
 
-void ApplyFrame(detail::ViewSpec& spec, const Frame& modifier) {
-  spec.properties.frame = detail::MergeFrame(spec.properties.frame, modifier);
-}
-
 void ApplyCornerRadius(detail::ViewSpec& spec, const CornerRadius& modifier) {
   spec.properties.corner_radii = modifier.value;
 }
@@ -715,10 +711,6 @@ const detail::ModifierDescriptor& InheritForeground::Descriptor() {
 
 const detail::ModifierDescriptor& FontSize::Descriptor() {
   return ApplyOnlyModifierDescriptor<FontSize, ApplyFontSize>();
-}
-
-const detail::ModifierDescriptor& Frame::Descriptor() {
-  return ApplyOnlyModifierDescriptor<Frame, ApplyFrame>();
 }
 
 const detail::ModifierDescriptor& CornerRadius::Descriptor() {

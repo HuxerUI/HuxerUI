@@ -6,6 +6,8 @@ This document defines measurement, placement, parent layout metadata, virtual it
 
 Each parent supplies minimum and maximum outer dimensions in DIPs: a finite maximum bounds the axis, an infinite maximum leaves it unbounded, and equal limits make it tight. Runtime intersects `Frame` limits with parent constraints and clamps preferred dimensions into the result; on conflict, the nearest parent limit wins.
 
+Modifier compilation merges explicit `Frame` fields in declaration order and rejects conflicting explicit bounds. After component defaults and variants resolve, an explicit minimum (including zero) replaces the default on that axis. Otherwise the final preferred size and maximum each cap the default minimum. Measurement and `LayoutPriority` allocation read the same resolved frame.
+
 Runtime subtracts resolved `Padding` (including consumed safe-area edges) from outer constraints before calling the layout policy, then adds padding back to the returned content size and child origins. `LayoutContext::Measure()` measures each child under its own modifiers, returns its outer size, and updates `LayoutSize()`. Contexts and child references are borrowed only for the measurement call.
 
 The returned `LayoutResult` determines which direct children participate. Measuring a child without placing it leaves that child mounted with its composition state and lifetime intact, but excludes it from drawing, input, focus traversal, and semantics. Ancestor presentation transforms resolve window geometry after placement.

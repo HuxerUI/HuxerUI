@@ -113,6 +113,13 @@ public:
   }
 
   void Finish() {
+    if (frame_override_) {
+      // A later variant may override the default minimum, so resolve it after all modifiers.
+      Frame& frame = *frame_override_;
+      ApplyDefaultMinimum(frame.min_width, spec_.properties.frame.min_width, frame.width, frame.max_width);
+      ApplyDefaultMinimum(frame.min_height, spec_.properties.frame.min_height, frame.height, frame.max_height);
+      spec_.properties.frame = frame;
+    }
     if (default_indication_ && !has_explicit_indication_) {
       Compile(*default_indication_);
       spec_.modifiers.insert(
@@ -124,7 +131,26 @@ public:
     return FindEnvironmentValue(environment_, type);
   }
 
+  static void ConfigureFrame(ModifierContext& context, const void* value) {
+    auto& compiler = context.compiler_;
+    auto& frame = compiler.frame_override_;
+    if (!frame) {
+      // Keep component minima out of the validation of explicit min/max pairs.
+      frame = compiler.spec_.properties.frame;
+      frame->min_width.reset();
+      frame->min_height.reset();
+    }
+    *frame = MergeFrame(*frame, *static_cast<const Frame*>(value));
+  }
+
 private:
+  static void ApplyDefaultMinimum(std::optional<float>& minimum, std::optional<float> fallback,
+                                  std::optional<float> preferred, std::optional<float> maximum) {
+    if (!minimum && fallback) {
+      minimum = std::min({*fallback, preferred.value_or(*fallback), maximum.value_or(*fallback)});
+    }
+  }
+
   void Compile(ModifierSpec& modifier) {
     if (modifier.descriptor->compile != nullptr) {
       modifier.descriptor->compile(spec_, modifier, environment_, resources_);
@@ -137,6 +163,7 @@ private:
   ViewSpec& spec_;
   const std::shared_ptr<const Environment>& environment_;
   AppResources& resources_;
+  std::optional<Frame> frame_override_;
   std::optional<ModifierSpec> default_indication_;
   std::size_t default_index_ = 0;
   bool has_explicit_indication_ = false;
@@ -296,6 +323,11 @@ void ModifierContext::ApplyModifier(detail::ModifierSpec modifier) {
 
 const std::any* ModifierContext::FindEnvironment(std::type_index type) const {
   return compiler_.FindEnvironment(type);
+}
+
+const detail::ModifierDescriptor& Frame::Descriptor() {
+  static const detail::ModifierDescriptor descriptor{.configure = detail::ModifierCompiler::ConfigureFrame};
+  return descriptor;
 }
 
 View::View(std::shared_ptr<detail::ViewSpec> spec) : spec_(std::move(spec)) {

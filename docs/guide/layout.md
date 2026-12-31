@@ -4,6 +4,8 @@
 
 Parents pass minimum and maximum dimensions in DIPs to each child; a finite maximum bounds that axis. Use `Frame` for preferred and min/max dimensions, `Padding` for inner spacing, and let the parent resolve the final size within its constraints. Give scrolling containers bounded space via their parent or a `Frame` (`VirtualList` needs a bounded scroll axis; `VirtualGrid` needs both axes bounded).
 
+`Frame` modifiers merge field by field. For example, `Button("Save").With(Frame{.height = 28.0F})` can be shorter than the theme's default minimum. Adding `Frame{.min_height = 36.0F}` in either order raises the height to 36 if the parent allows it. A maximum can also narrow the default minimum. Sizing the outer frame leaves padding, fonts, and icons unchanged.
+
 For a single inset, use `Padding(EdgeInsets::Top(8.0F))` or the corresponding `Right`, `Bottom`, or `Left` factory. For multiple edges, use `All`, `Symmetric`, or designated fields in declaration order (`top`, `right`, `bottom`, `left`).
 
 ## Built-in layouts

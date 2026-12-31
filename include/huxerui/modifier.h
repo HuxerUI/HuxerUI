@@ -998,7 +998,8 @@ struct FontSize {
 /// Constrains the outer size of a View without introducing a wrapper node.
 ///
 /// Each populated field updates that part of the current frame declaration, so separate Frame modifiers may constrain
-/// independent axes. Preferred dimensions are clamped to the resolved minimum and maximum bounds.
+/// independent axes. A preferred size or maximum can reduce a control's default minimum on that axis. An explicit
+/// minimum replaces the default. Preferred sizes remain subject to explicit bounds and parent constraints.
 /// @code
 /// Image(icon).With(Frame{
 ///     .width = 48.0F,

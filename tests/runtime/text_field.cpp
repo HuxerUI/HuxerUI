@@ -1,4 +1,7 @@
 #include "text_field_test_support.h"
+
+#include <algorithm>
+
 #include "internal_access.h"
 #include "image_test_support.h"
 #include "graphics/path_internal.h"
@@ -1008,6 +1011,43 @@ TEST_CASE("TestHuxerTextFieldLaysOutAndTintsDecorativeIcons") {
   }));
   REQUIRE(FindTextFieldIndicator(scene, style.standard.border, 180.0F, style.border_width) != nullptr);
   REQUIRE(FindBorderWithColor(scene, style.standard.border) == nullptr);
+}
+
+TEST_CASE("TextField variant changes preserve explicit Frame bounds in either order", "[frame]") {
+  static State<TextFieldVariant> variant;
+  TestPlatform platform;
+  UiWindow runtime{[]() -> View {
+    variant = UseState(TextFieldVariant::Filled);
+    const Frame fixed{.height = 28.0F};
+    const Frame minimum{.min_height = 34.0F};
+    return Column {
+      TextField(TextEditingValue{}).Variant(variant).With(fixed),
+      TextField(TextEditingValue{}).With(fixed).Variant(variant),
+      TextField(TextEditingValue{}).With(minimum).Variant(variant).With(fixed),
+      TextField(TextEditingValue{}).With(fixed).Variant(variant).With(minimum),
+      TextField(TextEditingValue{}).With(Frame{.max_height = 30.0F}).Variant(variant),
+      TextField(TextEditingValue{}).Variant(TextFieldVariant::Outlined).Variant(variant),
+    };
+  }, platform};
+  runtime.SetWindowMetrics({.viewport = {200.0F, 320.0F}});
+  const auto check = [&](float natural_height) {
+    runtime.BuildFrame();
+    const auto& fields = runtime.RootNode()->children;
+    REQUIRE(fields.size() == 6);
+    CHECK(fields[0]->bounds.height == 28.0F);
+    CHECK(fields[1]->bounds.height == 28.0F);
+    CHECK(fields[2]->bounds.height == 34.0F);
+    CHECK(fields[3]->bounds.height == 34.0F);
+    CHECK(fields[4]->bounds.height == std::min(30.0F, natural_height));
+    CHECK(fields[5]->bounds.height == natural_height);
+  };
+  check(44.0F);
+  variant = TextFieldVariant::Plain;
+  check(20.0F);
+  variant = TextFieldVariant::Outlined;
+  check(40.0F);
+  variant = TextFieldVariant::Standard;
+  check(44.0F);
 }
 
 TEST_CASE("Plain TextField uses intrinsic content height and keeps label semantics") {
