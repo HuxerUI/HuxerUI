@@ -400,6 +400,61 @@ TEST_CASE("SplitLayout drag uses a stable origin across accepted writeback", "[s
   REQUIRE(fixture.proposals.size() == 3);
 }
 
+TEST_CASE("SplitLayout keeps dragging when the owner stores one normalized ratio", "[split]") {
+  SplitFixture fixture;
+  const float weight = GENERATE(0.5F, 1.0F);
+  const float offset = GENERATE(0.0F, -2.0F);
+  fixture.frames = {{}, {}};
+  fixture.grows = {Grow(weight), Grow(weight)};
+  TestPlatform platform;
+  UiWindow window{SplitApp, platform};
+  window.SetWindowMetrics({.viewport = {1233.0F, 300.0F}});
+  window.BuildFrame();
+  const Point center = SeparatorPoint(window);
+  const Point start{center.x + offset, center.y};
+  const Point end{center.x + 120.0F, center.y};
+  window.HandlePointerEvent({PointerEventType::Down, 71, start, PointerDeviceKind::Mouse});
+  for (int step = 1; step <= 8; ++step) {
+    const float delta = (end.x - start.x) * step / 8.0F;
+    window.HandlePointerEvent({PointerEventType::Move, 71, {start.x + delta, start.y}, PointerDeviceKind::Mouse});
+    REQUIRE(fixture.proposals.size() == static_cast<std::size_t>(step));
+    const float left = fixture.grows[0].factor;
+    const float ratio = left / (left + fixture.grows[1].factor);
+    fixture.grows = {Grow(ratio), Grow(1.0F - ratio)};
+    Rebuild(window);
+    REQUIRE(Width(window, 0) == Catch::Approx(616.0F + delta).margin(0.001F));
+    REQUIRE(Width(window, 1) == Catch::Approx(616.0F - delta).margin(0.001F));
+  }
+  window.HandlePointerEvent({PointerEventType::Up, 71, end, PointerDeviceKind::Mouse});
+  REQUIRE(fixture.proposals.size() == 8);
+}
+
+TEST_CASE("SplitLayout cancels a drag when small Grow weights change proportion", "[split]") {
+  SplitFixture fixture;
+  fixture.frames = {{}, {}};
+  fixture.grows = {Grow(1.0e-8F), Grow(1.0e-8F)};
+  const bool capped_peer = GENERATE(false, true);
+  if (capped_peer) {
+    fixture.order.push_back(2);
+    fixture.frames.push_back({.max_width = 100.0F});
+    fixture.grows.push_back(Grow());
+  }
+  TestPlatform platform;
+  UiWindow window{SplitApp, platform};
+  window.SetWindowMetrics({.viewport = {capped_peer ? 502.0F : 401.0F, 100.0F}});
+  window.BuildFrame();
+  const Point start = SeparatorPoint(window);
+  window.HandlePointerEvent({PointerEventType::Down, 71, start});
+  window.HandlePointerEvent({PointerEventType::Move, 71, {start.x + 20.0F, start.y}});
+  REQUIRE(fixture.proposals.size() == 1);
+  fixture.grows[0] = Grow(1.0e-8F);
+  fixture.grows[1] = Grow(3.0e-8F);
+  Rebuild(window);
+  window.HandlePointerEvent({PointerEventType::Up, 71, {start.x + 40.0F, start.y}});
+  REQUIRE(fixture.proposals.size() == 1);
+  REQUIRE(Width(window, 0) == Catch::Approx(100.0F));
+}
+
 TEST_CASE("SplitLayout rejection cancellation and incompatible updates do not mutate allocation", "[split]") {
   SplitFixture fixture;
   fixture.accept = false;

@@ -145,20 +145,45 @@ bool SameMainCoordinates(const SplitGeometry& previous, const SplitGeometry& cur
   return true;
 }
 
-bool SameConfiguration(const std::vector<Pane>& left, const std::vector<Pane>& right, Axis axis) {
+bool SameConfiguration(const std::vector<Pane>& left, const std::vector<Pane>& right, Axis axis,
+                       bool allow_normalized_grow = false) {
   if (left.size() != right.size()) {
     return false;
   }
+  bool same_weights = true;
   for (std::size_t index = 0; index < left.size(); ++index) {
     if (left[index].identity != right[index].identity || left[index].frame != right[index].frame ||
-        left[index].grow != right[index].grow ||
         (left[index].grow.factor == 0.0F &&
          !(axis == Axis::Horizontal ? left[index].frame.width : left[index].frame.height) &&
          left[index].natural != right[index].natural)) {
       return false;
     }
+    if (left[index].grow != right[index].grow) {
+      if (!allow_normalized_grow || left[index].grow.factor == 0.0F || right[index].grow.factor == 0.0F) {
+        return false;
+      }
+      same_weights = false;
+    }
   }
-  return true;
+  if (same_weights) {
+    return true;
+  }
+
+  // Two growing panes can be written back as ratio and 1 - ratio, with rounding in the complement.
+  // With more panes a capped weight could mask a real change to the remaining shares.
+  std::size_t growing = 0;
+  double left_total = 0.0;
+  double right_total = 0.0;
+  for (std::size_t index = 0; index < left.size(); ++index) {
+    if (left[index].grow.factor > 0.0F) {
+      ++growing;
+    }
+    left_total += left[index].grow.factor;
+    right_total += right[index].grow.factor;
+  }
+  return growing == 2 && std::equal(left.begin(), left.end(), right.begin(), [&](const Pane& a, const Pane& b) {
+    return std::abs(a.grow.factor / left_total - b.grow.factor / right_total) <= std::numeric_limits<float>::epsilon();
+  });
 }
 
 std::pair<float, float> ResizeRange(const SplitGeometry& geometry, std::size_t index) {
@@ -537,7 +562,7 @@ private:
         Main(geometry.size, geometry.axis) != Main(drag_->start.size, geometry.axis) ||
         geometry.available != drag_->start.available || !SameMainCoordinates(drag_->start, geometry) ||
         (!SameConfiguration(geometry.panes, drag_->observed, geometry.axis) &&
-         !SameConfiguration(geometry.panes, drag_->proposed, geometry.axis))) {
+         !SameConfiguration(geometry.panes, drag_->proposed, geometry.axis, drag_->requested))) {
       drag_.reset();
     } else {
       drag_->observed = geometry.panes;
