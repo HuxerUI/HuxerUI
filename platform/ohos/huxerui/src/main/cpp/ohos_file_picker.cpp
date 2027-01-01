@@ -121,7 +121,6 @@ public:
       return DescriptorError<RandomAccessStream>("OHOS selected file duplication");
     }
     try {
-      PrepareRandomAccessDescriptor(copy.Get(), access, mode);
       auto stream = MakeRandomAccessStreamImpl(std::move(copy), access, mode);
       return IoResult<RandomAccessStream>::Success(StreamAccess::MakeRandomAccessStream(std::move(stream)));
     } catch (const ReferenceFailure& error) {
