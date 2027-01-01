@@ -7,8 +7,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <gtk/gtk.h>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <poll.h>
 #include <string>
 #include <sys/socket.h>
@@ -17,6 +19,8 @@
 #include <unistd.h>
 #include <utility>
 #include <vector>
+
+#include <huxerui/linux/platform_registry.h>
 
 #include "application/single_instance_internal.h"
 #include "macros_internal.h"
@@ -191,6 +195,70 @@ TEST_CASE("LinuxWindowPixelSizeClampsRoundingAndCeilingToAtLeastOnePixel") {
   REQUIRE((detail::ResolveLinuxWindowPixelSize({0.1F, 0.2F}) == std::pair{1, 1}));
   REQUIRE((detail::ResolveLinuxMinimumPixelSize({320.1F, 240.0F}) == std::pair{321, 240}));
   REQUIRE((detail::ResolveLinuxMinimumPixelSize({0.1F, 0.0F}) == std::pair{1, 1}));
+}
+
+TEST_CASE("Linux initial size and SetClientSize exclude window decorations") {
+  if (!gdk_display_get_default()) SKIP("GTK display unavailable");
+
+  struct Probe {
+    std::optional<WindowHandle> window;
+    Size initial{};
+    Size resized{};
+    bool tiled = false;
+    bool requested = false;
+    gint64 deadline = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
+    guint timer = 0;
+
+    ~Probe() {
+      if (timer) g_source_remove(timer);
+    }
+  } probe;
+  static Probe* active;
+  active = &probe;
+  const auto chrome = GENERATE(WindowChromeMode::System, WindowChromeMode::Custom, WindowChromeMode::None);
+  const Application app(+[]() -> View {
+    active->window = UseWindow();
+    return Spacer();
+  }, {
+      .window = {
+          .initial_size = {480, 240},
+          .chrome_mode = chrome,
+          .caption_labels = {"Minimize", "Maximize", "Close"},
+      },
+      .show_debug_overlay = false,
+  });
+  probe.timer = g_timeout_add(10, +[](gpointer data) -> gboolean {
+    auto& test = *static_cast<Probe*>(data);
+    if (g_get_monotonic_time() < test.deadline) {
+      GtkWindow* window = test.window ? linux::GetPlatformWindow(*test.window) : nullptr;
+      GtkWidget* canvas = window ? gtk_window_get_child(window) : nullptr;
+      if (!canvas || !gtk_widget_get_mapped(canvas) || !gtk_widget_get_width(canvas)) return G_SOURCE_CONTINUE;
+      const Size size{static_cast<float>(gtk_widget_get_width(canvas)),
+                      static_cast<float>(gtk_widget_get_height(canvas))};
+      if (size != test.window->ClientSize()) return G_SOURCE_CONTINUE;
+      auto* surface = gtk_native_get_surface(GTK_NATIVE(window));
+      test.tiled = (gdk_toplevel_get_state(GDK_TOPLEVEL(surface)) & GDK_TOPLEVEL_STATE_TILED) != 0;
+      if (!test.tiled && !test.requested) {
+        test.initial = size;
+        test.requested = test.window->SetClientSize({360, 160});
+        if (test.requested) return G_SOURCE_CONTINUE;
+      } else if (test.requested) {
+        test.resized = size;
+        if (size.width == test.initial.width) return G_SOURCE_CONTINUE;
+      }
+    }
+    test.timer = 0;
+    UseApplication().Quit();
+    return G_SOURCE_REMOVE;
+  }, &probe);
+  const int result = detail::RunPlatformApplication(app);
+  active = nullptr;
+  REQUIRE(result == 0);
+  if (probe.tiled) SKIP("The compositor controls the size of tiled windows");
+  CAPTURE(chrome, probe.initial.width, probe.initial.height, probe.resized.width, probe.resized.height);
+  CHECK((probe.initial == Size{480, 240}));
+  REQUIRE(probe.requested);
+  CHECK((probe.resized == Size{360, 160}));
 }
 
 TEST_CASE("PosixSingleInstancePathsAndRelativeArgumentNormalization") {

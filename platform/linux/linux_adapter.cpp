@@ -468,6 +468,7 @@ using HuxerUICanvasSnapshot = void (*)(GtkSnapshot* snapshot, int width, int hei
 
 struct HuxerUICanvas {
   GtkWidget parent_instance;
+  int natural_height;
   HuxerUICanvasSnapshot snapshot;
   void (*allocate)(int width, int height, gpointer data);
   void (*style_changed)(gpointer data);
@@ -499,6 +500,11 @@ void HuxerUICanvasStyleChanged(GtkWidget* widget, GtkCssStyleChange* change) {
 void huxerui_canvas_class_init(HuxerUICanvasClass* canvas_class) {
   GTK_WIDGET_CLASS(canvas_class)->snapshot = HuxerUICanvasSnapshotFrame;
   GTK_WIDGET_CLASS(canvas_class)->css_changed = HuxerUICanvasStyleChanged;
+  GTK_WIDGET_CLASS(canvas_class)->measure = [](GtkWidget* widget, GtkOrientation axis, int, int* minimum,
+                                              int* natural, int*, int*) {
+    *minimum = 0;
+    *natural = axis == GTK_ORIENTATION_VERTICAL ? reinterpret_cast<HuxerUICanvas*>(widget)->natural_height : 0;
+  };
   GTK_WIDGET_CLASS(canvas_class)->size_allocate = [](GtkWidget* widget, int width, int height, int) {
     auto* canvas = reinterpret_cast<HuxerUICanvas*>(widget);
     if (canvas->data) {
@@ -1605,11 +1611,13 @@ public:
   }
 
   bool SetWindowClientSize(Size size) override {
-    if (window_ == nullptr || gtk_window_is_maximized(window_) || gtk_window_is_fullscreen(window_) || minimized_) {
-      return false;
-    }
+    if (!window_ || !drawing_area_ || minimized_) return false;
+    if (gtk_window_is_maximized(window_) || gtk_window_is_fullscreen(window_)) return false;
     const auto [width, height] = ResolveLinuxWindowPixelSize(size);
-    gtk_window_set_default_size(window_, width, height);
+    // GTK adds its client-side title bar to the canvas's natural height. An explicit window height includes it.
+    reinterpret_cast<HuxerUICanvas*>(drawing_area_)->natural_height = height;
+    gtk_widget_queue_resize(drawing_area_);
+    gtk_window_set_default_size(window_, width, -1);
     return true;
   }
 
@@ -1680,25 +1688,15 @@ private:
     window_ = GTK_WINDOW(gtk_window_new());
     g_object_set_data(G_OBJECT(window_), "huxerui-ui-window", this);
     gtk_window_set_title(window_, options.title.c_str());
-    gtk_window_set_default_size(
-        window_,
-        std::max(1, static_cast<int>(std::lround(initial_size.width))),
-        std::max(1, static_cast<int>(std::lround(initial_size.height)))
-    );
     gtk_window_set_decorated(window_, options.chrome_mode == WindowChromeMode::System);
     gtk_window_set_resizable(window_, options.resizable);
 
     drawing_area_ = CreateHuxerUICanvas(Snapshot, Allocate, StyleChanged, ClientWidgetDestroyed, this);
     input_area_ = CreateHuxerUIInput(ContainsInput, this);
     gtk_widget_set_parent(input_area_, drawing_area_);
-    if (options.minimum_size.has_value()) {
-      gtk_widget_set_size_request(
-          GTK_WIDGET(drawing_area_),
-          std::max(1, static_cast<int>(std::ceil(options.minimum_size->width))),
-          std::max(1, static_cast<int>(std::ceil(options.minimum_size->height)))
-      );
-    }
-    gtk_window_set_child(window_, GTK_WIDGET(drawing_area_));
+    gtk_window_set_child(window_, drawing_area_);
+    if (options.minimum_size) SetWindowMinimumSize(options.minimum_size);
+    SetWindowClientSize(initial_size);
     text_input_.SetClientWidget(input_area_);
 
     g_signal_connect(window_, "close-request", G_CALLBACK(CloseRequested), this);

@@ -169,8 +169,9 @@ TEST_CASE("Linux PlatformView retains and clips an interactive GTK child") {
 
   Fixture test;
   fixture = &test;
+  constexpr Size client_size{280, 120};
   const auto application = Application(App, {
-      .window = {.title = "Linux PlatformView test", .initial_size = {280.0F, 120.0F}},
+      .window = {.title = "Linux PlatformView test", .initial_size = client_size, .minimum_size = client_size},
       .application_hooks = {Install, [](ApplicationContext&) {
         fixture->deadline = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
         fixture->callback = g_timeout_add(10, +[](gpointer data) -> gboolean {
