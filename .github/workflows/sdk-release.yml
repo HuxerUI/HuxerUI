@@ -310,26 +310,26 @@ jobs:
 
   ohos-artifacts:
     name: Build HarmonyOS platform artifacts
-    needs: [validate, build-linux]
+    needs: validate
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.RELEASE_REF }}
-      - name: Download Linux x86_64 host SDK
-        uses: actions/download-artifact@v4
+      - name: Build standalone CLI
+        run: |
+          cmake -S tools/huxerui_cli -B "$RUNNER_TEMP/cli" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/cli" --target huxerui_cli --parallel 4
+      - uses: actions/cache@v4
         with:
-          name: sdk-linux-x86_64
-          path: ${{ runner.temp }}
+          path: ~/.huxerui/ohos
+          key: ohos-linux-x86_64-${{ hashFiles('tools/huxerui_cli/platform/ohos.cpp') }}
       - name: Install HarmonyOS tools
         shell: pwsh
         working-directory: ${{ runner.temp }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $sdk = "huxerui-sdk-${{ needs.validate.outputs.version }}-linux-x86_64"
-          tar -xzf "$sdk.tar.gz"
-          $cli = (Resolve-Path "$sdk/bin/huxerui").Path
-          # The host SDK does not contain the HarmonyOS artifacts until this job builds them.
+          $cli = "$env:RUNNER_TEMP/cli/huxerui"
           & $cli setup ohos --sdk $env:GITHUB_WORKSPACE --yes
           $plan = & $cli doctor ohos --sdk $env:GITHUB_WORKSPACE --json | ConvertFrom-Json
           $bin = Split-Path ($plan.checks | Where-Object id -eq 'ohos.ohpm').path
@@ -342,24 +342,58 @@ jobs:
           npm_config_audit: "false"
           npm_config_fund: "false"
         run: ./scripts/package_sdk.ps1 -OhosArtifactsOnly -BuildDirectory "${{ runner.temp }}/huxerui-ohos" -Jobs 4
+      - name: Upload HarmonyOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: platform-artifacts-ohos
+          path: ${{ runner.temp }}/huxerui-ohos/platform-artifacts
+          if-no-files-found: error
+          retention-days: 7
+
+  verify-ohos-sdk:
+    name: Verify HarmonyOS SDK
+    needs: [validate, build-linux, ohos-artifacts]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.RELEASE_REF }}
+      - name: Download Linux x86_64 host SDK
+        uses: actions/download-artifact@v4
+        with:
+          name: sdk-linux-x86_64
+          path: ${{ runner.temp }}
+      - name: Download HarmonyOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: platform-artifacts-ohos
+          path: ${{ runner.temp }}/platform-artifacts
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.huxerui/ohos
+          key: ohos-linux-x86_64-${{ hashFiles('tools/huxerui_cli/platform/ohos.cpp') }}
       - name: Link the testing consumer and package a dual-ABI HAP
         shell: pwsh
         working-directory: ${{ runner.temp }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $sdk = "huxerui-sdk-${{ needs.validate.outputs.version }}-linux-x86_64"
+          tar -xzf "$sdk.tar.gz"
           $env:HUXERUI_HOME = (Resolve-Path $sdk).Path
-          Copy-Item huxerui-ohos/platform-artifacts/ohos "$sdk/share/huxerui/platform/ohos" -Recurse
+          Copy-Item platform-artifacts/ohos "$sdk/share/huxerui/platform/ohos" -Recurse
+          $cli = "$env:HUXERUI_HOME/bin/huxerui"
+          & $cli setup ohos --yes
+          $plan = & $cli doctor ohos --json | ConvertFrom-Json
+          $ndk = ($plan.checks | Where-Object id -eq 'ohos.ohos_ndk').path
           foreach ($abi in "arm64-v8a", "x86_64") {
               cmake -S "$env:GITHUB_WORKSPACE/tests/cmake/testing_consumer" -B "testing-$abi" -G Ninja `
-                  "-DCMAKE_TOOLCHAIN_FILE=$env:OHOS_NATIVE_SDK/build/cmake/ohos.toolchain.cmake" `
+                  "-DCMAKE_TOOLCHAIN_FILE=$ndk/build/cmake/ohos.toolchain.cmake" `
                   -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20 "-DOHOS_ARCH=$abi" `
                   "-DOHOS_COMPATIBLE_SDK_VERSION=22.0.0" -DOHOS_STL=c++_static -DHUXERUI_TEST_LINK_FORM=static `
                   "-DHuxerUI_DIR=$env:HUXERUI_HOME/lib/cmake/HuxerUI"
               cmake --build "testing-$abi"
           }
 
-          $cli = "$env:HUXERUI_HOME/bin/huxerui"
           & $cli create app sample --platform ohos --build-system cmake
           Set-Location sample
           & $cli package ohos --abi arm64,x64
@@ -372,13 +406,6 @@ jobs:
           if ($files -cnotcontains "resources/rawfile/huxerui/resources.bin") {
               throw "Missing HuxerUI resources in the HarmonyOS HAP"
           }
-      - name: Upload HarmonyOS artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: platform-artifacts-ohos
-          path: ${{ runner.temp }}/huxerui-ohos/platform-artifacts
-          if-no-files-found: error
-          retention-days: 7
 
   build-windows:
     name: Build Windows x86_64 SDK
@@ -1118,7 +1145,7 @@ jobs:
       - android-artifacts
       - web-artifacts
       - ios-artifacts
-      - ohos-artifacts
+      - verify-ohos-sdk
       - build-windows
       - build-windows-win7
       - build-macos

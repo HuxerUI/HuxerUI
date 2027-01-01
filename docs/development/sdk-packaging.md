@@ -36,7 +36,7 @@ For a [manual installation](../../platform/ohos/README.md#requirements), replace
 
 Release CI checks the HAR package name, SDK version, minimum API 22, declarations, and bytecode. Native libraries must stay outside the HAR. Each desktop archive must provide the core and testing libraries for both ABIs.
 
-The HarmonyOS job uses the host SDK and HarmonyOS artifacts from the same build to link the testing consumer for each ABI and package a new CMake application with `huxerui package ohos --abi arm64,x64`. The unsigned HAP must contain the resource index and one application shared library per ABI. Verify installation and launch separately with a signed HAP on an arm64 device.
+The HarmonyOS build uses a standalone CLI to build the HAR and native libraries in parallel with the desktop SDKs. A separate job reuses the toolchain cache and combines the Linux x86_64 SDK with the HarmonyOS artifacts from the same run. It links the testing consumer for each ABI and packages a new CMake application with `huxerui package ohos --abi arm64,x64`. The unsigned HAP must contain the resource index and one application shared library per ABI. Verify installation and launch separately with a signed HAP on an arm64 device.
 
 ## Requirements
 
