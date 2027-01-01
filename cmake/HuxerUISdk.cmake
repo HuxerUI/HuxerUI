@@ -236,7 +236,9 @@ if (HUXERUI_INTERNAL_SDK_ARTIFACT_ROOT)
         foreach (HUXERUI_REQUIRED_PLATFORM_ARTIFACT IN ITEMS
                 "${HUXERUI_OHOS_ARTIFACT_ROOT}/huxerui.har"
                 "${HUXERUI_OHOS_ARTIFACT_ROOT}/arm64-v8a/libhuxerui_static.a"
+                "${HUXERUI_OHOS_ARTIFACT_ROOT}/arm64-v8a/libhuxerui_testing.a"
                 "${HUXERUI_OHOS_ARTIFACT_ROOT}/x86_64/libhuxerui_static.a"
+                "${HUXERUI_OHOS_ARTIFACT_ROOT}/x86_64/libhuxerui_testing.a"
         )
             if (NOT EXISTS "${HUXERUI_REQUIRED_PLATFORM_ARTIFACT}")
                 message(FATAL_ERROR "HuxerUI SDK platform artifact is missing: ${HUXERUI_REQUIRED_PLATFORM_ARTIFACT}")

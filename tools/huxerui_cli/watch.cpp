@@ -60,15 +60,8 @@ bool IgnoreDirectory(const fs::path& path) {
 }
 
 std::set<fs::path> SourceRoots(const PlatformCommandContext& context) {
-  std::set<fs::path> roots{context.project_root};
-  const auto graph = context.project_root / ".huxerui/generated/libraries.json";
-  if (fs::is_regular_file(graph)) {
-    const std::string json = detail::ReadFile(graph);
-    constexpr std::string_view source_key = "\"sourceRoot\"";
-    for (auto from = json.find(source_key); from != json.npos; from = json.find(source_key, from + source_key.size())) {
-      roots.emplace(detail::JsonString(std::string_view(json).substr(from), "sourceRoot"));
-    }
-  }
+  auto roots = detail::LibrarySourceRoots(context.project_root);
+  roots.insert(context.project_root);
   return roots;
 }
 

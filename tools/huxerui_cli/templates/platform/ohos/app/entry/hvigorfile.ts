@@ -1,9 +1,33 @@
-import { cpSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { getNode, hvigor } from '@ohos/hvigor';
 import { hapTasks, OhosHapContext, OhosPluginId } from '@ohos/hvigor-ohos-plugin';
 
 const node = getNode(__filename);
+
+node.afterNodeEvaluate((module) => {
+  const count = Number(process.env.HUXERUI_OHOS_HARS);
+  if (!count) {
+    return;
+  }
+
+  // ohpm --no-save resolves the HAR names without rewriting the application's declared dependencies.
+  const context = module.getContext(OhosPluginId.OHOS_HAP_PLUGIN) as OhosHapContext;
+  const lock = JSON.parse(readFileSync(join(context.getModulePath(), 'oh-package-lock.json5'), 'utf8'));
+  const dependencies = context.getDependenciesOpt();
+  const libraries = Object.values<{ name: string, resolved: string }>(lock.packages)
+    .filter((pkg) => pkg.resolved?.startsWith('../.huxerui/libraries/'));
+  if (libraries.length !== count) {
+    throw new Error('Cannot resolve all HuxerUI library HARs');
+  }
+  for (const { name, resolved } of libraries) {
+    if (name in dependencies) {
+      throw new Error('Duplicate HarmonyOS dependency: ' + name);
+    }
+    dependencies[name] = 'file:' + resolved;
+  }
+  context.setDependenciesOpt(dependencies);
+});
 
 hvigor.nodesEvaluated(() => {
   const context = node.getContext(OhosPluginId.OHOS_HAP_PLUGIN) as OhosHapContext;

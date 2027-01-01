@@ -1,6 +1,9 @@
 #include "platform.h"
 
+#include <algorithm>
 #include <array>
+#include <iterator>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -45,12 +48,77 @@ EnvironmentDiagnostic DiagnoseNdk() {
                               "Set OHOS_NATIVE_SDK to the prepared HarmonyOS NDK"};
   if (sdk.find_first_of(" \t\r\n\f\v") != std::string::npos) {
     check.detail = "OHOS_NATIVE_SDK requires a path without spaces for Hvigor";
-  } else if (!sdk.empty() && std::filesystem::is_regular_file(
-                                 std::filesystem::path(sdk) / "build/cmake/ohos.toolchain.cmake")) {
+  } else if (!sdk.empty()) {
+    for (const auto* file : {"build/cmake/ohos.toolchain.cmake", "llvm/include/c++/v1/source_location",
+                             "llvm/include/c++/v1/stop_token", "llvm/lib/aarch64-linux-ohos/libc++experimental.a",
+                             "llvm/lib/x86_64-linux-ohos/libc++experimental.a"}) {
+      if (!std::filesystem::is_regular_file(std::filesystem::path(sdk) / file)) {
+        check.detail = "Missing " + std::string(file) + " in OHOS_NATIVE_SDK. Use the prepared C++20 toolchain";
+        return check;
+      }
+    }
     check.status = EnvironmentDiagnosticStatus::Ready;
     check.detail = sdk;
+    check.path = sdk;
   }
   return check;
+}
+
+std::filesystem::path RequireNdk() {
+  const auto ndk = DiagnoseNdk();
+  if (ndk.status != EnvironmentDiagnosticStatus::Ready) {
+    throw std::runtime_error(ndk.detail + ". Run 'huxerui doctor ohos' for environment checks");
+  }
+  return ndk.path;
+}
+
+void StageHar(std::vector<ProcessCommand>& commands, const std::filesystem::path& source,
+              const std::filesystem::path& destination) {
+  commands.push_back({"cmake", {"-E", "make_directory", destination.parent_path().string()}, {}});
+  commands.push_back({"cmake", {"-E", "copy_if_different", source.string(), destination.string()}, {}});
+}
+
+std::filesystem::path FrameworkHar(std::vector<ProcessCommand>& commands, const std::filesystem::path& home) {
+  if (!IsSourceHome(home)) {
+    return home / "share/huxerui/platform/ohos/huxerui.har";
+  }
+  const auto project = home / "platform/ohos";
+  commands.push_back({"ohpm", {"install", "--all"}, project});
+  commands.push_back(Hvigor(project, "huxerui", "release", "assembleHar"));
+  return project / "huxerui/build/default/outputs/default/huxerui.har";
+}
+
+std::filesystem::path BuildLibraryHar(std::vector<ProcessCommand>& commands, const std::filesystem::path& project,
+                                      const std::filesystem::path& framework) {
+  StageHar(commands, framework, project / ".huxerui/huxerui.har");
+  commands.push_back({"ohpm", {"install", "--all"}, project});
+  commands.push_back(Hvigor(project, "library", "release", "assembleHar"));
+  return project / "library/build/default/outputs/default/library.har";
+}
+
+std::vector<std::string> ApplicationAbis(const PlatformDriver& driver, const PlatformCommandContext& context) {
+  if (!context.device) {
+    return context.abis;
+  }
+  // A TCP connection can be a physical device or an emulator. Use the device's ABI preference order.
+  const auto result = RunProcessCapture(
+      {"hdc", {"-t", context.device->id, "shell", "param", "get", "const.product.cpu.abilist"}, Shell(context)});
+  if (result.exit_code != 0) {
+    throw std::runtime_error("Cannot query HarmonyOS device ABIs: " + result.output);
+  }
+  auto list = result.output;
+  std::ranges::replace(list, ',', ' ');
+  std::istringstream input(list);
+  for (std::string name; input >> name;) {
+    const auto abi = detail::NormalizeTargetAbi(driver, name);
+    if (!abi.empty() && context.abis.empty()) {
+      return {std::string(abi)};
+    }
+    if (std::ranges::find(context.abis, abi) != context.abis.end()) {
+      return context.abis;
+    }
+  }
+  throw std::runtime_error("No compatible HarmonyOS ABI for device " + context.device->id + ": " + result.output);
 }
 
 class OhosDriver final : public PlatformDriver {
@@ -83,10 +151,21 @@ public:
       check("ohpm", "DevEco ohpm");
       check("hvigorw", "DevEco Hvigor");
       if (!request.sdk_home.empty() && !IsSourceHome(request.sdk_home)) {
-        const auto har = request.sdk_home / "share/huxerui/platform/ohos/huxerui.har";
-        checks.push_back({std::filesystem::is_regular_file(har) ? EnvironmentDiagnosticStatus::Ready
-                                                              : EnvironmentDiagnosticStatus::Missing,
-                          "ohos_har", "HuxerUI HarmonyOS SDK", har.string()});
+        const auto root = request.sdk_home / "share/huxerui/platform/ohos";
+        EnvironmentDiagnostic sdk{EnvironmentDiagnosticStatus::Ready, "ohos_sdk", "HuxerUI HarmonyOS SDK",
+                                  root.string()};
+        const auto require = [&](const std::filesystem::path& file) {
+          if (sdk.status == EnvironmentDiagnosticStatus::Ready && !std::filesystem::is_regular_file(file)) {
+            sdk.status = EnvironmentDiagnosticStatus::Missing;
+            sdk.detail = "Missing " + file.string();
+          }
+        };
+        require(root / "huxerui.har");
+        for (const auto abi : TargetAbis()) {
+          require(root / abi / "libhuxerui_static.a");
+          require(root / abi / "libhuxerui_testing.a");
+        }
+        checks.push_back(std::move(sdk));
       }
     }
     if (request.operation == EnvironmentOperation::Run || request.operation == EnvironmentOperation::Devices) {
@@ -140,6 +219,10 @@ public:
     return devices;
   }
 
+  std::vector<ProcessCommand> LibraryGraphCommands(const PlatformCommandContext& context) const override {
+    return detail::LibraryGraphConfigureCommands(context);
+  }
+
   void ValidateBuildAbis(const PlatformCommandContext& context) const override {
     if (context.build_system != BuildSystem::CMake) {
       throw std::invalid_argument("HarmonyOS builds require CMake");
@@ -149,30 +232,55 @@ public:
     }
   }
 
+  void VerifyBuildAbis(const PlatformCommandContext& context) const override {
+    const auto hap = Hap(context);
+    const auto result = RunProcessCapture({"cmake", {"-E", "tar", "tf", hap.string()}, Shell(context)});
+    if (result.exit_code != 0) {
+      throw std::runtime_error("Cannot inspect HarmonyOS HAP: " + result.output);
+    }
+    std::istringstream files(result.output);
+    std::set<std::string> actual;
+    for (std::string file; files >> file;) {
+      const std::filesystem::path path(file);
+      if (path.parent_path().parent_path() == "libs" && path.extension() == ".so") {
+        actual.insert(path.parent_path().filename().string());
+      }
+    }
+    if (actual.empty() ||
+        (!context.abis.empty() && actual != std::set<std::string>(context.abis.begin(), context.abis.end()))) {
+      throw std::runtime_error("HarmonyOS HAP does not contain the expected native ABIs: " + hap.string());
+    }
+  }
+
   std::vector<ProcessCommand> BuildCommands(const PlatformCommandContext& context) const override {
-    if (const auto ndk = DiagnoseNdk(); ndk.status != EnvironmentDiagnosticStatus::Ready) {
-      throw std::runtime_error(ndk.detail + ". Run 'huxerui doctor ohos' for environment checks");
-    }
+    RequireNdk();
     const auto shell = Shell(context);
-    const auto source = IsSourceHome(context.huxerui_home);
-    const auto har = source
-        ? context.huxerui_home / "platform/ohos/huxerui/build/default/outputs/default/huxerui.har"
-        : context.huxerui_home / "share/huxerui/platform/ohos/huxerui.har";
-    const auto staged = shell / ".huxerui";
+    const auto abis = ApplicationAbis(*this, context);
     std::vector<ProcessCommand> commands;
-    if (source) {
-      const auto project = context.huxerui_home / "platform/ohos";
-      commands.push_back({"ohpm", {"install", "--all"}, project});
-      commands.push_back(Hvigor(project, "huxerui", "release", "assembleHar"));
-    }
-    commands.push_back({"cmake", {"-E", "make_directory", staged.string()}, shell});
-    commands.push_back({"cmake", {"-E", "copy_if_different", har.string(), (staged / "huxerui.har").string()}, shell});
+    const auto framework = FrameworkHar(commands, context.huxerui_home);
+    StageHar(commands, framework, shell / ".huxerui/huxerui.har");
     commands.push_back({"ohpm", {"install", "--all"}, shell});
     ProcessEnvironment environment;
-    if (!context.abis.empty()) {
-      environment.emplace_back("HUXERUI_OHOS_ABIS", detail::JoinTargetAbis(context.abis, ','));
-    } else if (context.device && context.device->kind == DeviceKind::Simulator) {
-      environment.emplace_back("HUXERUI_OHOS_ABIS", "x86_64");
+    ProcessCommand install{"ohpm", {"install", "--no-save"}, shell / "entry"};
+    int count = 0;
+    for (const auto& root : detail::LibrarySourceRoots(context.project_root)) {
+      const auto project = root / "platform/ohos";
+      auto har = project / "library.har";
+      if (std::filesystem::is_regular_file(project / "build-profile.json5")) {
+        har = BuildLibraryHar(commands, project, framework);
+      } else if (!std::filesystem::is_regular_file(har)) {
+        continue;
+      }
+      const auto path = ".huxerui/libraries/" + std::to_string(count++) + ".har";
+      StageHar(commands, har, shell / path);
+      install.arguments.push_back("../" + path);
+    }
+    if (count) {
+      commands.push_back(std::move(install));
+      environment.emplace_back("HUXERUI_OHOS_HARS", std::to_string(count));
+    }
+    if (!abis.empty()) {
+      environment.emplace_back("HUXERUI_OHOS_ABIS", detail::JoinTargetAbis(abis, ','));
     }
     if (context.optimization) {
       environment.emplace_back("HUXERUI_OPTIMIZATION", *context.optimization);
@@ -184,6 +292,33 @@ public:
       environment.emplace_back("HUXERUI_ENABLE_PROFILING", "ON");
     }
     commands.push_back(Hvigor(shell, "entry", context.profile, "assembleHap", std::move(environment)));
+    return commands;
+  }
+
+  std::vector<ProcessCommand> LibraryBuildCommands(const PlatformCommandContext& context) const override {
+    const auto toolchain = RequireNdk() / "build/cmake/ohos.toolchain.cmake";
+    std::vector<ProcessCommand> commands;
+    auto build = context;
+    build.cmake_generator = "Ninja";
+    build.package = false;
+    for (const auto abi : TargetAbis()) {
+      if (!context.abis.empty() && std::ranges::find(context.abis, abi) == context.abis.end()) {
+        continue;
+      }
+      build.build_directory = context.abis.size() == 1 ? context.build_directory : context.build_directory / abi;
+      auto steps = detail::DesktopBuildCommands(build);
+      auto& args = steps.front().arguments;
+      std::erase(args, "-DHUXERUI_PACKAGE=OFF");
+      args.insert(args.end(), {"-DCMAKE_TOOLCHAIN_FILE=" + toolchain.generic_string(),
+                               "-DOHOS_ARCH=" + std::string(abi), "-DOHOS_COMPATIBLE_SDK_VERSION=22.0.0",
+                               "-DOHOS_STL=c++_static"});
+      std::move(steps.begin(), steps.end(), std::back_inserter(commands));
+    }
+    if (std::filesystem::is_regular_file(Shell(context) / "build-profile.json5")) {
+      const auto framework = FrameworkHar(commands, context.huxerui_home);
+      const auto har = BuildLibraryHar(commands, Shell(context), framework);
+      StageHar(commands, har, context.build_directory / "huxerui-package-ohos/library.har");
+    }
     return commands;
   }
 

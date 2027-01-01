@@ -3133,7 +3133,7 @@ PackagedPlatformLibrary PackageLibraryPlatform(const Project& project, const Pla
     return packaged;
   }
 
-  if (platform.Id() == "android") {
+  if (platform.Id() == "android" || platform.Id() == "ohos") {
     const auto contexts = MakeBuildContexts(project, platform, huxerui_home, options);
     const PlatformCommandContext& context = contexts.front();
     out_cmake_environment = context.environment;
@@ -3151,10 +3151,14 @@ PackagedPlatformLibrary PackageLibraryPlatform(const Project& project, const Pla
       StageLibrarySliceBinaries(packaged, project.root, std::filesystem::path(abi), meta);
       packaged.metadata = std::move(meta);
     }
-    const std::filesystem::path android_companion =
-        StageAndroidLibraryCompanion(project, platform, context, library, packaged.metadata.target, output);
-    if (!android_companion.empty()) {
-      packaged.staged_platform_directory = android_companion;
+    if (platform.Id() == "android") {
+      const auto companion = StageAndroidLibraryCompanion(project, platform, context, library, packaged.metadata.target,
+                                                           output);
+      if (!companion.empty()) {
+        packaged.staged_platform_directory = companion;
+      }
+    } else if (std::filesystem::is_regular_file(project.root / "platform/ohos/build-profile.json5")) {
+      packaged.staged_platform_directory = context.build_directory / "huxerui-package-ohos";
     }
     return packaged;
   }

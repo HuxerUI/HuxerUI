@@ -528,11 +528,54 @@ TEST_CASE("HuxerUICliCreatesHarmonyOsShellForCMake") {
   const auto shell = temporary.Path() / "Ohos-App/platform/ohos";
   REQUIRE(Read(shell / "AppScope/app.json5").find("dev.example.ohosapp") != std::string::npos);
   REQUIRE(Read(shell / "entry/oh-package.json5").find("file:../.huxerui/huxerui.har") != std::string::npos);
+  REQUIRE(Read(shell / "hvigorfile.ts").find("signing.json") != std::string::npos);
+  REQUIRE_FALSE(std::filesystem::exists(shell / ".huxerui/signing.json"));
+  REQUIRE(Read(shell / "entry/hvigorfile.ts").find("setDependenciesOpt") != std::string::npos);
   REQUIRE(Read(shell / "entry/src/main/ets/entryability/EntryAbility.ets").find("libohos_app.so") != std::string::npos);
   REQUIRE(std::filesystem::is_regular_file(shell / "entry/src/main/cpp/types/libohos_app/index.d.ts"));
   REQUIRE_FALSE(std::filesystem::exists(shell / "huxerui"));
   REQUIRE(Invoke(temporary.Path(), {"create", "app", "Ohos-Mcpp", "--platform", "ohos", "--build-system", "mcpp",
                                     "--agent", "none"}).result == 2);
+}
+
+TEST_CASE("HuxerUICliChecksHarmonyOsSdkAndPackagedAbis") {
+  using namespace huxerui::cli;
+
+  TemporaryDirectory temporary;
+  const auto* driver = FindPlatformDriver("ohos");
+  REQUIRE(driver);
+  const auto sdk = temporary.Path() / "sdk";
+  const auto root = sdk / "share/huxerui/platform/ohos";
+  std::filesystem::create_directories(root);
+  const std::string version = detail::JsonString(
+      Read(std::filesystem::path(HUXERUI_TEST_SOURCE_DIRECTORY) / "platform/ohos/huxerui/oh-package.json5"), "version");
+  REQUIRE_FALSE(version.empty());
+  REQUIRE(Invoke(temporary.Path(), {"--version"}).output.find("huxerui " + version) != std::string::npos);
+  const auto ready = [&] {
+    const auto diagnostics = driver->DiagnoseEnvironment({.sdk_home = sdk});
+    return std::ranges::any_of(diagnostics, [](const auto& check) {
+      return check.id == "ohos_sdk" && check.status == EnvironmentDiagnosticStatus::Ready;
+    });
+  };
+  std::ofstream(root / "huxerui.har") << "host";
+  for (const auto abi : driver->TargetAbis()) {
+    std::filesystem::create_directories(root / abi);
+    std::ofstream(root / abi / "libhuxerui_static.a") << "core";
+    REQUIRE_FALSE(ready());
+    std::ofstream(root / abi / "libhuxerui_testing.a") << "testing";
+  }
+  REQUIRE(ready());
+
+  PlatformCommandContext context{.project_root = temporary.Path(), .abis = {"arm64-v8a", "x86_64"}};
+  const auto output = temporary.Path() / "platform/ohos/entry/build/default/outputs/default";
+  std::filesystem::create_directories(output / "libs/arm64-v8a");
+  std::ofstream(output / "libs/arm64-v8a/libsample.so") << "arm";
+  const auto archive = RunProcessCapture(
+      {"cmake", {"-E", "tar", "cf", "entry-default-unsigned.hap", "--format=zip", "libs"}, output});
+  REQUIRE(archive.exit_code == 0);
+  REQUIRE_THROWS_AS(driver->VerifyBuildAbis(context), std::runtime_error);
+  context.abis = {"arm64-v8a"};
+  REQUIRE_NOTHROW(driver->VerifyBuildAbis(context));
 }
 
 TEST_CASE("HuxerUICliCreatesLibraryAndPreviewProjects") {
@@ -1065,7 +1108,7 @@ TEST_CASE("HuxerUICliRendersAndPublishesPrebuiltLibraryPackages") {
   const std::string unqualified_root = RenderPrebuiltLibraryRootCMake("CameraKit", "CameraKit");
   REQUIRE(unqualified_root.find("ALIAS") == std::string::npos);
 
-  for (const std::string_view platform_id : {"windows", "macos", "linux", "android", "ios", "web"}) {
+  for (const std::string_view platform_id : {"windows", "macos", "linux", "android", "ios", "ohos", "web"}) {
     const std::string target_cmake =
         RenderPrebuiltPlatformTargetCMake(platform_id, "scave_camera", "Scave::Camera", "libscave_camera.a", parsed);
     REQUIRE(target_cmake.find("IMPORTED_LOCATION") != std::string::npos);
@@ -1128,6 +1171,22 @@ TEST_CASE("HuxerUICliRendersAndPublishesPrebuiltLibraryPackages") {
   PublishPrebuiltLibraryPackage(project_root, identity, second_batch, {});
   REQUIRE(std::filesystem::is_regular_file(dist_dir / "lib/macos/arm64/libscave_camera.a"));
   REQUIRE(std::filesystem::is_regular_file(dist_dir / "lib/web/wasm32/libscave_camera.a"));
+  REQUIRE(std::filesystem::is_regular_file(dist_dir / "lib/web/target.cmake"));
+
+  const auto companion = temporary.Path() / "ohos";
+  std::filesystem::create_directories(companion);
+  std::ofstream(companion / "library.har") << "arkts";
+  const std::array ohos_batch{
+      PackagedPlatformLibrary{"ohos", mac_meta,
+                              {{mac_archive, "arm64-v8a/libscave_camera.a"}, {mac_archive, "x86_64/libscave_camera.a"}},
+                              companion},
+  };
+  PublishPrebuiltLibraryPackage(project_root, identity, ohos_batch, {});
+  REQUIRE(Read(dist_dir / "CMakeLists.txt").find("CMAKE_SYSTEM_NAME STREQUAL \"OHOS\"") != std::string::npos);
+  REQUIRE(Read(dist_dir / "lib/ohos/target.cmake").find("OHOS_ARCH") != std::string::npos);
+  REQUIRE(std::filesystem::is_regular_file(dist_dir / "lib/ohos/arm64-v8a/libscave_camera.a"));
+  REQUIRE(std::filesystem::is_regular_file(dist_dir / "lib/ohos/x86_64/libscave_camera.a"));
+  REQUIRE(Read(dist_dir / "platform/ohos/library.har") == "arkts");
   REQUIRE(std::filesystem::is_regular_file(dist_dir / "lib/web/target.cmake"));
 }
 

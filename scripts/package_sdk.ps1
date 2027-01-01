@@ -142,10 +142,13 @@ function Build-OhosArtifacts {
             "-DCMAKE_TOOLCHAIN_FILE=$toolchain", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_INSTALL_LIBDIR=.",
             "-DOHOS_ARCH=$abi", "-DOHOS_COMPATIBLE_SDK_VERSION=22.0.0",
             "-DOHOS_STL=c++_static",
+            "-DHUXERUI_BUILD_TESTING_LIBRARY=ON",
             "-DHUXERUI_BUILD_SHARED=OFF", "-DHUXERUI_BUILD_STATIC=ON", "-DHUXERUI_ENABLE_PROFILING=OFF",
             "-DHUXERUI_OPTIMIZATION=default", "-DHUXERUI_ENABLE_LTO=OFF",
             "-DHUXERUI_BUILD_CLI=OFF", "-DHUXERUI_BUILD_EXAMPLES=OFF", "-DHUXERUI_BUILD_TESTS=OFF") $sourceDirectory
-        Invoke-Checked $cmake @("--build", $abiBuild, "--target", "huxerui_static", "--parallel", "$Jobs") $sourceDirectory
+        Invoke-Checked $cmake @(
+            "--build", $abiBuild, "--target", "huxerui_static", "huxerui_testing", "--parallel", $Jobs
+        ) $sourceDirectory
         $abiArtifacts = Join-Path $ohosArtifacts $abi
         Invoke-Checked $cmake @("--install", $abiBuild, "--component", "HuxerUILibraries", "--prefix", $abiArtifacts) $sourceDirectory
     }

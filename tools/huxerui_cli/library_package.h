@@ -100,13 +100,13 @@ struct PackagedBundledDependency {
 
 /// Complete packaged payload produced for one target platform of a library.
 struct PackagedPlatformLibrary {
-  /// Canonical HuxerUI platform identifier (`windows`, `macos`, `linux`, `android`, `ios`, or `web`).
+  /// Canonical HuxerUI platform identifier.
   std::string platform_id;
   /// Target metadata from the platform's primary build configuration.
   BuiltLibraryMetadata metadata;
   /// Primary and companion binary slices built for this platform.
   std::vector<PackagedLibraryArchive> archives;
-  /// Optional staged `platform/<id>` directory (such as Android Maven/AAR or iOS binary Swift package).
+  /// Optional staged `platform/<id>` directory (such as an Android AAR, iOS Swift package, or HarmonyOS HAR).
   std::optional<std::filesystem::path> staged_platform_directory;
   /// Bundled `STATIC` and `SHARED` companion dependencies wired in `target.cmake`.
   std::vector<PackagedBundledDependency> bundled_dependencies = {};

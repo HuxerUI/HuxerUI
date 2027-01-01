@@ -16,7 +16,7 @@ Packaging runs `:HuxerUI:assembleRelease -PhuxeruiBuildNative=false` (or Debug) 
 
 The release toolchain uses DevEco Command Line Tools `26.0.0.865`, HarmonyOS NDK `26.0.0.105`, and [OpenHarmony Clang `19.1.4` (`79830f`) with its matching NDK libc++](https://repo.huaweicloud.com/openharmony/compiler/clang/19.1.4-79830f/windows/). To assemble the Windows bundle, replace `sdk/default/openharmony/native/llvm` under `command-line-tools` with the Clang distribution. Copy `__config_site`, `libc++.a`, and `libc++experimental.a` from the matching NDK libc++ distribution into their corresponding paths under `native/llvm` for both target ABIs.
 
-Configure the [HarmonyOS build environment](../../platform/ohos/README.md#requirements) on Windows. The SDK packager builds the HAR and static libraries for `arm64-v8a` and `x86_64`. To build those artifacts separately, run the following command.
+Configure the [HarmonyOS build environment](../../platform/ohos/README.md#requirements) on Windows. The SDK packager builds the HAR and both `libhuxerui_static.a` and `libhuxerui_testing.a` for `arm64-v8a` and `x86_64`. To build those artifacts separately, run the following command.
 
 ```powershell
 .\scripts\package_sdk.ps1 -OhosArtifactsOnly -BuildDirectory .\build\sdk

@@ -189,6 +189,19 @@ std::vector<ProcessCommand> DesktopPackageStageCommands(const PlatformCommandCon
   };
 }
 
+std::set<std::filesystem::path> LibrarySourceRoots(const std::filesystem::path& project_root) {
+  std::set<std::filesystem::path> roots;
+  const auto graph = project_root / ".huxerui/generated/libraries.json";
+  if (std::filesystem::is_regular_file(graph)) {
+    const std::string json = ReadFile(graph);
+    constexpr std::string_view source_key = "\"sourceRoot\"";
+    for (auto from = json.find(source_key); from != json.npos; from = json.find(source_key, from + source_key.size())) {
+      roots.emplace(JsonString(std::string_view(json).substr(from), "sourceRoot"));
+    }
+  }
+  return roots;
+}
+
 std::vector<ProcessCommand> LibraryGraphConfigureCommands(const PlatformCommandContext& context) {
   const std::filesystem::path build_directory = context.project_root / ".huxerui/build" /
       BuildHomeKey(context.huxerui_home) / "library-graph";

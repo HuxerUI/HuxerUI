@@ -41,6 +41,14 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     )
     list(APPEND LIBRARY_SOURCE_FILES ${LIBRARY_LINUX_SOURCE_FILES})
 endif ()
+if (CMAKE_SYSTEM_NAME STREQUAL "OHOS")
+    file(GLOB_RECURSE LIBRARY_OHOS_SOURCE_FILES CONFIGURE_DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/platform/ohos/src/*.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/platform/ohos/src/*.cc"
+            "${CMAKE_CURRENT_SOURCE_DIR}/platform/ohos/src/*.cxx"
+    )
+    list(APPEND LIBRARY_SOURCE_FILES ${LIBRARY_OHOS_SOURCE_FILES})
+endif ()
 if (APPLE AND NOT IOS)
     file(GLOB_RECURSE LIBRARY_MACOS_SOURCE_FILES CONFIGURE_DEPENDS
             "${CMAKE_CURRENT_SOURCE_DIR}/platform/macos/src/*.cpp"

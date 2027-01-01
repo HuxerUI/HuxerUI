@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -409,6 +410,9 @@ PackageArtifact PackageWindowsExecutable(const std::filesystem::path& stage, con
 
 /// Creates a compressed UDZO macOS disk image with Retina background artwork, volume icon, and Finder layout metadata.
 PackageArtifact PackageMacOSDiskImage(const MacOSDiskImageOptions& options);
+
+/// Returns the distinct library directories resolved by the application's CMake graph.
+std::set<std::filesystem::path> LibrarySourceRoots(const std::filesystem::path& project_root);
 
 /// Plans the CMake configure command that emits the app-side library graph.
 std::vector<ProcessCommand> LibraryGraphConfigureCommands(const PlatformCommandContext& context);

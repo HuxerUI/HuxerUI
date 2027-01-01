@@ -1,6 +1,6 @@
 # HarmonyOS
 
-HuxerUI applications require HarmonyOS 6.0.2 (API 22) or later. CMake builds the C++ application, and Hvigor assembles the HAP. The desktop HuxerUI SDK provides the [`huxerui` ArkTS host](huxerui/) as a HAR and includes static framework libraries for `arm64-v8a` and `x86_64`. Each application links the framework and its Node-API entry into its own shared library.
+HuxerUI applications require HarmonyOS 6.0.2 (API 22) or later. CMake builds the C++ application, and Hvigor assembles the HAP. The desktop HuxerUI SDK provides the [`huxerui` ArkTS host](huxerui/) as a HAR and includes static framework and UI testing libraries for `arm64-v8a` and `x86_64`. Each application links the framework and its Node-API entry into its own shared library.
 
 ## Requirements
 
@@ -52,11 +52,27 @@ huxerui build ohos
 huxerui package ohos --abi arm64,x64
 ```
 
-The package command writes a release HAP under `dist/ohos`. The generated project defaults to `arm64-v8a`. When running without an explicit `--abi`, the CLI selects `x86_64` for a detected local emulator.
+The package command writes a release HAP under `dist/ohos`. The generated project defaults to `arm64-v8a`. For `run`, the CLI queries the selected device through `hdc` and uses its first supported ABI. An explicit `--abi` list must include a compatible ABI.
 
-Configure signing for the application's bundle name in DevEco Studio before installing on a physical device. Use `huxerui devices ohos` to list destinations and `huxerui run ohos` to build, install, and launch the application.
+Configure signing for the application's bundle name in DevEco Studio or save a single named signing configuration in `platform/ohos/.huxerui/signing.json`. The generated project applies this local file to the `default` product when present. Keep credentials and profiles out of source control. Use `huxerui devices ohos` to list destinations and `huxerui run ohos` to build, install, and launch the application.
 
 After switching HuxerUI SDKs, clean the Hvigor build mode you intend to rebuild. For a release build, run `hvigorw --mode module -p product=default -p module=entry@default -p buildMode=release clean --no-daemon` from the generated project's `platform/ohos` directory.
+
+## Building a library
+
+Run `huxerui package ohos` from a CMake library root to build `arm64-v8a` and `x86_64` by default. Use `--abi` to narrow the selection. The generated library includes C++ sources from `platform/ohos/src`. A C++ library needs no Hvigor project.
+
+For an ArkTS extension, put a standalone Hvigor project under `platform/ohos` with a HAR module named `library` in `library/` and a unique package name in `library/oh-package.json5`. The CLI stages the framework HAR before building the module. To use the framework's ArkTS types, declare the following development dependency in the module.
+
+```json
+{
+  "devDependencies": {
+    "@huxerui/huxerui": "file:../.huxerui/huxerui.har"
+  }
+}
+```
+
+Use `huxerui_use_library` for both source and prebuilt libraries. The CLI builds source HARs and installs them alongside prebuilt `platform/ohos/library.har` packages without modifying the application's `oh-package.json5`. Import the extension by its package name and register the factories in [`EntryAbility.getPlatformExtensions()`](example_runner/src/main/ets/entryability/EntryAbility.ets).
 
 ## Integrating an existing Hvigor project
 

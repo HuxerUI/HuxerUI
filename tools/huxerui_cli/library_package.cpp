@@ -409,6 +409,8 @@ std::string RenderPrebuiltLibraryRootCMake(
         << "if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)\n"
         << "    if (ANDROID)\n"
         << "        set(_huxerui_prebuilt_platform \"android\")\n"
+        << "    elseif (CMAKE_SYSTEM_NAME STREQUAL \"OHOS\")\n"
+        << "        set(_huxerui_prebuilt_platform \"ohos\")\n"
         << "    elseif (IOS)\n"
         << "        set(_huxerui_prebuilt_platform \"ios\")\n"
         << "    elseif (WIN32)\n"
@@ -602,12 +604,14 @@ std::string RenderPrebuiltPlatformTargetCMake(
       combined_links.push_back("$<LINK_ONLY:" + dep_target + ">");
     }
   } else {
-    if (platform_id == "android") {
-      cmake << "set(_huxerui_slice_dir \"${CMAKE_CURRENT_LIST_DIR}/${ANDROID_ABI}\")\n"
+    if (platform_id == "android" || platform_id == "ohos") {
+      const auto abi = platform_id == "android" ? "ANDROID_ABI" : "OHOS_ARCH";
+      const auto label = platform_id == "android" ? "Android" : "HarmonyOS";
+      cmake << "set(_huxerui_slice_dir \"${CMAKE_CURRENT_LIST_DIR}/${" << abi << "}\")\n"
             << "set(_huxerui_lib_file \"${_huxerui_slice_dir}/" << escaped_archive << "\")\n"
-            << "if (NOT ANDROID_ABI OR NOT EXISTS \"${_huxerui_lib_file}\")\n"
+            << "if (NOT " << abi << " OR NOT EXISTS \"${_huxerui_lib_file}\")\n"
             << "    message(FATAL_ERROR \"HuxerUI prebuilt library " << escaped_public
-            << " has no Android binary for ABI '${ANDROID_ABI}'\")\n"
+            << " has no " << label << " binary for ABI '${" << abi << "}'\")\n"
             << "endif ()\n";
     } else if (platform_id == "ios") {
       cmake << "string(TOLOWER \"${CMAKE_OSX_SYSROOT}\" _huxerui_ios_sysroot)\n"
@@ -694,7 +698,7 @@ std::string RenderPrebuiltPlatformTargetCMake(
             << " is missing bundled binary '${_huxerui_dep_file}'\")\n"
             << "endif ()\n";
       if (dep.kind == BundledLibraryTargetKind::Shared && !dep.soname.empty() &&
-          (platform_id == "linux" || platform_id == "android")) {
+          (platform_id == "linux" || platform_id == "android" || platform_id == "ohos")) {
         cmake << "set_target_properties(" << dep_target << " PROPERTIES\n"
               << "        IMPORTED_LOCATION \"${_huxerui_dep_file}\"\n"
               << "        IMPORTED_SONAME \"" << EscapeCMakeString(dep.soname) << "\"\n"
@@ -903,7 +907,7 @@ PublishPrebuiltLibraryPackage(const std::filesystem::path& project_root, const L
                                                     archive_filename, platform.metadata,
                                                     platform.bundled_dependencies, platform.debug_archive_filename));
 
-    if (platform.platform_id == "android" || platform.platform_id == "ios") {
+    if (platform.platform_id == "android" || platform.platform_id == "ios" || platform.platform_id == "ohos") {
       const std::filesystem::path platform_dest = staging / "platform" / platform.platform_id;
       std::filesystem::remove_all(platform_dest, error);
       if (platform.staged_platform_directory) {
@@ -914,7 +918,7 @@ PublishPrebuiltLibraryPackage(const std::filesystem::path& project_root, const L
       }
     }
   }
-  // Remove an empty platform/ root when neither Android nor iOS required a native companion package.
+  // Remove an empty platform/ root when no platform required a companion package.
   if (std::filesystem::is_directory(staging / "platform") && std::filesystem::is_empty(staging / "platform")) {
     std::filesystem::remove(staging / "platform", error);
   }

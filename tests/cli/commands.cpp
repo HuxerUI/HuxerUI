@@ -476,6 +476,9 @@ TEST_CASE("HuxerUICliNormalizesAbiNamesForTheSelectedPlatform") {
   REQUIRE(NormalizeTargetAbi(*FindPlatformDriver("android"), "arm64") == "arm64-v8a");
   REQUIRE(NormalizeTargetAbi(*FindPlatformDriver("android"), "arm64-v8a") == "arm64-v8a");
   REQUIRE(NormalizeTargetAbi(*FindPlatformDriver("android"), "x64") == "x86_64");
+  REQUIRE(NormalizeTargetAbi(*FindPlatformDriver("ohos"), "arm64") == "arm64-v8a");
+  REQUIRE(NormalizeTargetAbi(*FindPlatformDriver("ohos"), "x64") == "x86_64");
+  REQUIRE(NormalizeTargetAbi(*FindPlatformDriver("ohos"), "armeabi-v7a").empty());
   REQUIRE(NormalizeTargetAbi(*FindPlatformDriver("linux"), "arm64") == "aarch64");
   REQUIRE(NormalizeTargetAbi(*FindPlatformDriver("macos"), "aarch64") == "arm64");
   REQUIRE(NormalizeTargetAbi(*FindPlatformDriver("ios"), "x64") == "x86_64");
