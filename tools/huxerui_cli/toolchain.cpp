@@ -99,84 +99,6 @@ bool ChecksumMatches(std::string_view output, std::string_view expected) {
   return false;
 }
 
-int InstallArchive(const ToolArchive& archive) {
-  const auto parent = archive.destination.parent_path();
-  std::filesystem::create_directories(parent);
-  const auto name = archive.destination.filename().string();
-  const ToolInstallLock lock(parent / (name + ".lock"));
-  const auto staging = parent / (name + ".installing");
-  const auto previous = staging / "previous";
-  // Recover the old tool if a previous install stopped between the two renames.
-  if (!std::filesystem::exists(archive.destination) && std::filesystem::exists(previous)) {
-    std::filesystem::rename(previous, archive.destination);
-  }
-  std::filesystem::remove_all(staging);
-  std::filesystem::create_directory(staging);
-
-  try {
-    const bool apple_package = archive.url.ends_with(".pkg");
-    const auto payload = staging / (apple_package ? "payload.pkg" : "payload");
-    RunSetupCommand({RequireSetupTool("curl").string(),
-                     {"--fail", "--location", "--proto", "=https", "--retry", "2", "--connect-timeout", "20",
-                      "--speed-limit", "1024", "--speed-time", "60", "--output", payload.string(), archive.url},
-                     {}});
-    const bool sha256 = archive.checksum.size() == 64;
-    ProcessCommand checksum;
-    if (CurrentHostId() == "windows") {
-      checksum = {
-          RequireSetupTool("certutil").string(), {"-hashfile", payload.string(), sha256 ? "SHA256" : "SHA1"}, {}};
-    } else if (CurrentHostId() == "macos") {
-      checksum = {RequireSetupTool("shasum").string(), {"-a", sha256 ? "256" : "1", payload.string()}, {}};
-    } else {
-      checksum = {RequireSetupTool(sha256 ? "sha256sum" : "sha1sum").string(), {payload.string()}, {}};
-    }
-    const auto digest = RunProcessCapture(checksum);
-    if (digest.exit_code != 0 || !ChecksumMatches(digest.output, archive.checksum)) {
-      throw std::runtime_error("checksum verification failed for " + archive.url);
-    }
-    if (apple_package) {
-      const int result =
-          RunProcess({"/usr/bin/sudo", {"/usr/sbin/installer", "-pkg", payload.string(), "-target", "/"}, {}});
-      std::error_code error;
-      std::filesystem::remove_all(staging, error);
-      return result;
-    }
-
-    const auto unpacked = staging / "unpacked";
-    std::filesystem::create_directory(unpacked);
-    if (!archive.url.ends_with(".zip") || CurrentHostId() == "windows") {
-      RunSetupCommand({RequireSetupTool("tar").string(), {"-xf", payload.string()}, unpacked});
-    } else if (const auto unzip = FindExecutable("unzip")) {
-      RunSetupCommand({unzip->string(), {"-q", payload.string()}, unpacked});
-    } else if (const auto cmake = ResolveCMake(); !cmake.path.empty()) {
-      RunSetupCommand({cmake.path.string(), {"-E", "tar", "xf", payload.string()}, unpacked});
-    } else {
-      throw std::runtime_error("extracting the prerequisite requires unzip or CMake");
-    }
-    auto source = unpacked / archive.directory;
-    if (!std::filesystem::is_directory(source)) {
-      throw std::runtime_error("prerequisite archive does not contain " + archive.directory);
-    }
-    if (std::filesystem::exists(archive.destination))
-      std::filesystem::rename(archive.destination, previous);
-    try {
-      std::filesystem::rename(source, archive.destination);
-    } catch (...) {
-      if (std::filesystem::exists(previous))
-        std::filesystem::rename(previous, archive.destination);
-      throw;
-    }
-  } catch (...) {
-    std::error_code error;
-    if (!std::filesystem::exists(previous, error) && !error)
-      std::filesystem::remove_all(staging, error);
-    throw;
-  }
-  std::error_code error;
-  std::filesystem::remove_all(staging, error);
-  return 0;
-}
-
 } // namespace
 
 std::string_view HostArchitecture() {
@@ -412,6 +334,93 @@ SetupAction PlanCMakeSetup() {
                      {"https://github.com/Kitware/CMake/releases/download/v" + version + "/" + name + extension,
                       artifact->second, name, ManagedToolDirectory() / "cmake" / version / platform},
                      {}, {"cmake"});
+}
+
+int InstallArchive(const ToolArchive& archive, const std::function<void(const std::filesystem::path&)>& prepare) {
+  const auto parent = archive.destination.parent_path();
+  std::filesystem::create_directories(parent);
+  const auto name = archive.destination.filename().string();
+  const ToolInstallLock lock(parent / (name + ".lock"));
+  const auto staging = parent / (name + ".installing");
+  const auto previous = staging / "previous";
+  // Recover the old tool if a previous install stopped between the two renames.
+  if (!std::filesystem::exists(archive.destination) && std::filesystem::exists(previous)) {
+    std::filesystem::rename(previous, archive.destination);
+  }
+  std::filesystem::remove_all(staging);
+  std::filesystem::create_directory(staging);
+
+  try {
+    // A signed URL's query is neither part of the archive name nor suitable for diagnostics.
+    const auto url_path = archive.url.substr(0, archive.url.find_first_of("?#"));
+    const bool apple_package = url_path.ends_with(".pkg");
+    const auto payload = staging / (apple_package ? "payload.pkg" : "payload");
+    const auto download = [&](const std::string& url) {
+      return RunProcess({RequireSetupTool("curl").string(),
+                         {"--fail", "--location", "--globoff", "--proto", "=https", "--retry", "2",
+                          "--connect-timeout", "20", "--speed-limit", "1024", "--speed-time", "60",
+                          "--output", payload.string(), "--", url}, {}});
+    };
+    if (download(archive.url) != 0 && (archive.fallback_url.empty() || download(archive.fallback_url) != 0)) {
+      throw std::runtime_error("download failed for " + url_path);
+    }
+    const bool sha256 = archive.checksum.size() == 64;
+    ProcessCommand checksum;
+    if (CurrentHostId() == "windows") {
+      checksum = {
+          RequireSetupTool("certutil").string(), {"-hashfile", payload.string(), sha256 ? "SHA256" : "SHA1"}, {}};
+    } else if (CurrentHostId() == "macos") {
+      checksum = {RequireSetupTool("shasum").string(), {"-a", sha256 ? "256" : "1", payload.string()}, {}};
+    } else {
+      checksum = {RequireSetupTool(sha256 ? "sha256sum" : "sha1sum").string(), {payload.string()}, {}};
+    }
+    const auto digest = RunProcessCapture(checksum);
+    if (digest.exit_code != 0 || !ChecksumMatches(digest.output, archive.checksum)) {
+      throw std::runtime_error("checksum verification failed for " + url_path);
+    }
+    if (apple_package) {
+      const int result =
+          RunProcess({"/usr/bin/sudo", {"/usr/sbin/installer", "-pkg", payload.string(), "-target", "/"}, {}});
+      std::error_code error;
+      std::filesystem::remove_all(staging, error);
+      return result;
+    }
+
+    const auto unpacked = staging / "unpacked";
+    std::filesystem::create_directory(unpacked);
+    if (!url_path.ends_with(".zip") || CurrentHostId() == "windows") {
+      RunSetupCommand({RequireSetupTool("tar").string(), {"-xf", payload.string()}, unpacked});
+    } else if (const auto unzip = FindExecutable("unzip")) {
+      RunSetupCommand({unzip->string(), {"-q", payload.string()}, unpacked});
+    } else if (const auto cmake = ResolveCMake(); !cmake.path.empty()) {
+      RunSetupCommand({cmake.path.string(), {"-E", "tar", "xf", payload.string()}, unpacked});
+    } else {
+      throw std::runtime_error("extracting the prerequisite requires unzip or CMake");
+    }
+    auto source = unpacked / archive.directory;
+    if (!std::filesystem::is_directory(source)) {
+      throw std::runtime_error("prerequisite archive does not contain " + archive.directory);
+    }
+    if (prepare)
+      prepare(source);
+    if (std::filesystem::exists(archive.destination))
+      std::filesystem::rename(archive.destination, previous);
+    try {
+      std::filesystem::rename(source, archive.destination);
+    } catch (...) {
+      if (std::filesystem::exists(previous))
+        std::filesystem::rename(previous, archive.destination);
+      throw;
+    }
+  } catch (...) {
+    std::error_code error;
+    if (!std::filesystem::exists(previous, error) && !error)
+      std::filesystem::remove_all(staging, error);
+    throw;
+  }
+  std::error_code error;
+  std::filesystem::remove_all(staging, error);
+  return 0;
 }
 
 SetupAction InstallTool(std::string id, std::string description, ToolArchive archive,

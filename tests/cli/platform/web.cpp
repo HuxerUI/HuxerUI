@@ -1,51 +1,10 @@
 #include "support.h"
 
-#include <cstdlib>
-
 #include "toolchain.h"
 
 using namespace huxerui::cli::test;
 
 namespace {
-
-class ScopedEnvironmentVariable final {
-public:
-  ScopedEnvironmentVariable(std::string_view name, std::string_view value)
-      : name_(name), previous_(huxerui::cli::ReadEnvironmentVariable(name)) {
-    huxerui::cli::SetProcessEnvironmentVariable(name_, value);
-  }
-
-  ~ScopedEnvironmentVariable() {
-    if (previous_) {
-      huxerui::cli::SetProcessEnvironmentVariable(name_, *previous_);
-      return;
-    }
-#if defined(_WIN32)
-    _putenv_s(name_.c_str(), "");
-#else
-    unsetenv(name_.c_str());
-#endif
-  }
-
-  ScopedEnvironmentVariable(const ScopedEnvironmentVariable&) = delete;
-  ScopedEnvironmentVariable& operator=(const ScopedEnvironmentVariable&) = delete;
-
-private:
-  std::string name_;
-  std::optional<std::string> previous_;
-};
-
-void WriteStubTool(const std::filesystem::path& directory, std::string_view name, std::string_view output) {
-  std::filesystem::create_directories(directory);
-#if defined(_WIN32)
-  const std::filesystem::path script = directory / (std::string(name) + ".cmd");
-  std::ofstream(script) << "@echo off\r\necho " << output << "\r\n";
-#else
-  const std::filesystem::path script = directory / name;
-  std::ofstream(script) << "#!/bin/sh\nprintf '%s\\n' '" << output << "'\n";
-  std::filesystem::permissions(script, std::filesystem::perms::owner_all);
-#endif
-}
 
 void PopulateBaseWebHostTools(const std::filesystem::path& bin_directory) {
   WriteStubTool(bin_directory, huxerui::cli::CurrentHostId() == "windows" ? "python" : "python3", "Python 3.12.10");

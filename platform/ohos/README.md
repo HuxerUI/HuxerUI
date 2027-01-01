@@ -4,9 +4,9 @@ HuxerUI applications require HarmonyOS 6.0.2 (API 22) or later. CMake builds the
 
 ## Requirements
 
-Use CMake and DevEco Command Line Tools with the HarmonyOS 26.0.0 Release NDK (`26.0.0.105`), OpenHarmony Clang `19.1.4` (`79830f`), and its matching NDK libc++. The C++ standard library must provide `<source_location>` and `<stop_token>`. See [HarmonyOS SDK packaging](../../docs/development/sdk-packaging.md#harmonyos-artifacts) for toolchain preparation.
+Run `huxerui setup ohos` on Windows x64, Linux x64, or macOS (Intel or Apple silicon). The CLI installs [DevEco Command Line Tools and the C++20 NDK](../../docs/development/sdk-packaging.md#harmonyos-artifacts) under `~/.huxerui/ohos` and uses them for HarmonyOS commands without changing your shell or DevEco Studio installation. Run `huxerui doctor ohos` to check the resolved paths.
 
-Set `DEVECO_SDK_HOME` to the DevEco SDK directory and `OHOS_NATIVE_SDK` to the NDK's `native` directory. Add `ohpm`, `hvigorw`, and `hdc` to `PATH`. Use an `OHOS_NATIVE_SDK` path without spaces so Hvigor can pass `CMAKE_TOOLCHAIN_FILE` to CMake.
+For direct Hvigor builds, a custom toolchain, or a home directory containing spaces, set `DEVECO_SDK_HOME` to the DevEco SDK directory and `OHOS_NATIVE_SDK` to its prepared `default/openharmony/native` directory. Add `ohpm`, `hvigorw`, and `hdc` to `PATH`. An explicit `OHOS_NATIVE_SDK` takes precedence over CLI-managed tools and must have a path without spaces for Hvigor.
 
 For direct CMake builds, use `$OHOS_NATIVE_SDK/build/cmake/ohos.toolchain.cmake` with `-DOHOS_ARCH=arm64-v8a` or `-DOHOS_ARCH=x86_64`, `-DOHOS_STL=c++_static`, and `-DOHOS_COMPATIBLE_SDK_VERSION=22.0.0`. The HuxerUI targets enable the required libc++ features.
 

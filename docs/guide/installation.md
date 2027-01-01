@@ -145,4 +145,4 @@ sh install.sh --uninstall --yes
 
 After installing the SDK, follow [Diagnose the environment](getting-started.md#diagnose-the-environment) to verify and install target toolchains.
 
-For HarmonyOS development, install the HuxerUI SDK for your desktop operating system and configure CMake and DevEco Command Line Tools. [HarmonyOS toolchain requirements](../../platform/ohos/README.md#requirements)
+For HarmonyOS development, install the HuxerUI SDK for your desktop operating system and run `huxerui setup ohos`. See [HarmonyOS toolchain requirements](../../platform/ohos/README.md#requirements) for supported hosts and manual configuration.

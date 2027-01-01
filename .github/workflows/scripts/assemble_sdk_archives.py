@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -24,6 +25,14 @@ EXPECTED_HOST_TARGETS: tuple[tuple[str, str, str], ...] = (
     ("linux", "x86_64", "tar.gz"),
     ("linux", "aarch64", "tar.gz"),
     ("android", "arm64-v8a", "tar.gz"),
+)
+
+OHOS_ARTIFACTS = (
+    "huxerui.har",
+    "arm64-v8a/libhuxerui_static.a",
+    "arm64-v8a/libhuxerui_testing.a",
+    "x86_64/libhuxerui_static.a",
+    "x86_64/libhuxerui_testing.a",
 )
 
 
@@ -59,7 +68,25 @@ def write_checksum(archive_path: Path) -> Path:
     return checksum_path
 
 
-def validate_platform_artifacts(artifacts_dir: Path, emscripten_version: str) -> None:
+def validate_ohos_har(path: Path, version: str) -> None:
+    with tarfile.open(path) as har:
+        files = {entry.name for entry in har if entry.isfile() and entry.size}
+        for entry in ("package/oh-package.json5", "package/Index.d.ets", "package/ets/modules.abc"):
+            if entry not in files:
+                raise RuntimeError(f"HarmonyOS HAR is missing {entry}")
+        for entry in har.getnames():
+            if entry.endswith((".so", ".a")):
+                raise RuntimeError(f"HarmonyOS HAR must not include native libraries: {entry}")
+
+        # Hvigor emits JSON for the packaged bytecode HAR, even though the source manifest is JSON5.
+        manifest = json.load(har.extractfile("package/oh-package.json5"))
+        expected = {"name": "@huxerui/huxerui", "version": version, "compatibleSdkVersion": 22, "types": "Index.d.ets"}
+        for field, value in expected.items():
+            if manifest.get(field) != value:
+                raise RuntimeError(f"HarmonyOS HAR {field}: expected {value}, found {manifest.get(field)}")
+
+
+def validate_platform_artifacts(artifacts_dir: Path, emscripten_version: str, version: str) -> None:
     android_root = artifacts_dir / "android"
     web_root = artifacts_dir / "web" / f"emscripten-{emscripten_version}"
     ios_framework = artifacts_dir / "ios" / "HuxerUI.xcframework"
@@ -71,9 +98,7 @@ def validate_platform_artifacts(artifacts_dir: Path, emscripten_version: str) ->
         android_root / "x86_64" / "libhuxerui_static.a",
         android_root / "arm64-v8a" / "libhuxerui_testing.a",
         android_root / "x86_64" / "libhuxerui_testing.a",
-        artifacts_dir / "ohos/huxerui.har",
-        artifacts_dir / "ohos/arm64-v8a/libhuxerui_static.a",
-        artifacts_dir / "ohos/x86_64/libhuxerui_static.a",
+        *(artifacts_dir / "ohos" / path for path in OHOS_ARTIFACTS),
         web_root / "libhuxerui.a",
         web_root / "libhuxerui_testing.a",
         ios_framework / "Info.plist",
@@ -95,6 +120,8 @@ def validate_platform_artifacts(artifacts_dir: Path, emscripten_version: str) ->
     for path in required_files:
         if not path.is_file():
             raise RuntimeError(f"HuxerUI SDK platform artifact is missing: {path}")
+
+    validate_ohos_har(artifacts_dir / "ohos/huxerui.har", version)
 
     for unexpected in (
         android_root / "arm64-v8a" / "libhuxerui.so",
@@ -251,11 +278,7 @@ def validate_assembled_archive(
         ]
         if host_platform != "android":
             ohos_dir = sdk_root / "share/huxerui/platform/ohos"
-            required.extend([
-                ohos_dir / "huxerui.har",
-                ohos_dir / "arm64-v8a/libhuxerui_static.a",
-                ohos_dir / "x86_64/libhuxerui_static.a",
-            ])
+            required.extend(ohos_dir / path for path in OHOS_ARTIFACTS)
         has_testing_export = any(sdk_root.glob("*/cmake/HuxerUI/HuxerUITestingTargets.cmake"))
         if has_testing_export:
             required.extend([
@@ -311,11 +334,22 @@ def validate_assembled_archive(
         ]
         if host_platform != "android":
             for abi in ("arm64-v8a", "x86_64"):
+                abi_dir = (ohos_dir / abi).resolve().as_posix()
                 consumers.append((
                     f"ohos-{abi}",
                     f"set(CMAKE_SYSTEM_NAME OHOS)\nset(OHOS_ARCH {abi})",
-                    "",
-                    (ohos_dir / abi / "libhuxerui_static.a").resolve().as_posix(),
+                    "\n".join([
+                        "find_package(HuxerUI CONFIG REQUIRED COMPONENTS static testing)",
+                        "get_target_property(core HuxerUI::huxerui_static IMPORTED_LOCATION)",
+                        "get_target_property(testing HuxerUI::testing IMPORTED_LOCATION)",
+                        "get_target_property(link HuxerUI::testing INTERFACE_LINK_LIBRARIES)",
+                        f'if (NOT core STREQUAL "{abi_dir}/libhuxerui_static.a" OR',
+                        f'    NOT testing STREQUAL "{abi_dir}/libhuxerui_testing.a" OR',
+                        '    NOT link STREQUAL "HuxerUI::huxerui_static")',
+                        f'  message(FATAL_ERROR "Unexpected HarmonyOS SDK targets for {abi}")',
+                        "endif ()",
+                    ]),
+                    f"{abi_dir}/libhuxerui_static.a",
                 ))
         if host_platform == "macos":
             consumers.extend([
@@ -379,7 +413,7 @@ def assemble_all(
     targets: tuple[tuple[str, str, str], ...] = EXPECTED_HOST_TARGETS,
 ) -> list[Path]:
     emscripten_version = read_emscripten_version(source_dir)
-    validate_platform_artifacts(platform_artifacts_dir, emscripten_version)
+    validate_platform_artifacts(platform_artifacts_dir, emscripten_version, version)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     outputs: list[Path] = []

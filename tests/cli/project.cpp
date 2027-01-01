@@ -4,6 +4,7 @@
 
 #include "library_package.h"
 #include "prompt.h"
+#include "toolchain.h"
 
 using namespace huxerui::cli::test;
 
@@ -536,6 +537,61 @@ TEST_CASE("HuxerUICliCreatesHarmonyOsShellForCMake") {
   REQUIRE_FALSE(std::filesystem::exists(shell / "huxerui"));
   REQUIRE(Invoke(temporary.Path(), {"create", "app", "Ohos-Mcpp", "--platform", "ohos", "--build-system", "mcpp",
                                     "--agent", "none"}).result == 2);
+}
+
+TEST_CASE("HuxerUICliPlansOneHarmonyOsToolchainWithoutReplacingAnExplicitNdk") {
+  using namespace huxerui::cli;
+
+  TemporaryDirectory temporary;
+  const auto* driver = FindPlatformDriver("ohos");
+  REQUIRE(driver);
+  const auto home = temporary.Path();
+  const ScopedEnvironmentVariable profile(CurrentHostId() == "windows" ? "USERPROFILE" : "HOME", home.string());
+  const ScopedEnvironmentVariable no_ndk("OHOS_NATIVE_SDK");
+  const ScopedPath path(home / "bin");
+  const EnvironmentRequest request{.operation = EnvironmentOperation::Run};
+  const auto plan = [&] { return driver->PlanSetup(driver->DiagnoseEnvironment(request), request); };
+  const auto automatic = [](const SetupAction& action) { return static_cast<bool>(action.install); };
+  const auto actions = plan();
+  REQUIRE_FALSE(std::filesystem::exists(home / ".huxerui"));
+  if ((detail::HostArchitecture() != "x86_64" && CurrentHostId() != "macos") ||
+      home.string().find(' ') != std::string::npos) {
+    REQUIRE(std::ranges::none_of(actions, automatic));
+    return;
+  }
+  REQUIRE(actions.size() == 1);
+  REQUIRE(actions.front().install);
+  REQUIRE(actions.front().provides == std::vector<std::string>{"ohos_ndk", "ohpm", "hvigorw", "hdc"});
+
+  const auto tools = home / ".huxerui/ohos/26.0.0.865-79830f";
+  const auto ndk = tools / "sdk/default/openharmony/native";
+  WriteStubTool(tools / "bin", "ohpm", "ohpm");
+  WriteStubTool(tools / "bin", "hvigorw", "hvigorw");
+  WriteStubTool(ndk.parent_path() / "toolchains", "hdc", "hdc");
+  for (const auto* file : {"build/cmake/ohos.toolchain.cmake", "llvm/include/c++/v1/source_location",
+                           "llvm/include/c++/v1/stop_token", "llvm/include/libcxx-ohos/include/c++/v1/__config_site",
+                           "llvm/lib/aarch64-linux-ohos/libc++.a", "llvm/lib/aarch64-linux-ohos/libc++experimental.a",
+                           "llvm/lib/x86_64-linux-ohos/libc++.a"}) {
+    std::filesystem::create_directories((ndk / file).parent_path());
+    std::ofstream(ndk / file) << "fixture";
+  }
+  const auto repair = plan();
+  REQUIRE(repair.size() == 1);
+  REQUIRE(repair.front().provides == std::vector<std::string>{"ohos_ndk"});
+  WriteStubTool(home / "bin", "curl", "{}");
+  REQUIRE_THROWS_AS(repair.front().install(), std::runtime_error);
+  REQUIRE(Read(ndk / "llvm/lib/aarch64-linux-ohos/libc++.a") == "fixture");
+  std::ofstream(ndk / "llvm/lib/x86_64-linux-ohos/libc++experimental.a") << "fixture";
+  REQUIRE(plan().empty());
+  const auto environment = driver->ResolveEnvironment(request);
+  REQUIRE(std::filesystem::path(detail::EnvironmentValue(environment, "OHOS_NATIVE_SDK")) == ndk);
+  REQUIRE(std::filesystem::path(detail::EnvironmentValue(environment, "DEVECO_SDK_HOME")) == tools / "sdk");
+  REQUIRE_FALSE(FindExecutable("hdc"));
+  REQUIRE(FindExecutable("hdc", environment));
+
+  const ScopedEnvironmentVariable custom("OHOS_NATIVE_SDK", (home / "explicit").string());
+  REQUIRE(driver->ResolveEnvironment(request).empty());
+  REQUIRE(std::ranges::none_of(plan(), automatic));
 }
 
 TEST_CASE("HuxerUICliChecksHarmonyOsSdkAndPackagedAbis") {

@@ -205,6 +205,13 @@ if (PLATFORM_ARTIFACTS_INCLUDED)
     endforeach ()
 
     set(TARGET_PLATFORM_CONSUMERS android web)
+    if (NOT HOST_PLATFORM STREQUAL "android")
+        set(OHOS_DIRECTORY "${SDK_ROOT}/share/huxerui/platform/ohos")
+        if (NOT EXISTS "${OHOS_DIRECTORY}/huxerui.har")
+            message(FATAL_ERROR "SDK archive is missing the HarmonyOS HAR")
+        endif ()
+        list(APPEND TARGET_PLATFORM_CONSUMERS ohos-arm64-v8a ohos-x86_64)
+    endif ()
     if (HOST_PLATFORM STREQUAL "macos")
         foreach (required_path IN ITEMS
                 "share/huxerui/platform/ios/HuxerUI.xcframework/Info.plist"
@@ -236,6 +243,10 @@ if (PLATFORM_ARTIFACTS_INCLUDED)
             set(EXPECTED_LIBRARY
                     "${SDK_ROOT}/share/huxerui/platform/android/arm64-v8a/libhuxerui_static.a"
             )
+        elseif (platform MATCHES "^ohos-(.+)$")
+            set(PLATFORM_CONFIGURATION "set(CMAKE_SYSTEM_NAME OHOS)\nset(OHOS_ARCH ${CMAKE_MATCH_1})")
+            set(PLATFORM_ASSERTION "find_package(HuxerUI CONFIG REQUIRED COMPONENTS static testing)")
+            set(EXPECTED_LIBRARY "${OHOS_DIRECTORY}/${CMAKE_MATCH_1}/libhuxerui_static.a")
         elseif (platform STREQUAL "web")
             set(PLATFORM_CONFIGURATION "set(EMSCRIPTEN TRUE)\nset(CMAKE_SIZEOF_VOID_P 4)")
             set(PLATFORM_ASSERTION)

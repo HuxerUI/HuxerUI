@@ -69,7 +69,7 @@ huxerui run windows --sdk ../HuxerUI
 
 Without `--sdk`, the CLI uses `HUXERUI_HOME` or the SDK containing the CLI binary. Direct CMake invocations accept `-DHUXERUI_HOME=<path>` (use a separate build directory per SDK). To collect [Runtime profiling](../development/building.md#runtime-profiling), pass `--profile` with a source checkout.
 
-HarmonyOS uses the [CMake and Hvigor build workflow](../../platform/ohos/README.md#using-an-installed-sdk). The HarmonyOS driver does not support `--watch`.
+Run `huxerui setup ohos` to prepare the [HarmonyOS CMake and Hvigor toolchain](../../platform/ohos/README.md#requirements). The HarmonyOS driver does not support `--watch`.
 
 ### Select a mobile device
 

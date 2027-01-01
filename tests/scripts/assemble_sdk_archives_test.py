@@ -2,6 +2,7 @@
 
 import importlib.util
 import io
+import json
 from pathlib import Path
 import tarfile
 import tempfile
@@ -24,6 +25,14 @@ def make_aar(path: Path, entries: dict[str, bytes]) -> None:
             archive.writestr(name, data)
 
 
+def make_har(path: Path, entries: dict[str, bytes]) -> None:
+    with tarfile.open(path, "w:gz") as archive:
+        for name, data in entries.items():
+            entry = tarfile.TarInfo(f"package/{name}")
+            entry.size = len(data)
+            archive.addfile(entry, io.BytesIO(data))
+
+
 def populate_platform_artifacts(root: Path, emscripten_version: str) -> None:
     make_aar(root / "android/HuxerUI.aar", {"classes.jar": b"jar", "AndroidManifest.xml": b"<manifest/>"})
     for rel in (
@@ -31,9 +40,10 @@ def populate_platform_artifacts(root: Path, emscripten_version: str) -> None:
         "android/arm64-v8a/libhuxerui_testing.a",
         "android/x86_64/libhuxerui_static.a",
         "android/x86_64/libhuxerui_testing.a",
-        "ohos/huxerui.har",
         "ohos/arm64-v8a/libhuxerui_static.a",
+        "ohos/arm64-v8a/libhuxerui_testing.a",
         "ohos/x86_64/libhuxerui_static.a",
+        "ohos/x86_64/libhuxerui_testing.a",
         f"web/emscripten-{emscripten_version}/libhuxerui.a",
         f"web/emscripten-{emscripten_version}/libhuxerui_testing.a",
         "ios/HuxerUI.xcframework/Info.plist",
@@ -163,6 +173,15 @@ class AssembleSdkArchivesTests(unittest.TestCase):
         self.output_dir = self.root / "output"
         self.host_dir.mkdir()
         populate_platform_artifacts(self.platform_dir, self.emscripten_version)
+        self.har = self.platform_dir / "ohos/huxerui.har"
+        self.har_entries = {
+            "oh-package.json5": json.dumps({
+                "name": "@huxerui/huxerui", "version": self.version, "compatibleSdkVersion": 22, "types": "Index.d.ets",
+            }).encode(),
+            "Index.d.ets": b"types",
+            "ets/modules.abc": b"bytecode",
+        }
+        make_har(self.har, self.har_entries)
 
     def test_assembles_and_validates_all_sdk_archives(self):
         for host, arch, ext in assembler.EXPECTED_HOST_TARGETS:
@@ -229,15 +248,50 @@ class AssembleSdkArchivesTests(unittest.TestCase):
         for archive in outputs:
             assembler.verify_checksum(archive)
 
+    def test_rejects_missing_ohos_testing_libraries_before_and_after_assembly(self):
+        host = build_host_archive(self.host_dir, self.version, "windows", "x86_64", "zip", self.emscripten_version)
+        trees = assembler.collect_platform_trees(self.platform_dir, self.emscripten_version, "windows")
+        archive = self.root / "assembled.zip"
+        for abi in ("arm64-v8a", "x86_64"):
+            with self.subTest(abi=abi):
+                library = self.platform_dir / "ohos" / abi / "libhuxerui_testing.a"
+                library.unlink()
+                with self.assertRaisesRegex(RuntimeError, "libhuxerui_testing"):
+                    assembler.validate_platform_artifacts(self.platform_dir, self.emscripten_version, self.version)
+                assembler.merge_zip_archive(host, archive, host.stem, trees)
+                with self.assertRaisesRegex(RuntimeError, "libhuxerui_testing"):
+                    assembler.validate_assembled_archive(archive, host.stem, "windows", self.emscripten_version, "cmake")
+                library.write_bytes(b"artifact")
+
+    def test_rejects_invalid_ohos_har(self):
+        for entry in ("Index.d.ets", "ets/modules.abc", "libs/libapp.so", "libs/libcore.a"):
+            with self.subTest(entry=entry):
+                entries = self.har_entries.copy()
+                if entry in entries:
+                    del entries[entry]
+                else:
+                    entries[entry] = b"unexpected"
+                make_har(self.har, entries)
+                with self.assertRaisesRegex(RuntimeError, entry):
+                    assembler.validate_platform_artifacts(self.platform_dir, self.emscripten_version, self.version)
+
+        for field in ("name", "version", "compatibleSdkVersion", "types"):
+            with self.subTest(field=field):
+                manifest = json.loads(self.har_entries["oh-package.json5"])
+                manifest[field] = "mismatch"
+                make_har(self.har, {**self.har_entries, "oh-package.json5": json.dumps(manifest).encode()})
+                with self.assertRaisesRegex(RuntimeError, field):
+                    assembler.validate_platform_artifacts(self.platform_dir, self.emscripten_version, self.version)
+
     def test_rejects_native_entries_in_android_aar(self):
         make_aar(self.platform_dir / "android/HuxerUI.aar", {"classes.jar": b"jar", "jni/arm64-v8a/libx.so": b"elf"})
         with self.assertRaisesRegex(RuntimeError, "Java-only"):
-            assembler.validate_platform_artifacts(self.platform_dir, self.emscripten_version)
+            assembler.validate_platform_artifacts(self.platform_dir, self.emscripten_version, self.version)
 
     def test_rejects_unexpected_android_shared_library(self):
         (self.platform_dir / "android/arm64-v8a/libhuxerui.so").write_bytes(b"elf")
         with self.assertRaisesRegex(RuntimeError, "Unexpected Android shared"):
-            assembler.validate_platform_artifacts(self.platform_dir, self.emscripten_version)
+            assembler.validate_platform_artifacts(self.platform_dir, self.emscripten_version, self.version)
 
     def test_rejects_corrupted_host_checksum(self):
         archive = build_host_archive(

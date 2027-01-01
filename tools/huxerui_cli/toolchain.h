@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include "platform.h"
 
 namespace huxerui::cli::detail {
@@ -9,6 +11,7 @@ struct ToolArchive {
   std::string checksum;
   std::string directory;
   std::filesystem::path destination;
+  std::string fallback_url = {};
 };
 
 std::string_view HostArchitecture();
@@ -47,6 +50,10 @@ EnvironmentDiagnostic ResolveXlings();
 /// The manual actions that install mcpp, and xlings first when it is missing. mcpp provisions its own toolchain, so
 /// `setup` reports these rather than running another installer.
 std::vector<SetupAction> PlanMcppSetup(std::span<const EnvironmentDiagnostic> diagnostics);
+
+/// Prepare the extracted directory under the install lock before replacing an existing tool.
+int InstallArchive(const ToolArchive& archive,
+                   const std::function<void(const std::filesystem::path&)>& prepare = {});
 
 SetupAction InstallTool(std::string id, std::string description, ToolArchive archive,
                         std::vector<std::string> prerequisites = {}, std::vector<std::string> provides = {});

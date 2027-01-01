@@ -310,40 +310,68 @@ jobs:
 
   ohos-artifacts:
     name: Build HarmonyOS platform artifacts
-    needs: validate
-    runs-on: windows-2022
+    needs: [validate, build-linux]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.RELEASE_REF }}
+      - name: Download Linux x86_64 host SDK
+        uses: actions/download-artifact@v4
+        with:
+          name: sdk-linux-x86_64
+          path: ${{ runner.temp }}
       - name: Install HarmonyOS tools
         shell: pwsh
-        env:
-          HUXERUI_OHOS_CLT_URL: ${{ vars.HUXERUI_OHOS_CLT_URL }}
+        working-directory: ${{ runner.temp }}
         run: |
-          if (-not $env:HUXERUI_OHOS_CLT_URL) {
-              throw "Set HUXERUI_OHOS_CLT_URL to the prepared Windows HarmonyOS toolchain ZIP"
-          }
-
-          $tools = "$env:RUNNER_TEMP/ohos"
-          New-Item -ItemType Directory -Path $tools | Out-Null
-          $archive = Join-Path $tools "command-line-tools.zip"
-          curl.exe --fail --silent --show-error --location --retry 3 --output $archive -- $env:HUXERUI_OHOS_CLT_URL
-          if ($LASTEXITCODE -ne 0) { throw "Cannot download HarmonyOS tools" }
-          tar.exe -xf $archive -C $tools
-          if ($LASTEXITCODE -ne 0) { throw "Cannot unpack HarmonyOS tools" }
-          Remove-Item -LiteralPath $archive
-
-          $clt = Join-Path $tools "command-line-tools"
-          "OHOS_NATIVE_SDK=$(Join-Path $clt 'sdk/default/openharmony/native')" >> $env:GITHUB_ENV
-          "DEVECO_SDK_HOME=$(Join-Path $clt 'sdk')" >> $env:GITHUB_ENV
-          "$clt/bin" >> $env:GITHUB_PATH
+          $PSNativeCommandUseErrorActionPreference = $true
+          $sdk = "huxerui-sdk-${{ needs.validate.outputs.version }}-linux-x86_64"
+          tar -xzf "$sdk.tar.gz"
+          $cli = (Resolve-Path "$sdk/bin/huxerui").Path
+          # The host SDK does not contain the HarmonyOS artifacts until this job builds them.
+          & $cli setup ohos --sdk $env:GITHUB_WORKSPACE --yes
+          $plan = & $cli doctor ohos --sdk $env:GITHUB_WORKSPACE --json | ConvertFrom-Json
+          $bin = Split-Path ($plan.checks | Where-Object id -eq 'ohos.ohpm').path
+          "OHOS_NATIVE_SDK=$(($plan.checks | Where-Object id -eq 'ohos.ohos_ndk').path)" >> $env:GITHUB_ENV
+          "DEVECO_SDK_HOME=$(Resolve-Path "$bin/../sdk")" >> $env:GITHUB_ENV
+          $bin >> $env:GITHUB_PATH
       - name: Build HAR and both native ABIs
         shell: pwsh
         env:
           npm_config_audit: "false"
           npm_config_fund: "false"
-        run: .\scripts\package_sdk.ps1 -OhosArtifactsOnly -BuildDirectory "${{ runner.temp }}/huxerui-ohos" -Jobs 4
+        run: ./scripts/package_sdk.ps1 -OhosArtifactsOnly -BuildDirectory "${{ runner.temp }}/huxerui-ohos" -Jobs 4
+      - name: Link the testing consumer and package a dual-ABI HAP
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $sdk = "huxerui-sdk-${{ needs.validate.outputs.version }}-linux-x86_64"
+          $env:HUXERUI_HOME = (Resolve-Path $sdk).Path
+          Copy-Item huxerui-ohos/platform-artifacts/ohos "$sdk/share/huxerui/platform/ohos" -Recurse
+          foreach ($abi in "arm64-v8a", "x86_64") {
+              cmake -S "$env:GITHUB_WORKSPACE/tests/cmake/testing_consumer" -B "testing-$abi" -G Ninja `
+                  "-DCMAKE_TOOLCHAIN_FILE=$env:OHOS_NATIVE_SDK/build/cmake/ohos.toolchain.cmake" `
+                  -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20 "-DOHOS_ARCH=$abi" `
+                  "-DOHOS_COMPATIBLE_SDK_VERSION=22.0.0" -DOHOS_STL=c++_static -DHUXERUI_TEST_LINK_FORM=static `
+                  "-DHuxerUI_DIR=$env:HUXERUI_HOME/lib/cmake/HuxerUI"
+              cmake --build "testing-$abi"
+          }
+
+          $cli = "$env:HUXERUI_HOME/bin/huxerui"
+          & $cli create app sample --platform ohos --build-system cmake
+          Set-Location sample
+          & $cli package ohos --abi arm64,x64
+          $files = cmake -E tar tf dist/ohos/entry-default-unsigned.hap
+          $libraries = @($files -match '^libs/.*\.so$')
+          $expected = @("libs/arm64-v8a/libsample.so", "libs/x86_64/libsample.so")
+          if (Compare-Object $expected $libraries -CaseSensitive) {
+              throw "Unexpected HarmonyOS application libraries: $libraries"
+          }
+          if ($files -cnotcontains "resources/rawfile/huxerui/resources.bin") {
+              throw "Missing HuxerUI resources in the HarmonyOS HAP"
+          }
       - name: Upload HarmonyOS artifacts
         uses: actions/upload-artifact@v4
         with:

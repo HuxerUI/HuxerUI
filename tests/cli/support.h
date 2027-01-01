@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -63,6 +64,53 @@ public:
 private:
   std::string previous_;
 };
+
+class ScopedEnvironmentVariable final {
+public:
+  explicit ScopedEnvironmentVariable(std::string_view name, std::string_view value = {})
+      : name_(name), previous_(huxerui::cli::ReadEnvironmentVariable(name)) {
+    if (value.empty()) {
+      Unset();
+    } else {
+      huxerui::cli::SetProcessEnvironmentVariable(name_, value);
+    }
+  }
+
+  ~ScopedEnvironmentVariable() {
+    if (previous_) {
+      huxerui::cli::SetProcessEnvironmentVariable(name_, *previous_);
+    } else {
+      Unset();
+    }
+  }
+
+  ScopedEnvironmentVariable(const ScopedEnvironmentVariable&) = delete;
+  ScopedEnvironmentVariable& operator=(const ScopedEnvironmentVariable&) = delete;
+
+private:
+  void Unset() const {
+#if defined(_WIN32)
+    _putenv_s(name_.c_str(), "");
+#else
+    unsetenv(name_.c_str());
+#endif
+  }
+
+  std::string name_;
+  std::optional<std::string> previous_;
+};
+
+inline void WriteStubTool(const std::filesystem::path& directory, std::string_view name, std::string_view output) {
+  std::filesystem::create_directories(directory);
+#if defined(_WIN32)
+  const std::filesystem::path script = directory / (std::string(name) + ".cmd");
+  std::ofstream(script) << "@echo off\r\necho " << output << "\r\n";
+#else
+  const std::filesystem::path script = directory / name;
+  std::ofstream(script) << "#!/bin/sh\nprintf '%s\\n' '" << output << "'\n";
+  std::filesystem::permissions(script, std::filesystem::perms::owner_all);
+#endif
+}
 
 struct Invocation {
   int result = 0;
