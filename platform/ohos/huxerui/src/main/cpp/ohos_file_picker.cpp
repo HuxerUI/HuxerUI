@@ -86,6 +86,46 @@ IoResult<T> DescriptorError(std::string_view operation) {
   return IoResult<T>::Failure(OperationError(operation, {errno, std::generic_category()}));
 }
 
+class PickedFileOutput final : public OutputStreamBackend,
+                               public AsyncOutputStreamBackend,
+                               public std::enable_shared_from_this<PickedFileOutput> {
+public:
+  explicit PickedFileOutput(RandomAccessStream stream) : stream_(std::move(stream)) {}
+
+  IoResult<void> Write(std::span<const std::byte> data) override {
+    // Duplicates share the grant's file position. Keep a cursor per stream without reopening the provider URI.
+    auto result = stream_.WriteAt(offset_, data);
+    if (result.Succeeded()) {
+      offset_ += data.size();
+    }
+    return result;
+  }
+
+  IoResult<void> Close() override { return stream_.Close(); }
+
+  Task<IoResult<void>> WriteAsync(Bytes data) override {
+    co_return co_await operations_.Run(
+        [self = shared_from_this()](std::stop_token stop, Bytes value) {
+          return stop.stop_requested() ? IoResult<void>::Success() : self->Write(value);
+        },
+        std::move(data));
+  }
+
+  Task<IoResult<void>> CloseAsync() override {
+    co_return co_await operations_.Run([self = shared_from_this()](std::stop_token stop) {
+      return stop.stop_requested() ? IoResult<void>::Success() : self->Close();
+    });
+  }
+
+  // The last in-flight operation releases the duplicated descriptor.
+  void Abort() noexcept override {}
+
+private:
+  RandomAccessStream stream_;
+  std::uint64_t offset_ = 0;
+  WorkerSequence operations_;
+};
+
 class PickedFile final : public FileReferenceBackend {
 public:
   PickedFile(ReferenceDescriptor descriptor, std::string uri, bool can_persist, bool writable)
@@ -94,6 +134,8 @@ public:
 
   const std::string& Uri() const noexcept { return uri_; }
   bool CanPersist() const noexcept { return can_persist_; }
+
+  std::string EntryKey() const override { return DescriptorEntryKey(descriptor_->Get()); }
 
   IoResult<InputStream> OpenReadSync() override {
     return IoResult<InputStream>::Success(InputStream::FromReader(
@@ -133,7 +175,7 @@ public:
     if (!output.Succeeded()) {
       return IoResult<OutputStream>::Failure(std::move(output).Error());
     }
-    return IoResult<OutputStream>::Success(MakeDescriptorOutputStream(std::move(output).Value()));
+    return IoResult<OutputStream>::Success(StreamAccess::MakeOutputStream(std::move(output).Value()));
   }
 
   IoResult<Bytes> ReadBytesSync() override {
@@ -162,8 +204,7 @@ public:
     EnqueueFileOperation([file = *this, completion = std::move(completion)]() mutable {
       auto output = file.OpenOutput();
       if (output.Succeeded()) {
-        completion(IoResult<std::shared_ptr<AsyncOutputStreamBackend>>::Success(
-            MakeDescriptorAsyncOutputStream(std::move(output).Value())));
+        completion(IoResult<std::shared_ptr<AsyncOutputStreamBackend>>::Success(std::move(output).Value()));
       } else {
         completion(IoResult<std::shared_ptr<AsyncOutputStreamBackend>>::Failure(std::move(output).Error()));
       }
@@ -253,18 +294,13 @@ public:
   }
 
 private:
-  IoResult<ReferenceDescriptor> OpenOutput() const {
-    if (!writable_) {
-      return IoResult<ReferenceDescriptor>::Failure(
-          {IoErrorCode::PermissionDenied, "HuxerUI OHOS selected file has read access only"});
+  IoResult<std::shared_ptr<PickedFileOutput>> OpenOutput() {
+    auto stream = OpenRandomAccessSync(FileAccessMode::WriteOnly, FileOpenMode::TruncateExisting);
+    if (!stream.Succeeded()) {
+      return IoResult<std::shared_ptr<PickedFileOutput>>::Failure(std::move(stream).Error());
     }
-    // Reopen the retained inode with an independent write cursor before truncating it.
-    const auto path = "/proc/self/fd/" + std::to_string(descriptor_->Get());
-    ReferenceDescriptor output(open(path.c_str(), O_WRONLY | O_CLOEXEC));
-    if (output.Get() < 0 || ftruncate(output.Get(), 0) != 0) {
-      return DescriptorError<ReferenceDescriptor>("OHOS selected file write");
-    }
-    return IoResult<ReferenceDescriptor>::Success(std::move(output));
+    return IoResult<std::shared_ptr<PickedFileOutput>>::Success(
+        std::make_shared<PickedFileOutput>(std::move(stream).Value()));
   }
 
   std::shared_ptr<ReferenceDescriptor> descriptor_;
@@ -313,11 +349,8 @@ std::optional<FileReference> ReadSelection(napi_env env, napi_value result, bool
   if (auto mime = ReadString(env, Property(env, result, "mimeType")); !mime.empty()) {
     metadata.content_type = std::move(mime);
   }
-  const int flags = fcntl(descriptor.Get(), F_GETFL);
-  writable = !drop && writable && flags >= 0 && (flags & O_ACCMODE) == O_RDWR;
-  metadata.can_write = writable;
-  return MakeFileReference(std::move(metadata),
-                           std::make_shared<PickedFile>(std::move(descriptor), std::move(uri), can_persist, writable));
+  metadata.can_write = !drop && writable;
+  return MakeOhosPickedFile(std::move(descriptor), std::move(metadata), std::move(uri), can_persist);
 }
 
 std::optional<std::vector<FileReference>> ReadSelections(napi_env env, napi_value results, bool can_persist,
@@ -398,6 +431,14 @@ Task<IoResult<FileReference>> RestoredFile(Task<IoResult<std::vector<FileReferen
 }
 
 } // namespace
+
+FileReference MakeOhosPickedFile(ReferenceDescriptor descriptor, FileReferenceMetadata metadata,
+                                 std::string uri, bool can_persist) {
+  const int flags = fcntl(descriptor.Get(), F_GETFL);
+  metadata.can_write = metadata.can_write && flags >= 0 && (flags & O_ACCMODE) == O_RDWR;
+  auto file = std::make_shared<PickedFile>(std::move(descriptor), std::move(uri), can_persist, metadata.can_write);
+  return MakeFileReference(std::move(metadata), std::move(file));
+}
 
 std::optional<std::string> OhosFileUri(const File& file, bool allow_directory) {
   const auto& path = file.Path();

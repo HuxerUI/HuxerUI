@@ -18,6 +18,9 @@ struct ArkUI_DragEvent;
 
 namespace huxerui::detail {
 
+FileReference MakeOhosPickedFile(ReferenceDescriptor descriptor, FileReferenceMetadata metadata,
+                                 std::string uri, bool can_persist);
+
 std::optional<std::string> OhosFileUri(const File& file, bool allow_directory = false);
 std::optional<std::string> OhosFileUri(const FileReference& reference, bool allow_directory = false);
 std::optional<std::vector<FileReference>> ReadOhosGrantedFiles(napi_env env, napi_value files);

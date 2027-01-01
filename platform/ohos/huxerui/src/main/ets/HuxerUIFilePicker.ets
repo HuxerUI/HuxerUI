@@ -1,6 +1,7 @@
 import { common, Want, wantConstant } from '@kit.AbilityKit';
 import { preferences, uniformTypeDescriptor } from '@kit.ArkData';
 import { util } from '@kit.ArkTS';
+import { window } from '@kit.ArkUI';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { fileIo, fileShare, picker } from '@kit.CoreFileKit';
 import { FilePicker, HuxerUIApplicationModule, HuxerUIPickedFile } from './HuxerUIApplicationModule';
@@ -20,12 +21,12 @@ function fileMimeType(name: string): string {
   return '';
 }
 
-function suffixFilter(extensions: string[], contentTypes: string[]): string {
+function fileSuffixes(extensions: string[], contentTypes: string[]): string[] {
   const suffixes = new Set<string>();
   for (const extension of extensions) suffixes.add('.' + extension.toLowerCase());
   // A wildcard or unknown type cannot be expressed as a finite suffix list. Keep the picker unrestricted.
   for (const mime of contentTypes) {
-    if (mime.includes('*')) return '';
+    if (mime.includes('*')) return [];
     try {
       const types = uniformTypeDescriptor.getUniformDataTypesByMIMEType(mime.toLowerCase());
       let mapped = false;
@@ -37,16 +38,13 @@ function suffixFilter(extensions: string[], contentTypes: string[]): string {
           mapped = true;
         }
       }
-      if (!mapped) return '';
+      if (!mapped) return [];
     } catch (_) {
-      return '';
+      return [];
     }
   }
   const values = Array.from(suffixes);
-  if (values.some(value => value.includes(',') || value.includes('|'))) return '';
-  const filter = values.join(',');
-  // DocumentSelectOptions limits the filter to 100 characters. Never truncate a suffix.
-  return filter.length <= 100 ? filter : '';
+  return values.some(value => value.includes(',') || value.includes('|')) ? [] : values;
 }
 
 function pickedFile(file: fileIo.File, uri: string, writable: boolean): HuxerUIPickedFile {
@@ -91,13 +89,15 @@ export class HuxerUIFilePicker implements FilePicker {
   private module: HuxerUIApplicationModule;
   private context: common.Context;
   private windowId: string;
+  private childWindow?: window.Window;
   private accessQueue: Promise<void> = Promise.resolve();
 
   constructor(module: HuxerUIApplicationModule, context: common.Context, hasWindow: boolean = true,
-    windowId: string = '') {
+    windowId: string = '', childWindow?: window.Window) {
     this.module = module;
     this.context = context;
     this.windowId = windowId;
+    this.childWindow = childWindow;
     this.canOpenExternal = hasWindow;
     this.canSelectDirectory = hasWindow && canIUse('SystemCapability.FileManagement.UserFileService.FolderSelection') &&
       (deviceInfo.deviceType !== 'phone' || deviceInfo.sdkApiVersion >= 26);
@@ -116,9 +116,10 @@ export class HuxerUIFilePicker implements FilePicker {
   async openFiles(token: string, multiple: boolean, extensions: string[], contentTypes: string[]): Promise<void> {
     const options = new picker.DocumentSelectOptions();
     options.maxSelectNumber = multiple ? 500 : 1;
-    const suffixes = suffixFilter(extensions, contentTypes);
-    if (suffixes.length > 0) {
-      options.fileSuffixFilters = [suffixes];
+    // Selection accepts a group of suffixes in one filter. Saving requires a separate choice per suffix.
+    const filter = fileSuffixes(extensions, contentTypes).join(',');
+    if (filter.length > 0 && filter.length <= 100) {
+      options.fileSuffixFilters = [filter];
     }
     await this.select(token, options, true);
   }
@@ -129,11 +130,11 @@ export class HuxerUIFilePicker implements FilePicker {
     try {
       const options = new picker.DocumentSaveOptions();
       options.newFileNames = [name];
-      const suffixes = suffixFilter(extensions, contentTypes);
+      const suffixes = fileSuffixes(extensions, contentTypes);
       if (suffixes.length > 0) {
-        options.fileSuffixChoices = [suffixes];
+        options.fileSuffixChoices = suffixes;
       }
-      const uris = await new picker.DocumentViewPicker(this.context).save(options);
+      const uris = await this.createPicker().save(options);
       if (uris.length > 0) {
         const file = await fileIo.open(uris[0], fileIo.OpenMode.WRITE_ONLY);
         try {
@@ -180,11 +181,16 @@ export class HuxerUIFilePicker implements FilePicker {
     await task;
   }
 
+  private createPicker(): picker.DocumentViewPicker {
+    return this.childWindow ? new picker.DocumentViewPicker(this.context, this.childWindow) :
+      new picker.DocumentViewPicker(this.context);
+  }
+
   private async select(token: string, options: picker.DocumentSelectOptions, writable: boolean): Promise<void> {
     const opened: fileIo.File[] = [];
     const files: HuxerUIPickedFile[] = [];
     try {
-      const uris = await new picker.DocumentViewPicker(this.context).select(options);
+      const uris = await this.createPicker().select(options);
       await this.openReferences(uris, opened, files, writable, options.selectMode === picker.DocumentSelectMode.FOLDER);
     } catch (_) {
       files.length = 0;

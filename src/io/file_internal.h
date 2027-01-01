@@ -243,8 +243,8 @@ Task<IoResult<std::shared_ptr<FileReferenceBackend>>> MakeLocalDirectoryBackend(
 #if defined(__OHOS__)
 FileReference MakeDescriptorDirectoryReference(std::string name, ReferenceDescriptor descriptor, bool writable,
                                                FileReferenceBookmark bookmark);
-OutputStream MakeDescriptorOutputStream(ReferenceDescriptor descriptor);
-std::shared_ptr<AsyncOutputStreamBackend> MakeDescriptorAsyncOutputStream(ReferenceDescriptor descriptor);
+
+std::string DescriptorEntryKey(int descriptor);
 #endif
 
 #if defined(__EMSCRIPTEN__)

@@ -1082,9 +1082,6 @@ class ReferenceOutputStreamBackend final : public OutputStreamBackend,
                                            public AsyncOutputStreamBackend,
                                            public std::enable_shared_from_this<ReferenceOutputStreamBackend> {
 public:
-  explicit ReferenceOutputStreamBackend(ReferenceDescriptor output)
-      : ReferenceOutputStreamBackend(std::move(output), [](const auto& operation) { operation(); }, false) {}
-
   ReferenceOutputStreamBackend(ReferenceDescriptor output, ReferenceStreamCoordination coordinate, bool persist)
       : coordinate_(std::move(coordinate)), output_(std::move(output)), persist_(persist) {}
 
@@ -1212,6 +1209,27 @@ std::uint64_t TransferReference(int source, int destination, const std::atomic<b
   throw ReferenceFailure(IoErrorCode::Io);
 }
 
+#if defined(__OHOS__)
+std::uint64_t TransferReference(InputStream& input, ReferenceDescriptor target, const std::atomic<bool>& canceled) {
+  auto coordinate = [&canceled](const auto& operation) {
+    CheckReference(!canceled.load(), IoErrorCode::Io);
+    operation();
+  };
+  auto output = StreamAccess::MakeOutputStream(
+      std::make_shared<ReferenceOutputStreamBackend>(std::move(target), coordinate, false));
+  std::array<std::byte, 64 * 1024> buffer;
+  auto copied = input.CopyTo(output, buffer);
+  if (!copied.Succeeded()) {
+    throw ReferenceFailure(copied.Error().code);
+  }
+  auto closed = output.Close();
+  if (!closed.Succeeded()) {
+    throw ReferenceFailure(closed.Error().code);
+  }
+  return copied.Value();
+}
+#endif
+
 void CheckReferenceChildName(std::string_view name) {
   CheckReference(IsValidReferenceChildName(name), IoErrorCode::Unsupported);
 #if defined(_WIN32)
@@ -1236,6 +1254,33 @@ std::string TemporaryReferenceName() {
   return ".huxerui-copy-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
          std::to_string(sequence.fetch_add(1));
 }
+
+#if !defined(_WIN32)
+// Overwrites stage a sibling file and replace the original only after transfer and close succeed.
+std::uint64_t WriteReferenceChild(int directory, const std::string& name, bool existed,
+                                  const std::atomic<bool>& canceled, auto write) {
+  const std::string output_name = existed ? TemporaryReferenceName() : name;
+  ReferenceDescriptor output(
+      openat(directory, output_name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0666));
+  CheckLocalIo(output.Get() >= 0);
+  try {
+    const auto bytes = write(std::move(output));
+    CheckReference(!canceled.load(), IoErrorCode::Io);
+    if (existed) {
+      struct stat info {};
+      CheckLocalIo(fstatat(directory, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) == 0);
+      CheckReference(S_ISREG(info.st_mode), IoErrorCode::AlreadyExists);
+      CheckLocalIo(renameat(directory, output_name.c_str(), directory, name.c_str()) == 0);
+    }
+    return bytes;
+  } catch (...) {
+    if (existed) {
+      unlinkat(directory, output_name.c_str(), 0);
+    }
+    throw;
+  }
+}
+#endif
 
 #if defined(_WIN32)
 bool ReferenceIsLink(HANDLE handle, DWORD attributes) {
@@ -2248,10 +2293,8 @@ FileReferenceWriteResult LocalFileReferenceBackend::CopyFromLocal(LocalFileRefer
   const auto transfer = [&] {
     CheckReference(!canceled.load(), IoErrorCode::Io);
     ReferenceDescriptor input(source.OpenFile());
-    // New entries use exclusive creation. Overwrites stage a sibling file and replace only after
-    // transfer and close succeed; failures clean up that temporary, not previously completed entries.
-    std::string output_name = existed ? TemporaryReferenceName() : name;
 #if defined(_WIN32)
+    std::string output_name = existed ? TemporaryReferenceName() : name;
     ReferenceHandle directory = OpenNative(FILE_READ_ATTRIBUTES | FILE_TRAVERSE);
     ReferenceHandle file = OpenReferenceChild(directory.Get(), PlatformPath(output_name).native(),
         FILE_WRITE_DATA | (existed ? DELETE : 0), FILE_CREATE, FILE_NON_DIRECTORY_FILE);
@@ -2277,26 +2320,11 @@ FileReferenceWriteResult LocalFileReferenceBackend::CopyFromLocal(LocalFileRefer
     }
 #else
     ReferenceDescriptor directory(OpenDirectory());
-    ReferenceDescriptor output(
-        openat(directory.Get(), output_name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0666));
-    CheckLocalIo(output.Get() >= 0);
-    try {
-      bytes = TransferReference(input.Get(), output.Get(), canceled);
+    bytes = WriteReferenceChild(directory.Get(), name, existed, canceled, [&](ReferenceDescriptor output) {
+      const auto count = TransferReference(input.Get(), output.Get(), canceled);
       CheckLocalIo(output.Close());
-      CheckReference(!canceled.load(), IoErrorCode::Io);
-      if (existed) {
-        struct stat info {};
-        CheckLocalIo(fstatat(directory.Get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) == 0);
-        CheckReference(S_ISREG(info.st_mode), IoErrorCode::AlreadyExists);
-        CheckLocalIo(renameat(directory.Get(), output_name.c_str(), directory.Get(), name.c_str()) == 0);
-      }
-    } catch (...) {
-      output.Close();
-      if (existed) {
-        unlinkat(directory.Get(), output_name.c_str(), 0);
-      }
-      throw;
-    }
+      return count;
+    });
 #endif
   };
   // One coordinator receives both sides of a native copy. Both states remain alive throughout the
@@ -2327,14 +2355,12 @@ LocalFileReferenceBackend::CopyFileFrom(FileReferenceSource source, std::string 
         IoError{IoErrorCode::Unsupported, "HuxerUI file source cannot transfer to a native directory handle"}));
     return {};
 #else
-    // A provider owns its URI/handle and its streaming read. Ask it to import directly into the local
-    // destination instead of buffering Bytes or routing through the public bool-only import API.
     std::optional<IoErrorCode> error;
     if (!writable_ || (existing && !existing->CanWrite())) {
       error = IoErrorCode::PermissionDenied;
     } else if (metadata_.type != FileType::Directory) {
       error = IoErrorCode::NotDirectory;
-    } else if (!path_ || !IsValidReferenceChildName(name) || (existing && existing->Name() != name)) {
+    } else if (!IsValidReferenceChildName(name) || (existing && existing->Name() != name)) {
       error = IoErrorCode::Unsupported;
     } else if (existing && (!overwrite || existing->Type() != FileType::File)) {
       error = IoErrorCode::AlreadyExists;
@@ -2343,6 +2369,35 @@ LocalFileReferenceBackend::CopyFileFrom(FileReferenceSource source, std::string 
       completion(IoResult<FileReferenceWriteResult>(IoError{*error, "HuxerUI external file copy failed"}));
       return {};
     }
+    if (!path_) {
+#if defined(__OHOS__)
+      // A picked directory has no path to pass to ImportTo(). Keep the grant alive and stream into its child.
+      return RunLocalReference<FileReferenceWriteResult>(
+          [self = shared_from_this(), provider = *input, name = std::move(name),
+           replace = existing.has_value()](const auto& canceled) {
+            if (replace) {
+              const auto key = provider->EntryKey();
+              CheckReference(!key.empty() && self->ChildBackend(name)->EntryKey() != key, IoErrorCode::Unsupported);
+            }
+            auto stream = provider->OpenReadSync();
+            if (!stream.Succeeded()) {
+              throw ReferenceFailure(stream.Error().code);
+            }
+            ReferenceDescriptor directory(self->OpenDirectory());
+            auto write = [&](ReferenceDescriptor descriptor) {
+              return TransferReference(stream.Value(), std::move(descriptor), canceled);
+            };
+            const auto bytes = WriteReferenceChild(directory.Get(), name, replace, canceled, write);
+            return FileReferenceWriteResult{self->ChildBackend(name)->Reference(), bytes, !replace};
+          },
+          std::move(completion));
+#else
+      completion(IoResult<FileReferenceWriteResult>::Failure(
+          {IoErrorCode::Unsupported, "HuxerUI external file copy requires a destination path"}));
+      return {};
+#endif
+    }
+    // Let path-based imports use the provider's own transfer operation.
     const File destination = path_->Child(name);
     auto canceled = std::make_shared<std::atomic<bool>>(false);
     auto cancel = (*input)->ImportTo(destination, overwrite,
@@ -2502,12 +2557,9 @@ FileReference MakeDescriptorDirectoryReference(std::string name, ReferenceDescri
                                                      std::move(bookmark))->Reference();
 }
 
-OutputStream MakeDescriptorOutputStream(ReferenceDescriptor descriptor) {
-  return StreamAccess::MakeOutputStream(std::make_shared<ReferenceOutputStreamBackend>(std::move(descriptor)));
-}
-
-std::shared_ptr<AsyncOutputStreamBackend> MakeDescriptorAsyncOutputStream(ReferenceDescriptor descriptor) {
-  return std::make_shared<ReferenceOutputStreamBackend>(std::move(descriptor));
+std::string DescriptorEntryKey(int descriptor) {
+  const auto info = GetDescriptorInfo(descriptor);
+  return "local:" + std::to_string(info.st_dev) + ":" + std::to_string(info.st_ino);
 }
 #endif
 

@@ -461,7 +461,7 @@ export struct HuxerUISurface {
           scale: context.vp2px(1),
           systemDark: systemDark,
           textInput: new HuxerUITextInput(module, id, owner.getWindowProperties().id),
-          filePicker: new HuxerUIFilePicker(module, hostContext, true, id),
+          filePicker: new HuxerUIFilePicker(module, hostContext, true, id, main ? undefined : owner),
         });
       } catch (error) {
         if (main) throw new Error(`HuxerUI could not attach the OHOS main window: ${error}`);
