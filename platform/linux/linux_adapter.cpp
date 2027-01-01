@@ -1857,8 +1857,9 @@ private:
     try {
       const Size viewport{static_cast<float>(gtk_widget_get_width(drawing_area_)),
                           static_cast<float>(gtk_widget_get_height(drawing_area_))};
-      renderer_.Snapshot(snapshot, *committed_frame_, platform_views_.get(), viewport,
-                         static_cast<float>(gtk_widget_get_scale_factor(drawing_area_)));
+      GdkSurface* surface = gtk_native_get_surface(GTK_NATIVE(window_));
+      const float scale = surface ? static_cast<float>(gdk_surface_get_scale(surface)) : 1.0F;
+      renderer_.Snapshot(snapshot, *committed_frame_, platform_views_.get(), viewport, scale);
       capture_revision_ = committed_frame_->revision;
     } catch (...) {
       capture_revision_ = 0;
@@ -1954,6 +1955,7 @@ private:
       minimized_ = (gdk_toplevel_get_state(toplevel_) & GDK_TOPLEVEL_STATE_MINIMIZED) != 0;
       g_signal_connect(toplevel_, "notify::state", G_CALLBACK(ToplevelStateChanged), this);
       g_signal_connect_after(surface, "layout", G_CALLBACK(ToplevelLayoutChanged), this);
+      g_signal_connect(surface, "notify::scale", G_CALLBACK(SurfaceScaleChanged), this);
       g_signal_connect(surface, "enter-monitor", G_CALLBACK(SurfaceMonitorChanged), this);
       g_signal_connect(surface, "leave-monitor", G_CALLBACK(SurfaceMonitorChanged), this);
     }
@@ -2230,6 +2232,7 @@ private:
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
     self.CancelScheduledFrame();
+    self.renderer_.ClearSnapshotCache();
     self.CancelPointer();
     self.key_tracker_.Reset();
     self.UpdateLifecycleState();
@@ -2256,6 +2259,12 @@ private:
     const auto& self = *static_cast<LinuxUiWindow*>(data);
     // GTK can restore its decoration input region during a surface layout.
     if (self.pointer_pass_through_) self.UpdatePointerInputRegion(surface);
+  }
+
+  static void SurfaceScaleChanged(GdkSurface*, GParamSpec*, gpointer data) {
+    // A fractional scale can arrive after the first snapshot without changing GTK's integer scale factor.
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    if (self.drawing_area_) gtk_widget_queue_draw(self.drawing_area_);
   }
 
   static void SurfaceMonitorChanged(GdkSurface*, GdkMonitor*, gpointer data) {

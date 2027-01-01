@@ -33,35 +33,6 @@ bool SupportsLinuxGlVersion(GdkGLAPI api, int major, int minor) noexcept {
   return false;
 }
 
-namespace {
-
-class CurrentGlContextScope final {
-public:
-  explicit CurrentGlContextScope(GdkGLContext* context) : previous_(gdk_gl_context_get_current()) {
-    if (previous_ != nullptr) {
-      g_object_ref(previous_);
-    }
-    gdk_gl_context_make_current(context);
-  }
-
-  ~CurrentGlContextScope() {
-    if (previous_ != nullptr) {
-      gdk_gl_context_make_current(previous_);
-      g_object_unref(previous_);
-    } else {
-      gdk_gl_context_clear_current();
-    }
-  }
-
-  CurrentGlContextScope(const CurrentGlContextScope&) = delete;
-  CurrentGlContextScope& operator=(const CurrentGlContextScope&) = delete;
-
-private:
-  GdkGLContext* previous_ = nullptr;
-};
-
-} // namespace
-
 struct LinuxGlReleaseContext {
   explicit LinuxGlReleaseContext(GdkGLContext* value) : context(GDK_GL_CONTEXT(g_object_ref(value))) {}
   ~LinuxGlReleaseContext() {

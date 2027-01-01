@@ -13,6 +13,31 @@ namespace huxerui::detail {
 
 bool SupportsLinuxGlVersion(GdkGLAPI api, int major, int minor) noexcept;
 
+// Switching contexts can drop GDK's last reference to the previous one. Keep it alive until
+// restoration, including when the caller creates and binds its context lazily.
+class CurrentGlContextScope final {
+public:
+  explicit CurrentGlContextScope(GdkGLContext* context = nullptr) : previous_(gdk_gl_context_get_current()) {
+    if (previous_) g_object_ref(previous_);
+    if (context) gdk_gl_context_make_current(context);
+  }
+
+  ~CurrentGlContextScope() {
+    if (previous_) {
+      gdk_gl_context_make_current(previous_);
+      g_object_unref(previous_);
+    } else {
+      gdk_gl_context_clear_current();
+    }
+  }
+
+  CurrentGlContextScope(const CurrentGlContextScope&) = delete;
+  CurrentGlContextScope& operator=(const CurrentGlContextScope&) = delete;
+
+private:
+  GdkGLContext* previous_;
+};
+
 class LinuxPixelFrame final {
 public:
   LinuxPixelFrame() noexcept = default;

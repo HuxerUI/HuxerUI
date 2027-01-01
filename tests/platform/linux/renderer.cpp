@@ -23,9 +23,9 @@
 namespace huxerui::test {
 namespace {
 
-GskRenderNode* Snapshot(detail::LinuxRenderer& renderer, const RenderFrame& frame) {
+GskRenderNode* Snapshot(detail::LinuxRenderer& renderer, const RenderFrame& frame, Size size = {}, float scale = 1) {
   GtkSnapshot* snapshot = gtk_snapshot_new();
-  renderer.Snapshot(snapshot, frame);
+  renderer.Snapshot(snapshot, frame, nullptr, size, scale);
   GskRenderNode* node = gtk_snapshot_free_to_node(snapshot);
   REQUIRE(node != nullptr);
   return node;
@@ -304,6 +304,20 @@ TEST_CASE("LinuxRendererBlurredPathShadowExcludesTheOriginalPath") {
   renderer.Discard();
 }
 
+TEST_CASE("Linux snapshots use a color node for standalone fills with or without retention") {
+  detail::LinuxRenderer renderer;
+  RenderNode root;
+  PaintContext paint(root.content, {0, 0, 8, 8});
+  paint.DrawRect({0, 0, 8, 8}, Color::White());
+  paint.Finish();
+  for (const auto id : {0U, 1U}) {
+    root.id = id;
+    auto* node = Snapshot(renderer, {.scene = {.root = &root}, .damage = {}});
+    REQUIRE(gsk_render_node_get_node_type(node) == GSK_COLOR_NODE);
+    gsk_render_node_unref(node);
+  }
+}
+
 TEST_CASE("LinuxRendererBatchesAdjacentCairoCommandsIntoOneGskNode") {
   detail::LinuxRenderer renderer;
   RenderNode root;
@@ -318,6 +332,139 @@ TEST_CASE("LinuxRendererBatchesAdjacentCairoCommandsIntoOneGskNode") {
   REQUIRE(gsk_render_node_get_node_type(node) == GSK_CAIRO_NODE);
   gsk_render_node_unref(node);
   renderer.Discard();
+}
+
+TEST_CASE("Linux snapshots reuse local recordings across placement changes and release unused nodes") {
+  detail::LinuxRenderer renderer;
+  RenderNode root;
+  root.id = 1;
+  PaintContext paint(root.content, {0, 0, 8, 8});
+  paint.DrawCircle({4, 4}, 3, Color::White());
+  paint.Finish();
+  const RenderFrame frame{.scene = {.root = &root}, .damage = {}};
+  GskRenderNode* first = Snapshot(renderer, frame);
+  root.offset = {12.5F, 4};
+  root.opacity = 0.5F;
+  ++root.revision;
+  GskRenderNode* moved = Snapshot(renderer, frame);
+  auto* content = moved;
+  while (gsk_render_node_get_node_type(content) == GSK_TRANSFORM_NODE ||
+         gsk_render_node_get_node_type(content) == GSK_OPACITY_NODE) {
+    content = gsk_render_node_get_node_type(content) == GSK_TRANSFORM_NODE ? gsk_transform_node_get_child(content)
+                                                                          : gsk_opacity_node_get_child(content);
+  }
+  REQUIRE(content == first);
+  gsk_render_node_unref(moved);
+
+  root.offset = {};
+  root.opacity = 1;
+  root.visible = false;
+  auto* empty = gtk_snapshot_new();
+  renderer.Snapshot(empty, frame);
+  REQUIRE(gtk_snapshot_free_to_node(empty) == nullptr);
+  root.visible = true;
+  GskRenderNode* restored = Snapshot(renderer, frame);
+  REQUIRE(restored != first);
+  REQUIRE(renderer.UpdateTextDpi(120));
+  auto* refreshed = Snapshot(renderer, frame);
+  REQUIRE(refreshed != restored);
+  gsk_render_node_unref(refreshed);
+  gsk_render_node_unref(restored);
+  gsk_render_node_unref(first);
+}
+
+TEST_CASE("Linux snapshot textures track descendants, raster scale and the current viewport") {
+  detail::LinuxRenderer renderer;
+  constexpr Size viewport{64, 32};
+  RenderNode root;
+  root.id = 1;
+  std::array<RenderNode, 5> children;
+  for (std::size_t i = 0; i < children.size(); ++i) {
+    auto& child = children[i];
+    child.id = i + 2;
+    child.offset.x = static_cast<float>(i * 4);
+    PaintContext paint(child.content, {0, 0, 4, 8});
+    paint.DrawRect({0, 0, 4, 8}, Color::White());
+    paint.Finish();
+    root.children.push_back(&child);
+  }
+  const RenderFrame frame{.scene = {.root = &root}, .damage = {}};
+  auto* first = Snapshot(renderer, frame, viewport);
+  REQUIRE(gsk_render_node_get_node_type(first) == GSK_TEXTURE_NODE);
+  REQUIRE(gdk_texture_get_width(gsk_texture_node_get_texture(first)) == 20);
+  REQUIRE(gdk_texture_get_height(gsk_texture_node_get_texture(first)) == 8);
+  auto* repeated = Snapshot(renderer, frame, viewport);
+  REQUIRE(repeated == first);
+  gsk_render_node_unref(repeated);
+
+  // The parent's revision stays unchanged when a single descendant repaints.
+  PaintContext update(children[1].content, {0, 0, 4, 8});
+  update.DrawRect({0, 0, 4, 8}, Color::Black());
+  update.Finish();
+  ++children[1].revision;
+  auto* changed = Snapshot(renderer, frame, viewport);
+  REQUIRE(changed != first);
+  REQUIRE(gsk_render_node_get_node_type(changed) == GSK_TEXTURE_NODE);
+  REQUIRE(gdk_texture_get_width(gsk_texture_node_get_texture(changed)) == 20);
+  REQUIRE(gdk_texture_get_height(gsk_texture_node_get_texture(changed)) == 8);
+  std::array<std::uint32_t, 20 * 8> pixels;
+  gdk_texture_download(gsk_texture_node_get_texture(changed), reinterpret_cast<guchar*>(pixels.data()), 20 * 4);
+  REQUIRE(pixels[5] == 0xFF000000U);
+  gdk_texture_download(gsk_texture_node_get_texture(first), reinterpret_cast<guchar*>(pixels.data()), 20 * 4);
+  REQUIRE(pixels[5] == 0xFFFFFFFFU);
+  gsk_render_node_unref(first);
+  gsk_render_node_unref(changed);
+
+  children.back().visible = false;
+  auto* shorter = Snapshot(renderer, frame, viewport);
+  REQUIRE(gsk_render_node_get_node_type(shorter) == GSK_TEXTURE_NODE);
+  REQUIRE(gdk_texture_get_width(gsk_texture_node_get_texture(shorter)) == 16);
+  gsk_render_node_unref(shorter);
+  auto* scaled = Snapshot(renderer, frame, viewport, 1.25F);
+  REQUIRE(gsk_render_node_get_node_type(scaled) == GSK_TEXTURE_NODE);
+  REQUIRE(gdk_texture_get_width(gsk_texture_node_get_texture(scaled)) == 20);
+  gsk_render_node_unref(scaled);
+  auto* small = Snapshot(renderer, frame, {16, 8}, 1.25F);
+  REQUIRE(gsk_render_node_get_node_type(small) != GSK_TEXTURE_NODE);
+  gsk_render_node_unref(small);
+}
+
+TEST_CASE("Linux snapshots keep drawing when raster work exceeds the frame or cache budget") {
+  detail::LinuxRenderer renderer;
+  RenderNode root;
+  std::array<RenderNode, 14> groups;
+  std::array<RenderNode, 4 * groups.size()> children;
+  for (std::size_t i = 0; i < groups.size(); ++i) {
+    auto& group = groups[i];
+    group.id = i + 1;
+    root.children.push_back(&group);
+    for (std::size_t j = 0; j < 4; ++j) {
+      const auto index = i * 4 + j;
+      auto& child = children[index];
+      child.id = groups.size() + index + 1;
+      PaintContext paint(child.content, {0, 0, 8, 8});
+      paint.DrawRect({0, 0, 8, 8}, Color::White());
+      paint.Finish();
+      group.children.push_back(&child);
+    }
+  }
+  const auto textures = [&] {
+    auto* node = Snapshot(renderer, {.scene = {.root = &root}, .damage = {}}, {16, 16});
+    REQUIRE(gsk_render_node_get_node_type(node) == GSK_CONTAINER_NODE);
+    REQUIRE(gsk_container_node_get_n_children(node) == groups.size());
+    int count = 0;
+    for (unsigned i = 0; i < groups.size(); ++i) {
+      if (gsk_render_node_get_node_type(gsk_container_node_get_child(node, i)) == GSK_TEXTURE_NODE) ++count;
+    }
+    gsk_render_node_unref(node);
+    return count;
+  };
+  // Each group occupies a quarter screen. Deferred groups can reuse their recordings on the next snapshot.
+  REQUIRE(textures() == 8);
+  REQUIRE(textures() == 12);
+  REQUIRE(textures() == 12);
+  renderer.ClearSnapshotCache();
+  REQUIRE(textures() == 8);
 }
 
 TEST_CASE("LinuxUnboundedTextMeasurementIgnoresParagraphAlignment") {
@@ -1005,11 +1152,8 @@ namespace {
 
 std::vector<std::uint32_t> RenderBackdropPixels(detail::LinuxRenderer& renderer, const RenderNode& root,
                                                 Size viewport, float scale) {
-  GtkSnapshot* snapshot = gtk_snapshot_new();
   const RenderFrame frame{.scene = {.root = &root}, .damage = {.full = true, .rects = {}}, .revision = 1};
-  renderer.Snapshot(snapshot, frame, nullptr, viewport, scale);
-  GskRenderNode* node = gtk_snapshot_free_to_node(snapshot);
-  REQUIRE(node != nullptr);
+  GskRenderNode* node = Snapshot(renderer, frame, viewport, scale);
   const int pixel_width = static_cast<int>(std::ceil(viewport.width * scale));
   const int pixel_height = static_cast<int>(std::ceil(viewport.height * scale));
   cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pixel_width, pixel_height);
@@ -1078,21 +1222,47 @@ std::vector<double> ReferenceGaussianBlurChannel(const std::vector<std::uint32_t
   return out;
 }
 
-bool HasGtkGlBackdropDisplay() {
-  if (gdk_display_get_default() == nullptr) return false;
+GdkGLContext* CreateBackdropTestContext() {
+  if (gdk_display_get_default() == nullptr) return nullptr;
   GError* error = nullptr;
   GdkGLContext* context = gdk_display_create_gl_context(gdk_display_get_default(), &error);
   if (context != nullptr) {
     gdk_gl_context_set_allowed_apis(context, GDK_GL_API_GL);
     gdk_gl_context_set_required_version(context, 3, 2);
   }
-  const bool ok = context != nullptr && gdk_gl_context_realize(context, &error);
-  if (context != nullptr) g_object_unref(context);
+  if (context && !gdk_gl_context_realize(context, &error)) g_clear_object(&context);
   if (error != nullptr) g_error_free(error);
-  return ok;
+  return context;
+}
+
+bool HasGtkGlBackdropDisplay() {
+  auto* context = CreateBackdropTestContext();
+  if (!context) return false;
+  g_object_unref(context);
+  return true;
 }
 
 } // namespace
+
+TEST_CASE("Linux backdrop preserves a GL context held only by GDK during drawing and teardown") {
+  detail::LinuxRenderer renderer;
+  RenderNode root;
+  PaintContext paint(root.content, {0, 0, 16, 16});
+  paint.DrawRect({0, 0, 16, 16}, Color::White());
+  paint.DrawBackdrop({0, 0, 16, 16}, BackdropFilter::GaussianBlur(2));
+  paint.Finish();
+
+  auto* context = CreateBackdropTestContext();
+  if (!context) SKIP("The current test host has no GTK OpenGL display");
+  gdk_gl_context_make_current(context);
+  g_object_unref(context);
+  REQUIRE(gdk_gl_context_get_current() == context);
+  RenderBackdropPixels(renderer, root, {16, 16}, 1);
+  CHECK(gdk_gl_context_get_current() == context);
+  renderer.Discard();
+  CHECK(gdk_gl_context_get_current() == context);
+  gdk_gl_context_clear_current();
+}
 
 TEST_CASE("LinuxBackdropGaussianBlurEliminatesLargeRadiusAliasingAt1xAnd2xScale") {
   if (!HasGtkGlBackdropDisplay()) {

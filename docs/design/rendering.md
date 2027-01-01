@@ -51,15 +51,13 @@ Each frame executes as one ordered transaction: apply `State` invalidations -> r
 
 Damage tracking compares a lightweight snapshot of the prior committed frame (node IDs, `Drawing` revisions, world transforms, effective clips, child order, transformed bounds — never copying `PaintCommand`s). First frames, viewport resizes, and non-finite/unknown overflow report full viewport damage; static frames report empty damage; paint, presentation, clip, insertion, removal, and stacking changes union old and new conservative bounds (including stroke width and shadow blur overflow) and merge touching/overlapping rectangles. Windows and macOS invalidate conservative platform bounds from `DamageRegion`; macOS and Web intersect stable slice invalidation with `DamageRegion` and redraw full composition on sibling changes; Linux skips invalidation on empty damage while GTK replays the canvas when drawing; Android invalidates and replays the full host surface.
 
-### Raster caching (future work)
+### Linux snapshot reuse
 
-Retaining a `Drawing` avoids recording unchanged commands again. A renderer may still spend significant time replaying them when other content changes. A future raster cache could reuse the resulting pixels when a drawing is expensive to replay, stable across frames, and independent of surrounding content.
+The Linux renderer groups visible `RenderScene` subtrees in paint order. It splits large containers at child boundaries and keeps viewport clips, scrolling, independently transformed or translucent children, and live composition outside reusable groups. A group must fit within a single paint slice. Backdrop reads, platform views and external textures keep their normal replay paths.
 
-Start in a platform renderer only when profiling shows that repeated replay is a bottleneck. The renderer would own cached surfaces, admission thresholds, and eviction. Consider a shared policy only if multiple backends demonstrate the same need.
+Each group retains a local GSK recording or an immutable texture. The group root's placement and opacity remain in GTK's composition. Reuse requires the same root identity, content and foreground revisions, and ordered visible descendant identities and revisions. No scene pointers survive the snapshot. A scale, text DPI or font map change invalidates retained results. Unused entries retire after each snapshot and unmapping the window clears the cache.
 
-- Identify a drawing by mounted node, content or foreground, and recording revision. Reuse pixels only while resources, raster scale, pixel alignment, and compositing semantics remain compatible. Bypass content with untracked dependencies.
-- On a miss, draw the current content without waiting for cache generation. Asynchronous work must own its inputs and discard stale results. Release entries on unmount or renderer teardown. Reuse across remounts would require a separate identity and lifetime contract.
-- Bound retained bytes and work in flight. Compare first draw, repeated replay, and invalidation costs against direct rendering, including frame latency, peak memory, and visual fidelity.
+For translation-only groups with several drawings, the renderer can rasterize the recording at the GDK surface scale. Nearest-neighbor images and drawing transforms keep the recording. New raster work is limited to two viewport equivalents per snapshot. Retained texture pixels are limited to three viewports or 32 MiB per window, whichever is smaller. GTK may still hold older snapshots until presentation completes. On budget exhaustion the current recording draws immediately, with no extra frame request.
 
 ## PaintContext, Path, Brush, StrokeStyle, and Canvas
 

@@ -919,8 +919,8 @@ public:
     if (context_ == nullptr) {
       return;
     }
-    auto* previous = gdk_gl_context_get_current();
-    gdk_gl_context_make_current(context_);
+    if (gdk_gl_context_get_current() == context_) gdk_gl_context_clear_current();
+    CurrentGlContextScope current(context_);
     for (const auto& item : programs_) {
       if (item.program.id) {
         glDeleteProgram(item.program.id);
@@ -945,11 +945,6 @@ public:
     glDeleteBuffers(1, &vertices_);
     glDeleteVertexArrays(1, &vertex_array_);
     glDeleteTextures(1, &input_);
-    if (previous != nullptr && previous != context_) {
-      gdk_gl_context_make_current(previous);
-    } else {
-      gdk_gl_context_clear_current();
-    }
     g_object_unref(context_);
   }
 
@@ -957,16 +952,7 @@ public:
     if (cairo_surface_get_type(surface) != CAIRO_SURFACE_TYPE_IMAGE) {
       return nullptr;
     }
-    struct CurrentContext {
-      GdkGLContext* previous = gdk_gl_context_get_current();
-      ~CurrentContext() {
-        if (previous) {
-          gdk_gl_context_make_current(previous);
-        } else {
-          gdk_gl_context_clear_current();
-        }
-      }
-    } restore;
+    CurrentGlContextScope current;
     if (!Prepare()) {
       return nullptr;
     }
@@ -1582,6 +1568,22 @@ void main() {
 } // namespace
 
 struct LinuxRenderer::Impl {
+  struct RetainedNode {
+    struct Dependency {
+      std::uint64_t id;
+      std::uint64_t revision;
+
+      bool operator==(const Dependency&) const = default;
+    };
+
+    std::unique_ptr<GskRenderNode, decltype(&gsk_render_node_unref)> output{nullptr, gsk_render_node_unref};
+    std::vector<Dependency> descendants;
+    std::uint64_t content_revision = 0;
+    std::uint64_t foreground_revision = 0;
+    std::size_t bytes = 0;
+    bool used = false;
+  };
+
   struct SnapshotTexture {
     ::GdkTexture* texture = nullptr;
     bool flip_y = false;
@@ -1684,6 +1686,7 @@ struct LinuxRenderer::Impl {
         cairo_surface_destroy(surface);
       }
     }
+    retained.clear();
     ClearTextLayouts();
     g_object_unref(context);
   }
@@ -2012,6 +2015,9 @@ struct LinuxRenderer::Impl {
   }
 
   PangoContext* context = nullptr;
+  std::unordered_map<std::uint64_t, RetainedNode> retained;
+  float raster_scale = 0;
+  guint raster_font_serial = 0;
   std::vector<CachedImage> images;
   std::vector<CachedExternalTexture> external_textures;
   LinuxBackdrop backdrop;
@@ -2956,25 +2962,130 @@ private:
   std::size_t draw_ = 0;
 };
 
+GdkTexture* CreateSnapshotTexture(cairo_surface_t* image) {
+  cairo_surface_flush(image);
+  const int width = cairo_image_surface_get_width(image);
+  const int height = cairo_image_surface_get_height(image);
+  const int stride = cairo_image_surface_get_stride(image);
+  // GTK can still read these immutable pixels after the painter or its cache has released the surface.
+  GBytes* bytes = g_bytes_new_with_free_func(
+      cairo_image_surface_get_data(image), std::size_t(stride) * height,
+      [](void* surface) { cairo_surface_destroy(static_cast<cairo_surface_t*>(surface)); },
+      cairo_surface_reference(image));
+  GdkTexture* texture = gdk_memory_texture_new(width, height, GDK_MEMORY_DEFAULT, bytes, stride);
+  g_bytes_unref(bytes);
+  return texture;
+}
+
 class SnapshotScenePainter final {
 public:
-  SnapshotScenePainter(LinuxRenderer::Impl& impl, GtkSnapshot* snapshot, const LinuxPlatformViews* platform_views)
-      : impl_(impl), snapshot_(snapshot), platform_views_(platform_views) {}
+  SnapshotScenePainter(LinuxRenderer::Impl& impl, GtkSnapshot* snapshot, const LinuxPlatformViews* platform_views,
+                       Size viewport, float scale)
+      : impl_(impl), snapshot_(snapshot), platform_views_(platform_views), scale_(scale) {
+    const auto serial = pango_font_map_get_serial(pango_context_get_font_map(impl_.context));
+    if (scale != impl_.raster_scale || serial != impl_.raster_font_serial) {
+      impl_.retained.clear();
+      impl_.raster_scale = scale;
+      impl_.raster_font_serial = serial;
+    }
+    for (auto& [id, entry] : impl_.retained) entry.used = false;
+    if (viewport.width > 0 && viewport.height > 0 && scale > 0 && std::isfinite(scale)) {
+      // Split large containers so a local change cannot invalidate a whole page. Allow both
+      // sides of a transition to rasterize in one snapshot, with room for one more screen of hits.
+      max_area_ = viewport.width * viewport.height * kMaxGroupAreaFraction;
+      const double screen_bytes = 4.0 * viewport.width * viewport.height * scale * scale;
+      cache_budget_ = static_cast<std::size_t>(std::min<double>(kCacheViewports * screen_bytes, kMaxCacheBytes));
+      raster_budget_ = static_cast<std::size_t>(std::min<double>(kRasterViewports * screen_bytes, cache_budget_));
+    }
+  }
+
+  ~SnapshotScenePainter() {
+    std::erase_if(impl_.retained, [](const auto& pair) { return !pair.second.used; });
+  }
 
   void Draw(const RenderScene& scene, std::optional<RasterRange> range = std::nullopt) {
     range_ = range;
     cursor_ = 0;
-    if (scene.root != nullptr) {
+    position_ = 0;
+    if (scene.root && scene.root->visible && scene.root->opacity > 0) {
+      if (groups_.empty()) Analyze(*scene.root, true);
       DrawNode(*scene.root);
     }
   }
 
 private:
+  using RetainedNode = LinuxRenderer::Impl::RetainedNode;
+
+  static constexpr float kMaxGroupAreaFraction = 0.25F;
+  static constexpr std::size_t kMinRasterDrawings = 4;
+  static constexpr std::size_t kRasterViewports = 2;
+  static constexpr std::size_t kCacheViewports = 3;
+  static constexpr std::size_t kMaxCacheBytes = 32 * 1024 * 1024;
+
+  struct Group {
+    RetainedNode::Dependency dependency;
+    Rect bounds;
+    std::size_t end = 0;
+    std::size_t commands = 0;
+    std::size_t drawings = 0;
+    bool independent = false;
+    bool raster = false;
+  };
+
   struct CairoBatch {
     const Drawing& drawing;
     std::vector<const PaintCommand*> commands;
     Rect bounds;
   };
+
+  // A contiguous span of visible nodes describes a subtree for this snapshot only. A moving child,
+  // a viewport or live platform content separates groups without excluding independent siblings.
+  const Group& Analyze(const RenderNode& node, bool translation) {
+    const auto index = groups_.size();
+    groups_.emplace_back();
+    Group group;
+    group.dependency = {node.id, node.revision};
+    const bool viewport = !node.child_clips.empty() || !node.children_transform.IsIdentity();
+    group.independent = node.id != 0 && (node.children.empty() || !viewport);
+    translation = translation && IsTranslation(node.transform);
+    group.raster = translation;
+    AnalyzeDrawing(group, node.content);
+    AnalyzeDrawing(group, node.foreground);
+    for (const auto* child : node.children) {
+      if (!child || !child->visible || child->opacity <= 0) continue;
+      const auto& nested = Analyze(*child, translation && IsTranslation(node.children_transform));
+      if (!nested.independent || !child->transform.IsIdentity() || child->opacity != 1) group.independent = false;
+      group.raster = group.raster && nested.raster;
+      Rect bounds = nested.bounds;
+      bounds.x += child->offset.x;
+      bounds.y += child->offset.y;
+      group.bounds = UnionRect(group.bounds, bounds);
+      group.commands += nested.commands;
+      group.drawings += nested.drawings;
+    }
+    group.end = groups_.size();
+    groups_[index] = group;
+    return groups_[index];
+  }
+
+  static void AnalyzeDrawing(Group& group, const Drawing& drawing) {
+    if (drawing.Commands().empty()) return;
+    ++group.drawings;
+    group.commands += drawing.Commands().size();
+    group.bounds = UnionRect(group.bounds, drawing.Bounds());
+    if (drawing.HasExternalTextureCommands() || BackdropAccess::HasCommands(drawing)) group.independent = false;
+    for (const auto& command : drawing.Commands()) {
+      if (std::holds_alternative<PlacePlatformViewCommand>(command)) group.independent = false;
+      // A cached texture would introduce a second linear sampling step for pixel art.
+      const auto* image = std::get_if<DrawImageCommand>(&command);
+      if (image && image->sampling == ImageSampling::Nearest) group.raster = false;
+      if (std::holds_alternative<PushTransformCommand>(command)) group.raster = false;
+    }
+  }
+
+  static bool IsTranslation(const Transform2D& transform) {
+    return transform.m11 == 1 && transform.m22 == 1 && transform.m12 == 0 && transform.m21 == 0;
+  }
 
   void DrawNode(const RenderNode& node) {
     const float opacity = std::clamp(node.opacity, 0.0F, 1.0F);
@@ -2989,6 +3100,87 @@ private:
     if (opacity < 1.0F) {
       gtk_snapshot_push_opacity(snapshot_, opacity);
     }
+    const auto& group = groups_[position_++];
+    if (!DrawRetained(node, group)) DrawLocal(node);
+    if (opacity < 1.0F) {
+      gtk_snapshot_pop(snapshot_);
+    }
+    gtk_snapshot_restore(snapshot_);
+  }
+
+  bool DrawRetained(const RenderNode& node, const Group& group) {
+    if (recording_ || !group.independent || !group.drawings ||
+        (group.bounds.width * group.bounds.height > max_area_ && !node.children.empty()) ||
+        (range_ && (cursor_ < range_->first || cursor_ + group.commands > range_->end))) {
+      return false;
+    }
+
+    auto& entry = impl_.retained[node.id];
+    const auto descendants = std::span(groups_).subspan(position_, group.end - position_);
+    // The root's placement and opacity are applied by DrawNode. Descendant changes do not
+    // necessarily advance the root revision, so compare their identities and revisions in paint order.
+    const bool reuse = entry.output && entry.content_revision == node.content.Revision() &&
+        entry.foreground_revision == node.foreground.Revision() &&
+        std::ranges::equal(entry.descendants, descendants, {}, {}, &Group::dependency) &&
+        (!entry.bytes || (group.raster && entry.bytes <= cache_budget_));
+    if (reuse) {
+      position_ = group.end;
+      if (range_) cursor_ += group.commands;
+    } else {
+      entry.content_revision = node.content.Revision();
+      entry.foreground_revision = node.foreground.Revision();
+      entry.descendants.clear();
+      for (const auto& child : descendants) entry.descendants.push_back(child.dependency);
+      std::unique_ptr<GtkSnapshot, decltype(&g_object_unref)> local(gtk_snapshot_new(), g_object_unref);
+      auto* parent = std::exchange(snapshot_, local.get());
+      recording_ = true;
+      DrawLocal(node);
+      recording_ = false;
+      snapshot_ = parent;
+      entry.output.reset(gtk_snapshot_free_to_node(local.release()));
+      entry.bytes = 0;
+    }
+    if (!entry.output) return true;
+    // Keep the current GSK recording when the raster budget is exhausted. A later snapshot
+    // can promote it without replaying the original paint commands or requesting another frame.
+    if (!entry.bytes && group.raster && group.drawings >= kMinRasterDrawings) RasterizeGroup(entry);
+    entry.used = true;
+    cache_budget_ -= entry.bytes;
+    gtk_snapshot_append_node(snapshot_, entry.output.get());
+    return true;
+  }
+
+  void RasterizeGroup(RetainedNode& entry) {
+    graphene_rect_t bounds;
+    gsk_render_node_get_bounds(entry.output.get(), &bounds);
+    const float x = std::floor(bounds.origin.x * scale_);
+    const float y = std::floor(bounds.origin.y * scale_);
+    const float w = std::ceil((bounds.origin.x + bounds.size.width) * scale_) - x;
+    const float h = std::ceil((bounds.origin.y + bounds.size.height) * scale_) - y;
+    if (!(w > 0 && h > 0 && w <= 16384 && h <= 16384)) return;
+    const int width = static_cast<int>(w);
+    const int height = static_cast<int>(h);
+    const std::size_t bytes = std::size_t(width) * height * 4;
+    if (bytes > raster_budget_ || bytes > cache_budget_) return;
+
+    CairoSurfaceHandle surface{cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height)};
+    cairo_surface_set_device_scale(surface.surface, scale_, scale_);
+    cairo_t* context = cairo_create(surface.surface);
+    cairo_translate(context, -x / scale_, -y / scale_);
+    gsk_render_node_draw(entry.output.get(), context);
+    const auto status = cairo_status(context);
+    cairo_destroy(context);
+    if (status != CAIRO_STATUS_SUCCESS) return;
+
+    auto* texture = CreateSnapshotTexture(surface.surface);
+    graphene_rect_init(&bounds, x / scale_, y / scale_, w / scale_, h / scale_);
+    entry.output.reset(gsk_texture_node_new(texture, &bounds));
+    g_object_unref(texture);
+    entry.bytes = bytes;
+    raster_budget_ -= bytes;
+  }
+
+  void DrawLocal(const RenderNode& node) {
     ReplayDrawing(node.content);
     for (const RenderClip& clip : node.child_clips) {
       std::visit([this](const auto& value) { PushClip(value); }, clip);
@@ -3005,10 +3197,6 @@ private:
       gtk_snapshot_pop(snapshot_);
     }
     ReplayDrawing(node.foreground);
-    if (opacity < 1.0F) {
-      gtk_snapshot_pop(snapshot_);
-    }
-    gtk_snapshot_restore(snapshot_);
   }
 
   void ReplayDrawing(const Drawing& drawing) {
@@ -3033,6 +3221,16 @@ private:
     const Rect bounds = CairoCommandBounds(value);
     if (bounds.IsEmpty()) {
       return;
+    }
+    if constexpr (std::same_as<Command, DrawRectCommand>) {
+      // A standalone fill needs no Cairo surface. Keep adjacent commands in the same batch.
+      const auto* color = std::get_if<Color>(&value.brush.Get());
+      if (color && value.corner_radii == CornerRadii{} && batch.drawing.Commands().size() == 1) {
+        const GdkRGBA rgba{color->red, color->green, color->blue, color->alpha};
+        const auto rect = GrapheneRect(bounds);
+        gtk_snapshot_append_color(snapshot_, &rgba, &rect);
+        return;
+      }
     }
     batch.bounds = UnionRect(batch.bounds, bounds);
     batch.commands.push_back(&command);
@@ -3175,6 +3373,13 @@ private:
   LinuxRenderer::Impl& impl_;
   GtkSnapshot* snapshot_ = nullptr;
   const LinuxPlatformViews* platform_views_;
+  float scale_;
+  float max_area_ = 0;
+  std::size_t cache_budget_ = 0;
+  std::size_t raster_budget_ = 0;
+  std::vector<Group> groups_;
+  std::size_t position_ = 0;
+  bool recording_ = false;
   std::optional<RasterRange> range_;
   std::size_t cursor_ = 0;
 };
@@ -3191,6 +3396,10 @@ void LinuxRenderer::Initialize() {
   }
 }
 
+void LinuxRenderer::ClearSnapshotCache() noexcept {
+  if (impl_) impl_->retained.clear();
+}
+
 void LinuxRenderer::Discard() noexcept {
   impl_.reset();
 }
@@ -3199,6 +3408,7 @@ bool LinuxRenderer::UpdateTextDpi(double dpi) {
   if (!std::isfinite(dpi) || dpi <= 0.0) dpi = 96.0;
   if (pango_cairo_context_get_resolution(impl_->context) == dpi) return false;
   pango_cairo_context_set_resolution(impl_->context, dpi);
+  ClearSnapshotCache();
   impl_->ClearTextLayouts();
   return true;
 }
@@ -3279,7 +3489,7 @@ void LinuxRenderer::Snapshot(GtkSnapshot* snapshot, const RenderFrame& frame, co
   if (snapshot == nullptr) {
     throw std::invalid_argument("HuxerUI Linux renderer requires a GTK snapshot");
   }
-  SnapshotScenePainter painter(*impl_, snapshot, platform_views);
+  SnapshotScenePainter painter(*impl_, snapshot, platform_views, viewport, scale);
   if (!RenderSceneHasBackdrop(frame.scene.root) || viewport.width <= 0 || viewport.height <= 0 ||
       scale <= 0 || viewport.width * scale > 16384 || viewport.height * scale > 16384) {
     painter.Draw(frame.scene);
@@ -3309,17 +3519,9 @@ void LinuxRenderer::Snapshot(GtkSnapshot* snapshot, const RenderFrame& frame, co
     cairo_scale(context, scale, scale);
     BackdropScenePainter(*impl_, context, range, scale, batches).DrawNode(*frame.scene.root);
     cairo_destroy(context);
-    cairo_surface_flush(image.surface);
-    const int stride = cairo_image_surface_get_stride(image.surface);
-    // GBytes keeps the Cairo surface alive while GTK can still read its pixels.
-    GBytes* bytes = g_bytes_new_with_free_func(
-        cairo_image_surface_get_data(image.surface), std::size_t(stride) * height,
-        [](void* surface) { cairo_surface_destroy(static_cast<cairo_surface_t*>(surface)); },
-        cairo_surface_reference(image.surface));
-    GdkTexture* texture = gdk_memory_texture_new(width, height, GDK_MEMORY_DEFAULT, bytes, stride);
+    GdkTexture* texture = CreateSnapshotTexture(image.surface);
     gtk_snapshot_append_texture(snapshot, texture, &bounds);
     g_object_unref(texture);
-    g_bytes_unref(bytes);
   };
 
   auto texture = texture_ranges.begin();

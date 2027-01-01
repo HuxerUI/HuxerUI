@@ -13,8 +13,8 @@ namespace huxerui::detail {
 class LinuxPlatformViews;
 class TextLayoutBackend;
 
-// Records the platform-neutral scene into GTK Snapshot nodes, using Cairo nodes
-// for ordinary drawing and texture nodes for GPU-backed external frames.
+// Retains local GSK nodes and bounded raster results across window snapshots.
+// Live platform content and backdrop reads keep their original composition order.
 class LinuxRenderer final {
 public:
   LinuxRenderer();
@@ -23,6 +23,8 @@ public:
   LinuxRenderer& operator=(const LinuxRenderer&) = delete;
 
   void Initialize();
+
+  void ClearSnapshotCache() noexcept;
 
   void Discard() noexcept;
 
