@@ -296,6 +296,35 @@ TEST_CASE("SplitLayout applies live DividerStyle changes without replacing the h
   REQUIRE(fixture.proposals.empty());
 }
 
+TEST_CASE("SplitLayout highlights the existing line on hover and throughout pointer capture", "[split]") {
+  SplitFixture fixture;
+  fixture.accept = false;
+  TestPlatform platform;
+  UiWindow window{SplitApp, platform};
+  window.SetWindowMetrics({.viewport = {320.0F, 160.0F}});
+  const Rect line{120.0F, 0.0F, 1.0F, 160.0F};
+  const Color normal = DividerStyle::Default().color;
+  const Color primary = HuxerLightThemeSpec().colors.primary;
+  const Color hover = primary.WithAlpha(0.55F);
+  REQUIRE(FindPresentedRectWithColor(window.BuildFrame(), normal) == line);
+  const Point start = SeparatorPoint(window) - Point{3.75F, 0.0F};
+  const Point outside = start + Point{20.0F, 0.0F};
+  window.HandlePointerEvent({PointerEventType::Move, 1, start});
+  REQUIRE(FindPresentedRectWithColor(window.BuildFrame(), hover) == line);
+  window.HandlePointerEvent({PointerEventType::Down, 1, start});
+  REQUIRE(FindPresentedRectWithColor(window.BuildFrame(), primary) == line);
+  window.HandlePointerEvent({PointerEventType::Move, 1, outside});
+  REQUIRE(FindPresentedRectWithColor(window.BuildFrame(), primary) == line);
+  window.HandlePointerEvent({PointerEventType::Up, 1, outside});
+  REQUIRE(FindPresentedRectWithColor(window.BuildFrame(), normal) == line);
+  window.HandlePointerEvent({PointerEventType::Down, 2, start});
+  window.HandlePointerEvent({PointerEventType::Up, 2, start});
+  REQUIRE(FindPresentedRectWithColor(window.BuildFrame(), hover) == line);
+  window.HandlePointerEvent({PointerEventType::Move, 2, outside});
+  REQUIRE(FindPresentedRectWithColor(window.BuildFrame(), normal) == line);
+  REQUIRE(Separators(window).front().bounds.width == 8.0F);
+}
+
 TEST_CASE("SplitLayout resizes from both edges of the handle in either orientation", "[split]") {
   SplitFixture fixture;
   fixture.axis = GENERATE(Axis::Horizontal, Axis::Vertical);
@@ -470,6 +499,8 @@ TEST_CASE("SplitLayout rejection cancellation and incompatible updates do not mu
   Rebuild(window);
   REQUIRE(Width(window, 0) == Catch::Approx(120.0F));
   REQUIRE(fixture.proposals.size() == 1);
+  const Color primary = HuxerLightThemeSpec().colors.primary;
+  REQUIRE(FindPresentedRectWithColor(window.BuildFrame(), primary) == Rect{120, 0, 1, 200});
   SECTION("Cancel") {
     window.HandlePointerEvent({PointerEventType::Cancel, 71, start});
   }
@@ -512,6 +543,7 @@ TEST_CASE("SplitLayout rejection cancellation and incompatible updates do not mu
     fixture.visible = false;
     Rebuild(window);
   }
+  REQUIRE_FALSE(FindPresentedRectWithColor(window.BuildFrame(), primary));
   window.HandlePointerEvent({PointerEventType::Move, 71, {start.x + 40.0F, start.y}});
   window.HandlePointerEvent({PointerEventType::Up, 71, {start.x + 40.0F, start.y}});
   REQUIRE(fixture.proposals.size() == 1);

@@ -240,7 +240,7 @@ TEST_CASE("DockLayout resizes the current nested branch without replacing other 
   static constexpr DividerStyle divider{Color::Rgb(23, 141, 85), 4.0F};
   TestPlatform platform;
   UiWindow window{[]() -> View {
-    return Theme {ThemeDefinition{}.Set(divider), DockApp()};
+    return Theme {MaterialThemeDefinition().Set(divider), DockApp()};
   }, platform};
   window.SetWindowMetrics({.viewport = {680.0F, 420.0F}});
   const auto& scene = window.BuildFrame();
@@ -251,18 +251,27 @@ TEST_CASE("DockLayout resizes the current nested branch without replacing other 
   const auto initial = *nested;
   REQUIRE(initial.bounds.x == (state.show_separators ? 244.0F : 240.0F));
   REQUIRE(initial.bounds.height == 8.0F);
+  const Rect line{244, initial.bounds.y + 2.0F, 436, 4};
+  const Size line_size{initial.bounds.width, divider.thickness};
   if (state.show_separators) {
     REQUIRE(FindPresentedRectWithColor(scene, divider.color, Size{4, 420}) == Rect{240, 0, 4, 420});
-    REQUIRE(FindPresentedRectWithColor(scene, divider.color, Size{436, 4}) ==
-            Rect{244, initial.bounds.y + 2.0F, 436, 4});
+    REQUIRE(FindPresentedRectWithColor(scene, divider.color, line_size) == line);
   } else {
     REQUIRE_FALSE(FindPresentedRectWithColor(scene, divider.color));
   }
   const Point start = Center(initial.bounds) + Point{0.0F, 3.0F};
   REQUIRE(initial.range.has_value());
+  const Color primary = MaterialLightThemeSpec().colors.primary;
+  window.HandlePointerEvent({PointerEventType::Move, 30, start});
+  const auto expected = state.show_separators ? std::optional{line} : std::nullopt;
+  REQUIRE(FindPresentedRectWithColor(window.BuildFrame(), primary.WithAlpha(0.55F), line_size) == expected);
   window.HandlePointerEvent({PointerEventType::Down, 30, start});
   state.tree = state.tree->Select("search");
-  window.BuildFrame();
+  const auto& dragging = window.BuildFrame();
+  REQUIRE(FindPresentedRectWithColor(dragging, primary, line_size) == expected);
+  if (state.show_separators) {
+    REQUIRE(FindPresentedRectWithColor(dragging, divider.color, Size{4, 420}) == Rect{240, 0, 4, 420});
+  }
   for (float delta : {20.0F, 40.0F}) {
     window.HandlePointerEvent({PointerEventType::Move, 30, {start.x, start.y + delta}});
     window.BuildFrame();

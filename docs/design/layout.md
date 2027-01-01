@@ -62,6 +62,8 @@ A `DockTree` tab group requires nonempty unique panel IDs and a member selection
 
 Both layouts resolve `DividerStyle` from the nearest theme. Only its thickness consumes layout space, clamped to the available main-axis budget and set to zero for hidden lines. The resize handle stays centered on the boundary and spans up to 8 DIPs independently of the line thickness. A thin line lets the handle overlap both pane edges. A thick line can paint outside the handle. Handles follow both panes in paint order so they receive pointer input first, stay inside their split, and share narrow interior panes at the midpoint. Hiding the line preserves the adjustable handle, axis resize cursor, keyboard focus, and `SemanticRole::Separator` with its range and adjustment actions.
 
+The shared separator extension uses the node's hover state and its own active resize gesture to color the existing line. Drag feedback takes precedence even outside the handle. Neither state changes the line geometry or hit area.
+
 | Configuration | Owner and extent |
 | --- | --- |
 | `Frame`/`Grow` on a `SplitLayout` child | That pane's allocation in the split |

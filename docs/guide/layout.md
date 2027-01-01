@@ -74,7 +74,7 @@ return SplitLayout {
 
 Give `SplitLayout` a bounded main axis to enable dragging, keyboard, and accessibility resizing. Apply every `SplitChange`'s `frame` and `grow` together since resizing can switch a pane's sizing mode. See [resizable Library panes in UI Gallery](../../examples/ui_gallery/library.cpp) and [Shared sizing and resize proposals](../design/layout.md#shared-sizing-and-resize-proposals).
 
-`SplitLayout` and `DockLayout` use the same `DividerStyle` as `Divider`. Both built-in themes use one-DIP lines. Override the color and thickness locally with a theme.
+`SplitLayout` and `DockLayout` use the same `DividerStyle` as `Divider`. Both built-in themes use one-DIP lines. Adjustable separators use the theme's primary color at 55% of its opacity on hover and at its full opacity during a drag. Override the resting color and thickness locally with a theme.
 
 ```cpp
 return Theme {

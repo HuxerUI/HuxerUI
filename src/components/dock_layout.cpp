@@ -858,7 +858,7 @@ View detail::DockConfiguration::Compose(bool accepts_transfers, bool can_detach)
       binding.first_view = views.size();
       binding.separator_thickness = show_separators ? divider.thickness : 0.0F;
       for (std::size_t index = 0; index + 1 < binding.children.size(); ++index) {
-        views.push_back(MakeSplitSeparator(binding.split, index, *axis, divider.color));
+        views.push_back(MakeSplitSeparator(binding.split, index, *axis, divider.color, theme.colors.primary));
       }
       return binding;
     }

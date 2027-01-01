@@ -60,6 +60,6 @@ void CommitSplitGeometry(SplitSession& session, SplitGeometry geometry, const Vi
 View MakeClippedPane(View content);
 
 // The index identifies the pane immediately before the separator in the session's pane order.
-View MakeSplitSeparator(std::shared_ptr<SplitSession> session, std::size_t index, Axis axis, Color color);
+View MakeSplitSeparator(std::shared_ptr<SplitSession> session, std::size_t index, Axis axis, Color color, Color accent);
 
 } // namespace huxerui::detail

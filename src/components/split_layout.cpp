@@ -386,6 +386,7 @@ struct SeparatorBehavior {
   std::shared_ptr<SplitSession> session;
   std::size_t index;
   Color color;
+  Color accent;
   bool operator==(const SeparatorBehavior&) const = default;
 };
 
@@ -421,6 +422,10 @@ public:
     return PaintInvalidation::None;
   }
 
+  void OnInteraction(ViewNode&, const InteractionState&, const std::optional<InteractionEvent>&) override {
+    InvalidatePaint();
+  }
+
   bool HitTest(ViewNode& node, Point point) const override {
     return node.IsEnabled() && Adjustable() && node.Bounds().Contains(point);
   }
@@ -432,7 +437,7 @@ public:
   PointerResult OnPointer(ViewNode& node, const PointerEvent& event) override {
     ValidateDrag();
     if (!node.IsEnabled() || !Adjustable()) {
-      drag_.reset();
+      EndDrag();
       return PointerResult::Ignored;
     }
     if (event.type == PointerEventType::Down && !drag_) {
@@ -441,13 +446,14 @@ public:
         return PointerResult::Ignored;
       }
       drag_ = Drag{event.pointer_id, Main(*point, Geometry().axis), Geometry(), Geometry().panes, Geometry().panes};
+      InvalidatePaint();
       return PointerResult::Capture;
     }
     if (!drag_ || drag_->pointer != event.pointer_id) {
       return PointerResult::Ignored;
     }
     if (event.type == PointerEventType::Cancel) {
-      drag_.reset();
+      EndDrag();
       return PointerResult::Handled;
     }
     if (event.type == PointerEventType::Move || event.type == PointerEventType::Up) {
@@ -457,7 +463,7 @@ public:
             drag_->start.panes[behavior_.index].extent + Main(*point, drag_->start.axis) - drag_->position;
         Propose(drag_->start, value, event.type == PointerEventType::Up);
       } else if (event.type == PointerEventType::Up) {
-        drag_.reset();
+        EndDrag();
       }
       return PointerResult::Handled;
     }
@@ -469,7 +475,7 @@ public:
       return false;
     }
     if (event.key == Key::Escape && drag_) {
-      drag_.reset();
+      EndDrag();
       return true;
     }
     if (!node.IsEnabled() || drag_ || !Adjustable()) {
@@ -528,10 +534,18 @@ public:
     return true;
   }
 
-  void PaintAboveContent(const ViewNode&, PaintContext& context) const override {
-    if (!line_.IsEmpty()) {
-      context.DrawRect(line_, behavior_.color);
+  void PaintAboveContent(const ViewNode& node, PaintContext& context) const override {
+    if (line_.IsEmpty()) {
+      return;
     }
+    Color color = behavior_.color;
+    if (drag_) {
+      color = behavior_.accent;
+    } else if (node.Interaction().hovered && node.IsEnabled() && Adjustable()) {
+      color = behavior_.accent;
+      color.alpha *= 0.55F;
+    }
+    context.DrawRect(line_, color);
   }
 
 private:
@@ -552,6 +566,13 @@ private:
     return Geometry().enabled && range.second > range.first;
   }
 
+  void EndDrag() {
+    if (drag_) {
+      drag_.reset();
+      InvalidatePaint();
+    }
+  }
+
   void ValidateDrag() {
     if (!drag_) {
       return;
@@ -563,7 +584,7 @@ private:
         geometry.available != drag_->start.available || !SameMainCoordinates(drag_->start, geometry) ||
         (!SameConfiguration(geometry.panes, drag_->observed, geometry.axis) &&
          !SameConfiguration(geometry.panes, drag_->proposed, geometry.axis, drag_->requested))) {
-      drag_.reset();
+      EndDrag();
     } else {
       drag_->observed = geometry.panes;
     }
@@ -575,7 +596,7 @@ private:
     if ((!drag_ || !drag_->requested) &&
         std::abs(requested - geometry.panes[behavior_.index].extent) <= geometry_tolerance) {
       if (finish) {
-        drag_.reset();
+        EndDrag();
       }
       return;
     }
@@ -583,7 +604,7 @@ private:
     const auto& previous = drag_ ? drag_->proposed : geometry.panes;
     if (SameConfiguration(next, previous, geometry.axis)) {
       if (finish) {
-        drag_.reset();
+        EndDrag();
       }
       return;
     }
@@ -599,7 +620,7 @@ private:
     }
     // A callback may remove the split or reenter input; release terminal ownership before dispatch.
     if (finish) {
-      drag_.reset();
+      EndDrag();
     }
     if (!changes.empty()) {
       const auto propose = behavior_.session->propose;
@@ -640,7 +661,8 @@ View ComposeSplit(const SplitConfiguration& configuration) {
   session->propose = [events = UseEvents()](std::vector<SplitChange> changes) {
     events.Emit<SplitEvents::Changed>(std::move(changes));
   };
-  const auto divider = detail::ResolveStyle(detail::CurrentEnvironment(), detail::DefaultDividerStyle, UseTheme());
+  const auto& theme = UseTheme();
+  const auto divider = detail::ResolveStyle(detail::CurrentEnvironment(), detail::DefaultDividerStyle, theme);
   std::vector<View> children;
   for (View child : configuration.children) {
     if (child) {
@@ -656,7 +678,8 @@ View ComposeSplit(const SplitConfiguration& configuration) {
   const std::size_t count = children.size();
   for (std::size_t index = 0; index + 1 < count; ++index) {
     // Unkeyed private layout nodes cannot collide with application pane keys or pane layout types.
-    children.push_back(detail::MakeSplitSeparator(session, index, configuration.axis, divider.color));
+    children.push_back(
+        detail::MakeSplitSeparator(session, index, configuration.axis, divider.color, theme.colors.primary));
   }
   return SplitArrangement(std::move(children))
       .LayoutValue<SplitBinding>({count, configuration.axis, configuration.show_separators ? divider.thickness : 0.0F})
@@ -780,11 +803,12 @@ View detail::MakeClippedPane(View content) {
   return SplitPane{std::move(content)}.With(ClipChildren{});
 }
 
-View detail::MakeSplitSeparator(std::shared_ptr<SplitSession> session, std::size_t index, Axis axis, Color color) {
+View detail::MakeSplitSeparator(std::shared_ptr<SplitSession> session, std::size_t index, Axis axis, Color color,
+                                Color accent) {
   return SeparatorLayout{}.With(
       Focusable{},
       PointerCursor(axis == Axis::Horizontal ? PointerCursorKind::ResizeHorizontal : PointerCursorKind::ResizeVertical),
-      SeparatorBehavior{std::move(session), index, color}
+      SeparatorBehavior{std::move(session), index, color, accent}
   );
 }
 
