@@ -2,6 +2,7 @@
 
 #include <arkui/native_node.h>
 #include <inputmethod/inputmethod_types_capi.h>
+#include <unicode/utf8.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -120,7 +121,9 @@ void OhosTextInput::Start(TextInputSessionId session_id, const TextInputConfigur
   token_ = std::to_string(++next_token);
   napi_value token;
   Check(napi_create_string_utf8(env_, token_.data(), token_.size(), &token));
-  Call("connect", {token, Number(InputType(configuration)), Number(EnterKey(configuration))});
+  const auto capitalization = configuration.secure ? TextCapitalization::None : configuration.capitalization;
+  Call("connect", {token, Number(InputType(configuration)), Number(EnterKey(configuration)),
+                   Number(static_cast<int>(capitalization))});
   Update(session_id, state, geometry);
 }
 
@@ -184,6 +187,16 @@ void OhosTextInput::RequestHideKeyboard(TextInputSessionId session_id) {
     show_keyboard_ = false;
     if (focused_) Call("hide", {});
   }
+}
+
+std::string OhosTextInput::KeyText(std::uint32_t unicode) {
+  if (unicode < 0x20 || (unicode >= 0x7F && unicode < 0xA0)) return {};
+  char bytes[U8_MAX_LENGTH];
+  int length = 0;
+  bool invalid = false;
+  U8_APPEND(bytes, length, U8_MAX_LENGTH, unicode, invalid);
+  if (invalid) return {};
+  return std::string(bytes, length);
 }
 
 void OhosTextInput::ShowKeyboard() {

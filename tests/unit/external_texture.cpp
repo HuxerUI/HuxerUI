@@ -1,5 +1,6 @@
 #include <catch2/catch_amalgamated.hpp>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -11,6 +12,13 @@
 #include <utility>
 
 #include <huxerui/external_texture.h>
+
+#if defined(__OHOS__)
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
+
+#include <huxerui/ohos/external_texture.h>
+#endif
 
 #include "external_texture_test_support.h"
 
@@ -138,6 +146,78 @@ TEST_CASE("Canceling during publication skips pending handlers and lets an in-fl
   REQUIRE(calls.load() == 1);
   REQUIRE(pending_calls.load() == 0);
   REQUIRE(texture.Revision() == 2);
+}
+#endif
+
+#if defined(__OHOS__)
+TEST_CASE("OHOS GL frames retain their pixels after the producer reuses the texture") {
+  struct Context {
+    EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    EGLDisplay previous_display = eglGetCurrentDisplay();
+    EGLContext previous = eglGetCurrentContext();
+    EGLSurface draw = eglGetCurrentSurface(EGL_DRAW);
+    EGLSurface read = eglGetCurrentSurface(EGL_READ);
+    EGLContext context = EGL_NO_CONTEXT;
+    EGLSurface surface = EGL_NO_SURFACE;
+
+    ~Context() {
+      eglMakeCurrent(previous_display ? previous_display : display, draw, read, previous);
+      if (context) eglDestroyContext(display, context);
+      if (surface) eglDestroySurface(display, surface);
+    }
+  } egl;
+  REQUIRE(eglInitialize(egl.display, nullptr, nullptr));
+  const EGLint attributes[]{EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE,
+                            EGL_OPENGL_ES2_BIT | EGL_OPENGL_ES3_BIT, EGL_NONE};
+  EGLConfig config{};
+  EGLint count = 0;
+  REQUIRE(eglChooseConfig(egl.display, attributes, &config, 1, &count));
+  REQUIRE(count == 1);
+  const EGLint size[]{EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+  const EGLint options[]{EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+  egl.surface = eglCreatePbufferSurface(egl.display, config, size);
+  egl.context = eglCreateContext(egl.display, config, EGL_NO_CONTEXT, options);
+  REQUIRE(egl.surface);
+  REQUIRE(egl.context);
+  REQUIRE(eglMakeCurrent(egl.display, egl.surface, egl.surface, egl.context));
+
+  ohos::GlTexture texture({1, 1});
+  REQUIRE(ohos::GlTexture::IsSupportedCurrent());
+  GLuint source = 0;
+  glGenTextures(1, &source);
+  glBindTexture(GL_TEXTURE_2D, source);
+  const std::array<GLubyte, 4> first{11, 32, 78, 255};
+  const std::array<GLubyte, 4> second{14, 92, 18, 255};
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, first.data());
+  REQUIRE(texture.PublishCurrent({source, 1, 1}));
+  const auto frame = texture.AcquireFrame();
+  REQUIRE(frame);
+  glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, second.data());
+  REQUIRE(texture.PublishCurrent({source, 1, 1}));
+  glDeleteTextures(1, &source);
+
+  const GLuint imported = frame->ImportCurrent();
+  GLuint framebuffer = 0;
+  glGenFramebuffers(1, &framebuffer);
+  glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, imported, 0);
+  REQUIRE(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
+  std::array<GLubyte, 4> pixel{};
+  glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.data());
+  glDeleteFramebuffers(1, &framebuffer);
+  glDeleteTextures(1, &imported);
+  REQUIRE(pixel == first);
+
+  REQUIRE(eglMakeCurrent(egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT));
+  REQUIRE_THROWS_AS(frame->ImportCurrent(), std::logic_error);
+
+  const EGLint es2_options[]{EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+  Context es2;
+  es2.context = eglCreateContext(es2.display, config, EGL_NO_CONTEXT, es2_options);
+  REQUIRE(es2.context);
+  REQUIRE(eglMakeCurrent(es2.display, egl.surface, egl.surface, es2.context));
+  REQUIRE_FALSE(ohos::GlTexture::IsSupportedCurrent());
+  REQUIRE_THROWS_AS(frame->ImportCurrent(), std::runtime_error);
 }
 #endif
 

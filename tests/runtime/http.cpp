@@ -21,6 +21,10 @@
 #include "io/stream_internal.h"
 #include "macros_internal.h"
 
+#if defined(__OHOS__)
+#include "../../platform/ohos/huxerui/src/main/cpp/ohos_http.h"
+#endif
+
 namespace huxerui::test {
 
 namespace {
@@ -246,6 +250,24 @@ static_assert((std::is_same_v<decltype(std::declval<const HttpClient&>().SendAsy
 static_assert(!std::is_copy_constructible_v<HttpResult<HttpResponse>>);
 static_assert(std::is_nothrow_move_constructible_v<HttpResult<HttpResponse>>);
 static_assert(std::is_copy_constructible_v<HttpRequest>);
+
+#if defined(__OHOS__)
+TEST_CASE("OHOS HTTP reports a total only when it describes the delivered response bytes") {
+  using detail::OhosHttpTransport;
+  std::vector<HttpHeader> headers{{"content-length", "4294967296"}};
+  REQUIRE(OhosHttpTransport::BodySize(false, 200, headers) == 4294967296ULL);
+  REQUIRE(OhosHttpTransport::BodySize(true, 200, headers) == 0);
+  REQUIRE(OhosHttpTransport::BodySize(false, 204, headers) == 0);
+  REQUIRE(OhosHttpTransport::BodySize(false, 304, headers) == 0);
+  for (const auto& extra : std::vector<HttpHeader>{{"Content-Encoding", "gzip"}, {"Transfer-Encoding", "chunked"},
+                                                  {"Content-Length", "1"}, {"Content-Length", "4294967296x"}}) {
+    headers.push_back(extra);
+    REQUIRE_FALSE(OhosHttpTransport::BodySize(false, 200, headers));
+    headers.pop_back();
+  }
+  REQUIRE_FALSE(OhosHttpTransport::BodySize(false, 200, {}));
+}
+#endif
 
 TEST_CASE("HttpClientSendsOneTypedOperationAndAggregatesItsPullReads") {
   ResetHttpState();

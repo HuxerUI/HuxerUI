@@ -268,7 +268,7 @@ export abstract class HuxerUIAbility extends UIAbility {
   protected getPlatformExtensions(): HuxerUIPlatformExtensions | undefined { return undefined; }
 
   /** Maps C++ system task declaration identifiers to this ability's declared continuous background modes. */
-  protected getSystemTaskModes(): Map<string, backgroundTaskManager.BackgroundMode> { return new Map(); }
+  protected getSystemTaskModes(): Map<string, backgroundTaskManager.BackgroundTaskMode> { return new Map(); }
 
   /** Returns the name of this app's declared HuxerUIBackgroundTaskExtensionAbility, when configured. */
   protected getBackgroundTaskAbility(): string | undefined { return undefined; }
@@ -286,7 +286,7 @@ export abstract class HuxerUIAbility extends UIAbility {
     systemDark = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
     withActivation(want, activation => {
       module.start(this.context, {
-        locale: i18n.System.getSystemLocale(),
+        locale: i18n.System.getSystemLocaleInstance().toString(),
         scale: displayScale(),
         headless: false,
         activation: activation,
@@ -331,7 +331,7 @@ export abstract class HuxerUIAbility extends UIAbility {
     if (configuration.colorMode !== undefined) {
       systemDark = configuration.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
     }
-    applicationModule?.setConfiguration(i18n.System.getSystemLocale(), displayScale(), systemDark);
+    applicationModule?.setConfiguration(i18n.System.getSystemLocaleInstance().toString(), displayScale(), systemDark);
   }
 
   onNewWant(want: Want): void {

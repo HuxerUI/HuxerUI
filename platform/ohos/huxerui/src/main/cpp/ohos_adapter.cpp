@@ -6,10 +6,13 @@
 #include <arkui/native_node.h>
 #include <arkui/native_node_napi.h>
 #include <arkui/ui_input_event.h>
+#include <hidebug/hidebug.h>
 #include <hilog/log.h>
 #include <napi/native_api.h>
 #include <native_window/external_window.h>
 #include <rawfile/raw_file_manager.h>
+#include <sys/resource.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -254,7 +257,7 @@ public:
         system_services_(std::make_shared<OhosSystemServices>(env, init.services)),
         system_tasks_(std::make_shared<OhosSystemTaskTransport>(
             env, init.system_tasks, std::move(init.background_tasks))),
-        http_(std::make_shared<OhosHttpTransport>(env, init.http, std::move(dispatch))) {
+        http_(std::make_shared<OhosHttpTransport>(*this, env, init.http, std::move(dispatch))) {
     InitializeApplication(CurrentApplication(), std::move(init.activation));
   }
 
@@ -263,6 +266,8 @@ public:
   OhosResources* Resources() noexcept override { return &resources_; }
 
   PlatformClipboard* Clipboard() noexcept override { return &clipboard_; }
+
+  std::optional<ProcessMetrics> QueryProcessMetrics() noexcept override;
 
   OhosSystemServices& SystemServices() noexcept { return *system_services_; }
 
@@ -1080,11 +1085,8 @@ private:
           unicode += 'a' - 'A';
         }
       }
-      if (unicode >= 0x20 && unicode <= 0x7E) {
-        text.push_back(static_cast<char>(unicode));
-      } else if (key == Key::Space) {
-        text.push_back(' ');
-      }
+      text = OhosTextInput::KeyText(unicode);
+      if (text.empty() && key == Key::Space) text = " ";
     }
     if (HandleKeyEvent({down ? KeyEventType::Down : KeyEventType::Up, key, std::move(text), modifiers, repeat})) {
       OH_ArkUI_KeyEvent_SetConsumed(input, true);
@@ -1170,6 +1172,20 @@ OhosRuntime::~OhosRuntime() {
 void OhosRuntime::OnRuntimeStopped() {
   CallWindowMethod("quit");
   CloseWindowStage();
+}
+
+std::optional<ProcessMetrics> OhosRuntime::QueryProcessMetrics() noexcept {
+  rusage usage{};
+  if (getrusage(RUSAGE_SELF, &usage) != 0) return std::nullopt;
+  HiDebug_NativeMemInfo memory{};
+  OH_HiDebug_GetAppNativeMemInfo(&memory);
+  if (memory.pss == 0) return std::nullopt;
+  const auto seconds = [](timeval time) { return time.tv_sec + time.tv_usec / 1'000'000.0; };
+  return ProcessMetrics{
+      .cpu_time_seconds = seconds(usage.ru_utime) + seconds(usage.ru_stime),
+      .memory_usage_bytes = static_cast<std::uint64_t>(memory.pss) * 1024,
+      .processor_count = static_cast<std::uint32_t>(std::max(1L, sysconf(_SC_NPROCESSORS_ONLN))),
+  };
 }
 
 void OhosRuntime::SetActive(bool active) {

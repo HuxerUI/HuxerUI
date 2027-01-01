@@ -107,14 +107,11 @@ private:
 
 /// A live HarmonyOS texture backed by immutable, premultiplied sRGB RGBA8 buffers.
 ///
-/// Supported from API 22 when the system provides buffer import. A producer may publish from any thread.
+/// A producer may publish from any thread.
 /// The drawing backend consumes a system PixelMap that retains the buffer. HarmonyOS controls how the
 /// drawing backend uploads its pixels. SnapshotAsync() returns a separate CPU bitmap.
 class NativeBufferTexture final : public ExternalTexture {
 public:
-  /// Returns whether the system provides the buffer import API.
-  static bool IsSupported() noexcept;
-
   /// Creates an empty texture with a finite, strictly positive logical size.
   /// @param intrinsic_size Logical size used to measure Image and interpret its source rectangle.
   explicit NativeBufferTexture(Size intrinsic_size);
@@ -123,8 +120,7 @@ public:
   /// @param buffer A borrowed RGBA8 buffer with `NATIVEBUFFER_USAGE_CPU_READ` and `NATIVEBUFFER_USAGE_CPU_WRITE`.
   /// Complete producer writes before publishing. The producer may release its reference after this call
   /// and must never write to the published buffer again.
-  /// @return True if the frame was published. Returns false if import is unavailable, the buffer lacks the required
-  /// usage flags, or the system cannot retain or import the buffer. The previous frame remains available on failure.
+  /// @return True if the frame was published. Missing usage flags or a failed import leave the previous frame intact.
   /// @throws std::invalid_argument If the buffer is null or has invalid dimensions or format.
   /// @throws std::logic_error If publication has finished when the imported frame is ready to replace the previous one.
   bool Publish(OH_NativeBuffer* buffer);

@@ -10,6 +10,12 @@ enum EditCommand {
 
 enum ContextQuery { Left, Right, Cursor }
 
+// Ordered by HuxerUI TextCapitalization, whose character and sentence values differ from ArkUI's.
+const capitalizeModes = [
+  inputMethod.CapitalizeMode.NONE, inputMethod.CapitalizeMode.CHARACTERS,
+  inputMethod.CapitalizeMode.WORDS, inputMethod.CapitalizeMode.SENTENCES
+];
+
 class TextInputConnection {
   private module: HuxerUIApplicationModule;
   private id: string;
@@ -114,7 +120,7 @@ export class HuxerUITextInput implements TextInput {
     this.windowId = windowId;
   }
 
-  connect(token: string, inputType: number, enterKey: number): void {
+  connect(token: string, inputType: number, enterKey: number, capitalization: number): void {
     const connection = new TextInputConnection(this.module, this.id, token);
     this.requested = connection;
     enqueue(async () => {
@@ -130,7 +136,8 @@ export class HuxerUITextInput implements TextInput {
         }
       }
       const config: inputMethod.TextConfig = {
-        inputAttribute: { textInputType: inputType, enterKeyType: enterKey }
+        inputAttribute: { textInputType: inputType, enterKeyType: enterKey },
+        capitalizeMode: capitalizeModes[capitalization]
       };
       if (this.windowId !== undefined) {
         config.windowId = this.windowId;

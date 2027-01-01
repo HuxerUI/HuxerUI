@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { NodeContent, UIContext as ArkUIContext, window } from '@kit.ArkUI';
 
 export interface TextInput {
-  connect(token: string, inputType: number, enterKey: number): void;
+  connect(token: string, inputType: number, enterKey: number, capitalization: number): void;
   disconnect(): void;
   changeSelection(text: string, start: number, end: number): void;
   updateCursor(left: number, top: number, width: number, height: number): void;
@@ -21,8 +21,8 @@ export interface HuxerUIPickedFile {
 export interface FilePicker {
   readonly canSelectDirectory: boolean;
   readonly canOpenExternal: boolean;
-  openFiles(token: string, multiple: boolean, suffixes: string): void;
-  saveFile(token: string, source: string, name: string, suffixes: string): void;
+  openFiles(token: string, multiple: boolean, extensions: string[], contentTypes: string[]): void;
+  saveFile(token: string, source: string, name: string, extensions: string[], contentTypes: string[]): void;
   openDirectory(token: string, writable: boolean): void;
   accessFiles(token: string, operation: string, key: string, uris: string[]): void;
 }
@@ -137,5 +137,5 @@ export interface HuxerUIApplicationModule {
   reconcileBackgroundWork(missing: number[]): void;
   activate(activation: HuxerUIActivation): void;
   httpEvent(token: string, type: number, value?: string | number | ArrayBuffer, status?: number,
-    headers?: string[][]): Promise<ArrayBuffer> | void;
+    headers?: string[][]): Promise<ArrayBuffer> | Promise<void> | void;
 }

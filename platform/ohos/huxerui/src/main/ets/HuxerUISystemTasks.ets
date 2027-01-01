@@ -1,6 +1,6 @@
 import { bundleManager, common, WantAgent, wantAgent } from '@kit.AbilityKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
-import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { HuxerUIApplicationModule, SystemTasks } from './HuxerUIApplicationModule';
 
@@ -8,17 +8,14 @@ import { HuxerUIApplicationModule, SystemTasks } from './HuxerUIApplicationModul
 enum TaskEvent { Granted, Rejected, Revoked }
 enum TaskResult { Accepted, Unavailable, NotPermitted, Configuration, Busy, Rejected, Platform }
 
-function modeName(mode: backgroundTaskManager.BackgroundMode): string | undefined {
-  switch (mode) {
-    case backgroundTaskManager.BackgroundMode.DATA_TRANSFER: return 'dataTransfer';
-    case backgroundTaskManager.BackgroundMode.AUDIO_PLAYBACK: return 'audioPlayback';
-    case backgroundTaskManager.BackgroundMode.AUDIO_RECORDING: return 'audioRecording';
-    case backgroundTaskManager.BackgroundMode.LOCATION: return 'location';
-    case backgroundTaskManager.BackgroundMode.BLUETOOTH_INTERACTION: return 'bluetoothInteraction';
-    case backgroundTaskManager.BackgroundMode.MULTI_DEVICE_CONNECTION: return 'multiDeviceConnection';
-    default: return undefined;
-  }
-}
+const supportedModes: backgroundTaskManager.BackgroundTaskMode[] = [
+  backgroundTaskManager.BackgroundTaskMode.MODE_DATA_TRANSFER,
+  backgroundTaskManager.BackgroundTaskMode.MODE_AUDIO_PLAYBACK,
+  backgroundTaskManager.BackgroundTaskMode.MODE_AUDIO_RECORDING,
+  backgroundTaskManager.BackgroundTaskMode.MODE_LOCATION,
+  backgroundTaskManager.BackgroundTaskMode.MODE_BLUETOOTH_INTERACTION,
+  backgroundTaskManager.BackgroundTaskMode.MODE_MULTI_DEVICE_CONNECTION
+];
 
 function configuredForContinuousTasks(): boolean {
   try {
@@ -44,7 +41,7 @@ function taskFailure(error: BusinessError): TaskResult {
 
 class ContinuousTask {
   token: string;
-  mode: backgroundTaskManager.BackgroundMode;
+  mode: backgroundTaskManager.BackgroundTaskMode;
   title: string;
   subtitle: string;
   id?: number;
@@ -55,7 +52,7 @@ class ContinuousTask {
   dirty = false;
   percent?: number;
 
-  constructor(token: string, mode: backgroundTaskManager.BackgroundMode, title: string, subtitle: string) {
+  constructor(token: string, mode: backgroundTaskManager.BackgroundTaskMode, title: string, subtitle: string) {
     this.token = token;
     this.mode = mode;
     this.title = title;
@@ -68,8 +65,7 @@ export class HuxerUISystemTasks implements SystemTasks {
   readonly canRunOngoing: boolean;
   private module: HuxerUIApplicationModule;
   private context: common.UIAbilityContext;
-  private modes: Map<string, backgroundTaskManager.BackgroundMode>;
-  private multiple = deviceInfo.sdkApiVersion >= 21;
+  private modes: Map<string, backgroundTaskManager.BackgroundTaskMode>;
   private subscribed = false;
   private closed = false;
   private activation?: WantAgent;
@@ -81,27 +77,31 @@ export class HuxerUISystemTasks implements SystemTasks {
     this.systemStop(info.continuousTaskId, true);
 
   constructor(module: HuxerUIApplicationModule, context: common.UIAbilityContext,
-    modes: Map<string, backgroundTaskManager.BackgroundMode>) {
+    modes: Map<string, backgroundTaskManager.BackgroundTaskMode>) {
     this.module = module;
     this.context = context;
-    this.modes = new Map(modes);
-    const configured = modes.size > 0 && configuredForContinuousTasks();
-    const supported = configured ? Array.from(modes.values()).filter(mode => modeName(mode) !== undefined) : [];
-    this.canContinue = configured && supported.includes(backgroundTaskManager.BackgroundMode.DATA_TRANSFER);
-    this.canRunOngoing = configured &&
-      supported.some(mode => mode !== backgroundTaskManager.BackgroundMode.DATA_TRANSFER);
+    this.modes = new Map();
+    modes.forEach((mode, identifier) => {
+      if (supportedModes.includes(mode)) this.modes.set(identifier, mode);
+    });
+    const configured = this.modes.size > 0 && configuredForContinuousTasks();
+    const transfer = backgroundTaskManager.BackgroundTaskMode.MODE_DATA_TRANSFER;
+    const supported = Array.from(this.modes.values());
+    this.canContinue = configured && supported.includes(transfer);
+    this.canRunOngoing = configured && supported.some(mode => mode !== transfer);
     if (this.canContinue || this.canRunOngoing) void this.prepare();
   }
 
   submit(token: string, identifier: string, ongoing: boolean, title: string, subtitle: string): TaskResult {
     const mode = this.modes.get(identifier);
-    if (mode === undefined || modeName(mode) === undefined ||
-      ongoing === (mode === backgroundTaskManager.BackgroundMode.DATA_TRANSFER)) return TaskResult.Configuration;
+    if (mode === undefined || ongoing === (mode === backgroundTaskManager.BackgroundTaskMode.MODE_DATA_TRANSFER)) {
+      return TaskResult.Configuration;
+    }
     if (this.closed || !this.subscribed || !this.activation) return TaskResult.Unavailable;
     for (const task of this.tasks.values()) {
       if (task.releasing) this.stop(task);
     }
-    if (this.tasks.size >= (this.multiple ? 10 : 1)) return TaskResult.Busy;
+    if (this.tasks.size >= 10) return TaskResult.Busy;
     const task = new ContinuousTask(token, mode, title, subtitle);
     this.tasks.set(token, task);
     void this.start(task, this.activation);
@@ -120,7 +120,7 @@ export class HuxerUISystemTasks implements SystemTasks {
   reportProgress(token: string, percent: number): TaskResult {
     const task = this.tasks.get(token);
     if (!task || task.releasing) return TaskResult.Unavailable;
-    if (task.mode === backgroundTaskManager.BackgroundMode.DATA_TRANSFER && percent >= 0) {
+    if (task.mode === backgroundTaskManager.BackgroundTaskMode.MODE_DATA_TRANSFER && percent >= 0) {
       task.percent = Math.min(100, Math.floor(percent));
       this.queueProgress(task);
     }
@@ -173,19 +173,14 @@ export class HuxerUISystemTasks implements SystemTasks {
   private async start(task: ContinuousTask, activation: WantAgent): Promise<void> {
     let grant: backgroundTaskManager.ContinuousTaskNotification;
     try {
-      if (this.multiple) {
-        const request = new backgroundTaskManager.ContinuousTaskRequest();
-        // The supported legacy modes have the same values in the API 21 mode enum.
-        request.backgroundTaskModes = [task.mode as number];
-        request.backgroundTaskSubmodes = [task.mode === backgroundTaskManager.BackgroundMode.DATA_TRANSFER ?
-          backgroundTaskManager.BackgroundTaskSubmode.SUBMODE_LIVE_VIEW_NOTIFICATION :
-          backgroundTaskManager.BackgroundTaskSubmode.SUBMODE_NORMAL_NOTIFICATION];
-        request.wantAgent = activation;
-        grant = await backgroundTaskManager.startBackgroundRunning(this.context, request);
-      } else {
-        const mode = modeName(task.mode) as string;
-        grant = await backgroundTaskManager.startBackgroundRunning(this.context, [mode], activation);
-      }
+      const request = new backgroundTaskManager.ContinuousTaskRequest();
+      request.backgroundTaskModes = [task.mode];
+      const transfer = task.mode === backgroundTaskManager.BackgroundTaskMode.MODE_DATA_TRANSFER;
+      request.backgroundTaskSubmodes = [transfer ?
+        backgroundTaskManager.BackgroundTaskSubmode.SUBMODE_LIVE_VIEW_NOTIFICATION :
+        backgroundTaskManager.BackgroundTaskSubmode.SUBMODE_NORMAL_NOTIFICATION];
+      request.wantAgent = activation;
+      grant = await backgroundTaskManager.startBackgroundRunning(this.context, request);
     } catch (error) {
       const failure = error as BusinessError;
       this.tasks.delete(task.token);
@@ -197,7 +192,7 @@ export class HuxerUISystemTasks implements SystemTasks {
       return;
     }
     const id = grant.continuousTaskId ?? -1;
-    if (this.multiple && id < 0) {
+    if (id < 0) {
       this.tasks.delete(task.token);
       this.clearEarlyStops();
       if (!task.releasing && !this.closed) {
@@ -247,14 +242,12 @@ export class HuxerUISystemTasks implements SystemTasks {
 
   private async finishStop(task: ContinuousTask, id: number): Promise<void> {
     try {
-      if (this.multiple) await backgroundTaskManager.stopBackgroundRunning(this.context, id);
-      else await backgroundTaskManager.stopBackgroundRunning(this.context);
+      await backgroundTaskManager.stopBackgroundRunning(this.context, id);
       this.tasks.delete(task.token);
     } catch (error) {
-      // Keep the slot until the system confirms this grant is gone. An API 20 stop targets the entire ability.
+      // Keep the slot until the system confirms this grant is gone.
       try {
-        const active = this.multiple ? await backgroundTaskManager.getAllContinuousTasks(this.context, true) :
-          await backgroundTaskManager.getAllContinuousTasks(this.context);
+        const active = await backgroundTaskManager.getAllContinuousTasks(this.context, true);
         if (!active.some(entry => entry.continuousTaskId === id)) {
           this.tasks.delete(task.token);
           return;

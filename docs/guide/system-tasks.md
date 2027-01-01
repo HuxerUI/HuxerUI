@@ -19,7 +19,7 @@ On stop, participating awaits throw `TaskStopped`; catch it, run one bounded `Co
 | Host | Background | Continued | Ongoing |
 | --- | --- | --- | --- |
 | Android | JobScheduler (cold activation) | Foreground service | Foreground service |
-| HarmonyOS API 20+ | WorkScheduler with eligible cold activation | Continuous task for user-started data transfer | Continuous task for an eligible ongoing activity |
+| HarmonyOS API 22+ | WorkScheduler with eligible cold activation | Continuous task for user-started data transfer | Continuous task for an eligible ongoing activity |
 | iOS and iPadOS | BGProcessingTask (cold activation) | BGContinuedProcessingTask (iOS 26 SDK+, iOS 26+) | Unsupported |
 | macOS | Process-local NSBackgroundActivityScheduler | Process-local | Process-local |
 | Windows and Linux | Unsupported | Process-local | Process-local |
@@ -75,7 +75,7 @@ export default class BackgroundTasks extends HuxerUIBackgroundTaskExtensionAbili
 }
 ```
 
-Set `requires_network`, `requires_external_power`, or both. WorkScheduler requires a trigger condition. Specifying an `earliest_start` later than the current time requires API 22 or later. The system chooses when eligible work runs and limits each attempt to two minutes. If your app also registers its own WorkScheduler jobs, reserve IDs from `0x40000000` through `0x7fffffff` for HuxerUI. [HarmonyOS WorkScheduler requirements](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/work-scheduler/)
+Set `requires_network`, `requires_external_power`, or both. WorkScheduler requires a trigger condition. Use `earliest_start` to delay eligibility. The system chooses when eligible work runs and limits each attempt to two minutes. If your app also registers its own WorkScheduler jobs, reserve IDs from `0x40000000` through `0x7fffffff` for HuxerUI. [HarmonyOS WorkScheduler requirements](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/work-scheduler/)
 
 The extension runs the application's hooks and background handler in its own Runtime without a window. Keep inputs and business results in application storage. An observing Runtime can read task progress and terminal status through `GetState()` or `WaitAsync()`, including after reopening the app. Application `State` remains local to the process that owns it.
 
@@ -85,17 +85,17 @@ Declare `ohos.permission.KEEP_BACKGROUND_RUNNING` in the entry module's `request
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 
 // In the entry ability derived from HuxerUIAbility:
-protected getSystemTaskModes(): Map<string, backgroundTaskManager.BackgroundMode> {
-  return new Map<string, backgroundTaskManager.BackgroundMode>([
-    ['com.example.download', backgroundTaskManager.BackgroundMode.DATA_TRANSFER],
-    ['com.example.audio', backgroundTaskManager.BackgroundMode.AUDIO_PLAYBACK],
+protected getSystemTaskModes(): Map<string, backgroundTaskManager.BackgroundTaskMode> {
+  return new Map<string, backgroundTaskManager.BackgroundTaskMode>([
+    ['com.example.download', backgroundTaskManager.BackgroundTaskMode.MODE_DATA_TRANSFER],
+    ['com.example.audio', backgroundTaskManager.BackgroundTaskMode.MODE_AUDIO_PLAYBACK],
   ]);
 }
 ```
 
 Use `ContinuedTask` for user-started data transfer. Report actual completed units with a known total to update the system notification. Use `OngoingTask` for audio playback or recording, location, Bluetooth interaction, or a multi-device connection that meets the system's requirements. HarmonyOS controls the notifications for ongoing activities. Begin each task from a foreground user action. [HarmonyOS continuous task requirements](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/continuous-task/)
 
-API 20 permits one continuous task at a time per ability, shared by both declarations. Later versions support independent tasks, subject to system limits. When capacity is occupied, `Start()` can return `Busy`. Watch `GetState()` or `WaitAsync()` for the outcome of an accepted request, including rejection or system interruption.
+The ability can run independent continuous tasks, subject to system limits. When capacity is occupied, `Start()` can return `Busy`. Watch `GetState()` or `WaitAsync()` for the outcome of an accepted request, including rejection or system interruption.
 
 ### Apple platforms
 

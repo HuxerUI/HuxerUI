@@ -140,7 +140,7 @@ function Build-OhosArtifacts {
         $abiBuild = Join-Path $buildDirectory "ohos/$abi"
         Invoke-Checked $cmake @("-S", $sourceDirectory, "-B", $abiBuild, "-G", "Ninja",
             "-DCMAKE_TOOLCHAIN_FILE=$toolchain", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_INSTALL_LIBDIR=.",
-            "-DOHOS_ARCH=$abi", "-DOHOS_COMPATIBLE_SDK_VERSION=20.0.0",
+            "-DOHOS_ARCH=$abi", "-DOHOS_COMPATIBLE_SDK_VERSION=22.0.0",
             "-DOHOS_STL=c++_static",
             "-DHUXERUI_BUILD_SHARED=OFF", "-DHUXERUI_BUILD_STATIC=ON", "-DHUXERUI_ENABLE_PROFILING=OFF",
             "-DHUXERUI_OPTIMIZATION=default", "-DHUXERUI_ENABLE_LTO=OFF",

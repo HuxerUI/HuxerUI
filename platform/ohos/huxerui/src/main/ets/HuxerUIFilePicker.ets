@@ -20,6 +20,35 @@ function fileMimeType(name: string): string {
   return '';
 }
 
+function suffixFilter(extensions: string[], contentTypes: string[]): string {
+  const suffixes = new Set<string>();
+  for (const extension of extensions) suffixes.add('.' + extension.toLowerCase());
+  // A wildcard or unknown type cannot be expressed as a finite suffix list. Keep the picker unrestricted.
+  for (const mime of contentTypes) {
+    if (mime.includes('*')) return '';
+    try {
+      const types = uniformTypeDescriptor.getUniformDataTypesByMIMEType(mime.toLowerCase());
+      let mapped = false;
+      for (const type of types) {
+        const descriptor = uniformTypeDescriptor.getTypeDescriptor(type);
+        for (const extension of descriptor.filenameExtensions) {
+          if (extension.length === 0) continue;
+          suffixes.add((extension.startsWith('.') ? extension : '.' + extension).toLowerCase());
+          mapped = true;
+        }
+      }
+      if (!mapped) return '';
+    } catch (_) {
+      return '';
+    }
+  }
+  const values = Array.from(suffixes);
+  if (values.some(value => value.includes(',') || value.includes('|'))) return '';
+  const filter = values.join(',');
+  // DocumentSelectOptions limits the filter to 100 characters. Never truncate a suffix.
+  return filter.length <= 100 ? filter : '';
+}
+
 function pickedFile(file: fileIo.File, uri: string, writable: boolean): HuxerUIPickedFile {
   return { fd: file.fd, name: file.name, uri: uri, writable: writable, mimeType: fileMimeType(file.name) };
 }
@@ -84,20 +113,23 @@ export class HuxerUIFilePicker implements FilePicker {
     return result;
   }
 
-  async openFiles(token: string, multiple: boolean, suffixes: string): Promise<void> {
+  async openFiles(token: string, multiple: boolean, extensions: string[], contentTypes: string[]): Promise<void> {
     const options = new picker.DocumentSelectOptions();
     options.maxSelectNumber = multiple ? 500 : 1;
+    const suffixes = suffixFilter(extensions, contentTypes);
     if (suffixes.length > 0) {
       options.fileSuffixFilters = [suffixes];
     }
     await this.select(token, options, true);
   }
 
-  async saveFile(token: string, source: string, name: string, suffixes: string): Promise<void> {
+  async saveFile(token: string, source: string, name: string, extensions: string[],
+    contentTypes: string[]): Promise<void> {
     let destination: string | undefined;
     try {
       const options = new picker.DocumentSaveOptions();
       options.newFileNames = [name];
+      const suffixes = suffixFilter(extensions, contentTypes);
       if (suffixes.length > 0) {
         options.fileSuffixChoices = [suffixes];
       }

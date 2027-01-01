@@ -3,6 +3,7 @@
 #include <arkui/native_type.h>
 #include <napi/native_api.h>
 
+#include <cstdint>
 #include <initializer_list>
 #include <span>
 #include <string>
@@ -27,6 +28,9 @@ public:
   void Stop(TextInputSessionId session_id) override;
   void RequestShowKeyboard(TextInputSessionId session_id) override;
   void RequestHideKeyboard(TextInputSessionId session_id) override;
+
+  // Printable text for a hardware key that the input method did not consume.
+  static std::string KeyText(std::uint32_t unicode);
 
   // Requests the system keyboard for the current editable session, if one has started.
   void ShowKeyboard();

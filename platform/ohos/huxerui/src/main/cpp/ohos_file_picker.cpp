@@ -51,6 +51,15 @@ napi_value String(napi_env env, std::string_view text) {
   return value;
 }
 
+napi_value Strings(napi_env env, const std::vector<std::string>& values) {
+  napi_value list;
+  Check(napi_create_array_with_length(env, values.size(), &list));
+  for (std::size_t index = 0; index < values.size(); ++index) {
+    Check(napi_set_element(env, list, index, String(env, values[index])));
+  }
+  return list;
+}
+
 std::string ReadString(napi_env env, napi_value value) {
   std::size_t length = 0;
   Check(napi_get_value_string_utf8(env, value, nullptr, 0, &length));
@@ -70,21 +79,6 @@ void Call(napi_env env, napi_ref host, const char* name, std::initializer_list<n
   napi_value receiver;
   Check(napi_get_reference_value(env, host, &receiver));
   Check(napi_call_function(env, receiver, Property(env, receiver, name), arguments.size(), arguments.begin(), nullptr));
-}
-
-std::string SuffixFilter(const FilePickerFilter& filter) {
-  std::string result;
-  for (const auto& extension : filter.extensions) {
-    // ArkTS uses commas and vertical bars as filter delimiters.
-    if (extension.find_first_of(",|") != std::string::npos) {
-      continue;
-    }
-    if (!result.empty()) {
-      result += ',';
-    }
-    result += '.' + extension;
-  }
-  return result;
 }
 
 template <class T>
@@ -619,13 +613,9 @@ std::function<void()> OhosFileAccess::Start(std::string_view operation, std::str
   const auto token = std::to_string(++next_request);
   try {
     const HandleScope scope(env_);
-    napi_value list;
-    Check(napi_create_array_with_length(env_, uris.size(), &list));
-    for (std::size_t index = 0; index < uris.size(); ++index) {
-      Check(napi_set_element(env_, list, index, String(env_, uris[index])));
-    }
     pending_.emplace(token, Request{completion, drop});
-    Call(env_, host_, "accessFiles", {String(env_, token), String(env_, operation), String(env_, key), list});
+    Call(env_, host_, "accessFiles",
+         {String(env_, token), String(env_, operation), String(env_, key), Strings(env_, uris)});
   } catch (const std::exception&) {
     pending_.erase(token);
     completion(IoResult<std::vector<FileReference>>::Failure(FileAccessError(IoErrorCode::Io)));
@@ -666,8 +656,8 @@ std::function<void()> OhosFilePicker::OpenFiles(FilePickerFilter filter, bool mu
   open_completion_ = std::move(completion);
   napi_value select_multiple;
   Check(napi_get_boolean(env_, multiple, &select_multiple));
-  Call(env_, host_, "openFiles",
-       {String(env_, request_), select_multiple, String(env_, SuffixFilter(filter))});
+  Call(env_, host_, "openFiles", {String(env_, request_), select_multiple, Strings(env_, filter.extensions),
+                                  Strings(env_, filter.content_types)});
   // The shared controller waits for dismissal before presenting another picker.
   return {};
 }
@@ -680,7 +670,7 @@ std::function<void()> OhosFilePicker::SaveFile(File source, SaveFileOptions opti
   const auto name = options.suggested_name.empty() ? source.Name() : options.suggested_name;
   Call(env_, host_, "saveFile",
        {String(env_, request_), String(env_, source.Path()), String(env_, name),
-        String(env_, SuffixFilter(options.filter))});
+        Strings(env_, options.filter.extensions), Strings(env_, options.filter.content_types)});
   return {};
 }
 

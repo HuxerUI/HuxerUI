@@ -8,6 +8,10 @@
 
 #include "text/text_input_internal.h"
 
+#if defined(__OHOS__)
+#include "../../platform/ohos/huxerui/src/main/cpp/ohos_text_input.h"
+#endif
+
 namespace huxerui::test {
 namespace {
 
@@ -30,6 +34,19 @@ Reduce(const detail::TextFieldEditingState& state, std::vector<TextInputCommand>
 }
 
 } // namespace
+
+#if defined(__OHOS__)
+TEST_CASE("OHOS hardware keys preserve printable Unicode scalars without inserting control characters") {
+  using detail::OhosTextInput;
+  REQUIRE(OhosTextInput::KeyText(' ') == " ");
+  REQUIRE(OhosTextInput::KeyText(0x00E9) == "\xC3\xA9");
+  REQUIRE(OhosTextInput::KeyText(0x4E2D) == "\xE4\xB8\xAD");
+  REQUIRE(OhosTextInput::KeyText(0x1F642) == "\xF0\x9F\x99\x82");
+  for (const auto code : {0, 9, 13, 0x7F, 0x9F, 0xD800, 0xDFFF, 0x110000}) {
+    REQUIRE(OhosTextInput::KeyText(code).empty());
+  }
+}
+#endif
 
 TEST_CASE("TextEditingValueUsesUtf16Offsets") {
   const TextEditingValue value = TextEditingValue::FromText("A\xF0\x9F\x98\x80中");

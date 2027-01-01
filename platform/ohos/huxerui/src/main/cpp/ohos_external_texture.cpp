@@ -4,7 +4,6 @@
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <GLES2/gl2ext.h>
-#include <dlfcn.h>
 #include <native_buffer/native_buffer.h>
 #include <native_window/external_window.h>
 
@@ -21,21 +20,13 @@ Task<std::optional<Bitmap>> RetainFrame(std::optional<Bitmap> frame) {
   co_return std::move(frame);
 }
 
-auto ImportBuffer() noexcept {
-  // PixelMap import from a native buffer requires API 22 and is optional at runtime.
-  static const auto import = reinterpret_cast<decltype(&OH_PixelmapNative_CreatePixelmapFromNativeBuffer)>(
-      dlsym(RTLD_DEFAULT, "OH_PixelmapNative_CreatePixelmapFromNativeBuffer"));
-  return import;
-}
-
 struct GlBufferImport {
-  PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC get_client_buffer = nullptr;
   PFNEGLCREATEIMAGEKHRPROC create_image = nullptr;
   PFNEGLDESTROYIMAGEKHRPROC destroy_image = nullptr;
   PFNGLEGLIMAGETARGETTEXTURE2DOESPROC bind_image = nullptr;
 
   explicit operator bool() const noexcept {
-    return get_client_buffer && create_image && destroy_image && bind_image;
+    return create_image && destroy_image && bind_image;
   }
 };
 
@@ -44,17 +35,16 @@ GlBufferImport CurrentGlBufferImport() noexcept {
   const EGLContext context = eglGetCurrentContext();
   EGLint type = 0;
   EGLint version = 0;
-  if (!ImportBuffer() || context == EGL_NO_CONTEXT ||
+  if (context == EGL_NO_CONTEXT ||
       !eglQueryContext(display, context, EGL_CONTEXT_CLIENT_TYPE, &type) || type != EGL_OPENGL_ES_API ||
       !eglQueryContext(display, context, EGL_CONTEXT_CLIENT_VERSION, &version) || version < 3) {
     return {};
   }
   const char* extensions = eglQueryString(display, EGL_EXTENSIONS);
-  if (!extensions || std::string_view(extensions).find("EGL_ANDROID_get_native_client_buffer") == std::string_view::npos) {
+  if (!extensions || std::string_view(extensions).find("EGL_KHR_image_base") == std::string_view::npos) {
     return {};
   }
   return {
-      reinterpret_cast<PFNEGLGETNATIVECLIENTBUFFERANDROIDPROC>(eglGetProcAddress("eglGetNativeClientBufferANDROID")),
       reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR")),
       reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR")),
       reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(eglGetProcAddress("glEGLImageTargetTexture2DOES")),
@@ -65,9 +55,7 @@ class GlBufferImage final {
 public:
   GlBufferImage(OH_NativeBuffer* buffer, const GlBufferImport& import)
       : import_(import), display_(eglGetCurrentDisplay()) {
-    // HarmonyOS returns an owned native window buffer from this EGL extension.
-    const auto* handle = reinterpret_cast<const AHardwareBuffer*>(buffer);
-    client_buffer_.reset(static_cast<OHNativeWindowBuffer*>(import_.get_client_buffer(handle)));
+    client_buffer_.reset(OH_NativeWindow_CreateNativeWindowBufferFromNativeBuffer(buffer));
     if (client_buffer_) {
       const EGLint attributes[] = {EGL_IMAGE_PRESERVED_KHR, EGL_TRUE, EGL_NONE};
       image_ = import_.create_image(display_, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_OHOS, client_buffer_.get(), attributes);
@@ -255,14 +243,13 @@ bool NativeBufferTexture::Storage::Publish(OH_NativeBuffer* buffer) {
     throw std::invalid_argument("HuxerUI OHOS texture requires a nonempty RGBA8 buffer");
   }
 
-  const auto import = ImportBuffer();
   constexpr int cpu_access = NATIVEBUFFER_USAGE_CPU_READ | NATIVEBUFFER_USAGE_CPU_WRITE;
-  if (!import || (config.usage & cpu_access) != cpu_access || OH_NativeBuffer_Reference(buffer) != 0) {
+  if ((config.usage & cpu_access) != cpu_access || OH_NativeBuffer_Reference(buffer) != 0) {
     return false;
   }
   std::shared_ptr<OH_NativeBuffer> retained(buffer, &OH_NativeBuffer_Unreference);
   OH_PixelmapNative* pixelmap = nullptr;
-  const auto result = import(buffer, &pixelmap);
+  const auto result = OH_PixelmapNative_CreatePixelmapFromNativeBuffer(buffer, &pixelmap);
   std::unique_ptr<OH_PixelmapNative, decltype(&OH_PixelmapNative_Release)> retained_pixelmap(
       pixelmap, &OH_PixelmapNative_Release);
   if (result != IMAGE_SUCCESS || !retained_pixelmap) {
@@ -305,8 +292,6 @@ Task<std::optional<Bitmap>> NativeBufferTexture::Storage::SnapshotAsync() const 
     return detail::CopyOhosPixelmap(frame->pixelmap_.get(), 1.0F, true);
   }, AcquireFrame());
 }
-
-bool NativeBufferTexture::IsSupported() noexcept { return ImportBuffer() != nullptr; }
 
 NativeBufferTexture::NativeBufferTexture(Size intrinsic_size) : ExternalTexture(intrinsic_size) {}
 

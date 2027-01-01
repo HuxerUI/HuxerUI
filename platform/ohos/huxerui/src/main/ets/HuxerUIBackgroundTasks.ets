@@ -1,5 +1,5 @@
 import { WorkSchedulerExtensionAbility, workScheduler } from '@kit.BackgroundTasksKit';
-import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { i18n } from '@kit.LocalizationKit';
 import { BackgroundTasks, HuxerUIApplicationModule } from './HuxerUIApplicationModule';
 import { HuxerUIFilePicker } from './HuxerUIFilePicker';
@@ -26,7 +26,7 @@ export class HuxerUIBackgroundTasks implements BackgroundTasks {
   }
 
   submit(id: number, delay: number, network: boolean, power: boolean): WorkResult {
-    if ((!network && !power) || (delay > 0 && deviceInfo.sdkApiVersion < 22)) return WorkResult.Unsupported;
+    if (!network && !power) return WorkResult.Unsupported;
     const work = this.workInfo(id, network, power);
     work.isPersisted = true;
     if (delay > 0) work.earliestStartTime = delay;
@@ -118,7 +118,7 @@ export abstract class HuxerUIBackgroundTaskExtensionAbility extends WorkSchedule
         const entryAbility = context.currentHapModuleInfo?.mainElementName ?? '';
         const services = new HuxerUISystemServices(module, context, work.bundleName, entryAbility);
         module.start(context, {
-          locale: i18n.System.getSystemLocale(),
+          locale: i18n.System.getSystemLocaleInstance().toString(),
           scale: 1,
           headless: true,
           services: services,

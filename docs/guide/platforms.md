@@ -207,7 +207,7 @@ External files preserve security-scoped access, permissions require bundle usage
 
 ## HarmonyOS
 
-HarmonyOS 6.0.0 (API 20) and later use ArkUI, Native Drawing, and the system input method. The screen reader accesses HuxerUI controls and embedded PlatformViews through ArkUI.
+HarmonyOS 6.0.2 (API 22) and later use ArkUI, Native Drawing, and the system input method. The screen reader accesses HuxerUI controls and embedded PlatformViews through ArkUI.
 
 Build with CMake and DevEco Command Line Tools. The desktop HuxerUI SDK includes the ArkTS HAR and static libraries for `arm64-v8a` and `x86_64`. See the [HarmonyOS guide](../../platform/ohos/README.md) for toolchain configuration, signing, and application packaging.
 

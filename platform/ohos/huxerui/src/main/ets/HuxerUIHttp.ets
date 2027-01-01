@@ -71,7 +71,7 @@ class Request {
       },
       onDataReceive: (data: ArrayBuffer) => {
         if (!this.terminal && !this.redirectTo && data.byteLength > 0) {
-          this.module.httpEvent(this.token, HttpEvent.Body, data);
+          return this.module.httpEvent(this.token, HttpEvent.Body, data) as Promise<void> | void;
         }
       }
     };
@@ -86,7 +86,12 @@ class Request {
       const request = new rcp.Request(this.address, method, requestHeaders(fields), content);
       request.configuration = {
         proxy: route,
-        transfer: { autoRedirect: false },
+        transfer: {
+          autoRedirect: false,
+          // The Runtime owns the deadline across redirects. Bound RCP read-ahead while a body promise is pending.
+          timeout: { connectMs: 0, transferMs: 0 },
+          pausePolicy: { receiving: { kind: 'cacheSize', size: 64 * 1024 } }
+        },
         tracing: { httpEventsHandler: events }
       };
       const response = await this.session.fetch(request);
