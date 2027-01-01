@@ -8,7 +8,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <optional>
 #include <poll.h>
 #include <string>
@@ -153,13 +152,12 @@ TEST_CASE("MacPosixSingleInstanceHostAcquiresForwardsRejectsMalformedAndPromotes
   REQUIRE(primary.AcquireOrForward(paths, {}) == detail::PosixSingleInstanceAcquireResult::Primary);
   REQUIRE(primary.ServerFd() >= 0);
 
-  const auto drain_one = [&](std::vector<std::vector<std::string>>& out) {
+  const auto drain_one = [&](std::vector<detail::SingleInstanceMessage>& out) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
     while (out.empty() && std::chrono::steady_clock::now() < deadline) {
       pollfd pfd{.fd = primary.ServerFd(), .events = POLLIN, .revents = 0};
       if (poll(&pfd, 1, 50) > 0) {
-        std::vector<std::vector<std::string>> batches = primary.DrainPendingConnections();
-        out.insert(out.end(), std::make_move_iterator(batches.begin()), std::make_move_iterator(batches.end()));
+        out = primary.DrainPendingConnections();
       }
     }
   };
@@ -167,14 +165,15 @@ TEST_CASE("MacPosixSingleInstanceHostAcquiresForwardsRejectsMalformedAndPromotes
   detail::PosixSingleInstanceAcquireResult empty_result = detail::PosixSingleInstanceAcquireResult::Failed;
   std::thread empty_sender([&] {
     detail::PosixSingleInstanceHost secondary;
-    empty_result = secondary.AcquireOrForward(paths, {}, std::chrono::milliseconds(1500));
+    empty_result = secondary.AcquireOrForward(paths, {});
   });
-  std::vector<std::vector<std::string>> empty_received;
+  std::vector<detail::SingleInstanceMessage> empty_received;
   drain_one(empty_received);
   empty_sender.join();
   REQUIRE(empty_result == detail::PosixSingleInstanceAcquireResult::Forwarded);
   REQUIRE(empty_received.size() == 1);
-  REQUIRE(empty_received[0].empty());
+  REQUIRE(empty_received[0].arguments.empty());
+  REQUIRE(empty_received[0].activation_token.empty());
 
   std::byte malformed_ack{1};
   std::thread malformed_client([&] {
@@ -207,19 +206,20 @@ TEST_CASE("MacPosixSingleInstanceHostAcquiresForwardsRejectsMalformedAndPromotes
   detail::PosixSingleInstanceAcquireResult secondary_result = detail::PosixSingleInstanceAcquireResult::Failed;
   std::thread secondary_thread([&] {
     detail::PosixSingleInstanceHost secondary;
-    secondary_result = secondary.AcquireOrForward(paths, forwarded_args, std::chrono::milliseconds(1500));
+    secondary_result = secondary.AcquireOrForward(paths, forwarded_args);
   });
-  std::vector<std::vector<std::string>> received;
+  std::vector<detail::SingleInstanceMessage> received;
   drain_one(received);
   secondary_thread.join();
   REQUIRE(secondary_result == detail::PosixSingleInstanceAcquireResult::Forwarded);
   REQUIRE(received.size() == 1);
-  REQUIRE(received[0] == forwarded_args);
+  REQUIRE(received[0].arguments == forwarded_args);
+  REQUIRE(received[0].activation_token.empty());
 
   detail::PosixSingleInstanceAcquireResult promoted_result = detail::PosixSingleInstanceAcquireResult::Failed;
   detail::PosixSingleInstanceHost promoted;
   std::thread promoter([&] {
-    promoted_result = promoted.AcquireOrForward(paths, {}, std::chrono::milliseconds(1500));
+    promoted_result = promoted.AcquireOrForward(paths, {});
   });
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
   primary.Release();

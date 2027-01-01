@@ -444,6 +444,14 @@ private:
   std::shared_ptr<AppResources> resources_;
 };
 
+/// A single-use foreground grant with a deadline in the issuing Runtime's clock domain.
+struct WindowActivationToken {
+  std::string value;
+  std::chrono::steady_clock::time_point expires_at{};
+
+  std::optional<std::string> Take(std::chrono::steady_clock::time_point now);
+};
+
 class ApplicationService final : public std::enable_shared_from_this<ApplicationService> {
 public:
   ApplicationService(Runtime& runtime, std::optional<ApplicationActivation> startup_activation, ApplicationLifecycleState initial_lifecycle,
@@ -513,7 +521,10 @@ public:
   Task<WindowHandle> OpenWindowAsync(ViewFactory content, WindowOptions options) const;
 #endif
 
-  void Enqueue(ApplicationActivation activation);
+  void Enqueue(ApplicationActivation activation, WindowActivationToken token);
+
+  /// A delivery without a token, including one already consumed, must not borrow another event's grant.
+  std::optional<std::string> TakeActivationToken(WindowActivationToken& fallback);
 
   void UpdateLifecycleState(ApplicationLifecycleState lifecycle_state);
 
@@ -522,6 +533,18 @@ public:
   void Disconnect() noexcept;
 
 private:
+  struct ActivationDelivery {
+    ApplicationActivation activation;
+    WindowActivationToken token;
+  };
+
+  /// One distinct lifecycle transition and the observers connected when it occurred.
+  /// Captured recipient identities prevent newly mounted observers from receiving transitions queued before them.
+  struct LifecycleDelivery {
+    ApplicationLifecycleState state;
+    std::vector<std::uint64_t> recipients;
+  };
+
   void DisconnectActivationHandler(std::uint64_t connection) noexcept;
 
   void DisconnectLifecycleHandler(std::uint64_t connection) noexcept;
@@ -537,13 +560,10 @@ private:
   std::shared_ptr<GlobalShortcutService> global_shortcuts_;
   std::shared_ptr<huxerui::Clipboard> clipboard_;
   std::optional<AppDirectories> directories_;
-  std::deque<ApplicationActivation> pending_activations_;
-  /// One distinct lifecycle transition and the observers connected when it occurred.
-  /// Captured recipient identities prevent newly mounted observers from receiving transitions queued before them.
-  struct LifecycleDelivery {
-    ApplicationLifecycleState state;
-    std::vector<std::uint64_t> recipients;
-  };
+  std::deque<ActivationDelivery> pending_activations_;
+  /// std::nullopt means no handler is running and permits fallback. During delivery, even an absent or
+  /// already consumed grant keeps the slot engaged so the handler cannot use another event's token.
+  std::optional<WindowActivationToken> current_activation_token_;
   std::deque<LifecycleDelivery> pending_lifecycle_states_;
   std::function<void(ApplicationActivation)> activation_handler_;
   std::map<std::uint64_t, std::function<void(ApplicationLifecycleState)>> lifecycle_handlers_;

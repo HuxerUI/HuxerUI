@@ -785,6 +785,13 @@ void ExternalOpenController::Disconnect() noexcept {
   impl_->Disconnect();
 }
 
+std::optional<std::string> WindowActivationToken::Take(std::chrono::steady_clock::time_point now) {
+  if (value.empty()) return std::nullopt;
+  std::string token = std::exchange(value, {});
+  if (now >= expires_at) return std::nullopt;
+  return token;
+}
+
 ApplicationService::ApplicationService(Runtime& runtime, std::optional<ApplicationActivation> startup_activation, ApplicationLifecycleState initial_lifecycle,
                                        std::shared_ptr<PermissionController> permissions,
                                        std::shared_ptr<ExternalOpenController> external_open,
@@ -984,13 +991,18 @@ void ApplicationService::Quit() const {
   }
 }
 
-void ApplicationService::Enqueue(ApplicationActivation activation) {
+void ApplicationService::Enqueue(ApplicationActivation activation, WindowActivationToken token) {
   ValidateApplicationActivation(activation);
   if (runtime_ == nullptr) {
     return;
   }
-  pending_activations_.push_back(std::move(activation));
+  pending_activations_.push_back({std::move(activation), std::move(token)});
   runtime_->RequestEventDispatch();
+}
+
+std::optional<std::string> ApplicationService::TakeActivationToken(WindowActivationToken& fallback) {
+  if (!runtime_) return std::nullopt;
+  return (current_activation_token_ ? *current_activation_token_ : fallback).Take(runtime_->TimerNow());
 }
 
 void ApplicationService::UpdateLifecycleState(ApplicationLifecycleState lifecycle_state) {
@@ -1020,10 +1032,16 @@ void ApplicationService::DispatchPending() {
   if (activation_handler_) {
     for (std::size_t index = 0; index < activation_count && !pending_activations_.empty() && activation_handler_; ++index) {
       if (!application->accepts_tasks) return;
-      ApplicationActivation activation = std::move(pending_activations_.front());
+      ActivationDelivery delivery = std::move(pending_activations_.front());
       pending_activations_.pop_front();
       auto handler = activation_handler_;
-      handler(std::move(activation));
+      // Restore the previous slot on return or exception so an unused grant cannot escape this handler.
+      struct RestoreToken {
+        std::optional<WindowActivationToken>& slot;
+        std::optional<WindowActivationToken> previous;
+        ~RestoreToken() { slot = std::move(previous); }
+      } restore{current_activation_token_, std::exchange(current_activation_token_, std::move(delivery.token))};
+      handler(std::move(delivery.activation));
     }
   }
   for (std::size_t index = 0; index < lifecycle_count && !pending_lifecycle_states_.empty(); ++index) {

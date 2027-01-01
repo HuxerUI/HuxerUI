@@ -197,6 +197,7 @@ class TaskScopeImpl;
 class TextInteraction;
 struct ApplicationRuntimeState;
 struct InternalAccess;
+struct WindowActivationToken;
 } // namespace detail
 
 /// Installs services, platform factories, and application-lifetime handlers during AppOptions::application_hooks.
@@ -624,6 +625,13 @@ protected:
   /// handles.
   /// Must run on the application thread once state exists; this teardown does not invoke OnRuntimeStopped.
   void Retire() noexcept;
+
+  /// Queues a platform activation for delivery on the application thread.
+  /// @param activation Normalized payload delivered to the application's activation handler.
+  /// @param token Foreground grant usable once before expiry and only during this handler invocation.
+  /// Pass an empty token when the platform supplies no grant.
+  /// Call on the application thread after initialization. Activations are ignored once shutdown begins.
+  void EnqueueApplicationActivation(ApplicationActivation activation, detail::WindowActivationToken token);
 
   /// Reports whether this host can create additional native top-level windows on the application thread.
   virtual bool SupportsMultipleWindows() const noexcept;

@@ -3,6 +3,9 @@
 #include <glib-unix.h>
 #include <gtk/gtk.h>
 #include <pango/pangocairo.h>
+#if defined(GDK_WINDOWING_WAYLAND) && __has_include(<wayland-client.h>)
+#include <gdk/wayland/gdkwayland.h>
+#endif
 #ifdef GDK_WINDOWING_X11
 #include <gdk/x11/gdkx.h>
 #ifdef None
@@ -450,6 +453,16 @@ GdkSurfaceEdge GdkResizeEdge(LinuxResizeEdge edge) noexcept {
     return GDK_SURFACE_EDGE_WEST;
   }
   return GDK_SURFACE_EDGE_NORTH;
+}
+
+bool SupportsWaylandActivation(GdkDisplay* display) {
+#ifdef GDK_TYPE_WAYLAND_DISPLAY
+  return display && GDK_IS_WAYLAND_DISPLAY(display) &&
+         gdk_wayland_display_query_registry(display, "xdg_activation_v1");
+#else
+  HUXERUI_UNUSED(display);
+  return false;
+#endif
 }
 
 std::shared_ptr<LinuxUiThreadDispatcher> InitializeGtk() {
@@ -1022,18 +1035,8 @@ public:
     gtk_widget_add_css_class(widget, "huxerui-transparent-window");
   }
 
-  /// Consumes the pending host-issued activation token if it has not expired.
   std::optional<std::string> TakeActivationToken() {
-    if (!pending_activation_token_.has_value()) {
-      return std::nullopt;
-    }
-    std::string token = std::move(*pending_activation_token_);
-    pending_activation_token_.reset();
-    constexpr auto max_age = std::chrono::seconds(5);
-    if (std::chrono::steady_clock::now() - pending_activation_token_time_ > max_age) {
-      return std::nullopt;
-    }
-    return token;
+    return UseService<ApplicationService>()->TakeActivationToken(tray_activation_token_);
   }
 
   void ReportFailure(std::exception_ptr failure) {
@@ -1119,7 +1122,7 @@ public:
   std::shared_ptr<SystemTrayTransport> CreateSystemTrayTransport() override {
     return std::make_shared<LinuxSystemTrayTransport>(
         std::nullopt,
-        [this](std::string token) { StoreActivationToken(std::move(token)); }
+        [this](std::string token) { StoreTrayActivationToken(std::move(token)); }
     );
   }
 
@@ -1296,6 +1299,8 @@ public:
   }
 
 private:
+  static constexpr auto activation_token_lifetime = std::chrono::seconds(5);
+
   /// Rebuilds lifecycle observation when the GTK toplevel model changes.
   /// @param data Original LinuxRuntime supplied when registering the GTK signal.
   static void WindowsChanged(GListModel*, guint, guint, guint, gpointer data) {
@@ -1363,14 +1368,9 @@ private:
     single_instance_ = nullptr;
   }
 
-  /// Stores a single-use host-issued activation token (such as Wayland xdg_activation_v1) for the next window
-  /// activation on the GTK application thread.
-  void StoreActivationToken(std::string token) {
-    if (stopped_ || token.empty()) {
-      return;
-    }
-    pending_activation_token_ = std::move(token);
-    pending_activation_token_time_ = std::chrono::steady_clock::now();
+  void StoreTrayActivationToken(std::string token) {
+    if (stopped_ || token.empty()) return;
+    tray_activation_token_ = {std::move(token), TimerNow() + activation_token_lifetime};
   }
 
   /// Stops toplevel and native surface observation before Runtime retirement releases native services.
@@ -1385,7 +1385,7 @@ private:
 
   void OnRuntimeStopped() override {
     StopObservingLifecycle();
-    pending_activation_token_.reset();
+    tray_activation_token_ = {};
     stopped_ = true;
   }
   std::shared_ptr<LinuxUiThreadDispatcher> dispatcher_;
@@ -1396,8 +1396,7 @@ private:
   std::vector<GObject*> observed_windows_;
   PosixSingleInstanceHost* single_instance_ = nullptr;
   guint single_instance_source_ = 0;
-  std::optional<std::string> pending_activation_token_;
-  std::chrono::steady_clock::time_point pending_activation_token_time_{};
+  WindowActivationToken tray_activation_token_;
   bool stopped_ = false;
   bool clipboard_read_active_ = false;
   std::exception_ptr failure_;
@@ -1573,6 +1572,15 @@ public:
         gtk_window_unminimize(window_);
       }
       if (const auto token = static_cast<LinuxRuntime&>(ApplicationRuntime()).TakeActivationToken()) {
+        // On a mapped Wayland toplevel, setting GTK's startup ID and then presenting can submit the token twice.
+        if (SupportsWaylandActivation(gtk_widget_get_display(GTK_WIDGET(window_)))) {
+          gtk_widget_set_visible(GTK_WIDGET(window_), TRUE);
+          GdkSurface* surface = gtk_native_get_surface(GTK_NATIVE(window_));
+          if (GDK_IS_TOPLEVEL(surface) && gtk_widget_get_mapped(GTK_WIDGET(window_))) {
+            gdk_toplevel_set_startup_id(GDK_TOPLEVEL(surface), token->c_str());
+            break;
+          }
+        }
         gtk_window_set_startup_id(window_, token->c_str());
       }
       gtk_window_present(window_);
@@ -3086,6 +3094,19 @@ std::vector<std::string> CurrentLinuxStartupArguments() {
   return ParseProcCmdlineArguments(bytes);
 }
 
+std::string LinuxStartupActivationToken() {
+  if (const char* token = std::getenv("XDG_ACTIVATION_TOKEN")) return token;
+
+  // GDK may unset the variable before main(). The secondary has no display and needs the initial environment.
+  constexpr std::string_view prefix = "XDG_ACTIVATION_TOKEN=";
+  std::ifstream input("/proc/self/environ", std::ios::binary);
+  std::string entry;
+  while (std::getline(input, entry, '\0')) {
+    if (entry.starts_with(prefix)) return entry.substr(prefix.size());
+  }
+  return {};
+}
+
 ApplicationActivation ParseLinuxApplicationActivation(std::span<const std::string> arguments) {
   if (arguments.empty()) return LaunchActivation{};
   if (arguments.size() == 1) {
@@ -3132,8 +3153,12 @@ gboolean LinuxRuntime::SingleInstanceReady(gint, GIOCondition, gpointer data) {
     return G_SOURCE_REMOVE;
   }
   try {
-    for (const std::vector<std::string>& batch : self.single_instance_->DrainPendingConnections()) {
-      self.Runtime::HandleApplicationActivation(ParseLinuxApplicationActivation(batch));
+    for (auto& message : self.single_instance_->DrainPendingConnections()) {
+      WindowActivationToken token;
+      if (!message.activation_token.empty() && SupportsWaylandActivation(gdk_display_get_default())) {
+        token = {std::move(message.activation_token), self.TimerNow() + activation_token_lifetime};
+      }
+      self.EnqueueApplicationActivation(ParseLinuxApplicationActivation(message.arguments), std::move(token));
     }
   } catch (...) {
     self.ReportFailure(std::current_exception());
@@ -3158,7 +3183,8 @@ int RunPlatformApplication(const Application& application) {
         runtime_dir != nullptr ? std::string_view(runtime_dir) : std::string_view{},
         static_cast<std::uint32_t>(geteuid()), FormatSingleInstanceHash(HashSingleInstanceIdentity(identity)));
     single_instance = std::make_unique<PosixSingleInstanceHost>();
-    if (single_instance->AcquireOrForward(paths, arguments) != PosixSingleInstanceAcquireResult::Primary) {
+    if (single_instance->AcquireOrForward(paths, arguments, LinuxStartupActivationToken()) !=
+        PosixSingleInstanceAcquireResult::Primary) {
       return 0;
     }
   }

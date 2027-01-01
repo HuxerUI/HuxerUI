@@ -623,9 +623,13 @@ void Runtime::RequestEventDispatch() {
 }
 
 void Runtime::HandleApplicationActivation(ApplicationActivation activation) {
+  EnqueueApplicationActivation(std::move(activation), {});
+}
+
+void Runtime::EnqueueApplicationActivation(ApplicationActivation activation, detail::WindowActivationToken token) {
   state_->RequireThread();
   if (state_->phase == ApplicationRuntimeState::Phase::Running) {
-    state_->application_service->Enqueue(std::move(activation));
+    state_->application_service->Enqueue(std::move(activation), std::move(token));
   }
 }
 

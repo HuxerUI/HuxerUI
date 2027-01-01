@@ -1,5 +1,6 @@
 #include "runtime_test_support.h"
 
+#include <chrono>
 #include <deque>
 #include <filesystem>
 #include <future>
@@ -7,6 +8,7 @@
 #include <thread>
 #include <utility>
 
+#include "application/application_internal.h"
 #include "application/platform_registry_internal.h"
 #include "application/single_instance_internal.h"
 #include "macros_internal.h"
@@ -450,6 +452,39 @@ TEST_CASE("Application directory queries report an unsupported host without bloc
   REQUIRE(handle->CurrentDirectory() == current_directory);
 }
 
+TEST_CASE("Application activation grants are single-use and scoped to one handler") {
+  struct ActivationPlatform : TestPlatform {
+    using Runtime::EnqueueApplicationActivation;
+  } platform;
+  const auto deadline = platform.TimerNow() + std::chrono::seconds(5);
+  detail::WindowActivationToken tray{"tray", deadline};
+  std::vector<std::optional<std::string>> tokens;
+  const auto take = [&] { return UseService<detail::ApplicationService>()->TakeActivationToken(tray); };
+  Application application(EmptyApplication, {
+      .application_hooks = {
+          [&](ApplicationContext& context) {
+            context.OnActivation([&](ApplicationActivation activation) {
+              if (std::holds_alternative<UrlActivation>(activation)) throw std::runtime_error("activation failed");
+              tokens.push_back(take());
+              REQUIRE_FALSE(take());
+            });
+          },
+      },
+  });
+  RuntimeLifetime runtime(application, platform);
+  platform.EnqueueApplicationActivation(LaunchActivation{}, {"first", deadline});
+  runtime.HandleApplicationActivation(LaunchActivation{});
+  platform.EnqueueApplicationActivation(LaunchActivation{}, {"last", deadline});
+  platform.EnqueueApplicationActivation(LaunchActivation{}, {"expired", platform.TimerNow()});
+  platform.RunPlatformModuleTasks();
+  REQUIRE(tokens == std::vector<std::optional<std::string>>{"first", std::nullopt, "last", std::nullopt});
+
+  platform.EnqueueApplicationActivation(UrlActivation{Uri("test:fail")}, {"unused", deadline});
+  REQUIRE_THROWS_AS(platform.RunPlatformModuleTasks(), std::runtime_error);
+  REQUIRE(take() == "tray");
+  REQUIRE_FALSE(take());
+}
+
 TEST_CASE("Application preserves notification startup and subsequent activation payloads without a UI") {
   TestPlatform platform;
   std::vector<ApplicationActivation> activations;
@@ -862,31 +897,33 @@ TEST_CASE("Single-instance identity hashing, cmdline parsing, and argument frami
   REQUIRE(detail::ParseProcCmdlineArguments(only_argv0).empty());
   REQUIRE(detail::ParseProcCmdlineArguments({}).empty());
 
-  const std::optional<std::vector<std::byte>> empty_encoded = detail::EncodeSingleInstanceArguments({});
+  const auto empty_encoded = detail::EncodeSingleInstanceMessage({});
   REQUIRE(empty_encoded.has_value());
-  REQUIRE(empty_encoded->size() == 4);
-  const std::optional<std::vector<std::string>> empty_decoded = detail::DecodeSingleInstanceArguments(*empty_encoded);
+  REQUIRE(empty_encoded->size() == 8);
+  const auto empty_decoded = detail::DecodeSingleInstanceMessage(*empty_encoded);
   REQUIRE(empty_decoded.has_value());
-  REQUIRE(empty_decoded->empty());
+  REQUIRE(empty_decoded->arguments.empty());
+  REQUIRE(empty_decoded->activation_token.empty());
 
   const std::vector<std::string> inputs{"huxerui://open/测试", "/tmp/文档.txt"};
-  const std::optional<std::vector<std::byte>> encoded = detail::EncodeSingleInstanceArguments(inputs);
+  const auto encoded = detail::EncodeSingleInstanceMessage(inputs, "launch-token");
   REQUIRE(encoded.has_value());
-  const std::optional<std::vector<std::string>> decoded = detail::DecodeSingleInstanceArguments(*encoded);
+  const auto decoded = detail::DecodeSingleInstanceMessage(*encoded);
   REQUIRE(decoded.has_value());
-  REQUIRE(*decoded == inputs);
+  REQUIRE(decoded->arguments == inputs);
+  REQUIRE(decoded->activation_token == "launch-token");
 
   std::vector<std::byte> truncated = *encoded;
   truncated.pop_back();
-  REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(truncated).has_value());
+  REQUIRE_FALSE(detail::DecodeSingleInstanceMessage(truncated).has_value());
 
   std::vector<std::byte> with_trailing = *encoded;
   with_trailing.push_back(std::byte{0});
-  REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(with_trailing).has_value());
+  REQUIRE_FALSE(detail::DecodeSingleInstanceMessage(with_trailing).has_value());
 
-  REQUIRE_FALSE(detail::DecodeSingleInstanceArguments({}).has_value());
+  REQUIRE_FALSE(detail::DecodeSingleInstanceMessage({}).has_value());
   const std::byte short_header[3]{std::byte{0}, std::byte{0}, std::byte{0}};
-  REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(short_header).has_value());
+  REQUIRE_FALSE(detail::DecodeSingleInstanceMessage(short_header).has_value());
 
   const auto append_u32 = [](std::vector<std::byte>& out, std::uint32_t value) {
     out.push_back(static_cast<std::byte>(value & 0xFFU));
@@ -897,14 +934,14 @@ TEST_CASE("Single-instance identity hashing, cmdline parsing, and argument frami
   {
     std::vector<std::byte> wire_too_many;
     append_u32(wire_too_many, detail::single_instance_max_arguments + 1);
-    REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(wire_too_many).has_value());
+    REQUIRE_FALSE(detail::DecodeSingleInstanceMessage(wire_too_many).has_value());
   }
   {
     std::vector<std::byte> wire_oob_length;
     append_u32(wire_oob_length, 1);
     append_u32(wire_oob_length, 100);
     wire_oob_length.push_back(std::byte{'a'});
-    REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(wire_oob_length).has_value());
+    REQUIRE_FALSE(detail::DecodeSingleInstanceMessage(wire_oob_length).has_value());
   }
   {
     std::vector<std::byte> wire_invalid_utf8;
@@ -912,7 +949,8 @@ TEST_CASE("Single-instance identity hashing, cmdline parsing, and argument frami
     append_u32(wire_invalid_utf8, 2);
     wire_invalid_utf8.push_back(std::byte{0xFF});
     wire_invalid_utf8.push_back(std::byte{0xFE});
-    REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(wire_invalid_utf8).has_value());
+    append_u32(wire_invalid_utf8, 0);
+    REQUIRE_FALSE(detail::DecodeSingleInstanceMessage(wire_invalid_utf8).has_value());
   }
   {
     std::vector<std::byte> wire_embedded_nul;
@@ -921,17 +959,43 @@ TEST_CASE("Single-instance identity hashing, cmdline parsing, and argument frami
     wire_embedded_nul.push_back(std::byte{'a'});
     wire_embedded_nul.push_back(std::byte{0});
     wire_embedded_nul.push_back(std::byte{'b'});
-    REQUIRE_FALSE(detail::DecodeSingleInstanceArguments(wire_embedded_nul).has_value());
+    append_u32(wire_embedded_nul, 0);
+    REQUIRE_FALSE(detail::DecodeSingleInstanceMessage(wire_embedded_nul).has_value());
   }
 
+  auto malformed_token = *encoded;
+  malformed_token.back() = std::byte{0};
+  REQUIRE_FALSE(detail::DecodeSingleInstanceMessage(malformed_token));
+
   const std::vector<std::string> embedded_nul{std::string("bad\0arg", 7)};
-  REQUIRE_FALSE(detail::EncodeSingleInstanceArguments(embedded_nul).has_value());
+  REQUIRE_FALSE(detail::EncodeSingleInstanceMessage(embedded_nul).has_value());
   const std::vector<std::string> invalid_utf8{std::string("\xFF\xFE")};
-  REQUIRE_FALSE(detail::EncodeSingleInstanceArguments(invalid_utf8).has_value());
+  REQUIRE_FALSE(detail::EncodeSingleInstanceMessage(invalid_utf8).has_value());
   const std::vector<std::string> too_many(detail::single_instance_max_arguments + 1, "a");
-  REQUIRE_FALSE(detail::EncodeSingleInstanceArguments(too_many).has_value());
+  REQUIRE_FALSE(detail::EncodeSingleInstanceMessage(too_many).has_value());
   const std::vector<std::string> too_large{std::string(detail::single_instance_max_payload_bytes, 'x')};
-  REQUIRE_FALSE(detail::EncodeSingleInstanceArguments(too_large).has_value());
+  REQUIRE_FALSE(detail::EncodeSingleInstanceMessage(too_large).has_value());
+}
+
+TEST_CASE("Single-instance forwarding preserves valid arguments when a foreground token is unusable") {
+  const std::vector<std::string> inputs{"test:open"};
+  const std::string oversized(detail::single_instance_max_token_bytes + 1, 'x');
+  for (const auto& token : {std::string("a\0b", 3), std::string("\xFF"), oversized}) {
+    const auto encoded = detail::EncodeSingleInstanceMessage(inputs, token);
+    REQUIRE(encoded);
+    const auto decoded = detail::DecodeSingleInstanceMessage(*encoded);
+    REQUIRE(decoded);
+    REQUIRE(decoded->arguments == inputs);
+    REQUIRE(decoded->activation_token.empty());
+  }
+  const std::vector<std::string> full{std::string(detail::single_instance_max_payload_bytes - 12, 'x')};
+  const auto encoded = detail::EncodeSingleInstanceMessage(full, "no-space");
+  REQUIRE(encoded);
+  REQUIRE(encoded->size() == detail::single_instance_max_payload_bytes);
+  const auto decoded = detail::DecodeSingleInstanceMessage(*encoded);
+  REQUIRE(decoded);
+  REQUIRE(decoded->arguments == full);
+  REQUIRE(decoded->activation_token.empty());
 }
 
 TEST_CASE("Application activation delivers subsequent LaunchActivation events without a window") {

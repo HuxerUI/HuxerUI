@@ -168,6 +168,8 @@ const Application application{
 
 `UseApplication()` exposes lifecycle state, cold-start and runtime activations (`LaunchActivation`, `UrlActivation::url` as a validated `Uri` from `<huxerui/data.h>`, `FileActivation` carrying `FileReference` capabilities, and `NotificationActivation` carrying stable notification IDs and optional data), permissions, local notifications, desktop system tray, and `Quit()`. Set `AppOptions::single_instance = true` for desktop apps that should keep one running process per user session and forward secondary launches to `ApplicationContext::OnActivation()` (call `WindowHandle::Activate()` there to focus or restore your window; Android, iOS, and Web ignore the flag).
 
+On Wayland, call `WindowHandle::Activate()` directly in `OnActivation()` to use the launcher's single-use activation token when available. The compositor decides whether to grant focus.
+
 ### Permissions and local notifications
 
 Permission and notification APIs live in `<huxerui/system.h>`. Query or request OS permissions (location, notifications, contacts, calendar, media library, Bluetooth, camera, microphone) from a task and update `State` directly:

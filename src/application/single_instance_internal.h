@@ -13,6 +13,13 @@ namespace huxerui::detail {
 
 inline constexpr std::size_t single_instance_max_payload_bytes = 64 * 1024;
 inline constexpr std::uint32_t single_instance_max_arguments = 1024;
+inline constexpr std::size_t single_instance_max_token_bytes = 4096;
+
+/// A forwarded launch keeps its activation token separate from the arguments. An empty token means no grant.
+struct SingleInstanceMessage {
+  std::vector<std::string> arguments;
+  std::string activation_token;
+};
 
 std::uint64_t HashSingleInstanceIdentity(std::string_view identity) noexcept;
 
@@ -23,9 +30,10 @@ std::string ResolvePosixSingleInstanceIdentity(std::string_view app_image_env, s
 
 std::vector<std::string> ParseProcCmdlineArguments(std::span<const char> cmdline);
 
-std::optional<std::vector<std::byte>> EncodeSingleInstanceArguments(std::span<const std::string> arguments);
+std::optional<std::vector<std::byte>> EncodeSingleInstanceMessage(std::span<const std::string> arguments,
+                                                                std::string_view activation_token = {});
 
-std::optional<std::vector<std::string>> DecodeSingleInstanceArguments(std::span<const std::byte> payload);
+std::optional<SingleInstanceMessage> DecodeSingleInstanceMessage(std::span<const std::byte> payload);
 
 enum class PosixSingleInstanceAcquireResult {
   Primary,
@@ -47,11 +55,11 @@ public:
 
   PosixSingleInstanceAcquireResult AcquireOrForward(
       const PosixSingleInstancePaths& paths, std::span<const std::string> arguments,
-      std::chrono::milliseconds timeout = std::chrono::milliseconds(2000));
+      std::string_view activation_token = {}, std::chrono::milliseconds timeout = std::chrono::milliseconds(2000));
 
   int ServerFd() const noexcept { return server_fd_; }
 
-  std::vector<std::vector<std::string>> DrainPendingConnections();
+  std::vector<SingleInstanceMessage> DrainPendingConnections();
 
   void Release() noexcept;
 
