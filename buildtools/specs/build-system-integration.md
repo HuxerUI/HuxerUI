@@ -81,6 +81,7 @@ Platform shells are checked-in parts of the standard project model, owning platf
 | Platform | Shell | Application core produced by the integration |
 | --- | --- | --- |
 | Android | Gradle app project (app ID, SDK levels, ABIs, manifest, Java/Kotlin sources, dependencies, signing, APK). | `lib<application-target>.so` per requested ABI with HuxerUI linked in, final resource package, and one application-integration record per ABI naming the library. |
+| HarmonyOS | Hvigor project (bundle identity, API level, ABIs, ArkTS entry ability, HAR dependencies, signing, HAP). | `lib<application-target>.so` per requested ABI with HuxerUI linked statically and the Node-API entry registered under the target basename, plus the final resource package. |
 | iOS | Xcode app project (process entry, Info.plist, launch screen, asset catalog, capabilities, signing, bundle). | Application-core static archive, linker inputs, and final resource package at a stable destination path. |
 | Windows, macOS, Linux | Source inputs under `platform/<platform-id>` (process entry, manifest/bundle metadata). | Executable or bundle, final resource package at its runtime location, and installation content for distribution packaging. |
 | Web | HTML entry and host-element mount code. | Application ES module and WebAssembly module with the final resource package available to the Runtime. |
@@ -88,6 +89,8 @@ Platform shells are checked-in parts of the standard project model, owning platf
 A platform build-project shell invokes the integration to build the application core and consumes only generated records and the artifacts they name; that invocation is the only integration-specific part of the shell. Shells never hardcode artifact filenames, and integrations never read or duplicate shell metadata.
 
 Packaging Android or iOS without the standard shell is an optional integration capability selected explicitly via `--no-shell`; default `build`, `run`, and `package` always go through the standard shell. Because Gradle's `externalNativeBuild` supports only CMake and ndk-build, Android shells invoke other integrations through a per-variant Gradle task that builds each ABI core, supplies generated native libraries to the variant, and writes the same integration record and resource package location.
+
+The [HarmonyOS shell](../../platform/ohos/README.md) consumes `huxerui.har` from the same framework build as the C++ libraries and includes optional library HARs from the ordered dependency graph. Hvigor assembles one HAP containing the application library under `libs/<abi>/` for each selected ABI (`arm64-v8a`, `x86_64`, or both). Each ABI build stages resources separately. The shell packages one ABI-independent copy under `resources/rawfile/huxerui/`.
 
 ## Targets and dependencies
 
