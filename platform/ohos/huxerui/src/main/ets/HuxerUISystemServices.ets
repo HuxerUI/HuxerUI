@@ -3,7 +3,7 @@ import { preferences } from '@kit.ArkData';
 import { reminderAgentManager } from '@kit.BackgroundTasksKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { notificationManager } from '@kit.NotificationKit';
-import { HuxerUIApplicationModule, HuxerUINotificationActivation, HuxerUISystemServicesHost } from './HuxerUIApplicationModule';
+import { HuxerUIApplicationModule, HuxerUINotificationActivation, SystemServices } from './HuxerUIApplicationModule';
 
 // Match the application library's operation and result codes.
 enum Operation { Check, Request, Settings, Show, Cancel, Schedule }
@@ -39,7 +39,7 @@ export function notificationActivation(want?: Want): HuxerUINotificationActivati
   return undefined;
 }
 
-export class HuxerUISystemServices implements HuxerUISystemServicesHost {
+export class HuxerUISystemServices implements SystemServices {
   readonly canSchedule: boolean;
   private module: HuxerUIApplicationModule;
   private context: common.Context;

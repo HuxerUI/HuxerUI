@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { NodeContent, UIContext as ArkUIContext, window } from '@kit.ArkUI';
 
-export interface HuxerUITextInputHost {
+export interface TextInput {
   connect(token: string, inputType: number, enterKey: number): void;
   disconnect(): void;
   changeSelection(text: string, start: number, end: number): void;
@@ -18,7 +18,7 @@ export interface HuxerUIPickedFile {
   mimeType: string;
 }
 
-export interface HuxerUIFilePickerHost {
+export interface FilePicker {
   readonly canSelectDirectory: boolean;
   readonly canOpenExternal: boolean;
   openFiles(token: string, multiple: boolean, suffixes: string): void;
@@ -27,12 +27,12 @@ export interface HuxerUIFilePickerHost {
   accessFiles(token: string, operation: string, key: string, uris: string[]): void;
 }
 
-export interface HuxerUISystemServicesHost {
+export interface SystemServices {
   readonly canSchedule: boolean;
   perform(token: string, operation: number, args: string[]): void;
 }
 
-export interface HuxerUISystemTaskHost {
+export interface SystemTasks {
   readonly canContinue: boolean;
   readonly canRunOngoing: boolean;
   submit(token: string, identifier: string, ongoing: boolean, title: string, subtitle: string): number;
@@ -42,7 +42,7 @@ export interface HuxerUISystemTaskHost {
   close(): number;
 }
 
-export interface HuxerUIBackgroundTaskHost {
+export interface BackgroundTasks {
   submit(id: number, delay: number, network: boolean, power: boolean): number;
   withdraw(id: number, network: boolean, power: boolean): number;
 }
@@ -58,37 +58,72 @@ export interface HuxerUIActivation {
   files?: HuxerUIPickedFile[];
 }
 
-export interface HuxerUIHttpHost {
+export interface HttpClient {
   start(token: string, address: string, method: string, fields: string[][], body: ArrayBuffer | undefined,
     proxy: string, redirect: string): void;
   abort(token: string): void;
 }
 
-export interface HuxerUIWindowStageHost {
-  command(id: string, command: string, width: number, height: number): void;
+export interface WindowOperations {
+  open(id: string, width: number, height: number): void;
+  close(id: string): void;
+  show(id: string): void;
+  hide(id: string): void;
+  activate(id: string): void;
+  quit(): void;
+  setStatusBarBrightness(light: boolean): void;
+  setPointerCursor(id: string, kind: number): void;
+}
+
+export interface StartOptions {
+  locale: string;
+  scale: number;
+  /** A WorkScheduler process starts without a launch activation. */
+  headless: boolean;
+  activation?: HuxerUIActivation;
+  services: SystemServices;
+  http: HttpClient;
+  files: FilePicker;
+  extensions?: Object;
+  systemTasks?: SystemTasks;
+  backgroundTasks?: BackgroundTasks;
+}
+
+export interface WindowAttachment {
+  owner: window.Window;
+  context: ArkUIContext;
+  scale: number;
+  systemDark: boolean;
+  textInput: TextInput;
+  filePicker: FilePicker;
+}
+
+/** Physical pixels for the window, safe area and keyboard, sampled at the same scale. */
+export interface SystemInsets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+  windowHeight: number;
+  keyboard: window.Rect;
+  scale: number;
 }
 
 export interface HuxerUIApplicationModule {
-  start(context: common.Context, locale: string, scale: number, services: HuxerUISystemServicesHost,
-    http: HuxerUIHttpHost, activation: HuxerUIActivation | undefined, files: HuxerUIFilePickerHost,
-    extensions: Object | undefined, systemTasks: HuxerUISystemTaskHost | undefined,
-    backgroundTasks?: HuxerUIBackgroundTaskHost): void;
+  start(context: common.Context, options: StartOptions): void;
   stop(): void;
   setActive(active: boolean): void;
   setConfiguration(locale: string, scale: number, systemDark: boolean): void;
-  setWindowStage(mainId: string, host: HuxerUIWindowStageHost | undefined): void;
+  setWindowStage(mainId: string, operations: WindowOperations | undefined): void;
   completeOpenWindow(id: string, error: string | undefined): void;
-  /** Returns whether the keyboard overlays the full viewport of this window. */
-  attach(id: string, content: NodeContent, context: ArkUIContext, scale: number, textInput: HuxerUITextInputHost,
-    filePicker: HuxerUIFilePickerHost, systemDark: boolean, setStatusBarBrightness: (light: boolean) => void,
-    owner: window.Window): boolean;
+  /** Returns whether the keyboard overlays the window, or undefined if the attachment is no longer requested. */
+  attach(id: string, content: NodeContent, attachment: WindowAttachment): boolean | undefined;
   detach(id: string): void;
   setWindowPresentation(id: string, visible: boolean, focused: boolean): void;
-  setSystemInsets(id: string, top: number, right: number, bottom: number, left: number, windowHeight: number,
-    keyboardLeft: number, keyboardTop: number, keyboardWidth: number, keyboardHeight: number, scale: number): void;
+  setSystemInsets(id: string, insets: SystemInsets): void;
   handleBack(id: string): boolean;
-  scroll(x: number, y: number, deltaX: number, deltaY: number, touchpad: boolean, action: number,
-    shift: boolean, control: boolean, alt: boolean, id: string): boolean;
+  scroll(id: string, x: number, y: number, deltaX: number, deltaY: number, touchpad: boolean, action: number,
+    shift: boolean, control: boolean, alt: boolean): boolean;
   editText(id: string, token: string, command: number, first: number, second: number, text: string): void;
   readTextContext(id: string, token: string, query: number, length: number): string | number | undefined;
   completeOpenFiles(id: string, token: string, files: HuxerUIPickedFile[]): void;

@@ -63,10 +63,11 @@ namespace {
 
 constexpr unsigned int log_domain = 0xCAFE;
 constexpr const char* log_tag = "HuxerUI";
-constexpr std::array input_events{NODE_TOUCH_EVENT, NODE_ON_MOUSE, NODE_ON_HOVER, NODE_ON_AXIS,
-                                 NODE_ON_KEY_EVENT, NODE_ON_BLUR};
+constexpr std::array input_events{NODE_TOUCH_EVENT, NODE_ON_MOUSE, NODE_ON_HOVER_EVENT, NODE_ON_HOVER_MOVE,
+                                 NODE_ON_AXIS, NODE_ON_KEY_EVENT, NODE_ON_BLUR};
 constexpr std::array drop_events{NODE_ON_DRAG_ENTER, NODE_ON_DRAG_MOVE, NODE_ON_DRAG_LEAVE, NODE_ON_DROP};
 constexpr std::int64_t mouse_pointer_id = std::numeric_limits<std::int64_t>::min();
+constexpr std::int64_t pen_hover_id = mouse_pointer_id + 1;
 
 Key TranslateKey(int code) {
   if (code >= ARKUI_KEYCODE_A && code <= ARKUI_KEYCODE_Z) {
@@ -230,18 +231,31 @@ class OhosUiWindow;
 
 class OhosRuntime final : public Runtime {
 public:
-  OhosRuntime(napi_env env, UiThreadDispatcher dispatch, AppDirectories directories, napi_value manager,
-              ResourceConfiguration configuration, napi_value system_services, napi_value http_host,
-              std::optional<ApplicationActivation> activation, napi_value file_host, napi_value context,
-              napi_value extensions, napi_value system_tasks, std::shared_ptr<OhosBackgroundTasks> background_tasks)
-      : Runtime(dispatch), env_(env), directories_(std::move(directories)),
-        resources_(env, manager, std::move(configuration)),
-        arkts_host_(env, context, file_host, extensions),
-        file_access_(std::make_shared<OhosFileAccess>(env, file_host)), clipboard_(file_access_),
-        system_services_(std::make_shared<OhosSystemServices>(env, system_services)),
-        system_tasks_(std::make_shared<OhosSystemTaskTransport>(env, system_tasks, std::move(background_tasks))),
-        http_(std::make_shared<OhosHttpTransport>(env, http_host, std::move(dispatch))) {
-    InitializeApplication(CurrentApplication(), std::move(activation));
+  // Node-API values are borrowed during construction. Each service retains only its own ArkTS objects.
+  struct Initialization {
+    AppDirectories directories;
+    ResourceConfiguration configuration;
+    std::optional<ApplicationActivation> activation;
+    napi_value context;
+    napi_value resource_manager;
+    napi_value services;
+    napi_value http;
+    napi_value files;
+    napi_value extensions;
+    napi_value system_tasks;
+    std::shared_ptr<OhosBackgroundTasks> background_tasks;
+  };
+
+  OhosRuntime(napi_env env, UiThreadDispatcher dispatch, Initialization init)
+      : Runtime(dispatch), env_(env), directories_(std::move(init.directories)),
+        resources_(env, init.resource_manager, std::move(init.configuration)),
+        arkts_host_(env, init.context, init.files, init.extensions),
+        file_access_(std::make_shared<OhosFileAccess>(env, init.files)), clipboard_(file_access_),
+        system_services_(std::make_shared<OhosSystemServices>(env, init.services)),
+        system_tasks_(std::make_shared<OhosSystemTaskTransport>(
+            env, init.system_tasks, std::move(init.background_tasks))),
+        http_(std::make_shared<OhosHttpTransport>(env, init.http, std::move(dispatch))) {
+    InitializeApplication(CurrentApplication(), std::move(init.activation));
   }
 
   ~OhosRuntime() override;
@@ -276,7 +290,7 @@ public:
   std::optional<std::pair<ViewFactory, WindowOptions>> WindowContent(const std::string& id);
   void AttachWindow(const std::string& id, std::unique_ptr<OhosUiWindow> window);
   void DetachWindow(const std::string& id);
-  void SendWindowCommand(const std::string& id, std::string_view command, Size size = {});
+  template <class... Args> bool CallWindowMethod(const char* name, const Args&... args) const noexcept;
   void DisableCallbacks() noexcept;
 
   bool StartDrag(ArkUI_NodeHandle node, float scale, std::shared_ptr<WindowDrag> drag);
@@ -357,12 +371,23 @@ bool in_frame_callback = false;
 
 class OhosUiWindow final : public UiWindow {
 public:
+  struct Attachment {
+    ArkUI_NodeContentHandle content;
+    UiContext context;
+    float scale;
+    ThemeBrightness brightness;
+    napi_env env;
+    napi_value owner;
+    napi_value ui_context;
+    napi_value text_input;
+    napi_value file_picker;
+  };
+
   OhosUiWindow(OhosRuntime& application, std::string id, ViewFactory view, const WindowOptions& options,
-               ArkUI_NodeContentHandle content, UiContext context, float scale, ThemeBrightness brightness,
-               napi_env env, napi_value text_input_host, napi_value picker_host, napi_value ui_context,
-               napi_value window)
-      : application_(application), id_(std::move(id)), content_(content), context_(std::move(context)), scale_(scale),
-        system_brightness_(brightness), env_(env), arkts_host_(env, ui_context, picker_host, nullptr, window),
+               Attachment attachment)
+      : application_(application), id_(std::move(id)), content_(attachment.content),
+        context_(std::move(attachment.context)), scale_(attachment.scale), system_brightness_(attachment.brightness),
+        arkts_host_(attachment.env, attachment.ui_context, attachment.file_picker, nullptr, attachment.owner),
         node_api_(GetNodeApi()),
         root_(node_api_->createNode(ARKUI_NODE_STACK), node_api_->disposeNode),
         node_(node_api_->createNode(ARKUI_NODE_XCOMPONENT), node_api_->disposeNode),
@@ -370,9 +395,9 @@ public:
         callback_(OH_ArkUI_SurfaceCallback_Create(), &OH_ArkUI_SurfaceCallback_Dispose),
         platform_views_(*node_api_, root_.get(), *this, InternalAccess::ApplicationRegistry(application), renderer_,
                         [this](const ArkUI_UIInputEvent* input, Point origin) { HandleTouch(input, origin); }),
-        text_input_(*this, node_.get(), scale_, env, text_input_host),
+        text_input_(*this, node_.get(), scale_, attachment.env, attachment.text_input),
         accessibility_(*this, text_input_),
-        file_picker_(std::make_shared<OhosFilePicker>(env, picker_host)) {
+        file_picker_(std::make_shared<OhosFilePicker>(attachment.env, attachment.file_picker)) {
     Require(root_ && node_, "HuxerUI could not create the OHOS surface node");
     Require(static_cast<bool>(holder_), "HuxerUI could not create the OHOS surface holder");
     Require(static_cast<bool>(callback_), "HuxerUI could not create the OHOS surface callback");
@@ -391,7 +416,7 @@ public:
     Require(OH_ArkUI_XComponent_SetAutoInitialize(node_.get(), false) == 0,
             "HuxerUI could not configure OHOS surface initialization");
     auto configuration = application.Resources()->Configuration();
-    configuration.display_scale = scale;
+    configuration.display_scale = scale_;
     InitializeWindow(application, std::move(view), options, std::move(configuration));
   }
 
@@ -399,9 +424,6 @@ public:
     CancelFrame();
     accessibility_.Detach();
     Retire();
-    if (status_bar_callback_) {
-      napi_delete_reference(env_, status_bar_callback_);
-    }
     platform_views_.Clear();
     arkts_host_.Close();
     file_picker_->ReleaseHost();
@@ -430,9 +452,7 @@ public:
     }
   }
 
-  void Attach(napi_value status_bar_callback) {
-    Require(napi_create_reference(env_, status_bar_callback, 1, &status_bar_callback_) == napi_ok,
-            "HuxerUI could not retain the OHOS status bar callback");
+  void Attach() {
     OH_ArkUI_SurfaceHolder_SetUserData(holder_.get(), this);
     OH_ArkUI_SurfaceCallback_SetSurfaceCreatedEvent(callback_.get(), OnSurfaceCreated);
     OH_ArkUI_SurfaceCallback_SetSurfaceChangedEvent(callback_.get(), OnSurfaceChanged);
@@ -644,34 +664,41 @@ public:
   }
 
 private:
+  struct Touch {
+    Point position;
+    PointerDeviceKind kind;
+  };
+
   void RequestWindowCommand(WindowCommand command) override {
     if (application_.IsMainWindow(id_)) return;
     switch (command) {
-    case WindowCommand::Show: application_.SendWindowCommand(id_, "show"); break;
-    case WindowCommand::Activate: application_.SendWindowCommand(id_, "activate"); break;
-    case WindowCommand::Hide: application_.SendWindowCommand(id_, "hide"); break;
-    case WindowCommand::Close: application_.SendWindowCommand(id_, "close"); break;
+    case WindowCommand::Show: application_.CallWindowMethod("show", id_); break;
+    case WindowCommand::Activate: application_.CallWindowMethod("activate", id_); break;
+    case WindowCommand::Hide: application_.CallWindowMethod("hide", id_); break;
+    case WindowCommand::Close: application_.CallWindowMethod("close", id_); break;
     default: break;
     }
   }
 
   ThemeBrightness QuerySystemThemeBrightness() const override { return system_brightness_; }
 
+  ScrollPhysics ScrollDefaults() const noexcept override {
+    // ArkUI's default friction scales an exponential decay. Its fling threshold is in physical pixels per second.
+    return {.decay = ScrollDecay::Exponential(4.2F * 0.75F),
+            .minimum_fling_velocity = 240.0F / scale_,
+            .overscroll = OverscrollMode::Bounce,
+            .overscroll_resistance = 1.0F,
+            .maximum_overscroll = 192.0F};
+  }
+
   void SetSystemBarsContentBrightness(SystemBarContentBrightness status, SystemBarContentBrightness) override {
-    napi_handle_scope scope = nullptr;
-    if (!status_bar_callback_ || napi_open_handle_scope(env_, &scope) != napi_ok) {
-      return;
+    if (application_.IsMainWindow(id_)) {
+      application_.CallWindowMethod("setStatusBarBrightness", status == SystemBarContentBrightness::Light);
     }
-    napi_value callback = nullptr;
-    napi_value receiver = nullptr;
-    napi_value argument = nullptr;
-    if (napi_get_reference_value(env_, status_bar_callback_, &callback) != napi_ok ||
-        napi_get_undefined(env_, &receiver) != napi_ok ||
-        napi_get_boolean(env_, status == SystemBarContentBrightness::Light, &argument) != napi_ok ||
-        napi_call_function(env_, receiver, callback, 1, &argument, nullptr) != napi_ok) {
-      LogError("HuxerUI could not update the OHOS status bar appearance");
-    }
-    napi_close_handle_scope(env_, scope);
+  }
+
+  void SetPointerCursor(PointerCursorKind kind) override {
+    application_.CallWindowMethod("setPointerCursor", id_, static_cast<std::int32_t>(kind));
   }
 
   std::shared_ptr<FilePickerTransport> CreateFilePickerTransport() override { return file_picker_; }
@@ -711,15 +738,12 @@ private:
       const auto type = OH_ArkUI_NodeEvent_GetEventType(event);
       if (type == NODE_ON_BLUR) {
         window->pressed_keys_.clear();
-      } else if (type == NODE_ON_HOVER) {
-        const auto* hover = OH_ArkUI_NodeEvent_GetNodeComponentEvent(event);
-        if (hover && hover->data[0].i32 == 0 && window->mouse_buttons_ == PointerButton::None) {
-          window->CancelMouse();
-        }
       } else if (const auto* input = OH_ArkUI_NodeEvent_GetInputEvent(event)) {
         switch (type) {
         case NODE_TOUCH_EVENT: window->HandleTouch(input); break;
         case NODE_ON_MOUSE: window->HandleMouse(input); break;
+        case NODE_ON_HOVER_EVENT:
+        case NODE_ON_HOVER_MOVE: window->HandleHover(type, input); break;
         case NODE_ON_AXIS:
           // XComponent stops axis events by default. The ArkTS host receives them with the source tool intact.
           OH_ArkUI_AxisEvent_SetPropagation(input, true);
@@ -857,33 +881,6 @@ private:
     CancelInput();
   }
 
-  void CancelInput() noexcept {
-    pressed_keys_.clear();
-    CancelMouse();
-    CancelTouches();
-  }
-
-  void CancelMouse() noexcept {
-    mouse_buttons_ = PointerButton::None;
-    if (auto position = std::exchange(mouse_position_, std::nullopt)) {
-      try {
-        HandlePointerEvent({PointerEventType::Cancel, mouse_pointer_id, *position, PointerDeviceKind::Mouse});
-      } catch (const std::exception& error) {
-        LogError(error.what());
-      }
-    }
-  }
-
-  void CancelTouches() noexcept {
-    for (const auto& [id, position] : std::exchange(touches_, {})) {
-      try {
-        HandlePointerEvent({PointerEventType::Cancel, id, position, PointerDeviceKind::Touch});
-      } catch (const std::exception& error) {
-        LogError(error.what());
-      }
-    }
-  }
-
   void Resize(std::uint64_t width, std::uint64_t height) {
     if (!platform_window_ || width == 0 || height == 0 || width > std::numeric_limits<std::int32_t>::max() ||
         height > std::numeric_limits<std::int32_t>::max()) {
@@ -918,46 +915,37 @@ private:
     SetWindowMetrics(metrics);
   }
 
-  void HandleTouch(const ArkUI_UIInputEvent* input, Point origin = {}) {
-    // ArkUI can also deliver mouse presses through its touch callback.
-    if (OH_ArkUI_UIInputEvent_GetSourceType(input) == UI_INPUT_EVENT_SOURCE_TYPE_MOUSE) {
-      return;
+  void CancelInput() noexcept {
+    pressed_keys_.clear();
+    CancelMouse();
+    CancelPenHover();
+    CancelTouches();
+  }
+
+  void CancelPointer(std::int64_t id, Point position, PointerDeviceKind kind) noexcept {
+    try {
+      HandlePointerEvent({PointerEventType::Cancel, id, position, kind});
+    } catch (const std::exception& error) {
+      LogError(error.what());
     }
-    PointerEventType type;
-    switch (OH_ArkUI_UIInputEvent_GetAction(input)) {
-    case UI_TOUCH_EVENT_ACTION_DOWN: type = PointerEventType::Down; break;
-    case UI_TOUCH_EVENT_ACTION_MOVE: type = PointerEventType::Move; break;
-    case UI_TOUCH_EVENT_ACTION_UP: type = PointerEventType::Up; break;
-    case UI_TOUCH_EVENT_ACTION_CANCEL: CancelTouches(); return;
-    default: return;
+  }
+
+  void CancelMouse() noexcept {
+    mouse_buttons_ = PointerButton::None;
+    if (auto position = std::exchange(mouse_position_, std::nullopt)) {
+      CancelPointer(mouse_pointer_id, *position, PointerDeviceKind::Mouse);
     }
-    const auto send = [&](std::uint32_t index) {
-      const auto id = OH_ArkUI_PointerEvent_GetPointerId(input, index);
-      // ArkUI node touch coordinates are already in local viewport units.
-      const Point position{origin.x + OH_ArkUI_PointerEvent_GetXByIndex(input, index),
-                           origin.y + OH_ArkUI_PointerEvent_GetYByIndex(input, index)};
-      if (type != PointerEventType::Down && !touches_.contains(id)) {
-        return;
-      }
-      if (type == PointerEventType::Up) {
-        touches_.erase(id);
-      } else {
-        touches_.insert_or_assign(id, position);
-      }
-      HandlePointerEvent({type, id, position, PointerDeviceKind::Touch,
-                          type == PointerEventType::Move ? PointerButton::None : PointerButton::Primary,
-                          type == PointerEventType::Up ? PointerButton::None : PointerButton::Primary});
-    };
-    const std::uint32_t count = OH_ArkUI_PointerEvent_GetPointerCount(input);
-    if (type == PointerEventType::Move) {
-      for (std::uint32_t index = 0; index < count; ++index) {
-        send(index);
-      }
-    } else {
-      std::uint32_t index = 0;
-      if (OH_ArkUI_PointerEvent_GetChangedPointerId(input, &index) == 0 && index < count) {
-        send(index);
-      }
+  }
+
+  void CancelPenHover() noexcept {
+    if (auto position = std::exchange(pen_hover_, std::nullopt)) {
+      CancelPointer(pen_hover_id, *position, PointerDeviceKind::Pen);
+    }
+  }
+
+  void CancelTouches() noexcept {
+    for (const auto& [id, touch] : std::exchange(touches_, {})) {
+      CancelPointer(id, touch.position, touch.kind);
     }
   }
 
@@ -973,6 +961,64 @@ private:
         .alt = (keys & ARKUI_MODIFIER_KEY_ALT) != 0 || held(ARKUI_KEYCODE_ALT_LEFT, ARKUI_KEYCODE_ALT_RIGHT),
         .meta = held(ARKUI_KEYCODE_META_LEFT, ARKUI_KEYCODE_META_RIGHT),
     };
+  }
+
+  void HandleTouch(const ArkUI_UIInputEvent* input, Point origin = {}) {
+    // ArkUI can also deliver mouse presses through its touch callback.
+    if (OH_ArkUI_UIInputEvent_GetSourceType(input) == UI_INPUT_EVENT_SOURCE_TYPE_MOUSE) {
+      return;
+    }
+    PointerEventType type;
+    switch (OH_ArkUI_UIInputEvent_GetAction(input)) {
+    case UI_TOUCH_EVENT_ACTION_DOWN: type = PointerEventType::Down; break;
+    case UI_TOUCH_EVENT_ACTION_MOVE: type = PointerEventType::Move; break;
+    case UI_TOUCH_EVENT_ACTION_UP: type = PointerEventType::Up; break;
+    case UI_TOUCH_EVENT_ACTION_CANCEL: CancelTouches(); return;
+    default: return;
+    }
+    // The tool belongs to the changed contact. A move can include fingers and a pen in the same packet.
+    if (type == PointerEventType::Move) {
+      const auto count = OH_ArkUI_PointerEvent_GetPointerCount(input);
+      for (std::uint32_t index = 0; index < count; ++index) {
+        const auto id = OH_ArkUI_PointerEvent_GetPointerId(input, index);
+        const auto touch = touches_.find(id);
+        if (touch == touches_.end()) continue;
+        const Point position{origin.x + OH_ArkUI_PointerEvent_GetXByIndex(input, index),
+                             origin.y + OH_ArkUI_PointerEvent_GetYByIndex(input, index)};
+        touch->second.position = position;
+        HandlePointerEvent({type, id, position, touch->second.kind, PointerButton::None, PointerButton::Primary});
+      }
+      return;
+    }
+    // The changed ID need not be an index into the remaining contacts. GetX/Y refer to that contact directly.
+    std::uint32_t id = 0;
+    if (OH_ArkUI_PointerEvent_GetChangedPointerId(input, &id) != 0) return;
+    const Point position{origin.x + OH_ArkUI_PointerEvent_GetX(input), origin.y + OH_ArkUI_PointerEvent_GetY(input)};
+    if (type == PointerEventType::Down) {
+      const bool pen = OH_ArkUI_UIInputEvent_GetToolType(input) == UI_INPUT_EVENT_TOOL_TYPE_PEN;
+      const auto kind = pen ? PointerDeviceKind::Pen : PointerDeviceKind::Touch;
+      if (pen) pen_hover_.reset();
+      touches_.insert_or_assign(id, Touch{position, kind});
+      HandlePointerEvent({type, id, position, kind, PointerButton::Primary, PointerButton::Primary});
+    } else if (auto touch = touches_.extract(id)) {
+      if (touch.mapped().kind == PointerDeviceKind::Pen) pen_hover_ = position;
+      HandlePointerEvent({type, id, position, touch.mapped().kind, PointerButton::Primary});
+    }
+  }
+
+  void HandleHover(ArkUI_NodeEventType type, const ArkUI_UIInputEvent* input) {
+    if (type == NODE_ON_HOVER_MOVE) {
+      // Pen hover has no contact ID and keeps physical coordinates even on a VP-based node.
+      if (OH_ArkUI_UIInputEvent_GetToolType(input) != UI_INPUT_EVENT_TOOL_TYPE_PEN) return;
+      pen_hover_ = Point{OH_ArkUI_PointerEvent_GetX(input) / scale_, OH_ArkUI_PointerEvent_GetY(input) / scale_};
+      HandlePointerEvent({PointerEventType::Move, pen_hover_id, *pen_hover_, PointerDeviceKind::Pen});
+    } else if (!OH_ArkUI_HoverEvent_IsHovered(input)) {
+      if (OH_ArkUI_UIInputEvent_GetToolType(input) == UI_INPUT_EVENT_TOOL_TYPE_PEN) {
+        CancelPenHover();
+      } else if (mouse_buttons_ == PointerButton::None) {
+        CancelMouse();
+      }
+    }
   }
 
   void HandleMouse(const ArkUI_UIInputEvent* input) {
@@ -1073,8 +1119,6 @@ private:
   WindowLifecycleState lifecycle_ = WindowLifecycleState::Background;
   bool visible_ = false;
   bool focused_ = false;
-  napi_env env_;
-  napi_ref status_bar_callback_ = nullptr;
   ArkTsPlatformHost arkts_host_;
   ArkUI_NativeNodeAPI_1* node_api_;
   SurfaceNode root_;
@@ -1099,7 +1143,8 @@ private:
   EdgeInsets system_insets_px_;
   float window_height_px_ = 0.0F;
   Rect keyboard_px_;
-  std::unordered_map<std::int64_t, Point> touches_;
+  std::unordered_map<std::int64_t, Touch> touches_;
+  std::optional<Point> pen_hover_;
   std::optional<Point> mouse_position_;
   PointerButton mouse_buttons_ = PointerButton::None;
   std::unordered_set<std::int32_t> pressed_keys_;
@@ -1120,6 +1165,11 @@ OhosRuntime::~OhosRuntime() {
   file_access_->Disconnect();
   http_->Disconnect();
   system_services_->Disconnect();
+}
+
+void OhosRuntime::OnRuntimeStopped() {
+  CallWindowMethod("quit");
+  CloseWindowStage();
 }
 
 void OhosRuntime::SetActive(bool active) {
@@ -1147,15 +1197,13 @@ std::function<void()> OhosRuntime::RequestOpenWindow(ViewFactory content, Window
   const auto size = ResolveInitialWindowSize(options);
   std::weak_ptr<ApplicationRuntimeState> application = source->application;
   open_requests_.emplace(id, OpenRequest{std::move(content), std::move(options), completion, std::move(source)});
-  try {
-    SendWindowCommand(id, "open", size);
-  } catch (...) {
+  if (!CallWindowMethod("open", id, size.width, size.height)) {
     open_requests_.erase(id);
-    throw;
+    throw std::runtime_error("HuxerUI could not open an OHOS child window");
   }
   return [this, application, id] {
     if (const auto owner = application.lock(); owner && owner->owner == this && open_requests_.erase(id)) {
-      SendWindowCommand(id, "close");
+      CallWindowMethod("close", id);
     }
   };
 }
@@ -1165,15 +1213,6 @@ void OhosRuntime::SetWindowStage(std::string id, napi_value host) {
   Require(napi_create_reference(env_, host, 1, &window_stage_) == napi_ok,
           "HuxerUI could not retain the OHOS window stage");
   main_window_id_ = std::move(id);
-}
-
-void OhosRuntime::OnRuntimeStopped() {
-  try {
-    SendWindowCommand(main_window_id_, "quit");
-  } catch (const std::exception& error) {
-    LogError(error.what());
-  }
-  CloseWindowStage();
 }
 
 void OhosRuntime::CloseWindowStage() {
@@ -1206,7 +1245,7 @@ void OhosRuntime::FinishOpenWindow(const std::string& id) {
   auto& open = entry.mapped();
   if (!IsPresentationSourceAvailable(open.source)) {
     open.completion.Fail(std::make_exception_ptr(std::logic_error("HuxerUI originating window disconnected")));
-    SendWindowCommand(id, "close");
+    CallWindowMethod("close", id);
     return;
   }
   ExecutionGuard guard(InternalAccess::WindowExecution(*window));
@@ -1241,22 +1280,31 @@ void OhosRuntime::DetachWindow(const std::string& id) {
   }
 }
 
-void OhosRuntime::SendWindowCommand(const std::string& id, std::string_view command, Size size) {
-  if (!window_stage_) return;
+template <class... Args>
+bool OhosRuntime::CallWindowMethod(const char* name, const Args&... args) const noexcept {
+  if (!window_stage_) return false;
   napi_handle_scope scope = nullptr;
-  Require(napi_open_handle_scope(env_, &scope) == napi_ok, "HuxerUI could not open the OHOS bridge scope");
-  napi_value host = nullptr;
-  napi_value function = nullptr;
-  napi_value args[4];
-  const bool sent = napi_get_reference_value(env_, window_stage_, &host) == napi_ok &&
-      napi_get_named_property(env_, host, "command", &function) == napi_ok &&
-      napi_create_string_utf8(env_, id.data(), id.size(), &args[0]) == napi_ok &&
-      napi_create_string_utf8(env_, command.data(), command.size(), &args[1]) == napi_ok &&
-      napi_create_double(env_, size.width, &args[2]) == napi_ok &&
-      napi_create_double(env_, size.height, &args[3]) == napi_ok &&
-      napi_call_function(env_, host, function, std::size(args), args, nullptr) == napi_ok;
+  if (napi_open_handle_scope(env_, &scope) != napi_ok) return false;
+  napi_value stage = nullptr;
+  napi_value method = nullptr;
+  const auto encode = [this]<class T>(const T& value, napi_value* result) {
+    if constexpr (std::is_same_v<T, std::string>) {
+      return napi_create_string_utf8(env_, value.data(), value.size(), result);
+    } else if constexpr (std::is_same_v<T, bool>) {
+      return napi_get_boolean(env_, value, result);
+    } else {
+      return napi_create_double(env_, value, result);
+    }
+  };
+  std::array<napi_value, sizeof...(Args)> values{};
+  std::size_t index = 0;
+  const bool sent = napi_get_reference_value(env_, window_stage_, &stage) == napi_ok &&
+      napi_get_named_property(env_, stage, name, &method) == napi_ok &&
+      ((encode(args, &values[index++]) == napi_ok) && ...) &&
+      napi_call_function(env_, stage, method, values.size(), values.data(), nullptr) == napi_ok;
   napi_close_handle_scope(env_, scope);
-  Require(sent, "HuxerUI could not send an OHOS window command");
+  if (!sent) LogError("HuxerUI could not call an OHOS window operation");
+  return sent;
 }
 
 void OhosRuntime::DisableCallbacks() noexcept {
@@ -1480,7 +1528,7 @@ OhosUiWindow* FindWindow(napi_env env, napi_value id) {
 napi_value ReadProperty(napi_env env, napi_value object, const char* name) {
   napi_value value = nullptr;
   Require(napi_get_named_property(env, object, name, &value) == napi_ok,
-          "HuxerUI could not read the OHOS application context");
+          "HuxerUI could not read an OHOS bridge property");
   return value;
 }
 
@@ -1537,11 +1585,8 @@ std::optional<ApplicationActivation> ReadActivation(napi_env env, napi_value val
 
 napi_value Start(napi_env env, napi_callback_info info) {
   Require(!runtime, "HuxerUI OHOS application is already running");
-  napi_value args[10]{};
-  std::size_t count = std::size(args);
-  Require(napi_get_cb_info(env, info, &count, args, nullptr, nullptr) == napi_ok && count >= 9,
-          "HuxerUI OHOS start expects the application context, locale, scale, and service hosts");
-  const napi_value context = args[0];
+  const auto [context, options] = ReadArguments<2>(env, info);
+  const auto option = [&](const char* name) { return ReadProperty(env, options, name); };
   const auto data_directory = ReadString(env, ReadProperty(env, context, "filesDir"));
   auto directories = AppDirectories{
       .executable_directory = std::nullopt,
@@ -1549,18 +1594,31 @@ napi_value Start(napi_env env, napi_callback_info info) {
       .cache_directory = File(ReadString(env, ReadProperty(env, context, "cacheDir"))),
       .temporary_directory = File(ReadString(env, ReadProperty(env, context, "tempDir"))),
   };
-  auto activation = ReadActivation(env, args[5]);
-  napi_valuetype ui = napi_undefined;
-  Require(napi_typeof(env, args[8], &ui) == napi_ok, "HuxerUI could not read the OHOS system task host");
-  if (!activation && ui != napi_undefined) activation = LaunchActivation{};
+  bool headless = false;
+  Require(napi_get_value_bool(env, option("headless"), &headless) == napi_ok,
+          "HuxerUI expected an OHOS headless startup flag");
+  auto activation = ReadActivation(env, option("activation"));
+  if (!headless && !activation) activation = LaunchActivation{};
+
+  const auto tasks = option("backgroundTasks");
   std::shared_ptr<OhosBackgroundTasks> background;
   napi_valuetype type = napi_undefined;
-  if (count > 9 && napi_typeof(env, args[9], &type) == napi_ok && type == napi_object) {
-    background = std::make_shared<OhosBackgroundTasks>(env, args[9], data_directory);
+  if (napi_typeof(env, tasks, &type) == napi_ok && type == napi_object) {
+    background = std::make_shared<OhosBackgroundTasks>(env, tasks, data_directory);
   }
-  runtime = std::make_unique<OhosRuntime>(env, CreateDispatcher(env), std::move(directories),
-      ReadProperty(env, context, "resourceManager"), ReadConfiguration(env, args[1], args[2]),
-      args[3], args[4], std::move(activation), args[6], context, args[7], args[8], std::move(background));
+  runtime = std::make_unique<OhosRuntime>(env, CreateDispatcher(env), OhosRuntime::Initialization{
+      .directories = std::move(directories),
+      .configuration = ReadConfiguration(env, option("locale"), option("scale")),
+      .activation = std::move(activation),
+      .context = context,
+      .resource_manager = ReadProperty(env, context, "resourceManager"),
+      .services = option("services"),
+      .http = option("http"),
+      .files = option("files"),
+      .extensions = option("extensions"),
+      .system_tasks = option("systemTasks"),
+      .background_tasks = std::move(background),
+  });
   return nullptr;
 }
 
@@ -1610,13 +1668,18 @@ napi_value CompleteOpenWindow(napi_env env, napi_callback_info info) {
 }
 
 napi_value Attach(napi_env env, napi_callback_info info) {
-  const auto [value, node, ui_context, density, input, picker, dark, status_bar, system_window] =
-      ReadArguments<9>(env, info);
-  if (!runtime) return nullptr;
+  const auto [value, node, attachment] = ReadArguments<3>(env, info);
   auto id = ReadString(env, value);
-  Require(!runtime->FindWindow(id), "HuxerUI OHOS window already has a UI attachment");
-  auto view = runtime->WindowContent(id);
-  if (!view) return nullptr;
+  Require(!runtime || !runtime->FindWindow(id), "HuxerUI OHOS window already has a UI attachment");
+  auto view = runtime ? runtime->WindowContent(id) : std::nullopt;
+  if (!view) {
+    // A late page attachment has no keyboard mode and must not subscribe to window events.
+    napi_value result = nullptr;
+    Require(napi_get_undefined(env, &result) == napi_ok, "HuxerUI could not return an expired OHOS attachment");
+    return result;
+  }
+  const auto property = [&](const char* name) { return ReadProperty(env, attachment, name); };
+  const auto ui_context = property("context");
   ArkUI_NodeContentHandle content = nullptr;
   Require(OH_ArkUI_GetNodeContentFromNapiValue(env, node, &content) == 0 && content,
           "HuxerUI OHOS attach expects ArkUI node content");
@@ -1625,13 +1688,23 @@ napi_value Attach(napi_env env, napi_callback_info info) {
           "HuxerUI OHOS attach expects a UI context");
   // The NDK allocates an opaque context that the caller releases with C++ delete.
   UiContext context(handle, [](ArkUI_ContextHandle value) { ::operator delete(value); });
-  auto window = std::make_unique<OhosUiWindow>(*runtime, id, std::move(view->first), view->second, content,
-      std::move(context), ReadDisplayScale(env, density), ReadSystemBrightness(env, dark),
-      env, input, picker, ui_context, system_window);
+  OhosUiWindow::Attachment parameters{
+      .content = content,
+      .context = std::move(context),
+      .scale = ReadDisplayScale(env, property("scale")),
+      .brightness = ReadSystemBrightness(env, property("systemDark")),
+      .env = env,
+      .owner = property("owner"),
+      .ui_context = ui_context,
+      .text_input = property("textInput"),
+      .file_picker = property("filePicker"),
+  };
+  auto window = std::make_unique<OhosUiWindow>(*runtime, id, std::move(view->first), view->second,
+                                               std::move(parameters));
   napi_value overlay;
   Require(napi_get_boolean(env, view->second.keyboard_avoidance == KeyboardAvoidance::Overlay, &overlay) == napi_ok,
           "HuxerUI could not return the OHOS keyboard avoidance mode");
-  window->Attach(status_bar);
+  window->Attach();
   runtime->AttachWindow(id, std::move(window));
   return overlay;
 }
@@ -1656,19 +1729,23 @@ napi_value SetWindowPresentation(napi_env env, napi_callback_info info) {
 }
 
 napi_value SetSystemInsets(napi_env env, napi_callback_info info) {
-  const auto args = ReadArguments<11>(env, info);
-  auto* window = FindWindow(env, args[0]);
+  const auto [id, insets] = ReadArguments<2>(env, info);
+  auto* window = FindWindow(env, id);
   if (!window) return nullptr;
-  std::array<float, 9> values{};
-  for (std::size_t index = 0; index < values.size(); ++index) {
+  const auto dimension = [env](napi_value object, const char* name) {
     double value = 0.0;
-    Require(napi_get_value_double(env, args[index + 1], &value) == napi_ok &&
+    Require(napi_get_value_double(env, ReadProperty(env, object, name), &value) == napi_ok &&
                 value >= 0.0 && value <= std::numeric_limits<float>::max(),
             "HuxerUI expected nonnegative OHOS inset and window dimensions");
-    values[index] = static_cast<float>(value);
-  }
-  window->SetSystemInsets({values[0], values[1], values[2], values[3]}, values[4],
-                          {values[5], values[6], values[7], values[8]}, ReadDisplayScale(env, args[10]));
+    return static_cast<float>(value);
+  };
+  const EdgeInsets safe_area{dimension(insets, "top"), dimension(insets, "right"),
+                             dimension(insets, "bottom"), dimension(insets, "left")};
+  const auto keyboard = ReadProperty(env, insets, "keyboard");
+  const Rect bounds{dimension(keyboard, "left"), dimension(keyboard, "top"),
+                    dimension(keyboard, "width"), dimension(keyboard, "height")};
+  window->SetSystemInsets(safe_area, dimension(insets, "windowHeight"), bounds,
+                          ReadDisplayScale(env, ReadProperty(env, insets, "scale")));
   return nullptr;
 }
 
@@ -1679,7 +1756,7 @@ napi_value HandleBack(napi_env env, napi_callback_info info) {
   bool handled = window && (window->TextInput()->HandleBack() || window->HandleBack());
   if (!handled && runtime && !runtime->IsMainWindow(id)) {
     if (auto* child = runtime->FindWindow(id)) {
-      if (!child->HandleWindowRequest(WindowCommand::Close)) runtime->SendWindowCommand(id, "close");
+      if (!child->HandleWindowRequest(WindowCommand::Close)) runtime->CallWindowMethod("close", id);
       handled = true;
     }
   }
@@ -1690,24 +1767,25 @@ napi_value HandleBack(napi_env env, napi_callback_info info) {
 }
 
 napi_value Scroll(napi_env env, napi_callback_info info) {
-  const auto args = ReadArguments<10>(env, info);
-  std::array<double, 4> values{};
-  for (std::size_t index = 0; index < values.size(); ++index) {
-    Require(napi_get_value_double(env, args[index], &values[index]) == napi_ok,
+  const auto [id, x, y, dx, dy, device, phase, shift, control, alt] = ReadArguments<10>(env, info);
+  const auto coordinate = [env](napi_value value) {
+    double number = 0.0;
+    Require(napi_get_value_double(env, value, &number) == napi_ok,
             "HuxerUI expected numeric OHOS scroll coordinates and deltas");
-  }
+    return static_cast<float>(number);
+  };
+  const Point position{coordinate(x), coordinate(y)};
+  const Point delta{coordinate(dx), coordinate(dy)};
   bool touchpad = false;
   std::int32_t action = 0;
   KeyModifiers modifiers;
-  Require(napi_get_value_bool(env, args[4], &touchpad) == napi_ok &&
-              napi_get_value_int32(env, args[5], &action) == napi_ok &&
-              napi_get_value_bool(env, args[6], &modifiers.shift) == napi_ok &&
-              napi_get_value_bool(env, args[7], &modifiers.control) == napi_ok &&
-              napi_get_value_bool(env, args[8], &modifiers.alt) == napi_ok,
+  Require(napi_get_value_bool(env, device, &touchpad) == napi_ok &&
+              napi_get_value_int32(env, phase, &action) == napi_ok &&
+              napi_get_value_bool(env, shift, &modifiers.shift) == napi_ok &&
+              napi_get_value_bool(env, control, &modifiers.control) == napi_ok &&
+              napi_get_value_bool(env, alt, &modifiers.alt) == napi_ok,
           "HuxerUI expected an OHOS scroll device, action and modifiers");
-  const Point position{static_cast<float>(values[0]), static_cast<float>(values[1])};
-  const Point delta{static_cast<float>(values[2]), static_cast<float>(values[3])};
-  auto* window = FindWindow(env, args[9]);
+  auto* window = FindWindow(env, id);
   const bool consumed = window && window->Scroll(position, delta, touchpad, action, modifiers);
   napi_value result = nullptr;
   Require(napi_get_boolean(env, consumed, &result) == napi_ok, "HuxerUI could not return the OHOS scroll result");

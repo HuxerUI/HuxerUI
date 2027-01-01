@@ -1,7 +1,7 @@
 import { WorkSchedulerExtensionAbility, workScheduler } from '@kit.BackgroundTasksKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { i18n } from '@kit.LocalizationKit';
-import { HuxerUIApplicationModule, HuxerUIBackgroundTaskHost } from './HuxerUIApplicationModule';
+import { BackgroundTasks, HuxerUIApplicationModule } from './HuxerUIApplicationModule';
 import { HuxerUIFilePicker } from './HuxerUIFilePicker';
 import { HuxerUIHttp } from './HuxerUIHttp';
 import { HuxerUISystemServices } from './HuxerUISystemServices';
@@ -9,7 +9,7 @@ import { HuxerUISystemServices } from './HuxerUISystemServices';
 // Match the application library's WorkScheduler result codes.
 enum WorkResult { Accepted, Unsupported, Configuration, Rejected, Platform }
 
-export class HuxerUIBackgroundTasks implements HuxerUIBackgroundTaskHost {
+export class HuxerUIBackgroundTasks implements BackgroundTasks {
   private module: HuxerUIApplicationModule;
   private bundleName: string;
   private abilityName: string;
@@ -117,8 +117,15 @@ export abstract class HuxerUIBackgroundTaskExtensionAbility extends WorkSchedule
         const tasks = new HuxerUIBackgroundTasks(module, work.bundleName, work.abilityName, true);
         const entryAbility = context.currentHapModuleInfo?.mainElementName ?? '';
         const services = new HuxerUISystemServices(module, context, work.bundleName, entryAbility);
-        module.start(context, i18n.System.getSystemLocale(), 1, services, new HuxerUIHttp(module), undefined,
-          new HuxerUIFilePicker(module, context, false), undefined, undefined, tasks);
+        module.start(context, {
+          locale: i18n.System.getSystemLocale(),
+          scale: 1,
+          headless: true,
+          services: services,
+          http: new HuxerUIHttp(module),
+          files: new HuxerUIFilePicker(module, context, false),
+          backgroundTasks: tasks,
+        });
         this.module = module;
         this.tasks = tasks;
       }

@@ -99,4 +99,6 @@ Runtime permission requests use the application's declared permissions. Local no
 
 `BackgroundTask` uses a WorkScheduler extension. `ContinuedTask` and `OngoingTask` use configured continuous background modes on the entry ability. See [HarmonyOS system tasks](../../docs/guide/system-tasks.md#harmonyos) for application setup.
 
-Hardware keyboard and mouse input use the shared HuxerUI key, pointer, and scroll events. Text editing also uses the system input method. Register [links](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides/app-linking-startup/) and [document types](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides/file-processing-apps-startup/) in the ability's `skills` to receive `UrlActivation` and `FileActivation`.
+Hardware keyboard, mouse, touch, and pen input use the shared HuxerUI key, pointer, and scroll events. ArkUI stylus contacts and pen hover report `PointerDeviceKind::Pen`. `PointerCursor` applies to the current window and leaves embedded ArkUI controls in charge of their own cursors. Text editing also uses the system input method.
+
+Register [links](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides/app-linking-startup/) and [document types](https://developer.huawei.com/consumer/en/doc/HarmonyOS-Guides/file-processing-apps-startup/) in the ability's `skills` to receive `UrlActivation` and `FileActivation`.

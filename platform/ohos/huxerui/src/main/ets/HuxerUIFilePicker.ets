@@ -3,7 +3,7 @@ import { preferences, uniformTypeDescriptor } from '@kit.ArkData';
 import { util } from '@kit.ArkTS';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { fileIo, fileShare, picker } from '@kit.CoreFileKit';
-import { HuxerUIApplicationModule, HuxerUIFilePickerHost, HuxerUIPickedFile } from './HuxerUIApplicationModule';
+import { FilePicker, HuxerUIApplicationModule, HuxerUIPickedFile } from './HuxerUIApplicationModule';
 
 // Match the application library's file access result codes.
 enum AccessStatus { Success, NotFound, Denied, Unsupported, TooLarge, Failed }
@@ -56,7 +56,7 @@ export function withGrantedFiles(uris: string[], writable: boolean,
   }
 }
 
-export class HuxerUIFilePicker implements HuxerUIFilePickerHost {
+export class HuxerUIFilePicker implements FilePicker {
   readonly canSelectDirectory: boolean;
   readonly canOpenExternal: boolean;
   private module: HuxerUIApplicationModule;

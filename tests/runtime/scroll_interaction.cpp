@@ -830,6 +830,30 @@ TEST_CASE("Scroll physics overlays retain platform fields and validate the resol
   REQUIRE(physics.maximum_overscroll == 54.0F);
 }
 
+TEST_CASE("Exponential flings keep the platform threshold when bounce is disabled", "[scroll-physics]") {
+  TestPlatform platform;
+  platform.scroll_defaults = ScrollPhysics{
+      .decay = ScrollDecay::Exponential(3.15F),
+      .minimum_fling_velocity = 80.0F,
+      .overscroll = OverscrollMode::Bounce,
+  };
+  configured_scroll_physics = {.overscroll = OverscrollMode::Disabled};
+  UiWindow runtime{ConfiguredDragScrollApp, platform};
+  runtime.SetWindowMetrics({.viewport = {100.0F, 100.0F}});
+  runtime.BuildFrame();
+  ReleaseScrollGesture(runtime, 70.0F);
+  platform.AdvanceTime(0.1);
+  runtime.BuildFrame();
+  REQUIRE(configured_drag_scroll.Offset() == 1.0F);
+
+  ReleaseScrollGesture(runtime, 600.0F);
+  for (int i = 0; i < 12; ++i) {
+    platform.AdvanceTime(1.0 / 60.0);
+    runtime.BuildFrame();
+  }
+  REQUIRE(configured_drag_scroll.Offset() - 2.0F == Catch::Approx(89.03F).margin(0.1F));
+}
+
 TEST_CASE("Spline flings preserve Android travel across refresh rates and clamp release speed", "[scroll-physics]") {
   for (const int hz : {60, 90, 120}) {
     CAPTURE(hz);

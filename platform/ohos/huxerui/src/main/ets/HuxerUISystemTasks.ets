@@ -2,7 +2,7 @@ import { bundleManager, common, WantAgent, wantAgent } from '@kit.AbilityKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { notificationManager } from '@kit.NotificationKit';
-import { HuxerUIApplicationModule, HuxerUISystemTaskHost } from './HuxerUIApplicationModule';
+import { HuxerUIApplicationModule, SystemTasks } from './HuxerUIApplicationModule';
 
 // Match the application library's continuous task bridge codes.
 enum TaskEvent { Granted, Rejected, Revoked }
@@ -63,7 +63,7 @@ class ContinuousTask {
   }
 }
 
-export class HuxerUISystemTasks implements HuxerUISystemTaskHost {
+export class HuxerUISystemTasks implements SystemTasks {
   readonly canContinue: boolean;
   readonly canRunOngoing: boolean;
   private module: HuxerUIApplicationModule;

@@ -1,7 +1,7 @@
 import { url } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
-import { HuxerUIApplicationModule, HuxerUIHttpHost } from './HuxerUIApplicationModule';
+import { HttpClient, HuxerUIApplicationModule } from './HuxerUIApplicationModule';
 
 // These event values match the application library transport.
 enum HttpEvent { Headers, Body, Progress, Complete, Error, ReadUpload }
@@ -153,7 +153,7 @@ class Request {
   }
 }
 
-export class HuxerUIHttp implements HuxerUIHttpHost {
+export class HuxerUIHttp implements HttpClient {
   private module: HuxerUIApplicationModule;
   private requests: Map<string, Request> = new Map();
 

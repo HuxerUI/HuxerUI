@@ -562,6 +562,21 @@ TEST_CASE("PointerCursorResolvesTheDeepestExplicitDeclaration") {
   REQUIRE(platform.pointer_cursors.back() == PointerCursorKind::Default);
 }
 
+TEST_CASE("Canceling a touch preserves the cursor until pen hover ends") {
+  TestPlatform platform;
+  UiWindow runtime{PointerCursorApp, platform};
+  runtime.SetWindowMetrics({.viewport = {200.0F, 200.0F}});
+  runtime.BuildFrame();
+
+  runtime.HandlePointerEvent({PointerEventType::Move, 7, {50.0F, 20.0F}, PointerDeviceKind::Pen});
+  REQUIRE(platform.pointer_cursors.back() == PointerCursorKind::Hand);
+  runtime.HandlePointerEvent({PointerEventType::Down, 12, {50.0F, 60.0F}, PointerDeviceKind::Touch});
+  runtime.HandlePointerEvent({PointerEventType::Cancel, 12, {50.0F, 60.0F}, PointerDeviceKind::Touch});
+  REQUIRE(platform.pointer_cursors.back() == PointerCursorKind::Hand);
+  runtime.HandlePointerEvent({PointerEventType::Cancel, 7, {50.0F, 20.0F}, PointerDeviceKind::Pen});
+  REQUIRE(platform.pointer_cursors.back() == PointerCursorKind::Default);
+}
+
 TEST_CASE("PointerCursorTracksRecompositionUnderAStationaryPointer") {
   TestPlatform platform;
   UiWindow runtime{DynamicPointerCursorApp, platform};

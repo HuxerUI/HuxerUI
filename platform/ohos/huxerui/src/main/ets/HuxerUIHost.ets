@@ -1,8 +1,9 @@
 import { Configuration, ConfigurationConstant, UIAbility, Want, wantConstant } from '@kit.AbilityKit';
 import { display, KeyboardAvoidMode, NodeContent, UIContext, window } from '@kit.ArkUI';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
+import { pointer } from '@kit.InputKit';
 import { i18n } from '@kit.LocalizationKit';
-import { HuxerUIActivation, HuxerUIApplicationModule, HuxerUIWindowStageHost } from './HuxerUIApplicationModule';
+import { HuxerUIActivation, HuxerUIApplicationModule, WindowOperations } from './HuxerUIApplicationModule';
 import { HuxerUIBackgroundTasks } from './HuxerUIBackgroundTasks';
 import { HuxerUIFilePicker, withGrantedFiles } from './HuxerUIFilePicker';
 import { HuxerUIHttp } from './HuxerUIHttp';
@@ -22,22 +23,28 @@ const systemAvoidAreaTypes: window.AvoidAreaType[] = [
   window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR,
 ];
 
+// Indexed by PointerCursorKind. Default releases the override so embedded ArkUI controls own their cursors.
+const pointerStyles: pointer.PointerStyle[] = [
+  pointer.PointerStyle.DEFAULT,
+  pointer.PointerStyle.TEXT_CURSOR,
+  pointer.PointerStyle.HAND_POINTING,
+  pointer.PointerStyle.CROSS,
+  pointer.PointerStyle.MOVE,
+  pointer.PointerStyle.HAND_OPEN,
+  pointer.PointerStyle.HAND_GRABBING,
+  pointer.PointerStyle.WEST_EAST,
+  pointer.PointerStyle.NORTH_SOUTH,
+  pointer.PointerStyle.NORTH_EAST_SOUTH_WEST,
+  pointer.PointerStyle.NORTH_WEST_SOUTH_EAST,
+  pointer.PointerStyle.CURSOR_FORBID,
+  pointer.PointerStyle.LOADING,
+];
+
 function displayScale(): number {
   try {
     return display.getDefaultDisplaySync().densityPixels;
   } catch (_) {
     return 1;
-  }
-}
-
-async function setStatusBarBrightness(mainWindow: window.Window, light: boolean): Promise<void> {
-  try {
-    await mainWindow.setWindowSystemBarProperties({
-      statusBarColor: '#00000000',
-      statusBarContentColor: light ? '#FFFFFFFF' : '#FF000000',
-    });
-  } catch (error) {
-    console.warn(`HuxerUI could not set the status bar appearance: ${error}`);
   }
 }
 
@@ -84,19 +91,19 @@ function withActivation(want: Want | undefined, receive: (activation?: HuxerUIAc
 
 const windowStorageKey = 'huxeruiWindow';
 
-class HuxerUIWindows implements HuxerUIWindowStageHost {
+class HuxerUIWindows implements WindowOperations {
   readonly mainId: string = 'main-' + (++nextStageId).toString();
   private stage: window.WindowStage;
   private module: HuxerUIApplicationModule;
-  private quit: () => Promise<void>;
+  private terminate: () => Promise<void>;
   private windows: Map<string, window.Window> = new Map();
   private opening: Set<string> = new Set();
   private closing: Set<string> = new Set();
 
-  constructor(stage: window.WindowStage, module: HuxerUIApplicationModule, quit: () => Promise<void>) {
+  constructor(stage: window.WindowStage, module: HuxerUIApplicationModule, terminate: () => Promise<void>) {
     this.stage = stage;
     this.module = module;
-    this.quit = quit;
+    this.terminate = terminate;
     this.windows.set(this.mainId, stage.getMainWindowSync());
     this.module.setWindowStage(this.mainId, this);
   }
@@ -122,49 +129,8 @@ class HuxerUIWindows implements HuxerUIWindowStageHost {
     }
   }
 
-  command(id: string, command: string, width: number, height: number): void {
-    if (command === 'quit') {
-      this.opening.clear();
-      // Let the C++ shutdown callback return before retiring the ability.
-      void Promise.resolve().then(this.quit).catch((error: Error): void => {
-        console.warn(`HuxerUI could not terminate the OHOS ability: ${error}`);
-      });
-    } else if (command === 'open') {
-      this.opening.add(id);
-      void this.open(id, width, height);
-    } else {
-      void this.update(id, command).catch((error: Error): void => {
-        console.warn(`HuxerUI could not ${command} an OHOS window: ${error}`);
-      });
-    }
-  }
-
-  forget(id: string): void {
-    this.windows.delete(id);
-    this.module.detach(id);
-  }
-
-  dispose(): void {
-    this.module.setWindowStage(this.mainId, undefined);
-    this.opening.clear();
-    this.windows.delete(this.mainId);
-    this.windows.forEach((_: window.Window, id: string): void => this.command(id, 'close', 0, 0));
-  }
-
-  failOpen(id: string, message: string): void {
-    if (this.opening.delete(id)) {
-      this.module.completeOpenWindow(id, message);
-      this.command(id, 'close', 0, 0);
-    }
-  }
-
-  private storage(id: string): LocalStorage {
-    const storage = new LocalStorage();
-    storage.setOrCreate(windowStorageKey, id);
-    return storage;
-  }
-
-  private async open(id: string, width: number, height: number): Promise<void> {
+  async open(id: string, width: number, height: number): Promise<void> {
+    this.opening.add(id);
     try {
       const child = await this.stage.createSubWindow('huxerui-' + id);
       // The creation promise may finish after the Task was canceled or its stage was destroyed.
@@ -196,33 +162,97 @@ class HuxerUIWindows implements HuxerUIWindowStageHost {
     }
   }
 
-  private async update(id: string, command: string): Promise<void> {
-    if (command === 'close') this.opening.delete(id);
+  close(id: string): void {
+    this.opening.delete(id);
+    void this.update(id, async child => {
+      this.closing.add(id);
+      try {
+        await child.destroyWindow();
+        this.forget(id);
+      } finally {
+        this.closing.delete(id);
+      }
+    });
+  }
+
+  show(id: string): void {
+    void this.update(id, child => child.showWindow());
+  }
+
+  hide(id: string): void {
+    void this.update(id, child => child.minimize());
+  }
+
+  activate(id: string): void {
+    void this.update(id, child => child.isWindowShowing() ? child.raiseToAppTop() : child.showWindow());
+  }
+
+  quit(): void {
+    this.opening.clear();
+    // Let the C++ shutdown callback return before retiring the ability.
+    void Promise.resolve().then(this.terminate).catch((error: Error): void => {
+      console.warn(`HuxerUI could not terminate the OHOS ability: ${error}`);
+    });
+  }
+
+  async setStatusBarBrightness(light: boolean): Promise<void> {
+    const main = this.windows.get(this.mainId);
+    if (!main) return;
+    try {
+      await main.setWindowSystemBarProperties({
+        statusBarColor: '#00000000',
+        statusBarContentColor: light ? '#FFFFFFFF' : '#FF000000',
+      });
+    } catch (error) {
+      console.warn(`HuxerUI could not set the status bar appearance: ${error}`);
+    }
+  }
+
+  setPointerCursor(id: string, kind: number): void {
+    const owner = this.windows.get(id);
+    if (!owner || this.closing.has(id)) return;
+    try {
+      const cursor = owner.getUIContext().getCursorController();
+      const style = pointerStyles[kind] ?? pointer.PointerStyle.DEFAULT;
+      if (style === pointer.PointerStyle.DEFAULT) cursor.restoreDefault();
+      else cursor.setCursor(style);
+    } catch (error) {
+      console.warn(`HuxerUI could not set the pointer cursor: ${error}`);
+    }
+  }
+
+  forget(id: string): void {
+    this.windows.delete(id);
+    this.module.detach(id);
+  }
+
+  dispose(): void {
+    this.module.setWindowStage(this.mainId, undefined);
+    this.opening.clear();
+    this.windows.delete(this.mainId);
+    this.windows.forEach((_: window.Window, id: string): void => this.close(id));
+  }
+
+  failOpen(id: string, message: string): void {
+    if (this.opening.delete(id)) {
+      this.module.completeOpenWindow(id, message);
+      this.close(id);
+    }
+  }
+
+  private storage(id: string): LocalStorage {
+    const storage = new LocalStorage();
+    storage.setOrCreate(windowStorageKey, id);
+    return storage;
+  }
+
+  private async update(id: string, action: (child: window.Window) => Promise<void>): Promise<void> {
     const child = this.windows.get(id);
     if (!child || this.closing.has(id)) return;
-    switch (command) {
-      case 'close':
-        this.closing.add(id);
-        try {
-          await child.destroyWindow();
-          this.forget(id);
-        } finally {
-          this.closing.delete(id);
-        }
-        break;
-      case 'show':
-        await child.showWindow();
-        break;
-      case 'activate':
-        if (child.isWindowShowing()) {
-          await child.raiseToAppTop();
-        } else {
-          await child.showWindow();
-        }
-        break;
-      case 'hide':
-        await child.minimize();
-        break;
+    try {
+      await action(child);
+    } catch (error) {
+      console.warn(`HuxerUI could not update the OHOS window ${id}: ${error}`);
     }
   }
 }
@@ -255,8 +285,18 @@ export abstract class HuxerUIAbility extends UIAbility {
     }
     systemDark = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
     withActivation(want, activation => {
-      module.start(this.context, i18n.System.getSystemLocale(), displayScale(), services, new HuxerUIHttp(module),
-        activation, files, this.getPlatformExtensions(), tasks, this.backgroundTasks);
+      module.start(this.context, {
+        locale: i18n.System.getSystemLocale(),
+        scale: displayScale(),
+        headless: false,
+        activation: activation,
+        services: services,
+        http: new HuxerUIHttp(module),
+        files: files,
+        extensions: this.getPlatformExtensions(),
+        systemTasks: tasks,
+        backgroundTasks: this.backgroundTasks,
+      });
       this.backgroundTasks?.watch();
     });
     applicationModule = module;
@@ -345,18 +385,16 @@ export struct HuxerUISurface {
   };
 
   private updateInsets = (): void => {
-    const mainWindow = this.attachedWindow;
-    if (!mainWindow) {
-      return;
-    }
-    const properties = mainWindow.getWindowProperties();
+    const owner = this.attachedWindow;
+    if (!owner) return;
+    const properties = owner.getWindowProperties();
     let top = 0;
     let right = 0;
     let bottom = 0;
     let left = 0;
     if (properties.isLayoutFullScreen) {
       for (const type of systemAvoidAreaTypes) {
-        const area = mainWindow.getWindowAvoidArea(type);
+        const area = owner.getWindowAvoidArea(type);
         // A cutout rectangle can start inside the window edge.
         if (area.topRect.height > 0) {
           top = Math.max(top, area.topRect.top + area.topRect.height);
@@ -372,9 +410,16 @@ export struct HuxerUISurface {
         }
       }
     }
-    const keyboard = mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_KEYBOARD).bottomRect;
-    applicationModule?.setSystemInsets(this.attachedId, top, right, bottom, left, properties.windowRect.height,
-      keyboard.left, keyboard.top, keyboard.width, keyboard.height, this.getUIContext().vp2px(1));
+    const keyboard = owner.getWindowAvoidArea(window.AvoidAreaType.TYPE_KEYBOARD).bottomRect;
+    applicationModule?.setSystemInsets(this.attachedId, {
+      top: top,
+      right: right,
+      bottom: bottom,
+      left: left,
+      windowHeight: properties.windowRect.height,
+      keyboard: keyboard,
+      scale: this.getUIContext().vp2px(1),
+    });
   };
 
   build() {
@@ -389,10 +434,10 @@ export struct HuxerUISurface {
         const update = event.action === AxisAction.UPDATE;
         if (touchpad || (update && event.source === SourceType.Mouse)) {
           // Begin can repeat the first delta. Preserve gesture boundaries but only move on Update.
-          const consumed = applicationModule?.scroll(event.x, event.y, update ? event.getHorizontalAxisValue() : 0,
-            update ? event.getVerticalAxisValue() : 0, touchpad, event.action,
-            event.getModifierKeyState?.(['Shift']) ?? false, event.getModifierKeyState?.(['Ctrl']) ?? false,
-            event.getModifierKeyState?.(['Alt']) ?? false, this.attachedId);
+          const consumed = applicationModule?.scroll(this.attachedId, event.x, event.y,
+            update ? event.getHorizontalAxisValue() : 0, update ? event.getVerticalAxisValue() : 0,
+            touchpad, event.action, event.getModifierKeyState?.(['Shift']) ?? false,
+            event.getModifierKeyState?.(['Ctrl']) ?? false, event.getModifierKeyState?.(['Alt']) ?? false);
           if (consumed) return;
         }
       }
@@ -408,18 +453,23 @@ export struct HuxerUISurface {
       const main = id === windows.mainId;
       const hostContext = context.getHostContext();
       if (!hostContext) return;
-      const picker = new HuxerUIFilePicker(module, hostContext, true, id);
-      const textInput = new HuxerUITextInput(module, id, owner.getWindowProperties().id);
-      let overlay: boolean;
+      let overlay: boolean | undefined;
       try {
-        overlay = module.attach(id, this.surface, context, context.vp2px(1), textInput, picker, systemDark, light => {
-          if (main) void setStatusBarBrightness(owner, light);
-        }, owner);
+        overlay = module.attach(id, this.surface, {
+          owner: owner,
+          context: context,
+          scale: context.vp2px(1),
+          systemDark: systemDark,
+          textInput: new HuxerUITextInput(module, id, owner.getWindowProperties().id),
+          filePicker: new HuxerUIFilePicker(module, hostContext, true, id),
+        });
       } catch (error) {
         if (main) throw new Error(`HuxerUI could not attach the OHOS main window: ${error}`);
         windows.failOpen(id, `HuxerUI could not attach the OHOS child window: ${error}`);
         return;
       }
+      // A canceled child can finish loading its page after the open request has retired.
+      if (overlay === undefined) return;
       this.attachedWindow = owner;
       this.attachedId = id;
       context.setKeyboardAvoidMode(overlay ? KeyboardAvoidMode.NONE : KeyboardAvoidMode.RESIZE);

@@ -581,7 +581,7 @@ struct InstanceEvents {
   PlatformEventEmitter emitter;
   bool committed = false;
   bool closed = false;
-  std::vector<std::pair<std::string, PlatformPayload>> pending;
+  std::vector<std::pair<std::string, PlatformPayload>> pending{};
 
   void Commit() {
     if (closed || committed) return;
@@ -636,14 +636,20 @@ void Report(const std::exception& error) noexcept {
 
 class ArkTsPlatformInstanceBridge final {
 public:
+  struct Requirements {
+    bool view = false;
+    bool update = false;
+    bool invoke = false;
+  };
+
   ArkTsPlatformInstanceBridge(napi_env env, const std::shared_ptr<InstanceEvents>& events)
       : env_(env), events_(events) {}
   ~ArkTsPlatformInstanceBridge() { Dispose(); }
 
   void Create(napi_value factory, std::span<const napi_value> host, napi_value files, PlatformPayload options,
-              bool view, bool update, bool invoke) {
+              Requirements required) {
     std::vector<napi_value> args(host.begin(), host.end());
-    args.push_back(SendPayload(env_, std::move(options), view ? "properties" : "options"));
+    args.push_back(SendPayload(env_, std::move(options), required.view ? "properties" : "options"));
     args.push_back(Wrap(env_, std::weak_ptr(events_), events_tag, {Method("emit", Invoke<EmitArkTsEvent>)}));
     args.push_back(PayloadFactory(env_, files));
     const auto instance = Call(env_, factory, "create", args);
@@ -652,8 +658,8 @@ public:
     }
     instance_ = Retain(env_, instance);
     if (Type(env_, Property(env_, instance, "dispose")) != napi_function ||
-        (update && Type(env_, Property(env_, instance, "update")) != napi_function) ||
-        (invoke && Type(env_, Property(env_, instance, "invoke")) != napi_function)) {
+        (required.update && Type(env_, Property(env_, instance, "update")) != napi_function) ||
+        (required.invoke && Type(env_, Property(env_, instance, "invoke")) != napi_function)) {
       throw std::logic_error("HuxerUI ArkTS platform instance is missing required methods");
     }
   }
@@ -796,9 +802,9 @@ namespace {
 
 PlatformChannel OpenModule(ArkTsPlatformHost& owner, napi_value factory, const PlatformChannelEndpoint& endpoint,
                            std::span<const napi_value> host, PlatformPayload options) {
-  auto events = std::make_shared<InstanceEvents>(InstanceEvents{endpoint.Events(), true, false, {}});
+  auto events = std::make_shared<InstanceEvents>(InstanceEvents{.emitter = endpoint.Events(), .committed = true});
   auto instance = std::make_shared<ArkTsPlatformInstanceBridge>(owner.Environment(), events);
-  instance->Create(factory, host, owner.Files(), std::move(options), false, false, true);
+  instance->Create(factory, host, owner.Files(), std::move(options), {.invoke = true});
   owner.TrackInstance(instance);
   endpoint.Connect({
       .invoke = [instance](std::string method, PlatformPayload args, Completion result) {
@@ -846,11 +852,11 @@ huxerui::detail::PlatformViewFactoryRegistration PrepareArkTsView(UiWindow& wind
     const auto env = host.Environment();
     HandleScope scope(env);
     const auto object = ResolveFactory(env, GetApplicationArkTsPlatformHost(window), "view", name);
-    auto events = std::make_shared<InstanceEvents>(InstanceEvents{std::move(emitter), false, false, {}});
+    auto events = std::make_shared<InstanceEvents>(InstanceEvents{.emitter = std::move(emitter)});
     auto instance = std::make_shared<ArkTsPlatformInstanceBridge>(env, events);
     const std::array args{host.Context()};
     instance->Create(object, args, host.Files(), encode ? encode(properties) : PlatformPayload{},
-                     true, static_cast<bool>(encode), has_channel);
+                     {.view = true, .update = static_cast<bool>(encode), .invoke = has_channel});
     instance->AttachView(api);
     host.TrackInstance(instance);
     if (has_channel) {

@@ -1,7 +1,7 @@
 import { BusinessError } from '@kit.BasicServicesKit';
 import { inputMethod } from '@kit.IMEKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { HuxerUIApplicationModule, HuxerUITextInputHost } from './HuxerUIApplicationModule';
+import { HuxerUIApplicationModule, TextInput } from './HuxerUIApplicationModule';
 
 // These values are shared with the C++ text input bridge.
 enum EditCommand {
@@ -101,7 +101,7 @@ function enqueue(operation: () => Promise<void>): void {
   });
 }
 
-export class HuxerUITextInput implements HuxerUITextInputHost {
+export class HuxerUITextInput implements TextInput {
   private controller: inputMethod.InputMethodController = inputMethod.getController();
   private requested: TextInputConnection | undefined;
   private module: HuxerUIApplicationModule;
