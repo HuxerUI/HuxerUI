@@ -98,6 +98,31 @@ $env:HUXERUI_PROFILE = "detailed"
 
 Open exported JSON traces in [Perfetto](https://perfetto.dev/docs/getting-started/other-formats#chrome-json-format). **Runtime frame** measures `UiWindow::BuildFrame()`, detailed spans carry composable names, project-relative file/line info, recomposition reasons, and measurement cache hits, and the `huxerui` JSON object reports frame counters and truncation. Measure baseline timings in a non-profiling Release build.
 
+## Cross-platform rendering benchmarks
+
+Use this manual protocol to compare two revisions of the [rendering pipeline](../design/rendering.md) on the same device. Run the same workloads across platforms and compare each backend with its own baseline.
+
+### Workloads
+
+| Scenario | Repeatable action | What to check |
+| --- | --- | --- |
+| Scrolling | Scroll a fixed list of text and images in both directions, then release into a fling. | Input latency, frame pacing, blank or stale rows |
+| Navigation | Push and pop the same two pages, then reverse a transition midway. | First visit versus repeat visits, fractional translation, flicker |
+| Local updates | Animate one small element while increasing the number of unchanged visible siblings. Stop the animation and leave the window idle. | Scene traversal, damage and replay costs, unnecessary idle frames |
+| Text | Scroll mixed scripts, rich text and emoji, then edit a line that wraps. | First layout and subsequent edits, glyph sharpness, line breaks and caret placement |
+| Backdrop | Move content behind a translucent panel with blur off, on and nested. | Sampling and composition cost, clipping, stale pixels and extra frames of latency |
+
+### Measurement and comparison
+
+- Use a visible window and a Release build with profiling disabled. Record both commits, build options, device, OS, graphics backend, driver, logical viewport, display scale and refresh rate. Identify emulators and virtual displays separately.
+- Fix the data, assets, fonts, theme, input path and gesture timing. Keep power and thermal conditions comparable. Alternate baseline and candidate runs for at least three pairs. Separate the first interaction in a fresh process from repeated interactions after warm-up.
+- Measure the intervals between distinct presented frames during continuous motion. Report median and p95 in milliseconds, the worst interval and missed presentation deadlines where available. Use the actual refresh cadence. For idle periods count unexpected frame submissions separately.
+- Measure latency from the input event to presentation of the first frame reflecting it. Use timestamps on a common clock. If only submission time is available, label it as such and leave presentation latency unreported.
+- Record process and graphics memory before the interaction, at peak and after repeated cycles with a fixed idle interval. Check whether retained memory stabilizes. Keep shared allocations separate to avoid double counting.
+- Check matched frames in a separate capture run, including high DPI and fractional movement. Reject visual regressions even when timings improve.
+
+Report the sample count, per-run results and paired differences. Investigate changes that repeat beyond normal run-to-run variation. Use a separate [Runtime profiling](#runtime-profiling) run and platform traces to distinguish frame construction, renderer replay, GPU work and presentation waits. A faster `UiWindow::BuildFrame()` alone cannot establish lower display latency.
+
 ## Examples
 
 Examples live in `examples/<name>` as `example_<name>` targets (`cmake --build build --target example_ui_gallery`). On Android, `platform/android/example_runner` selects `-PhuxeruiExample=<name>`, loads example-specific Java/resources/manifests from `examples/<name>/android/src/main/`, and resolves `BuildConfig.HUXERUI_APP_LIBRARY`; on iOS, select `HUXERUI_APP_TARGET=example_<name>`.
