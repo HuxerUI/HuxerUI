@@ -38,6 +38,7 @@ struct Fixture {
   PlatformEventEmitter events;
   int creates = 0;
   int updates = 0;
+  int updates_on_restore = -1;
   int disposals = 0;
   int received = 0;
   std::exception_ptr error;
@@ -103,6 +104,7 @@ bool IsEntry(GtkWidget* picked, GtkWidget* entry) {
 
 struct IdleFrameProbe {
   int ticks = 0;
+  gint64 previous_frame = -1;
   int invalidations = 0;
   int idle_invalidations = -1;
   GdkPaintable* paintable = nullptr;
@@ -124,6 +126,12 @@ struct IdleFrameProbe {
       void Update(ViewNode&, const Modifier& modifier) { probe = modifier.probe; }
 
       FrameResult OnFrame(ViewNode&, const FrameInfo&) override {
+        if (probe->paintable) {
+          GtkWidget* canvas = gtk_widget_paintable_get_widget(GTK_WIDGET_PAINTABLE(probe->paintable));
+          const gint64 frame = gdk_frame_clock_get_frame_counter(gtk_widget_get_frame_clock(canvas));
+          CHECK(frame > probe->previous_frame);
+          probe->previous_frame = frame;
+        }
         ++probe->ticks;
         if (!probe->paintable && probe->ticks >= 5) {
           GtkWindow* window = linux::GetPlatformWindow(UseWindow());
@@ -224,12 +232,37 @@ TEST_CASE("Linux PlatformView retains and clips an interactive GTK child") {
               REQUIRE(test.updates == 0);
               REQUIRE(gtk_widget_grab_focus(test.entry));
               REQUIRE(IsEntry(gtk_window_get_focus(window), test.entry));
+
+              // Unmap between the frame clock's update and paint, before GTK can snapshot the new scene.
+              const auto hide_on_update = +[](GdkFrameClock* clock, gpointer data) {
+                auto& test = *static_cast<Fixture*>(data);
+                if (test.updates == 0) return;
+                g_signal_handlers_disconnect_by_data(clock, data);
+                test.window->Hide();
+              };
+              g_signal_connect_after(gtk_widget_get_frame_clock(canvas), "update", G_CALLBACK(hide_on_update), &test);
               test.value = 678;
             } else if (phase == 4) {
               if (test.updates == 0) {
                 return G_SOURCE_CONTINUE;
               }
               REQUIRE(std::string(gtk_editable_get_text(GTK_EDITABLE(test.entry))) == "678");
+              REQUIRE_FALSE(gtk_widget_get_mapped(canvas));
+              test.value = 900;
+            } else if (phase == 5) {
+              REQUIRE(test.updates == 1);
+              test.value = 901;
+              test.window->Show();
+              const auto first_paint = +[](GdkFrameClock* clock, gpointer data) {
+                auto& test = *static_cast<Fixture*>(data);
+                g_signal_handlers_disconnect_by_data(clock, data);
+                test.updates_on_restore = test.updates;
+              };
+              g_signal_connect_after(gtk_widget_get_frame_clock(canvas), "after-paint", G_CALLBACK(first_paint), &test);
+            } else if (phase == 6) {
+              if (test.updates_on_restore < 0) return G_SOURCE_CONTINUE;
+              REQUIRE(test.updates_on_restore == 2);
+              REQUIRE(std::string(gtk_editable_get_text(GTK_EDITABLE(test.entry))) == "901");
               test.show = false;
             } else {
               if (test.disposals == 0) {

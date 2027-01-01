@@ -1446,7 +1446,6 @@ public:
     UpdateWindowMaximized(!gtk_window_is_fullscreen(window_) && gtk_window_is_maximized(window_));
     UpdateWindowMinimized(minimized_);
     gtk_widget_grab_focus(input_area_);
-    RequestFrameAt(Now());
   }
 
   GtkWindow* Window() const noexcept {
@@ -1454,8 +1453,7 @@ public:
   }
 
   void RequestFrameAt(double deadline) override {
-    if (const std::optional<double> scheduled =
-            frame_coordinator_.Request(deadline, Now(), drawing_area_ != nullptr && running_)) {
+    if (const auto scheduled = frame_coordinator_.Request(deadline, Now(), CanScheduleFrame())) {
       ScheduleFrame(*scheduled);
     }
   }
@@ -1779,20 +1777,6 @@ private:
     gtk_widget_add_controller(input_area_, focus);
   }
 
-  void ScheduleFrame(double deadline) {
-    if (frame_source_ != 0) {
-      g_source_remove(frame_source_);
-      frame_source_ = 0;
-    }
-    const double milliseconds = std::ceil(std::max(0.0, deadline - Now()) * 1000.0);
-    const guint delay = static_cast<guint>(
-        std::clamp(milliseconds, 0.0, static_cast<double>(std::numeric_limits<guint>::max()))
-    );
-    frame_source_ = delay == 0
-                        ? g_idle_add_full(G_PRIORITY_HIGH_IDLE, FrameReady, this, nullptr)
-                        : g_timeout_add_full(G_PRIORITY_HIGH, std::max(1U, delay), FrameReady, this, nullptr);
-  }
-
   void RefreshTextDpi() {
     if (drawing_area_ == nullptr) return;
     PangoContext* context = gtk_widget_get_pango_context(drawing_area_);
@@ -1801,8 +1785,37 @@ private:
     }
   }
 
+  bool CanScheduleFrame() const noexcept {
+    return running_ && !minimized_ && drawing_area_ && gtk_widget_get_mapped(drawing_area_);
+  }
+
+  void ScheduleFrame(double deadline) {
+    if (frame_tick_) return;
+    g_clear_handle_id(&frame_timeout_, g_source_remove);
+    const double milliseconds = std::ceil(std::max(0.0, deadline - Now()) * 1000.0);
+    const guint delay = static_cast<guint>(
+        std::clamp(milliseconds, 0.0, static_cast<double>(std::numeric_limits<guint>::max()))
+    );
+    if (delay > 0) {
+      frame_timeout_ = g_timeout_add_full(G_PRIORITY_HIGH, delay, FrameTimeout, this, nullptr);
+    } else {
+      // Build during GTK's update phase to include input dispatched up to the tick callback.
+      frame_tick_ = gtk_widget_add_tick_callback(drawing_area_, FrameReady, this, nullptr);
+    }
+  }
+
+  void CancelScheduledFrame() noexcept {
+    g_clear_handle_id(&frame_timeout_, g_source_remove);
+    if (frame_tick_) gtk_widget_remove_tick_callback(drawing_area_, std::exchange(frame_tick_, 0));
+    // GTK can unmap after update but before snapshot. Release the skipped paint so the first
+    // update after remapping can build the latest scene instead of presenting the old one first.
+    if (frame_coordinator_.PaintPending()) {
+      frame_coordinator_.EndPaint(false);
+      host_draw_pending_ = true;
+    }
+  }
+
   void CommitFrame() {
-    frame_source_ = 0;
     if (!IsInitialized()) {
       return;
     }
@@ -1818,8 +1831,10 @@ private:
       const bool views_changed = platform_views_ && platform_views_->Commit(commit.render_frame);
       committed_frame_ = &commit.render_frame;
       const DamageRegion& damage = commit.render_frame.damage;
-      if (host_draw_pending_ || damage.full || !damage.rects.empty() || views_changed ||
-          frame_coordinator_.PaintInterrupted()) {
+      if (!CanScheduleFrame()) {
+        host_draw_pending_ = true;
+      } else if (host_draw_pending_ || damage.full || !damage.rects.empty() || views_changed ||
+                 frame_coordinator_.PaintInterrupted()) {
         host_draw_pending_ = false;
         frame_coordinator_.MarkPaintPending();
         gtk_widget_queue_draw(drawing_area_);
@@ -1830,16 +1845,8 @@ private:
         RequestFrameAt(*commit.next_frame_deadline);
       }
     });
-    if (auto deadline = frame_coordinator_.TakeDeferred(drawing_area_ != nullptr && running_)) {
-      // An empty commit has no GTK paint to pace an immediate animation tick.
-      const double now = Now();
-      if (*deadline <= now) {
-        gint64 interval = G_TIME_SPAN_SECOND / 60;
-        if (auto* clock = gtk_widget_get_frame_clock(drawing_area_)) {
-          gdk_frame_clock_get_refresh_info(clock, g_get_monotonic_time(), &interval, nullptr);
-        }
-        *deadline = now + static_cast<double>(interval) / G_TIME_SPAN_SECOND;
-      }
+    // Empty commits skip snapshot, so release the next request here. The frame clock still paces animation ticks.
+    if (const auto deadline = frame_coordinator_.TakeDeferred(CanScheduleFrame())) {
       ScheduleFrame(*deadline);
     }
   }
@@ -1859,7 +1866,7 @@ private:
       capture_revision_ = 0;
       static_cast<LinuxRuntime&>(ApplicationRuntime()).ReportFailure(std::current_exception());
     }
-    if (const std::optional<double> deadline = frame_coordinator_.EndPaint(drawing_area_ != nullptr && running_)) {
+    if (const auto deadline = frame_coordinator_.EndPaint(CanScheduleFrame())) {
       ScheduleFrame(*deadline);
     }
   }
@@ -2093,10 +2100,7 @@ private:
     CancelApplicationDrag();
     g_clear_object(&pointer_device_);
     external_drop_.reset();
-    if (frame_source_ != 0) {
-      g_source_remove(frame_source_);
-      frame_source_ = 0;
-    }
+    CancelScheduledFrame();
 
     text_input_.Reset();
     platform_views_.reset();
@@ -2121,8 +2125,17 @@ private:
     }
   }
 
-  static gboolean FrameReady(gpointer data) {
+  static gboolean FrameTimeout(gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
+    self.frame_timeout_ = 0;
+    self.RequestFrameAt(self.Now());
+    return G_SOURCE_REMOVE;
+  }
+
+  static gboolean FrameReady(GtkWidget*, GdkFrameClock*, gpointer data) {
+    auto& self = *static_cast<LinuxUiWindow*>(data);
+    // Clear the one-shot tick before committing so an empty commit can schedule the next one.
+    self.frame_tick_ = 0;
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
     try {
       self.CommitFrame();
@@ -2177,6 +2190,7 @@ private:
   static void ClientWidgetDestroyed(GtkWidget* widget, gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.CancelScheduledFrame();
     self.text_input_.Reset();
     self.external_drop_.reset();
     self.platform_views_.reset();
@@ -2210,12 +2224,14 @@ private:
       self.UpdateWindowMaximized(!gtk_window_is_fullscreen(self.window_) && gtk_window_is_maximized(self.window_));
       self.UpdateWindowMinimized(self.minimized_);
       self.SyncWindowDisplay();
+      self.RequestFrameAt(self.Now());
     }
   }
 
   static void WindowUnmapped(GtkWidget*, gpointer data) {
     auto& self = *static_cast<LinuxUiWindow*>(data);
     ExecutionGuard guard(InternalAccess::WindowExecution(self));
+    self.CancelScheduledFrame();
     self.CancelPointer();
     self.key_tracker_.Reset();
     self.UpdateLifecycleState();
@@ -2262,8 +2278,13 @@ private:
         gtk_window_unminimize(self.window_);
       }
     }
-    self.minimized_ = minimized;
-    if (minimized) self.pointer_inside_ = false;
+    const bool was_minimized = std::exchange(self.minimized_, minimized);
+    if (minimized) {
+      self.pointer_inside_ = false;
+      self.CancelScheduledFrame();
+    } else if (was_minimized) {
+      self.RequestFrameAt(self.Now());
+    }
     if (self.IsInitialized()) {
       self.UpdateWindowMinimized(minimized);
     }
@@ -2858,10 +2879,11 @@ private:
   std::unique_ptr<LinuxExternalDrop> external_drop_;
   std::unique_ptr<LinuxPlatformViews> platform_views_;
   FrameCoordinator frame_coordinator_;
+  guint frame_tick_ = 0;
+  guint frame_timeout_ = 0;
   const RenderFrame* committed_frame_ = nullptr;
   std::uint64_t capture_revision_ = 0;
   bool host_draw_pending_ = true;
-  guint frame_source_ = 0;
   bool running_ = false;
   bool minimized_ = false;
   bool performing_minimize_ = false;
