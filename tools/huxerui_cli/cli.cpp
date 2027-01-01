@@ -2279,22 +2279,8 @@ void ExecuteCommands(std::span<const ProcessCommand> commands, std::ostream& out
   for (const ProcessCommand& planned : commands) {
     const auto command = detail::WithEnvironment(planned, environment);
     console.Command(output, DescribeProcess(command), true);
-    ProcessResult result;
-    if (command.required_output.empty()) {
-      result.exit_code = RunProcess(command);
-    } else {
-      result = RunProcessCapture(command);
-      output << result.output;
-    }
+    ExecuteCommand(command, output);
     console.CommandEnded(output);
-    if (result.exit_code != 0) {
-      throw std::runtime_error(
-          "command failed with exit code " + std::to_string(result.exit_code) + ": " + DescribeProcess(command)
-      );
-    }
-    if (!command.required_output.empty() && result.output.find(command.required_output) == std::string::npos) {
-      throw std::runtime_error("command did not report success: " + DescribeProcess(command));
-    }
   }
 }
 

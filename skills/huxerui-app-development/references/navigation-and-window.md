@@ -33,7 +33,9 @@ On macOS, `MenuBar(menus)` publishes to the system menu bar and returns an empty
 
 ## Multiple windows
 
-Check `ApplicationHandle::SupportsMultipleWindows()` on desktop hosts; on iOS/iPadOS (`TARGET_OS_IOS && !TARGET_OS_MACCATALYST`), check `ApplicationHandle::CanOpenWindow()` and open additional scenes via `co_await application.OpenWindowAsync(factory, options)` (Android and Web remain single-attachment host-owned):
+On HarmonyOS and iOS/iPadOS, check `ApplicationHandle::CanOpenWindow()` before calling `co_await application.OpenWindowAsync(factory, options)` for a child window or an additional scene. Android and Web remain single-attachment host-owned.
+
+On desktop, check `ApplicationHandle::SupportsMultipleWindows()` before opening a window synchronously.
 
 ```cpp
 auto application = UseApplication();

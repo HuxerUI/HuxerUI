@@ -56,6 +56,8 @@ The package command writes a release HAP under `dist/ohos`. The generated projec
 
 Configure signing for the application's bundle name in DevEco Studio or save a single named signing configuration in `platform/ohos/.huxerui/signing.json`. The generated project applies this local file to the `default` product when present. Keep credentials and profiles out of source control. Use `huxerui devices ohos` to list destinations and `huxerui run ohos` to build, install, and launch the application.
 
+Use `huxerui run ohos --device <id> --watch` to rebuild after edits to the project or its local libraries. Each successful build reinstalls the HAP and restarts the application on the selected device. A failed build leaves the current app running. Press Ctrl+C to stop watching.
+
 After switching HuxerUI SDKs, clean the Hvigor build mode you intend to rebuild. For a release build, run `hvigorw --mode module -p product=default -p module=entry@default -p buildMode=release clean --no-daemon` from the generated project's `platform/ohos` directory.
 
 ## Building a library

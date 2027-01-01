@@ -69,7 +69,7 @@ huxerui run windows --sdk ../HuxerUI
 
 Without `--sdk`, the CLI uses `HUXERUI_HOME` or the SDK containing the CLI binary. Direct CMake invocations accept `-DHUXERUI_HOME=<path>` (use a separate build directory per SDK). To collect [Runtime profiling](../development/building.md#runtime-profiling), pass `--profile` with a source checkout.
 
-Run `huxerui setup ohos` to prepare the [HarmonyOS CMake and Hvigor toolchain](../../platform/ohos/README.md#requirements). The HarmonyOS driver does not support `--watch`.
+Run `huxerui setup ohos` to prepare the [HarmonyOS CMake and Hvigor toolchain](../../platform/ohos/README.md#requirements).
 
 ### Select a mobile device
 
@@ -80,7 +80,7 @@ huxerui devices ohos
 huxerui signing ios
 huxerui run android --device <id>
 huxerui run ios --device <id> --team <team-id>
-huxerui run ohos --device <id>
+huxerui run ohos --device <id> --watch
 ```
 
 Supply `--device` when multiple Android devices or emulators are ready, and `--java-home <path>` to choose the JDK for Gradle. On Termux, `run android` opens the APK in the system installer. On macOS, `build ios` targets the generic Simulator while `run ios` targets a booted Simulator or paired device (use `huxerui signing ios` to list available 10-character Apple Developer Team IDs, certificates, and provisioning profiles, and pass `--team <team-id>` or configure `platform/ios/Config/Local.xcconfig` for physical devices).

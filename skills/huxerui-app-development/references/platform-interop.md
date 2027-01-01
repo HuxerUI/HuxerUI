@@ -1,6 +1,8 @@
 # Platform Interop Utilities
 
-Platform-specific public headers are **explicit includes** (not pulled in by `<huxerui/huxerui.h>`). Guard them with `#if defined(__ANDROID__)`, `#if defined(_WIN32)`, `#if defined(__APPLE__)`, `#if defined(__linux__)`, or `#if defined(__EMSCRIPTEN__)` as needed, and keep platform code confined behind app-side facades or platform hooks.
+Platform-specific public headers are **explicit includes** (not pulled in by `<huxerui/huxerui.h>`). Guard them with `#if defined(__ANDROID__)`, `#if defined(__OHOS__)`, `#if defined(_WIN32)`, `#if defined(__APPLE__)`, `#if defined(__linux__)`, or `#if defined(__EMSCRIPTEN__)` as needed, and keep platform code confined behind app-side facades or platform hooks.
+
+- **HarmonyOS ArkTS extensions**: use `<huxerui/ohos/platform_registry.h>` and register `ohos::ArkTsPlatformModuleFactory`, `ohos::ArkTsWindowPlatformModuleFactory`, or `ohos::ArkTsPlatformViewFactory` in an application hook. Resolve the same names in the `HuxerUIPlatformExtensions` returned by `HuxerUIAbility.getPlatformExtensions()` from `@huxerui/huxerui`.
 
 - **Windows `<windows.h>` macro hygiene**: `<huxerui/windows/platform_registry.h>` pulls in `<windows.h>`. Prefer isolating Windows interop in its own `.cpp` file; if you include it in the same translation unit as UI code, define `WIN32_LEAN_AND_MEAN` and `NOMINMAX` beforehand and `#undef DrawText`, `CreateDirectory`, and `small` afterward so Win32 macros do not collide with `PaintContext::DrawText`, `File::CreateDirectory`, or `theme.spacing.small` / `theme.shapes.small`.
 

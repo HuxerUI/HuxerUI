@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <iosfwd>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -93,5 +94,9 @@ int RunProcess(const ProcessCommand& command);
 /// @return Exit code and UTF-8 output.
 /// @throws std::runtime_error if the process cannot be created or observed.
 ProcessResult RunProcessCapture(const ProcessCommand& command);
+
+/// Runs a command, forwarding captured output when a success marker is required.
+/// @throws std::runtime_error if the process fails or the required marker is missing.
+void ExecuteCommand(const ProcessCommand& command, std::ostream& output);
 
 } // namespace huxerui::cli

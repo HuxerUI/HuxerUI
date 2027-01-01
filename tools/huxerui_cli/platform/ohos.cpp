@@ -374,8 +374,8 @@ public:
     if (context.build_system != BuildSystem::CMake) {
       throw std::invalid_argument("HarmonyOS builds require CMake");
     }
-    if (context.watch || !context.cmake_generator.empty()) {
-      throw std::invalid_argument("HarmonyOS Hvigor builds do not support --watch or --generator");
+    if (!context.cmake_generator.empty()) {
+      throw std::invalid_argument("HarmonyOS Hvigor builds do not support --generator");
     }
   }
 

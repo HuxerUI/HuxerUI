@@ -9,6 +9,7 @@
 #include <cstring>
 #include <cwchar>
 #include <cwctype>
+#include <ostream>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
@@ -633,6 +634,24 @@ ProcessResult RunProcessCapture(const ProcessCommand& command) {
 #else
   return RunPosixProcess(command, true);
 #endif
+}
+
+void ExecuteCommand(const ProcessCommand& command, std::ostream& output) {
+  ProcessResult result;
+  if (command.required_output.empty()) {
+    result.exit_code = RunProcess(command);
+  } else {
+    result = RunProcessCapture(command);
+    output << result.output;
+  }
+  if (result.exit_code != 0) {
+    throw std::runtime_error(
+        "command failed with exit code " + std::to_string(result.exit_code) + ": " + DescribeProcess(command)
+    );
+  }
+  if (!command.required_output.empty() && result.output.find(command.required_output) == std::string::npos) {
+    throw std::runtime_error("command did not report success: " + DescribeProcess(command));
+  }
 }
 
 } // namespace huxerui::cli

@@ -51,12 +51,20 @@ private:
 
 using SourceSnapshot = std::map<fs::path, std::pair<fs::file_time_type, std::uintmax_t>>;
 
-bool IgnoreDirectory(const fs::path& path) {
+bool IgnoreWatchEntry(const fs::directory_entry& entry) {
+  const auto& path = entry.path();
   const auto name = path.filename();
+  std::error_code error;
+  // ohpm rewrites the lock file when it resolves HAR dependencies during a build.
+  if (name == "oh-package-lock.json5" && entry.is_regular_file(error)) {
+    return fs::is_regular_file(path.parent_path() / "oh-package.json5", error);
+  }
   // mcpp writes its outputs to `target/` beside the manifest.
-  return name == ".git" || name == ".huxerui" || name == ".gradle" || name == ".cxx" ||
-         name == "build" || name == "dist" || name == "DerivedData" || name == ".mcpp" ||
-         (name == "target" && fs::is_regular_file(path.parent_path() / "mcpp.toml"));
+  return (name == ".git" || name == ".huxerui" || name == ".gradle" || name == ".cxx" ||
+          name == ".hvigor" || name == "oh_modules" || name == "build" || name == "dist" ||
+          name == "DerivedData" || name == ".mcpp" ||
+          (name == "target" && fs::is_regular_file(path.parent_path() / "mcpp.toml", error))) &&
+         entry.is_directory(error);
 }
 
 std::set<fs::path> SourceRoots(const PlatformCommandContext& context) {
@@ -72,7 +80,7 @@ SourceSnapshot ScanSources(const std::set<fs::path>& roots) {
     for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, error), end;
          !error && it != end; it.increment(error)) {
       const auto& entry = *it;
-      if (IgnoreDirectory(entry.path()) && entry.is_directory(error)) {
+      if (IgnoreWatchEntry(entry)) {
         it.disable_recursion_pending();
       } else if (entry.is_regular_file(error)) {
         const auto modified = entry.last_write_time(error);
@@ -108,13 +116,13 @@ void PrintCommand(const ProcessCommand& command, std::ostream& output) {
   output << "> " << DescribeProcess(command) << std::endl;
 }
 
-void RunCommands(const std::vector<ProcessCommand>& commands, std::ostream& output) {
+void RunCommands(const std::vector<ProcessCommand>& commands, std::ostream& output,
+                 const ProcessEnvironment& environment = {}) {
   for (const auto& command : commands) {
     if (interrupted) return;
-    PrintCommand(command, output);
-    if (const int code = RunProcess(command); code != 0) {
-      throw std::runtime_error("command failed with exit code " + std::to_string(code) + ": " + command.executable);
-    }
+    const auto resolved = detail::WithEnvironment(command, environment);
+    PrintCommand(resolved, output);
+    ExecuteCommand(resolved, output);
   }
 }
 
@@ -408,7 +416,7 @@ public:
         auto& arguments = commands.back().arguments;
         arguments.insert(arguments.begin() + 2, "--terminate-running-process");
       }
-      RunCommands(commands, output_);
+      RunCommands(commands, output_, context_.environment);
     }
     std::error_code error;
     if (!previous_directory_.empty()) fs::remove_all(previous_directory_, error);

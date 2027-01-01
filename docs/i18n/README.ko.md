@@ -99,6 +99,7 @@ const Application application{App, {.window = {.title = "Counter"}}};
 | Web | Emscripten 및 브라우저 API | Canvas 2D |
 | Android | Android View 및 InputConnection | Android Canvas |
 | iOS | UIKit 및 UITextInput | Core Graphics 및 Core Text |
+| HarmonyOS | ArkUI 및 Input Method Kit | Native Drawing |
 
 빌드 요구 사항과 백엔드 기능에 대한 자세한 내용은 [플랫폼 지원(영문)](../guide/platforms.md)을 참고하세요.
 

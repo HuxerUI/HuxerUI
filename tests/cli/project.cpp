@@ -634,6 +634,46 @@ TEST_CASE("HuxerUICliChecksHarmonyOsSdkAndPackagedAbis") {
   REQUIRE_NOTHROW(driver->VerifyBuildAbis(context));
 }
 
+TEST_CASE("HuxerUICliWatchesHarmonyOsWithTheSelectedDeviceAndSignedHap") {
+  using namespace huxerui::cli;
+
+  TemporaryDirectory temporary;
+  const auto* driver = FindPlatformDriver("ohos");
+  REQUIRE(driver);
+  PlatformCommandContext context{.project_root = temporary.Path(), .watch = true};
+  context.device = PlatformDevice{.id = "phone", .kind = DeviceKind::Physical};
+  REQUIRE_NOTHROW(driver->ValidateBuildAbis(context));
+  context.cmake_generator = "Ninja";
+  REQUIRE_THROWS_AS(driver->ValidateBuildAbis(context), std::invalid_argument);
+  context.cmake_generator.clear();
+
+  const auto output = temporary.Path() / "platform/ohos/entry/build/default/outputs/default";
+  std::filesystem::create_directories(output);
+  std::ofstream(output / "pack.info") << R"({"bundleName":"org.example.sample"})";
+  std::ofstream(output / "entry-default-unsigned.hap") << "unsigned";
+  REQUIRE_THROWS_AS(driver->RunCommands(context), std::runtime_error);
+  const auto hap = output / "entry-default-signed.hap";
+  std::ofstream(hap) << "signed";
+  const auto commands = driver->RunCommands(context);
+  REQUIRE(commands.size() == 2);
+  const auto& install_args = commands.front().arguments;
+  REQUIRE(install_args.size() == 5);
+  REQUIRE(std::vector<std::string>(install_args.begin(), install_args.end() - 1) ==
+          std::vector<std::string>{"-t", "phone", "install", "-r"});
+  REQUIRE(std::filesystem::path(install_args.back()) == hap);
+  REQUIRE(commands[1].arguments == std::vector<std::string>{
+      "-t", "phone", "shell", "aa", "start", "-b", "org.example.sample", "-m", "entry", "-a", "EntryAbility"});
+
+  // hdc can exit successfully even when the device rejected the install.
+  std::ostringstream log;
+  auto install = commands.front();
+  install.executable = "cmake";
+  install.arguments = {"-E", "echo", "install failed"};
+  REQUIRE_THROWS_AS(ExecuteCommand(install, log), std::runtime_error);
+  install.arguments.back() = "msg:install bundle successfully";
+  REQUIRE_NOTHROW(ExecuteCommand(install, log));
+}
+
 TEST_CASE("HuxerUICliCreatesLibraryAndPreviewProjects") {
   TemporaryDirectory temporary;
   const Invocation invocation = Invoke(
