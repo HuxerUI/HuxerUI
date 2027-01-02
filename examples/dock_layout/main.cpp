@@ -113,6 +113,13 @@ struct WorkspaceState {
   ActivityLog activity;
 };
 
+struct WorkspaceLayout {
+  WorkspaceState workspace;
+  WorkspaceWindow current;
+  bool active_file_open = false;
+  std::ptrdiff_t window_count = 0;
+};
+
 ThemeSpec StudioTheme() {
   auto theme = HuxerDarkThemeSpec();
   auto& colors = theme.colors;
@@ -342,7 +349,7 @@ bool CanOpenPanelWindow(const ApplicationHandle& application) {
 #endif
 }
 
-View FloatingWorkspace(WorkspaceState workspace, std::string layout_id);
+View FloatingWorkspace(WorkspaceState workspace, std::optional<WorkspaceWindow> window);
 
 void OpenPanelWindow(ApplicationHandle application, WorkspaceState workspace, const std::string& source_id,
                      std::string panel) {
@@ -352,7 +359,12 @@ void OpenPanelWindow(ApplicationHandle application, WorkspaceState workspace, co
   workspace.model.Update([](WorkspaceModel& next) { ++next.next_window; });
   const auto file = FileIndex(panel);
   const std::string title = file ? std::string(project_files[*file].Name()) : "Harbor Panel";
-  auto content = [workspace, layout_id] { return FloatingWorkspace(workspace, layout_id); };
+  auto content = [workspace, layout_id] {
+    const auto& windows = workspace.model->windows;
+    const auto window = std::ranges::find(windows, layout_id, &WorkspaceWindow::id);
+    // An asynchronous window can compose before the panel transfer completes.
+    return FloatingWorkspace(workspace, window == windows.end() ? std::nullopt : std::optional{*window});
+  };
   WindowOptions options{
       .title = title + " | Harbor Studio",
       .initial_size = {560.0F, 420.0F},
@@ -748,7 +760,7 @@ View ActivityPane(ActivityLog activity) {
 }
 
 [[huxerui::composable]]
-View Toolbar(WorkspaceState workspace, bool compact) {
+View Toolbar(WorkspaceState workspace, bool compact, bool active_file_open) {
   const auto& colors = UseTheme().colors;
   const auto panels = UseMenu();
   const auto panels_target = UseViewHandle();
@@ -804,8 +816,7 @@ View Toolbar(WorkspaceState workspace, bool compact) {
           workspace.documents.Update([index](Documents& next) { next[index].saved = next[index].editing.text; });
           RecordActivity(workspace.activity, "Saved " + std::string(project_files[index].path) + " in this session");
         }).With(
-            Enabled(FindPanelWindow(workspace.model, project_files[index].path) &&
-                    document.Modified() && !document.editing.composition),
+            Enabled(active_file_open && document.Modified() && !document.editing.composition),
             Frame{.height = 28.0F}, Padding(EdgeInsets::Symmetric(10.0F, 0.0F))
         )
     ),
@@ -815,12 +826,8 @@ View Toolbar(WorkspaceState workspace, bool compact) {
   );
 }
 
-View StudioStatus(const WorkspaceState& workspace, const ColorScheme& colors) {
-  const Documents& documents = workspace.documents;
+View StudioStatus(const Documents& documents, std::ptrdiff_t windows, const ColorScheme& colors) {
   const auto drafts = std::ranges::count_if(documents, &Document::Modified);
-  const auto windows = std::ranges::count_if(workspace.model->windows, [](const WorkspaceWindow& window) {
-    return window.handle.IsOpen();
-  });
   const Color draft_color = drafts == 0 ? colors.primary : colors.on_tertiary_container;
   const auto draft_status = drafts == 0 ? "All changes saved"
       : std::to_string(drafts) + (drafts == 1 ? " unsaved draft" : " unsaved drafts");
@@ -837,18 +844,14 @@ View StudioStatus(const WorkspaceState& workspace, const ColorScheme& colors) {
 }
 
 [[huxerui::composable]]
-View WorkspaceDock(WorkspaceState workspace, std::string layout_id, bool compact) {
+View WorkspaceDock(WorkspaceState workspace, WorkspaceWindow window, bool compact) {
   const auto& colors = UseTheme().colors;
   const auto application = UseApplication();
   const auto menu = UseMenu();
-  const auto& windows = workspace.model->windows;
-  const auto window = std::ranges::find(windows, layout_id, &WorkspaceWindow::id);
-  if (window == windows.end()) return {};
-
+  const auto& layout_id = window.id;
   const bool main = layout_id == main_layout_id;
   const auto owns = [&](std::string_view panel) {
-    const auto owner = FindPanelWindow(workspace.model, panel);
-    return owner ? owner == &*window : main;
+    return window.tree.Contains(panel) || (main && !FindPanelWindow(workspace.model, panel));
   };
   std::vector<DockItem> items;
   if (owns("project")) items.emplace_back("project", "Explorer", ProjectPane(workspace, layout_id, compact));
@@ -870,7 +873,7 @@ View WorkspaceDock(WorkspaceState workspace, std::string layout_id, bool compact
       OpenPanelWindow(application, workspace, layout_id, std::move(panel));
     };
   }
-  auto layout = DockLayout(std::move(items), window->tree)
+  auto layout = DockLayout(std::move(items), window.tree)
       .Workspace("harbor", layout_id)
       .TabBar([workspace, layout_id, colors, menu, detach](const DockTabBarContext& bar) {
         return EditorTabBar(bar, workspace, layout_id, colors, menu, detach);
@@ -912,54 +915,77 @@ View WorkspaceDock(WorkspaceState workspace, std::string layout_id, bool compact
   );
 }
 
+WorkspaceLayout UseWorkspace(bool compact) {
+  const auto shared = UseService<WorkspaceState>();
+  const auto& workspace = *shared;
+  const auto window = UseWindow();
+  const auto resolve = [&](const WorkspaceModel& model, const WorkspaceWindow& current) {
+    WorkspaceLayout layout{workspace, current};
+    if (current.id == main_layout_id) {
+      layout.active_file_open = FindPanelWindow(model, project_files[workspace.active].path) != nullptr;
+      layout.window_count = std::ranges::count_if(model.windows, [](const WorkspaceWindow& item) {
+        return item.handle.IsOpen();
+      });
+    }
+    return layout;
+  };
+
+  WorkspaceModel next;
+  if (workspace.model.IsValid()) {
+    const auto& windows = workspace.model->windows;
+    const auto current = std::ranges::find(windows, window, &WorkspaceWindow::handle);
+    if (current != windows.end()) return resolve(workspace.model, *current);
+    next = workspace.model;
+  }
+
+  auto entry = std::ranges::find(next.windows, main_layout_id, &WorkspaceWindow::id);
+  if (entry == next.windows.end()) {
+    auto tree = InitialLayout(compact);
+    for (const auto& other : next.windows) {
+      if (other.handle.IsOpen()) RemovePanels(tree, other.tree);
+    }
+    entry = next.windows.insert(next.windows.begin(), {std::string(main_layout_id), std::move(tree), window});
+  } else if (!entry->handle.IsOpen()) {
+    entry->handle = window;
+  } else {
+    const auto file = std::ranges::find_if(project_files, [&next](const ProjectFile& candidate) {
+      return !FindPanelWindow(next, candidate.path);
+    });
+    auto tree = file == project_files.end() ? DockTree{} : DockTree::Tabs({std::string(file->path)});
+    auto layout_id = "scene-" + std::to_string(next.next_window++);
+    entry = next.windows.insert(next.windows.end(), {std::move(layout_id), std::move(tree), window});
+  }
+
+  // Resolve the whole first frame before publishing the new layout to the other windows.
+  auto layout = resolve(next, *entry);
+  if (!workspace.model.IsValid()) {
+    layout.workspace.model = State{std::move(next)};
+    Lifecycle([shared, model = layout.workspace.model] { shared->model = model; });
+  } else {
+    Lifecycle([model = workspace.model, next = std::move(next)]() mutable { model = std::move(next); });
+  }
+  return layout;
+}
+
 [[huxerui::composable]]
 View Workspace() {
   const auto& colors = UseTheme().colors;
   const bool compact = UseViewportClass() != ViewportClass::Expanded;
-  const WorkspaceState workspace = *UseService<WorkspaceState>();
-  const auto window = UseWindow();
-  Lifecycle([model = workspace.model, window, compact] {
-    const auto& windows = model->windows;
-    if (std::ranges::find(windows, window, &WorkspaceWindow::handle) != windows.end()) return;
-
-    WorkspaceModel next = model;
-    const auto main = std::ranges::find(next.windows, main_layout_id, &WorkspaceWindow::id);
-    if (main == next.windows.end()) {
-      auto tree = InitialLayout(compact);
-      for (const auto& other : next.windows) {
-        if (other.handle.IsOpen()) RemovePanels(tree, other.tree);
-      }
-      next.windows.insert(next.windows.begin(), {std::string(main_layout_id), std::move(tree), window});
-    } else if (!main->handle.IsOpen()) {
-      main->handle = window;
-    } else {
-      const auto file = std::ranges::find_if(project_files, [&next](const ProjectFile& candidate) {
-        return !FindPanelWindow(next, candidate.path);
-      });
-      auto tree = file == project_files.end() ? DockTree{} : DockTree::Tabs({std::string(file->path)});
-      auto layout_id = "scene-" + std::to_string(next.next_window++);
-      next.windows.push_back({std::move(layout_id), std::move(tree), window});
-    }
-    model = std::move(next);
-  }, window, compact);
-
-  const auto& windows = workspace.model->windows;
-  const auto current = std::ranges::find(windows, window, &WorkspaceWindow::handle);
-  if (current == windows.end()) return {};
-  if (current->id != main_layout_id) return FloatingWorkspace(workspace, current->id);
+  const auto [workspace, current, active_file_open, window_count] = UseWorkspace(compact);
+  if (current.id != main_layout_id) return FloatingWorkspace(workspace, current);
 
   UseRecoverClosedWindows(workspace.model);
   return Column {
-    Toolbar(workspace, compact),
+    Toolbar(workspace, compact, active_file_open),
     Divider(),
-    WorkspaceDock(workspace, std::string(main_layout_id), compact).With(Padding(8.0F), Grow()),
+    WorkspaceDock(workspace, current, compact).With(Padding(8.0F), Grow()),
     Divider(),
-    StudioStatus(workspace, colors),
+    StudioStatus(workspace.documents, window_count, colors),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(colors.background));
 }
 
 [[huxerui::composable]]
-View FloatingWorkspace(WorkspaceState workspace, std::string layout_id) {
+View FloatingWorkspace(WorkspaceState workspace, std::optional<WorkspaceWindow> window) {
   UseRecoverClosedWindows(workspace.model);
   const auto theme = StudioTheme();
   const auto& colors = theme.colors;
@@ -972,7 +998,7 @@ View FloatingWorkspace(WorkspaceState workspace, std::string layout_id) {
         Background(colors.surface_container_low)
     ),
     Divider(),
-    WorkspaceDock(workspace, layout_id, true).With(Padding(7.0F), Grow()),
+    window ? WorkspaceDock(workspace, *window, true).With(Padding(7.0F), Grow()) : View{},
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(colors.background)));
 }
 
@@ -996,7 +1022,7 @@ const Application application{
         .application_hooks = {
             [](ApplicationContext& context) {
               context.Provide(std::make_shared<WorkspaceState>(WorkspaceState{
-                  State{WorkspaceModel{}},
+                  {},
                   State{InitialDocuments()},
                   State<std::size_t>{0},
                   ActivityLog{std::vector<std::string>{"Opened src/workspace.cpp", "Harbor workspace ready"}},
