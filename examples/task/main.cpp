@@ -13,15 +13,14 @@ namespace {
 [[huxerui::composable]]
 View Lookup(std::size_t index) {
   auto tasks = UseTaskScope();
-  auto name = UseState(std::string{});
+  auto name = UseState(std::string{"Looking up contact…"});
   Lifecycle([=] {
-    name = "Looking up contact…";
     const auto request = tasks.Launch([=]() -> Task<void> {
       co_await Delay(600ms);
       name = index == 0 ? "Ada Lovelace" : "Grace Hopper";
     });
     return [request] { request.Cancel(); };
-  }, index);
+  });
   return Text(name);
 }
 
@@ -81,6 +80,7 @@ View App() {
   static const auto workers = WorkerExecutor::ThreadPool(2);
   static const WorkerSequence sequence(workers);
   auto contact = UseState<std::size_t>(0);
+  const std::size_t selected = contact;
   auto visible = UseState(true);
   auto tasks = UseTaskScope();
   auto checked = UseState(std::string{"Check a contact independently of queued exports."});
@@ -89,8 +89,8 @@ View App() {
     Column {
       Text("Contact lookup", TextRole::Title),
       Switch("Show contact", visible).OnChanged([=](bool on) { visible = on; }),
-      SegmentedButton({"Ada", "Grace"}, contact).OnChanged([=](std::size_t next) { contact = next; }),
-      visible ? Lookup(contact) : Text("Lookup canceled on unmount."),
+      SegmentedButton({"Ada", "Grace"}, selected).OnChanged([=](std::size_t next) { contact = next; }),
+      visible ? Lookup(selected).Key(selected) : Text("Lookup canceled on unmount."),
       Divider(),
       Text("Background check", TextRole::Title),
       Text(checked),
