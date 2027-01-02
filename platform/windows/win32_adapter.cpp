@@ -81,6 +81,7 @@ constexpr UINT kFullscreenMessage = WM_APP + 4;
 constexpr UINT kApplicationDragMessage = WM_APP + 5;
 constexpr UINT kVsyncMessage = WM_APP + 6;
 constexpr UINT_PTR kFrameTimer = 1;
+constexpr UINT_PTR kFirstFrameTimer = 2;
 constexpr float kDipsPerInch = 96.0F;
 constexpr DWORD pointer_pass_through_style = WS_EX_LAYERED | WS_EX_TRANSPARENT;
 #if defined(WS_EX_NOREDIRECTIONBITMAP)
@@ -2427,9 +2428,27 @@ private:
       constexpr DWORD dwm_corner_preference = 33; // DWMWA_WINDOW_CORNER_PREFERENCE = 33
       constexpr DWORD round_corners = 2; // DWMWCP_ROUND = 2
       HUXERUI_DISCARD(DwmSetWindowAttribute(window_, dwm_corner_preference, &round_corners, sizeof(round_corners)));
+      CloakUntilFirstFrame();
     }
     dpi_ = static_cast<float>(win32_api_.WindowDpi(window_));
     accessibility_.SetDpiScale(DpiScale());
+  }
+
+  void CloakUntilFirstFrame() noexcept {
+    // Let ShowWindow activate and schedule painting normally while DWM hides the empty custom frame.
+    constexpr UINT timeout_ms = 2000;
+    if (!SetTimer(window_, kFirstFrameTimer, timeout_ms, nullptr)) return;
+    const BOOL cloak = TRUE;
+    waiting_for_first_frame_ = SUCCEEDED(DwmSetWindowAttribute(window_, DWMWA_CLOAK, &cloak, sizeof(cloak)));
+    if (!waiting_for_first_frame_) KillTimer(window_, kFirstFrameTimer);
+  }
+
+  void UncloakWindow() noexcept {
+    waiting_for_first_frame_ = false;
+    const BOOL cloak = FALSE;
+    // Retry a failed reveal on the timer without waiting for the GPU again on subsequent frames.
+    if (FAILED(DwmSetWindowAttribute(window_, DWMWA_CLOAK, &cloak, sizeof(cloak)))) return;
+    KillTimer(window_, kFirstFrameTimer);
   }
 
   void Cleanup() noexcept {
@@ -3293,9 +3312,15 @@ private:
         InvalidateFullWindow();
       }
       EndPaint(window, &paint);
-      if (render_result == Win32RenderResult::Presented) capture_revision_ = committed_frame_->revision;
-      if (render_result == Win32RenderResult::Presented && platform_views_) {
-        platform_views_->DidPresent();
+      if (render_result == Win32RenderResult::Presented) {
+        capture_revision_ = committed_frame_->revision;
+        if (platform_views_) platform_views_->DidPresent();
+        if (waiting_for_first_frame_) {
+          // Present queues the buffer. DWM can still compose the empty frame while the GPU is drawing it.
+          constexpr DWORD gpu_timeout_ms = 100;
+          if (renderer_.WaitForPendingDraws(gpu_timeout_ms)) HUXERUI_DISCARD(DwmFlush());
+          UncloakWindow();
+        }
       }
       if (const std::optional<double> deadline = frame_coordinator_.EndPaint(window_ != nullptr)) {
         ScheduleFrame(*deadline, true);
@@ -3324,6 +3349,10 @@ private:
       ApplyFullscreen(w_param != 0);
       return 0;
     case WM_TIMER:
+      if (w_param == kFirstFrameTimer && custom_chrome_) {
+        UncloakWindow();
+        return 0;
+      }
       if (w_param == kFrameTimer) {
         KillTimer(window, kFrameTimer);
         timer_armed_ = false;
@@ -3475,6 +3504,7 @@ private:
   std::optional<Size> minimum_size_;
   std::optional<Size> maximum_size_;
   bool first_nc_calc_ = true;
+  bool waiting_for_first_frame_ = false;
   bool resume_after_minimize_ = false;
   bool render_message_posted_ = false;
   bool vsync_requested_ = false;

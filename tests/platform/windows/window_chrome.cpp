@@ -1,8 +1,50 @@
 #include <catch2/catch_amalgamated.hpp>
 
+#include <windows.h>
+#include <dwmapi.h>
+#include <versionhelpers.h>
+
+#include <huxerui/view.h>
+
+#include "win32_application_runner.h"
 #include "win32_internal.h"
 
 namespace huxerui::test {
+
+TEST_CASE("Win32OnlyCloaksCustomChromeUntilTheFirstPresentedFrame") {
+  if (!IsWindows8OrGreater()) SKIP("Window cloaking requires Windows 8 or later");
+  const auto chrome = GENERATE(WindowChromeMode::Custom, WindowChromeMode::System, WindowChromeMode::None);
+  const Application application(
+      +[]() -> View { return Text("First frame"); },
+      AppOptions{.window = {.title = "Win32 First Frame", .initial_size = {240.0F, 160.0F}, .chrome_mode = chrome},
+                 .show_debug_overlay = false});
+
+  const int result = detail::RunWin32PlatformApplication(application, [chrome](UiThreadDispatcher post, HWND window) {
+    post([window, chrome] {
+      const auto cloaked = [window] {
+        DWORD flags = 0;
+        CHECK(SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &flags, sizeof(flags))));
+        return (flags & DWM_CLOAKED_APP) != 0;
+      };
+      ShowWindow(window, SW_SHOWNA);
+      CHECK(IsWindowVisible(window));
+      CHECK(cloaked() == (chrome == WindowChromeMode::Custom));
+
+      // An empty paint region skips presentation and must not reveal the frame.
+      ValidateRect(window, nullptr);
+      SendMessageW(window, WM_PAINT, 0, 0);
+      CHECK(cloaked() == (chrome == WindowChromeMode::Custom));
+      RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+      CHECK_FALSE(cloaked());
+
+      ShowWindow(window, SW_HIDE);
+      ShowWindow(window, SW_SHOWNA);
+      CHECK_FALSE(cloaked());
+      UseApplication().Quit();
+    });
+  });
+  REQUIRE(result == 0);
+}
 
 TEST_CASE("Win32MaximizedClientRectStaysInsideTheWorkArea") {
   const RECT proposed_window{-8, -8, 1928, 1048};

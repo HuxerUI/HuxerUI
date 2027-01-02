@@ -4302,6 +4302,14 @@ Win32RenderResult Win32Renderer::Render(HWND window, float dpi, const RenderFram
   return impl_->Render(frame, paint_rect);
 }
 
+bool Win32Renderer::WaitForPendingDraws(DWORD timeout_ms) const noexcept {
+  ComPtr<IDXGIDevice2> device;
+  if (!impl_->d3d_device_ || FAILED(impl_->d3d_device_.As(&device))) return false;
+  std::unique_ptr<void, decltype(&CloseHandle)> ready(CreateEventW(nullptr, FALSE, FALSE, nullptr), CloseHandle);
+  if (!ready || FAILED(device->EnqueueSetEvent(ready.get()))) return false;
+  return WaitForSingleObject(ready.get(), timeout_ms) == WAIT_OBJECT_0;
+}
+
 Bitmap Win32Renderer::Rasterize(const RenderFrame& frame, Rect bounds, float scale) {
   const Size pixels = BitmapDimensions(bounds, scale);
   if (!impl_->d2d_factory_) Initialize(true);

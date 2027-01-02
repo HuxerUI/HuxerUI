@@ -60,6 +60,9 @@ public:
 
   Win32RenderResult Render(HWND window, float dpi, const RenderFrame& frame, const RECT& paint_rect);
 
+  // Waits for queued GPU drawing commands. Presentation by the desktop compositor is a separate step.
+  bool WaitForPendingDraws(DWORD timeout_ms) const noexcept;
+
   Bitmap Rasterize(const RenderFrame& frame, Rect bounds, float scale);
 
   // Copies the last rendered scene into a CPU-readable bitmap, including for a hidden window.
